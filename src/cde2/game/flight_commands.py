@@ -114,6 +114,7 @@ class FlightCommands:
         self.point_requests = {}
         self.sample = self.sample_stamp = None
         self.accepted = {}
+        self.stepping = False
 
     @property
     def pilot_id(self):
@@ -189,6 +190,8 @@ class FlightCommands:
                                "context_revision": args.pop("revision", None)}
             if external and (not self.endpoint.secret or op not in READ + PROPOSE):
                 raise ValueError("permission_denied")
+            if self.stepping and op not in READ:
+                raise ValueError("step_in_progress")
             if op not in READ:
                 signature = hashlib.sha256(json.dumps(request, sort_keys=True, allow_nan=False).encode()).digest()
                 previous = self.receipts.get((external, req_id))

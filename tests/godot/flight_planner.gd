@@ -6,6 +6,15 @@ const Stream = preload("res://flight/stream.gd")
 const Review = preload("res://flight/review.gd")
 
 
+class CapturedStream:
+	extends "res://flight/stream.gd"
+	var sent: Array[Dictionary] = []
+
+	func send(packet: Dictionary) -> bool:
+		sent.append(packet.duplicate(true))
+		return true
+
+
 func _initialize() -> void:
 	call_deferred("exercise")
 
@@ -184,7 +193,138 @@ func check_display_window() -> void:
 		assert(absf(active.display[i].x-pow(active.times[i],2))<.00001)
 
 
+func check_picker() -> void:
+	var feed := CapturedStream.new()
+	feed.scene = "renamed"
+	feed.ready = true
+	feed.timing = {"paused":true}
+	feed.info = {"stream_instance_id":"session","maneuver_capabilities":{"target_ids":["a","b","c"],"scene_frame":"ICRF"}}
+	feed.order = ["earth","a","b","c"]
+	feed.slots = {"earth":0,"a":1,"b":2,"c":3}
+	feed.bodies = {"earth":{"m":1},"a":{"id":"隼","tags":{"primary":"earth"}},
+			"b":{"id":"雨燕","tags":{"primary":"earth"}},"c":{"id":"燕","tags":{"primary":"moon"}}}
+	feed.frame = {"frame_sequence":7,"pilot":"","target":"c"}
+	var panel := Planner.new()
+	root.add_child(panel)
+	panel.setup(feed)
+	var requests := []
+	panel.take_control.connect(func(id): requests.append(id))
+	panel.open_quick("","","earth")
+	assert(panel.ships.visible and panel.ships.filtered.size()==3)
+	panel.ships.search.text_changed.emit("隼")
+	assert(panel.ships.filtered.size()==1 and panel.ships.filtered[0].id=="a")
+	panel.ships.search.text_submitted.emit("隼")
+	assert(panel.pilot=="a" and panel.choosing_target and panel.ships.filtered.size()==1)
+	assert(panel.ships.filtered[0].id=="b")
+	panel.ships.rows[0].pressed.emit()
+	assert(not panel.ships.visible and panel.target=="b" and panel.primary=="earth")
+	panel.swap_button.pressed.emit()
+	assert(panel.pilot=="b" and panel.target=="a" and requests.is_empty() and feed.sent.is_empty())
+	panel.swap_button.pressed.emit()
+	panel.request_window()
+	var first: String = panel.window_id
+	assert(feed.sent.size()==1 and feed.sent[0].command=="flight.window" and feed.sent[0].target_body_id=="b")
+	var nodes := [panel._new_node(60.),panel._new_node(1560.)]
+	var cell := {"departure_s":60.,"arrival_s":1560.,"status":"estimate","delta_v_m_s":2.,
+			"fuel_kg":1.,"speed_m_s":1.,"segments":nodes,
+			"constraint":{"arrival_s":1560.,"target_body_id":"b","clearance_m":1000.,"budget_m_s":12000.}}
+	panel._choose(cell)
+	assert(panel.preview_candidate.disabled and not panel._adopt())
+	panel.control_button.pressed.emit()
+	assert(requests==["a"] and panel.waiting_for_pilot and panel.selected_cell.is_empty())
+	assert(feed.sent.size()==2 and feed.sent[1].command=="flight.cancel_window")
+	feed.frame = {"frame_sequence":8,"pilot":"a","target":"c"}
+	feed.snapshot.emit()
+	assert(not panel.waiting_for_pilot and panel.next_scan>0 and not panel.scan_button.disabled)
+	panel.request_window()
+	feed.control({"request_id":first,"progress":true,"cells":[cell]})
+	assert(panel.plot.cells.is_empty())
+	var row := []
+	for i in panel.plot.x_values.size():
+		row.append(cell if i==0 else {"status":"budget"})
+	feed.control({"request_id":panel.window_id,"progress":true,"cells":row})
+	feed.control({"request_id":panel.window_id,"complete":true})
+	panel.plot.choose.emit(panel.plot.best(false))
+	assert(not panel.preview_candidate.disabled)
+	panel.preview_candidate.pressed.emit()
+	var preview: Dictionary = feed.sent.back()
+	assert(panel.pending and not panel.quick and preview.command=="maneuver.preview" and preview.body_id=="a")
+	assert(preview.constraint.basis_frame_sequence==8 and preview.target_body_id=="b" and feed.frame.target=="c")
+	assert(preview.plan.segments.size()==2 and preview.horizon_s==1680. and panel.confirm_button.disabled)
+	assert(panel.handles.automatic.disabled)
+	panel.fields.offset.text = "75"
+	panel.fields.dv1.text = "5"
+	panel._edit_node()
+	assert(not panel.pending and feed.sent.back().command=="maneuver.cancel_preview")
+	assert(panel.node_selector.get_item_text(0).contains("75.000") and panel.node_labels[0].text.contains("5.00000"))
+	panel._reopen_window()
+	assert(panel.quick and panel.selected_cell==cell)
+	feed.frame.frame_sequence = 9
+	feed.snapshot.emit()
+	assert(panel.selected_cell.is_empty() and panel.preview_candidate.disabled)
+	assert(not feed.sent.any(func(packet): return packet.command=="maneuver.commit"))
+	panel.reset()
+	assert(panel.handles==null)
+	panel.open_manual("a","earth","earth",60.)
+	check_handles(panel,feed)
+	panel.reset()
+	panel.queue_free()
+
+
+func check_handles(panel, feed) -> void:
+	var handles = panel.handles
+	assert(handles.labels==["R","T","N","T+"] and not handles.automatic.button_pressed)
+	handles.bars.size = Vector2(455.,112.)
+	var sent: int = feed.sent.size()
+	panel.token = "old"
+	panel.expected = panel.token
+	panel.confirm_button.disabled = false
+	assert(handles.begin_drag(0))
+	handles.drag_pixels(-15.)
+	assert(absf(handles.value(0)+10.)<1.e-9 and panel.nodes[0].direction.vector[0]==-10.)
+	assert(panel.token.is_empty() and panel.expected.is_empty() and panel.confirm_button.disabled)
+	handles.drag_pixels(15.,true)
+	assert(absf(handles.value(0)+9.5)<1.e-9)
+	handles.finish_drag(true)
+	assert(handles.active_axis==-1 and handles.value(0)==0. and panel.nodes[0].delta_v_m_s==1.)
+	assert(handles.begin_drag(3))
+	handles.set_value(-1.)
+	assert(panel.nodes[0].start_s==0.)
+	handles.set_value(12.5)
+	handles.finish_drag()
+	assert(handles.debounce.is_stopped() and feed.sent.size()==sent)
+	assert(panel.fields.offset.text=="12.5" and panel.node_labels[0].text.contains("12.500"))
+	handles.zero_dv()
+	assert(panel.nodes[0].delta_v_m_s==0. and panel.nodes[0].start_s==12.5)
+	panel._change_frame("")
+	handles = panel.handles
+	assert(handles.labels==["X","Y","Z","T+"])
+	handles.automatic.button_pressed = true
+	assert(handles.begin_drag(2))
+	handles.set_value(-25.)
+	assert(feed.sent.size()==sent and handles.debounce.is_stopped())
+	handles.finish_drag()
+	assert(not handles.debounce.is_stopped())
+	feed.frame.frame_sequence += 1
+	handles._preview()
+	assert(feed.sent.size()==sent)
+	assert(handles.begin_drag(2))
+	handles.set_value(18.)
+	handles.finish_drag()
+	handles._preview()
+	handles._preview()
+	assert(feed.sent.size()==sent+1 and feed.sent.back().command=="maneuver.preview")
+	assert(feed.sent.back().plan.segments[0].direction.vector==[0.,0.,18.])
+	feed.timing.paused = false
+	assert(handles.begin_drag(1))
+	handles.set_value(5.)
+	handles.finish_drag()
+	assert(handles.debounce.is_stopped() and feed.sent.back().command=="maneuver.cancel_preview")
+	assert(not feed.sent.any(func(packet): return packet.command=="maneuver.commit"))
+
+
 func exercise() -> void:
+	check_picker()
 	check_origin()
 	check_event_grid()
 	check_rebasing()
@@ -212,9 +352,9 @@ func exercise() -> void:
 	var feed = Stream.new()
 	feed.ready = true
 	feed.timing = {"paused":true}
-	feed.info = {"maneuver_capabilities":{"scene_frame":"ICRF"}}
+	feed.info = {"maneuver_capabilities":{"scene_frame":"ICRF","target_ids":["a","b"]}}
 	feed.order = ["earth","a","b"]
-	feed.bodies = {"earth":{"m":1},"a":{"m":0,"tags":{}},"b":{"m":0}}
+	feed.bodies = {"earth":{"m":1},"a":{"m":0,"tags":{"primary":"earth"}},"b":{"m":0,"tags":{"primary":"earth"}}}
 	var planner = Planner.new()
 	root.add_child(planner)
 	planner.setup(feed)

@@ -15,6 +15,10 @@ var roster = preload("res://flight/roster.gd").new()
 var console = preload("res://flight/console.gd").new()
 var planner = preload("res://flight/planner.gd").new()
 var timeline = preload("res://flight/timeline.gd").new()
+var steps = preload("res://flight/time_step.gd").new()
+var planning_space := Control.new()
+var quick_button: Button
+var manual_button: Button
 var stack := VBoxContainer.new()
 var side: PanelContainer
 var nav: HBoxContainer
@@ -66,7 +70,9 @@ func _ready() -> void:
 	for i in 3:
 		tabs.append(button(header,["1  轨道","2  天球","3  近距"][i],func(): set_mode(i)))
 	local_buttons.append(button(header,"列表 Tab",toggle_list))
-	local_buttons.append(button(header,"机动",maneuver))
+	manual_button = button(header,"机动",maneuver)
+	local_buttons.append(manual_button)
+	quick_button = button(header,"快捷机动",open_quick)
 	local_buttons.append(button(header,"事件",show_events))
 	local_buttons.append(button(header,"Pro F2",toggle_pro))
 	local_buttons.append(button(header,"终端 F3",toggle_terminal))
@@ -82,8 +88,13 @@ func _ready() -> void:
 	left.add_theme_constant_override("separation",0)
 	content.add_child(left)
 	field.model = model
-	field.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_child(field)
+	var map_row := row(left,0)
+	map_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_row.add_child(expand(field))
+	map_row.add_child(planning_space)
+	planning_space.custom_minimum_size.x = 555
+	planning_space.hide()
+	field.planner = planner
 	field.edited.connect(field_edited)
 	field.picked.connect(func(id): action("select",id))
 	field.actions.connect(roster.popup_actions)
@@ -144,6 +155,12 @@ func _ready() -> void:
 	roster.hide()
 	add_child(planner)
 	planner.setup(feed)
+	planner.take_control.connect(func(id): action("pilot",id))
+	planner.handles_changed.connect(field.overlay.queue_redraw)
+	planner.locate_node.connect(field.locate_node)
+	planner.visibility_changed.connect(func():
+		planning_space.visible = planner.visible and model.mode==0
+		field.overlay.queue_redraw())
 	planner.notice.connect(notify)
 	planner.preview_changed.connect(draft_changed)
 	planner.scrub.connect(func(t,edge): timeline.pin(t,edge,"draft" if not model.review.draft.is_empty() else "base"))
@@ -155,6 +172,8 @@ func _ready() -> void:
 	menu.setup(self)
 	add_child(benchmark)
 	benchmark.setup(self)
+	add_child(steps)
+	steps.setup(self)
 	add_child(pause_menu)
 	pause_menu.ok_button_text = "返回本局"
 	pause_menu.add_button("重开",true,"restart")
@@ -178,6 +197,7 @@ func _ready() -> void:
 
 
 func return_menu() -> void:
+	steps.reset()
 	benchmark.reset()
 	loading = 0
 	got_state = false
@@ -420,6 +440,8 @@ func rebuild() -> void:
 		paint(tabs[i],model.mode==i)
 	for i in local_buttons.size():
 		local_buttons[i].visible = model.live and (i<3 or model.local())
+	manual_button.text = "手动机动" if model.local() else "机动"
+	quick_button.visible = model.local()
 	map_panel.visible = not model.live
 	role_line.visible = model.live
 	read_line.visible = model.live
@@ -487,13 +509,18 @@ func action(kind: String,id: String) -> void:
 			set_mode(0)
 		field.focus_on(id)
 	elif kind=="plan":
-		open_plan(id)
+		open_quick(id)
 	else:
 		if kind=="pilot" and model.pilot!=id:
 			toast.hide()
-			planner.reset()
+			if not (planner.visible and planner.quick and planner.pilot==id):
+				planner.reset()
 			drawer = ""
 		model.role(kind,id)
+		if kind=="track" and model.review.watched.has(id) and not model.is_ship(id):
+			if model.mode!=0:
+				set_mode(0)
+			field.frame_orbit(id)
 		if kind in ["pilot","target"] and model.mode==2:
 			field.home()
 		if kind=="pilot" and side.visible and model.mode==0:
@@ -527,7 +554,7 @@ func toggle_terminal() -> void:
 
 func maneuver() -> void:
 	if model.local():
-		open_plan(model.partner)
+		open_plan("")
 	else:
 		drawer = "burn" if drawer=="" else ""
 		if model.mode!=0:
@@ -536,25 +563,42 @@ func maneuver() -> void:
 		rebuild()
 
 
+func open_quick(other := "") -> void:
+	if not model.local() or not feed.ready:
+		return
+	if model.mode!=0:
+		set_mode(0)
+	roster.hide()
+	toast.hide()
+	var source: String = model.pilot
+	var target: String = model.partner
+	if source=="":
+		source = other if other!="" else model.selected
+	elif other!="" and other!=source:
+		target = other
+	elif target=="" and model.selected!=source:
+		target = model.selected
+	planner.watch_ids = model.forecast_ids(field.focus)
+	planner.open_quick(source,target,model.reference,model.review.pinned)
+
+
 func open_plan(other: String) -> void:
+	if other!="":
+		open_quick(other)
+		return
+	if not model.local() or not feed.ready:
+		return
 	var id: String = model.pilot
 	if id=="":
-		id = model.selected
-	if id=="" or not model.is_ship(id):
-		notify("请从对象列表选择航天器")
-		toggle_list()
+		notify("手动机动需要接管本船。请在列表中选船，点击「接管航天器」。")
+		if not roster.visible:
+			toggle_list()
 		return
 	if model.mode!=0:
 		set_mode(0)
 	roster.hide()
 	planner.watch_ids = model.forecast_ids(field.focus)
-	var ref: String = model.primary(id)
-	if other!="" and other!=id and model.is_ship(other):
-		planner.open(id,other,ref,model.reference,model.review.pinned)
-	elif model.pilot!="":
-		planner.open_manual(id,ref,model.reference,model.review.pinned)
-	else:
-		notify("请接管航天器或指定比较对象")
+	planner.open_manual(id,model.primary(id),model.reference,model.review.pinned)
 
 
 func draft_changed(paths: Dictionary,nodes: Array) -> void:
@@ -814,7 +858,10 @@ func update_values() -> void:
 		timeline.update_dock()
 		return
 	if model.live:
-		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else "%.1f×"%feed.timing.get("time_scale",1)]) if feed.ready else "等待数据…"
+		var rate := "%.1f×"%feed.timing.get("time_scale",1)
+		if feed.timing.get("throttled",false):
+			rate = "目标 %s  当前约 %.1f×"%[rate,feed.timing.effective_time_scale]
+		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else rate]) if feed.ready else "等待数据…"
 		timeline.update()
 		if model.mode==2:
 			timeline.update_dock()
@@ -977,10 +1024,18 @@ func show_parameters() -> void:
 
 
 func help() -> void:
-	popup("操作说明","1 轨道    2 天球    3 近距    Tab 对象列表    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n在列表中接管后，天球单击指定舰首，拖动环视。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
+	popup("操作说明","1 轨道    2 天球    3 近距    Tab 对象列表    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n在列表中接管后，天球单击指定舰首，拖动环视。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进会推进本局，回放时空格暂停，Esc 跳到结果。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
 
 
 func _input(e: InputEvent) -> void:
+	if steps.visible and e is InputEventKey:
+		if e.pressed and not e.echo:
+			if e.keycode==KEY_ESCAPE:
+				steps.stop()
+			elif e.keycode==KEY_SPACE:
+				steps.toggle_playback()
+		get_viewport().set_input_as_handled()
+		return
 	if benchmark.state!="idle":
 		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 			return_menu()
@@ -999,6 +1054,12 @@ func _input(e: InputEvent) -> void:
 		return
 	if e.keycode==KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
+		if planner.visible and planner.handles and planner.handles.active_axis>=0:
+			field.gizmo.finish(true)
+			field.grabbed = ""
+			if planner.handles.active_axis>=0:
+				planner.handles.finish_drag(true)
+			return
 		if console.visible and console.dismiss():
 			return
 		if planner.visible:
@@ -1059,7 +1120,8 @@ func _process(delta: float) -> void:
 	if menu.visible:
 		return
 	feed.poll()
-	model.sync_tracks(field.focus)
+	if not steps.visible:
+		model.sync_tracks(field.focus)
 	var now := Time.get_ticks_msec()
 	if (loading>0 and now>loading) or (model.local() and feed.url==""):
 		var error: String = menu.result.text
@@ -1067,6 +1129,9 @@ func _process(delta: float) -> void:
 		menu.result.text = error if error!="" else "连接中断或超时，已退出本局。选择场景可重试。"
 		return
 	benchmark.advance()
+	if steps.visible:
+		steps.advance(delta)
+		return
 	if toast.visible and now>=until:
 		toast.visible = false
 	var moving: bool = model.playing

@@ -174,8 +174,9 @@ func verbs(id: String) -> Array:
 	var result := [["聚焦","focus",id],["设为参考系","reference",id],["取消比较","target",""] if id==model.partner else ["比较","target",id]]
 	if model.controllable.has(id):
 		result.append(["解除接管","pilot",""] if model.pilot==id else ["接管航天器","pilot",id])
-	if model.local() and model.pilot!=id and model.is_ship(id):
-		result.append(["快捷机动","plan",id])
+	if model.local() and model.controllable.has(id):
+		var label := "快捷机动·本船" if model.pilot=="" or model.pilot==id else "快捷机动·目标"
+		result.append([label,"plan",id])
 	result.append(["隐藏轨迹" if model.review.watched.has(id) else "显示轨迹","track",id])
 	return result
 

@@ -174,6 +174,49 @@ def test_staged_contact_failure_discards_kick_ledger_and_sequence(monkeypatch):
         assert f.native.metrics()["checkpoints"] == 2
 
 
+def test_ten_ticks_share_one_checkpoint_but_review_each_sweep(monkeypatch):
+    with closing(FlightWorld()) as fast, closing(FlightWorld()) as single:
+        for w in (fast, single):
+            w.step(.05)
+            w.flight.native.diagnostics()
+        intervals = []
+        shapes = fast.jolt.shapes
+
+        def trace(keys, owners, rows, start, end):
+            intervals.append((start, end))
+            return shapes(keys, owners, rows, start, end)
+
+        monkeypatch.setattr(fast.jolt, "shapes", trace)
+        # Force a chunk boundary through the native sampler even on 100 ships.
+        monkeypatch.setattr("cde2.game.flight_world.MAX_TRAJECTORY_ROWS", 4*len(fast.bodies))
+        fast.step_ticks(10)
+        for _ in range(10):
+            single.step(.05)
+        assert fast.time_s == single.time_s == .55
+        assert fast.flight.native.metrics()["checkpoints"] == 1
+        assert single.flight.native.metrics()["checkpoints"] == 10
+        assert {i/20 for i in range(2, 12)} <= {end for _, end in intervals}
+        assert [a for a, _ in intervals] == [.05]+[b for _, b in intervals[:-1]]
+        np.testing.assert_allclose(fast.state_rows(), single.state_rows(), rtol=0., atol=1.e-5)
+
+
+def test_batched_ticks_stop_before_a_later_impulse(monkeypatch):
+    with closing(FlightWorld()) as w:
+        _translation(w, closing_speed=1000.)
+        other = "SC-37"
+        fuel = w.flight.crafts[other].fuel_mass_kg
+        w.flight.schedule(parse_plan(_plan(w, other,
+            impulse("first", .123, [.1, 0., 0.], 1200.), impulse("later", .48, [1., 0., 0.], 1200.))), 0.)
+        w.paused = False
+        monkeypatch.setattr("cde2.game.flight_world.MAX_TRAJECTORY_ROWS", 3*len(w.bodies))
+        w.step_ticks(10)
+        event, = w.events
+        assert event["kind"] == "contact" and event["source"] == "Jolt"
+        assert w.paused and .123 < w.time_s == event["time_s"] < .48
+        assert w.flight.executions[other].applied == {"first"}
+        assert w.flight.crafts[other].fuel_mass_kg < fuel
+
+
 def test_jolt_hull_contact_glancing_miss_and_timeout_rollback(monkeypatch):
     with closing(FlightWorld()) as w:
         def check(y):

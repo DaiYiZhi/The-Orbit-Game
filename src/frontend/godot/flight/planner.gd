@@ -2,6 +2,7 @@ extends PanelContainer
 ## Draft changes invalidate only the preview, never a committed schedule.
 const Sampling = preload("res://flight/sampling.gd")
 const Plot = preload("res://flight/window_plot.gd")
+const ShipPicker = preload("res://flight/ship_picker.gd")
 const ORANGE := Color("#ff753d")
 const WHITE := Color("#edf0ed")
 const BLUE := Color("#9ec3d3")
@@ -11,6 +12,9 @@ const CELL_REASON := {"coverage":"超出覆盖","order":"到达须晚于出发",
 signal notice(text: String)
 signal scrub(time_s: float, side: String)
 signal preview_changed(tracks: Dictionary, nodes: Array)
+signal take_control(body_id: String)
+signal handles_changed
+signal locate_node
 signal closed
 var feed
 var watch_ids := []
@@ -57,6 +61,25 @@ var pinned_time := NAN
 var last_review := {}
 var plate := VBoxContainer.new()
 var draft := VBoxContainer.new()
+var scroll := ScrollContainer.new()
+var ships := ShipPicker.new()
+var choosing_target := false
+var source_button: Button
+var target_button: Button
+var swap_button: Button
+var control_button: Button
+var pause_button: Button
+var scan_button: Button
+var adopt_button: Button
+var preview_candidate: Button
+var quick_actions: HBoxContainer
+var advanced := VBoxContainer.new()
+var waiting_for_pilot := false
+var control_deadline := 0
+var node_selector: OptionButton
+var node_labels: Array[Label] = []
+var handles
+var auto_preview := false
 var next_scan := 0
 var horizon := 7200.
 
@@ -129,12 +152,15 @@ func setup(stream) -> void:
 	heading.add_theme_color_override("font_color",BLUE)
 	bar.add_child(heading)
 	_button(bar,"关闭",close)
-	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	contents.add_child(scroll)
 	var inside := VBoxContainer.new()
 	scroll.add_child(_fill(inside))
+	inside.add_child(ships)
+	ships.hide()
+	ships.chosen.connect(_choose_ship)
+	ships.canceled.connect(_hide_picker)
 	inside.add_child(plate)
 	inside.add_child(draft)
 	_build_window()
@@ -158,6 +184,14 @@ func setup(stream) -> void:
 
 
 func _build_window() -> void:
+	var pair_row := _row(plate)
+	source_button = _button(pair_row,"",func(): _pick_ship(false))
+	swap_button = _button(pair_row,"互换",_swap)
+	target_button = _button(pair_row,"",func(): _pick_ship(true))
+	for button in [source_button,target_button]:
+		_fill(button)
+		button.clip_text = true
+		button.add_theme_color_override("font_color",BLUE)
 	var modes := _row(plate)
 	for pair in [["一键交会",1000.,true],["一键飞掠",5000.,false],["一键碰撞",0.,false]]:
 		_fill(_button(modes,pair[0],func(): _preset(pair[1],pair[2])))
@@ -172,8 +206,12 @@ func _build_window() -> void:
 	preset_name.custom_minimum_size.x = 82
 	preset_name.add_theme_color_override("font_color",ORANGE)
 	distance.add_child(preset_name)
+	var more := _button(distance,"时间与预算 ▾",func(): advanced.visible = not advanced.visible)
+	more.toggle_mode = true
+	plate.add_child(advanced)
+	advanced.hide()
 	for mode in ["dep","arr"]:
-		var r := _row(plate)
+		var r := _row(advanced)
 		_write(r,"出发 T+ s" if mode == "dep" else "到达 T+ s",GRAY)
 		_numeric_input(r,mode+"0",0.,_conditions_changed)
 		_write(r,"—",GRAY)
@@ -182,23 +220,27 @@ func _build_window() -> void:
 		lock.text = "固定起值"
 		lock.toggled.connect(func(_on): _conditions_changed())
 		r.add_child(lock)
-	var options := _row(plate)
+	var options := _row(advanced)
 	_write(options,"Δv 上限 m/s",GRAY)
 	_numeric_input(options,"budget",12000.,_conditions_changed)
 	_write(options,"误差 m",GRAY)
 	_numeric_input(options,"epsilon",50.,_conditions_changed)
 	_write(options,"m/s",GRAY)
 	_numeric_input(options,"speed",.1,_conditions_changed)
-	var terminal := _row(plate)
+	var terminal := _row(advanced)
 	_write(terminal,"末端相对速度 XYZ  m/s",GRAY)
 	for key in ["vx","vy","vz"]:
 		_numeric_input(terminal,key,0.,_conditions_changed)
+	var endpoints := _row(advanced)
+	_fill(_button(endpoints,"以游标到达",_arrive_at_cursor))
+	_fill(_button(endpoints,"定位出发",func(): _jump("departure_s")))
+	_fill(_button(endpoints,"定位到达",func(): _jump("arrival_s")))
 	var shortcuts := _row(plate)
-	_button(shortcuts,"以游标到达",_arrive_at_cursor)
-	_fill(_button(shortcuts,"重算窗口",request_window))
+	scan_button = _button(shortcuts,"重算窗口",request_window)
+	_fill(scan_button)
 	_fill(_button(shortcuts,"最低 Δv",func(): _choose(plot.best(false))))
 	_fill(_button(shortcuts,"最早到达",func(): _choose(plot.best(true))))
-	_button(shortcuts,"取消",_cancel_window)
+	_button(shortcuts,"停止",_cancel_window)
 	plate.add_child(plot)
 	plot.inspect.connect(_inspect)
 	plot.choose.connect(_choose)
@@ -206,30 +248,138 @@ func _build_window() -> void:
 	hint.add_theme_font_size_override("font_size",14)
 	hint.custom_minimum_size.y = 42
 	plate.add_child(hint)
-	var endpoints := _row(plate)
-	_fill(_button(endpoints,"定位出发",func(): _jump("departure_s")))
-	_fill(_button(endpoints,"定位到达",func(): _jump("arrival_s")))
-	_fill(_button(endpoints,"生成节点草稿",_adopt))
+	quick_actions = _row(contents)
+	control_button = _button(quick_actions,"接管本船",_take_control)
+	pause_button = _button(quick_actions,"暂停仿真",func(): feed.command("runtime_timing",{"paused":true}))
+	adopt_button = _button(quick_actions,"生成节点草稿",_adopt)
+	preview_candidate = _button(quick_actions,"完整预览候选",_preview_candidate)
+	preview_candidate.add_theme_color_override("font_color",ORANGE)
+	for button in [control_button,pause_button,adopt_button,preview_candidate]:
+		_fill(button)
+	quick_actions.hide()
+
+
+func _pick_ship(choose_target: bool) -> void:
+	choosing_target = choose_target
+	plate.hide()
+	quick_actions.hide()
+	scroll.scroll_vertical = 0
+	ships.open(feed,pilot,choose_target)
+
+
+func _hide_picker() -> void:
+	ships.hide()
+	plate.visible = quick
+	quick_actions.visible = quick
+	scroll.scroll_vertical = 0
+
+
+func _choose_ship(id: String) -> void:
+	if not _eligible(id):
+		_note("航天器已不可用，请重新选择")
+		return
+	_hide_picker()
+	if choosing_target:
+		_set_pair(pilot,id)
+	else:
+		_set_pair(id,target)
+		if target.is_empty():
+			_pick_ship(true)
+
+
+func _swap() -> void:
+	_set_pair(target,pilot)
+
+
+func _eligible(id: String) -> bool:
+	return not id.is_empty() and feed.bodies.has(id) and id in feed.info.get("maneuver_capabilities",{}).get("target_ids",[])
+
+
+func _set_pair(body_id: String, target_id: String) -> void:
+	if not window_id.is_empty():
+		_cancel_window()
+	pilot = body_id if _eligible(body_id) else ""
+	primary = ShipPicker.primary_for(feed,pilot)
+	target = target_id if _eligible(target_id) and target_id!=pilot else ""
+	if not pilot.is_empty() and ShipPicker.primary_for(feed,target)!=primary:
+		target = ""
+	waiting_for_pilot = false
+	_conditions_changed()
+
+
+func _can_scan() -> bool:
+	return (not pilot.is_empty() and not target.is_empty() and pilot!=target and not primary.is_empty()
+			and ShipPicker.primary_for(feed,target)==primary and not waiting_for_pilot)
+
+
+func _refresh_pair() -> void:
+	var controlled: bool = not pilot.is_empty() and feed.frame.get("pilot","")==pilot
+	var paused: bool = feed.timing.get("paused",false)
+	var locked: bool = feed.frame.get("attitudes",{}).get(pilot,{}).get("locked_to")!=null
+	heading.text = "快捷机动    /    "+(ShipPicker.primary_name(primary) if primary!="" else "选择两艘同主星航天器")
+	source_button.text = "本船    "+(ShipPicker.name_for(feed,pilot) if pilot!="" else "选择航天器")
+	target_button.text = "目标    "+(ShipPicker.name_for(feed,target) if target!="" else "选择航天器")
+	source_button.tooltip_text = source_button.text
+	target_button.tooltip_text = target_button.text
+	source_button.disabled = waiting_for_pilot
+	target_button.disabled = pilot.is_empty() or waiting_for_pilot
+	swap_button.disabled = not _can_scan()
+	control_button.disabled = pilot.is_empty() or controlled or waiting_for_pilot or locked
+	control_button.text = "已锁定" if locked else ("已接管" if controlled else ("等待接管" if waiting_for_pilot else "接管本船"))
+	pause_button.visible = not paused
+	scan_button.disabled = not _can_scan() or not paused
+	adopt_button.disabled = not controlled or not paused or locked or selected_cell.is_empty()
+	preview_candidate.disabled = adopt_button.disabled
+
+
+func _take_control() -> void:
+	if not _eligible(pilot) or control_button.disabled:
+		return
+	# A role change advances the authoritative frame. Never reuse its old grid.
+	waiting_for_pilot = true
+	control_deadline = Time.get_ticks_msec()+6000
+	_conditions_changed()
+	take_control.emit(pilot)
+
+
+func _preview_candidate() -> void:
+	if _adopt():
+		request_preview()
 
 
 func _snapshot() -> void:
 	if not pilot.is_empty() and not feed.slots.has(pilot):
 		reset()
 		return
+	if quick and not target.is_empty() and not feed.slots.has(target):
+		_set_pair(pilot,"")
+		_note("目标已离开，请重新选择")
+		return
+	if quick and waiting_for_pilot and feed.frame.get("pilot","")==pilot:
+		waiting_for_pilot = false
+		_conditions_changed()
+		return
 	if feed.frame.get("origin_changed",false):
 		_cancel_window()
 		selected_cell = {}
 		plot.configure([],[])
 		_invalidate()
+		if quick:
+			_refresh_pair()
 		if visible:
 			_note("物理原点已切换，请重新选窗或预览")
 		return
 	if (not preview_id.is_empty() and feed.frame.get("pilot","") != pilot) or (
-			not port_mm_s.is_empty() and feed.frame.get("target","") != target):
+			not quick and not port_mm_s.is_empty() and feed.frame.get("target","") != target):
 		_invalidate()
 		_note("操控船或接口已变化")
 		return
-	if (not preview_id.is_empty() and epoch != feed.clock) or (not window_id.is_empty() and (window_epoch != feed.clock or window_basis != feed.request_basis())):
+	if quick and not plot.x_values.is_empty() and (window_epoch!=feed.clock or window_basis!=feed.request_basis()):
+		_conditions_changed()
+	elif not preview_id.is_empty() and not constraint.is_empty() and window_basis!=feed.request_basis():
+		_invalidate()
+		_note("选窗依据已变化，请返回选窗重新计算")
+	elif not preview_id.is_empty() and epoch != feed.clock:
 		_cancel_window()
 		_invalidate()
 		_note("仿真时刻已改变，请暂停后重算")
@@ -237,6 +387,10 @@ func _snapshot() -> void:
 
 func _process(_dt: float) -> void:
 	var now := Time.get_ticks_msec()
+	if waiting_for_pilot and now>=control_deadline:
+		waiting_for_pilot = false
+		_refresh_pair()
+		_note("未收到接管确认，请重新接管本船")
 	if next_scan and now >= next_scan:
 		next_scan = 0
 		if quick and visible:
@@ -248,14 +402,15 @@ func _process(_dt: float) -> void:
 
 func _cancel_window() -> void:
 	next_scan = 0
-	if not window_id.is_empty() and feed.ready:
-		feed.command("flight.cancel_window",{"body_id":pilot})
+	if not window_id.is_empty():
+		if feed.ready:
+			feed.command("flight.cancel_window",{"body_id":pilot})
+		if quick and visible:
+			_note("已停止扫描 · 仅当前已算范围")
 	window_id = ""
-	if quick:
-		_note("已停止扫描 · 仅当前已算范围")
 
 
-func _invalidate() -> void:
+func _invalidate(clear_display := true) -> void:
 	if pending and feed.ready and not preview_id.is_empty():
 		feed.command("maneuver.cancel_preview",{"body_id":pilot,"prediction_request_id":preview_id})
 	revision += 1
@@ -269,7 +424,8 @@ func _invalidate() -> void:
 	confirm_button.disabled = true
 	dialog.hide()
 	draft_tracks = {}
-	preview_changed.emit({},[])
+	if clear_display:
+		preview_changed.emit({},[])
 
 
 func reset() -> void:
@@ -277,6 +433,10 @@ func reset() -> void:
 	_invalidate()
 	hide()
 	quick = false
+	handles = null
+	auto_preview = false
+	waiting_for_pilot = false
+	_hide_picker()
 	pilot = ""
 	target = ""
 	nodes = []
@@ -291,10 +451,19 @@ func reset() -> void:
 
 func close() -> void:
 	_cancel_window()
+	waiting_for_pilot = false
 	hide()
 	if quick and not saved.is_empty():
 		_restore()
 	closed.emit()
+
+
+func before_step() -> void:
+	# Preserve manual offsets. A transfer candidate belongs to its old epoch.
+	close()
+	if not saved.is_empty():
+		_load_saved()
+	_invalidate()
 
 
 func set_view_reference(id: String) -> void:
@@ -314,17 +483,9 @@ func _bind(body_id: String, primary_id: String, view: String) -> void:
 
 
 func _manual() -> void:
-	if feed.frame.get("pilot","") != pilot:
+	if pilot.is_empty() or feed.frame.get("pilot","") != pilot:
 		_note("当前仅供分析，请先接管 "+pilot)
 		return
-	_cancel_window()
-	if not saved.is_empty():
-		nodes = saved.nodes
-		target = saved.target
-		primary = saved.primary
-		constraint = saved.constraint
-		port_mm_s = saved.port
-		saved = {}
 	focus_index = 0
 	open_manual(pilot,primary,view_ref,pinned_time)
 
@@ -341,22 +502,26 @@ func _arrive_at_cursor() -> void:
 	_conditions_changed()
 
 
+func open_quick(body_id: String, target_id: String, view: String, pinned := NAN) -> void:
+	open(body_id,target_id,ShipPicker.primary_for(feed,body_id),view,pinned)
+
+
 func open(body_id: String, target_id: String, primary_id: String, view: String, pinned := NAN) -> void:
-	if target_id.is_empty() or target_id == body_id:
-		notice.emit("请选择另一艘航天器作为相遇目标")
-		return
-	_bind(body_id,primary_id,view)
 	if not quick:
-		saved = {"nodes":nodes.duplicate(true),"constraint":constraint.duplicate(true),"target":target,
-				"port":port_mm_s.duplicate(),"primary":primary}
+		saved = {"pilot":pilot,"nodes":nodes.duplicate(true),"constraint":constraint.duplicate(true),
+				"target":target,"port":port_mm_s.duplicate(),"primary":primary,"horizon":horizon}
 	_invalidate()
+	handles = null
+	nodes = []
+	constraint = {}
+	port_mm_s = []
+	show()
 	quick = true
-	target = target_id
+	view_ref = view
 	pinned_time = pinned
-	plate.show()
+	_hide_picker()
 	draft.hide()
 	confirm_button.get_parent().hide()
-	heading.text = "选窗     %s   →   %s     /     %s" % [pilot,target,primary]
 	var start: float = pinned if is_finite(pinned) else feed.clock+60.
 	fields.dep0.text = String.num(start,6)
 	fields.dep1.text = String.num(start+1200.,6)
@@ -364,7 +529,13 @@ func open(body_id: String, target_id: String, primary_id: String, view: String, 
 	fields.arr1.text = String.num(start+4500.,6)
 	lock_dep.set_pressed_no_signal(is_finite(pinned))
 	lock_arr.set_pressed_no_signal(false)
-	_conditions_changed()
+	_set_pair(body_id,target_id)
+	if pilot.is_empty():
+		_pick_ship(false)
+	elif target.is_empty():
+		_pick_ship(true)
+	elif primary_id!=primary:
+		_note("已按本船主星重新选窗")
 
 
 func _preset(clearance: float, match_velocity: bool) -> void:
@@ -379,6 +550,7 @@ func _conditions_changed() -> void:
 	_cancel_window()
 	selected_cell = {}
 	plot.configure([],[])
+	_refresh_pair()
 	hint.text = ""
 	fields.dep1.editable = not lock_dep.button_pressed
 	fields.arr1.editable = not lock_arr.button_pressed
@@ -391,6 +563,15 @@ func _conditions_changed() -> void:
 		return
 	preset_name.text = ("同速接触" if match_speed.button_pressed else "碰撞") if d == 0. else (
 			"交会" if match_speed.button_pressed else "飞掠")
+	if waiting_for_pilot:
+		_note("等待本船接管回执，随后按新帧重算")
+		return
+	if not _can_scan():
+		_note("选择本船和目标即可只读估算，预览前请接管本船")
+		return
+	if not feed.timing.get("paused",false):
+		_note("请暂停仿真，再计算时间窗口")
+		return
 	_note("等待重算")
 	next_scan = Time.get_ticks_msec()+310
 
@@ -410,6 +591,9 @@ func _axis(name_: String, locked: bool) -> Array:
 
 func request_window() -> void:
 	_cancel_window()
+	if not quick or not _can_scan() or not _eligible(pilot) or not _eligible(target):
+		_note("请选择同一主星下不同的本船和目标")
+		return
 	var x := _axis("dep",lock_dep.button_pressed)
 	var y := _axis("arr",lock_arr.button_pressed)
 	if x.is_empty() or y.is_empty() or y.back() <= x.front():
@@ -424,6 +608,7 @@ func request_window() -> void:
 		return
 	plot.configure(x,y)
 	selected_cell = {}
+	_refresh_pair()
 	window_epoch = feed.clock
 	window_basis = feed.request_basis()
 	var params := {"body_id":pilot,"target_body_id":target,"reference_body_id":primary,
@@ -432,7 +617,7 @@ func request_window() -> void:
 	if match_speed.button_pressed:
 		params.relative_velocity_m_s = [_num("vx"),_num("vy"),_num("vz")]
 	window_id = feed.command("flight.window",params)
-	_note("计算中 · 单击格点保留候选，斜线表示不可选")
+	_note("计算中 · 单击格点保留候选，斜线表示不可选" if window_id!="" else "连接不可用，请重试")
 
 
 func _inspect(cell: Dictionary) -> void:
@@ -456,11 +641,20 @@ func _choose(cell: Dictionary) -> void:
 		return
 	_inspect(cell)
 	if cell.status != "estimate":
+		selected_cell = {}
+		plot.chosen = {}
+		plot.queue_redraw()
+		_refresh_pair()
 		_note(CELL_REASON.get(cell.status,"不可选"))
 		return
 	selected_cell = cell
 	plot.chosen = cell
 	plot.queue_redraw()
+	_refresh_pair()
+	if feed.frame.get("pilot","")!=pilot:
+		_note("只读估算 · 接管本船后将按新帧重算，再选取候选预览")
+	else:
+		_note("已选候选 · 可编辑节点或直接完整预览，预览不会执行")
 
 
 func _jump(field: String) -> void:
@@ -468,27 +662,36 @@ func _jump(field: String) -> void:
 		scrub.emit(selected_cell[field],"right" if field == "arrival_s" else "left")
 
 
-func _adopt() -> void:
-	if selected_cell.is_empty() or window_epoch != feed.clock or window_basis != feed.request_basis():
+func _adopt() -> bool:
+	if not quick or selected_cell.is_empty() or window_epoch != feed.clock or window_basis != feed.request_basis():
 		_note("先选取本次计算的有效格点")
-		return
+		return false
 	if feed.frame.get("pilot","") != pilot:
 		_note("当前仅供分析，请先接管 "+pilot)
-		return
+		return false
+	if (not _can_scan() or not feed.timing.get("paused",false) or selected_cell.get("status")!="estimate"
+			or selected_cell.get("constraint",{}).get("target_body_id")!=target or selected_cell.get("segments",[]).is_empty()):
+		_note("候选与当前船只或时间不一致，请重新选窗")
+		return false
 	_cancel_window()
 	nodes = selected_cell.segments.duplicate(true)
 	constraint = selected_cell.constraint.duplicate(true)
 	constraint.merge(window_basis,true)
 	if constraint.has("context_revision"):
 		constraint.context_revision = int(constraint.context_revision)
+	var coverage := float(feed.info.get("scene",{}).get("coverage_s",INF))
+	horizon = minf(coverage,constraint.arrival_s+120.)-feed.clock
 	port_mm_s = []
 	serial = maxi(nodes.size(),serial)
 	focus_index = 0
 	_show_draft()
+	return true
 
 
-func _restore() -> void:
-	_invalidate()
+func _load_saved() -> void:
+	handles = null
+	pilot = saved.pilot
+	horizon = saved.horizon
 	nodes = saved.nodes
 	target = saved.target
 	primary = saved.primary
@@ -497,6 +700,13 @@ func _restore() -> void:
 	saved = {}
 	focus_index = 0
 	quick = false
+	selected_cell = {}
+
+
+func _restore() -> void:
+	_invalidate()
+	_load_saved()
+	_hide_picker()
 	if visible:
 		if nodes.is_empty():
 			close()
@@ -512,6 +722,9 @@ func _new_node(offset: float) -> Dictionary:
 
 
 func open_manual(body_id: String, primary_id: String, view: String, pinned := NAN) -> void:
+	if quick:
+		_cancel_window()
+		_load_saved()
 	_bind(body_id,primary_id,view)
 	if nodes.is_empty() or not port_mm_s.is_empty():
 		_invalidate()
@@ -524,6 +737,7 @@ func open_manual(body_id: String, primary_id: String, view: String, pinned := NA
 
 
 func open_translation(body_id: String, target_id: String, primary_id: String, view: String, mm_s: Array) -> void:
+	_cancel_window()
 	_bind(body_id,primary_id,view)
 	_invalidate()
 	port_mm_s = mm_s.duplicate()
@@ -538,18 +752,24 @@ func open_translation(body_id: String, target_id: String, primary_id: String, vi
 
 func _show_draft() -> void:
 	quick = false
-	plate.hide()
+	waiting_for_pilot = false
+	_hide_picker()
 	draft.show()
 	confirm_button.get_parent().show()
 	heading.text = "机动草稿     %s   /   %s" % [pilot,primary]
+	handles = null
 	for child in draft.get_children():
 		draft.remove_child(child)
 		child.queue_free()
+	node_labels.clear()
 	if not saved.is_empty():
-		_button(draft,"取消候选，恢复进入选窗前的草稿",_restore)
+		var options := _row(draft)
+		_fill(_button(options,"返回选窗",_reopen_window))
+		_fill(_button(options,"取消候选，恢复原草稿",_restore))
 	if not constraint.is_empty():
-		_write(draft,"%s    %s    净距 %.6f m    Δv 上限 %.1f m/s" % [
+		var summary := _write(draft,"%s    %s    净距 %.6f m    Δv 上限 %.1f m/s" % [
 				preset_name.text,target,constraint.clearance_m,constraint.budget_m_s],BLUE)
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not port_mm_s.is_empty():
 		_write(draft,"接口平移    %s   →   %s" % [pilot,target],BLUE)
 		var port := _row(draft)
@@ -560,12 +780,14 @@ func _show_draft() -> void:
 		_note("平移修正只修改草稿")
 		return
 	var bar := _row(draft)
-	var select := OptionButton.new()
+	node_selector = OptionButton.new()
+	node_selector.fit_to_longest_item = false
+	node_selector.clip_text = true
 	for node in nodes:
-		select.add_item("%s   +%.3f s" % [node.id,node.start_s])
-	select.select(focus_index)
-	select.item_selected.connect(func(i): focus_index = i; _show_draft())
-	bar.add_child(_fill(select))
+		node_selector.add_item(node.id)
+	node_selector.select(focus_index)
+	node_selector.item_selected.connect(func(i): focus_index = i; _show_draft())
+	bar.add_child(_fill(node_selector))
 	_button(bar,"新增节点",_append_node)
 	_button(bar,"删除",_remove_node).disabled = nodes.size() < 2
 	var active: Dictionary = nodes[focus_index]
@@ -591,7 +813,12 @@ func _show_draft() -> void:
 		_write(components,axes[i],BLUE)
 		_numeric_input(components,"dv%d"%i,v[i]*active.delta_v_m_s/norm,_edit_node)
 	_write(components,"m/s",GRAY)
+	handles = preload("res://flight/node_handles.gd").new()
+	draft.add_child(handles)
+	handles.setup(self,axes)
+	handles_changed.emit()
 	var jump := _row(draft)
+	_fill(_button(jump,"定位节点",func(): locate_node.emit()))
 	_fill(_button(jump,"点火前",func(): scrub.emit(node_times.get(active.id,feed.clock+active.start_s),"left")))
 	_fill(_button(jump,"点火后",func(): scrub.emit(node_times.get(active.id,feed.clock+active.start_s),"right")))
 	if not constraint.is_empty():
@@ -605,10 +832,36 @@ func _show_draft() -> void:
 	_write(coverage,"预测时长 s",GRAY)
 	_numeric_input(coverage,"horizon",horizon,_edit_horizon)
 	_write(draft,"全部节点",BLUE)
-	for node in nodes:
-		_write(draft,"%s    T+ %.3f s    Δv %.5f m/s    %s" % [
-				node.id,feed.clock+node.start_s,node.delta_v_m_s,node.direction.get("reference_body_id","XYZ")])
+	for i in nodes.size():
+		node_labels.append(_write(draft,""))
+		node_labels[i].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_update_summary(i)
 	_note(details if not details.is_empty() else "调整节点后请完整预览 · 所有节点一次提交")
+
+
+func _update_summary(index: int) -> void:
+	var node: Dictionary = nodes[index]
+	node_selector.set_item_text(index,"%s   +%.3f s" % [node.id,node.start_s])
+	node_labels[index].text = "%s    T+ %.3f s    Δv %.5f m/s    %s" % [
+			node.id,feed.clock+node.start_s,node.delta_v_m_s,node.direction.get("reference_body_id","XYZ")]
+
+
+func _reopen_window() -> void:
+	_invalidate()
+	handles = null
+	nodes = []
+	constraint = {}
+	quick = true
+	_hide_picker()
+	draft.hide()
+	confirm_button.get_parent().hide()
+	primary = ShipPicker.primary_for(feed,pilot)
+	if window_basis!=feed.request_basis() or window_epoch!=feed.clock or plot.cells.is_empty():
+		_conditions_changed()
+	else:
+		_refresh_pair()
+		_inspect(selected_cell)
+		_note("可改选格点或修改条件重算")
 
 
 func _edit_horizon() -> void:
@@ -636,7 +889,8 @@ func _change_frame(id: String) -> void:
 
 
 func _edit_node() -> void:
-	_invalidate()
+	# Only the first edit needs to remove preview geometry from the map.
+	_invalidate(not draft_tracks.is_empty() or not preview_id.is_empty() or not token.is_empty())
 	var active: Dictionary = nodes[focus_index]
 	active.start_s = _num("offset")
 	var x := _num("dv0")
@@ -644,6 +898,8 @@ func _edit_node() -> void:
 	var z := _num("dv2")
 	active.delta_v_m_s = sqrt(x*x+y*y+z*z)
 	active.direction.vector = [x,y,z] if active.delta_v_m_s > 0. else [1.,0.,0.]
+	_update_summary(focus_index)
+	handles_changed.emit()
 	_note("%s   Δv %.6f m/s · 编辑后需重新预览" % [active.id,active.delta_v_m_s])
 
 
@@ -662,6 +918,11 @@ func _remove_node() -> void:
 
 
 func request_preview() -> void:
+	if handles and handles.active_axis>=0:
+		return
+	if quick:
+		_note("请先选取候选并生成节点草稿")
+		return
 	if feed.frame.get("pilot","") != pilot or pilot.is_empty():
 		_note("当前仅供分析，请先接管 "+pilot)
 		return
@@ -687,6 +948,9 @@ func request_preview() -> void:
 			"name":"Godot · "+pilot,"segments":nodes.duplicate(true)}
 	epoch = feed.clock
 	var duration := maxf(horizon,previous+60.) if port_mm_s.is_empty() else 600.
+	if not constraint.is_empty():
+		var remaining: float = float(feed.info.get("scene",{}).get("coverage_s",INF))-feed.clock
+		duration = maxf(horizon,minf(remaining,previous+60.))
 	var request := {"body_id":pilot,"plan":plan,"reference_body_id":primary,"view_reference_body_id":view_ref,
 			"effective_time_s":epoch,"samples":clampi(ceili(duration/12.)+1,121,1025),"horizon_s":duration,
 			"edit_revision":revision,"watch_ids":watch_ids}
@@ -710,6 +974,8 @@ func request_preview() -> void:
 func _message(packet: Dictionary) -> void:
 	if packet.get("stream_instance_id",feed.info.get("stream_instance_id")) != feed.info.get("stream_instance_id"):
 		return
+	if packet.get("type")=="runtime_timing" and packet.get("ok",true) and quick and visible:
+		_conditions_changed()
 	if packet.get("type") == "maneuver_state":
 		var updated := int(packet.context_revision)
 		if generation >= 0 and generation != updated:
@@ -717,6 +983,8 @@ func _message(packet: Dictionary) -> void:
 			selected_cell = {}
 			plot.configure([],[])
 			_invalidate()
+			if quick:
+				_refresh_pair()
 		generation = updated
 	var id: String = str(packet.get("request_id",""))
 	if id.is_empty() or packet.get("queued",false):
@@ -730,7 +998,7 @@ func _message(packet: Dictionary) -> void:
 			_note("当前已算范围    %d / %d 行" % [plot.cells.size(),plot.y_values.size()])
 		elif packet.get("complete",false):
 			window_id = ""
-			_note("已算完本次范围 · 粗估不产生执行授权" if not plot.best(false).is_empty() else "无可选方案，悬停查看每个格点原因")
+			_note("单击格点选取方案，或选择最低 Δv、最早到达" if not plot.best(false).is_empty() else "无可选方案，悬停查看每个格点原因")
 			_inspect(selected_cell)
 	elif id == preview_id and pending and not packet.get("progress",false):
 		pending = false
@@ -779,6 +1047,8 @@ func ask_confirm() -> void:
 		return
 	expected = token
 	var lines := PackedStringArray([details])
+	if not constraint.is_empty():
+		lines.append("本船 %s    →    目标 %s     到达 T+ %.3f s" % [pilot,target,constraint.arrival_s])
 	if not port_mm_s.is_empty():
 		lines.append("接口平移 %s    %s mm/s" % [target,str(port_mm_s)])
 	else:

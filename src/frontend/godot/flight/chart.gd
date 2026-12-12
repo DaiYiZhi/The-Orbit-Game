@@ -20,6 +20,7 @@ var guides = preload("res://flight/orbit_guides.gd").new()
 var pick_paths := []
 var stroke := StandardMaterial3D.new()
 var globe := SphereMesh.new()
+var surface_quad := QuadMesh.new()
 var unit_scale := 1.0
 var eye := Vector3.ZERO
 var pivot := Vector3.ZERO
@@ -46,8 +47,36 @@ var extent_session := ""
 var extent_frame := -999
 
 
+# Keep the clearance separately. A metre-scale eye-to-surface distance can
+# disappear entirely when a planet-sized centre and radius are rounded to FP32.
+class Surface:
+	var axis: Vector3
+	var angular_radius: float
+	var tangent_cos2: float
+	var numerator: float
+
+	func _init(center: Vector3, distance: float, radius: float):
+		axis = center.normalized()
+		angular_radius = radius/distance
+		numerator = (distance-radius)*(1.+angular_radius)
+		tangent_cos2 = numerator/distance
+
+	func hit(ray: Vector3) -> float:
+		var cosine := ray.dot(axis)
+		if cosine<=0.:
+			return INF
+		var disc := cosine*cosine-tangent_cos2
+		if angular_radius<.1:
+			# Tiny distant disks need the sine form to resolve their limb.
+			disc = angular_radius*angular_radius-ray.cross(axis).length_squared()
+		if disc<0.:
+			return INF
+		return numerator/(cosine+sqrt(disc))
+
+
 func _ready() -> void:
 	super()
+	surface_quad.size = Vector2(2.,2.)
 	globe.radius = 1.0
 	globe.height = 2.0
 	globe.radial_segments = 112
@@ -144,7 +173,8 @@ func align_live() -> void:
 	other_point = f.display_relative(model.partner,origin_id)
 	worlds = {}
 	for id in model.world_ids:
-		worlds[id] = {"p":f.display_relative(id,origin_id),"r":model.radius(id),"label":model.label(id)}
+		var xyz: PackedFloat64Array = f.displacement(id,origin_id,false,true)
+		worlds[id] = {"p":Vector3(xyz[0],xyz[1],xyz[2]),"xyz":xyz,"r":model.radius(id),"label":model.label(id)}
 	# Recompute this translation on each display tick, independent of forecast
 	# cadence. An empty key denotes the inertial origin, never the first body.
 	reference_shift = f.displacement(model.reference,origin_id,false,true)
@@ -163,17 +193,31 @@ func screen_point(p: Vector3) -> Vector2:
 
 
 func visible_point(p: Vector3, ignore := "") -> bool:
-	if p.dot(view.z)>=-.05:
+	if p.dot(view.z)>=-camera.near:
 		return false
+	var distance := p.length()
+	var ray := p/distance
 	for key in spheres:
 		if key==ignore:
 			continue
-		var globe_data: Vector4 = spheres[key]
-		var c := Vector3(globe_data.x,globe_data.y,globe_data.z)
-		var t := clampf(c.dot(p)/p.length_squared(),0,1)
-		if (p*t-c).length_squared()<globe_data.w*globe_data.w:
+		var surface: Surface = spheres[key]
+		if surface.hit(ray)<distance:
 			return false
 	return true
+
+
+func surface_at(pixel: Vector2) -> String:
+	var uv := (pixel-size*.5)/pixels
+	var ray := view*Vector3(uv.x,-uv.y,-1.).normalized()
+	var nearest := INF
+	var id := ""
+	for key in spheres:
+		var surface: Surface = spheres[key]
+		var depth := surface.hit(ray)
+		if depth<nearest:
+			nearest = depth
+			id = key
+	return id
 
 
 func anchor(world: Vector3) -> Vector2:
@@ -186,10 +230,39 @@ func make_sphere(key: String) -> MeshInstance3D:
 	sphere.mesh = globe
 	var mat := ShaderMaterial.new()
 	mat.shader = Globe
+	mat.set_shader_parameter("far_layer",FAR_LAYER)
+	mat.set_shader_parameter("max_depth",camera.far*.99)
 	sphere.material_override = mat
 	viewport.add_child(sphere)
 	shapes[key] = sphere
 	return sphere
+
+
+func eye_distance(item: Dictionary) -> float:
+	var xyz = item.get("xyz",item.p)
+	var x: float = (xyz[0]-pivot.x)*unit_scale-eye.x
+	var y: float = (xyz[1]-pivot.y)*unit_scale-eye.y
+	var z: float = (xyz[2]-pivot.z)*unit_scale-eye.z
+	return sqrt(x*x+y*y+z*z)
+
+
+func clear_surfaces() -> void:
+	# Panning, changing focus or zooming about a ship can put the nominal
+	# eye inside a world. Back up along the optical axis until the whole
+	# near plane clears the surface. Every layer uses this corrected eye.
+	var margin := camera.near*maxf(2.,size.length()/pixels)
+	for item in worlds.values():
+		var r: float = item.r*unit_scale
+		if r<=0.:
+			continue
+		var d := eye_distance(item)
+		if d>=r+margin:
+			continue
+		var along := camera_position(item.p).dot(view.z)
+		var deficit := (r+margin-d)*(r+margin+d)
+		var root := sqrt(along*along+deficit)
+		var shift := along+root if along>=0. else deficit/(root-along)
+		eye += view.z*(shift*1.000001)
 
 
 func place_spheres() -> void:
@@ -204,15 +277,31 @@ func place_spheres() -> void:
 		var item: Dictionary = worlds[key]
 		var p := camera_position(item.p)
 		var r: float = item.r*unit_scale
-		var d := p.length()
-		if r<=0 or d<=r or p.dot(view.z)>=r or pixels*r/d<.8:
+		var d := eye_distance(item)
+		if r<=0 or p.dot(view.z)>=r or pixels*r/d<.8:
 			continue
-		spheres[key] = Vector4(p.x,p.y,p.z,r)
-		# Compress distant directions around the eye without changing angular size.
-		var ratio := minf(1.0,FAR_LAYER/maxf(.01,d-r))
+		var surface := Surface.new(p,d,r)
+		spheres[key] = surface
 		var sphere: MeshInstance3D = shapes[key] if shapes.has(key) else make_sphere(key)
 		sphere.visible = true
-		sphere.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*r*ratio),p*ratio)
+		var mat: ShaderMaterial = sphere.material_override
+		var close := surface.angular_radius>.35
+		mat.set_shader_parameter("analytic",close)
+		if close:
+			# A huge mesh has neither the precision nor the tessellation for
+			# a local horizon. Rasterize just the near ray/sphere intersection.
+			sphere.mesh = surface_quad
+			sphere.transform = Transform3D(Basis.IDENTITY,-view.z)
+			mat.set_shader_parameter("axis",surface.axis)
+			mat.set_shader_parameter("numerator",surface.numerator)
+			mat.set_shader_parameter("tangent_cos2",surface.tangent_cos2)
+			mat.set_shader_parameter("inv_distance",1./d)
+		else:
+			# Compress distant directions around the eye without changing angular size.
+			var ratio := minf(1.0,FAR_LAYER/(d-r))
+			mat.set_shader_parameter("inv_ratio",1./ratio)
+			sphere.mesh = globe
+			sphere.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*r*ratio),p*ratio)
 	for key in worlds:
 		var item: Dictionary = worlds[key]
 		var p := camera_position(item.p)
@@ -255,23 +344,37 @@ func path(points: PackedVector3Array, origin: Vector3, color: Color, dashed := f
 		a = b
 
 
-func live_guides() -> void:
-	# Context only. Draw osculating curves from this frame's position/velocity.
+func orbit_parent(id: String) -> String:
 	var f = model.feed
-	if not f.metric or not f.slots.has("sun") or span<1e9:
-		return
-	var gm: float = float(f.info.get("G",0))*float(f.bodies.sun.m)*pow(f.scale,3)
-	if not is_finite(gm) or gm<=0:
+	var parent: String = f.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
+	if parent=="" and preload("res://flight/solar.gd").NAMES.has(id):
+		parent = "earth" if id=="moon" else "sun"
+	return parent if parent!=id and f.slots.has(parent) else ""
+
+
+func live_guides() -> void:
+	# Context only. A moon's orbit is relative to its planet, independent of
+	# the selected display reference or the extent of the numerical forecast.
+	var f = model.feed
+	if not f.metric or model.mode!=0:
 		return
 	for key in worlds:
-		if key=="sun" or not preload("res://flight/solar.gd").NAMES.has(key) or key=="moon":
+		var watched: bool = model.review.watched.has(key)
+		if not watched and (key=="moon" or span<1e9):
 			continue
-		var r: Vector3 = f.display_relative(key,"sun")
-		var v: Vector3 = f.display_relative(key,"sun",true)
-		if not r.is_zero_approx() and not r.cross(v).is_zero_approx() and span>r.length()*.12 and span<r.length()*1200:
-			var ring := preload("res://flight/solar.gd").ellipse(r,v,gm,worlds.sun.p)
+		var parent := orbit_parent(key)
+		if not worlds.has(parent):
+			continue
+		var mass := float(f.bodies[parent].get("m",0))+float(f.bodies[key].get("m",0))
+		var gm: float = float(f.info.get("G",0))*mass*pow(f.scale,3)
+		if not is_finite(gm) or gm<=0.:
+			continue
+		var r: Vector3 = f.display_relative(key,parent)
+		var v: Vector3 = f.display_relative(key,parent,true)
+		if not r.is_zero_approx() and not r.cross(v).is_zero_approx() and span>r.length()*.02 and span<r.length()*1200:
+			var ring := preload("res://flight/solar.gd").ellipse(r,v,gm,worlds[parent].p)
 			if not ring.is_empty():
-				path(ring.points,Vector3.ZERO,PATH,false,1.7)
+				path(ring.points,Vector3.ZERO,Color("#77b4cf") if watched else PATH,false,1.7)
 
 
 func draw_paths() -> void:
@@ -302,6 +405,8 @@ func draw_paths() -> void:
 	else:
 		live_guides()
 		for group in model.review.groups:
+			if not model.feed.replay.is_empty():
+				break
 			if model.mode==2:
 				continue
 			var live: Vector3 = model.feed.display_relative(group.id,origin_id)
@@ -426,6 +531,7 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 		var port_fov := clampf(64.0/port_zoom,12,105)
 		camera.fov = port_fov
 		pixels = size.y*.5/tan(deg_to_rad(port_fov*.5))
+	clear_surfaces()
 	place_spheres()
 	guides.present(self)
 	draw_paths()

@@ -308,6 +308,14 @@ $renderArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 - 客户端 `load_ms` 从进入基准到暂停首帧和双船角色就绪，`preview_ms` 记录发出预览到收到结果的等待。`render_ms`、`orbit_ms`、`near_ms` 统计运行期间两次绘制完成之间的间隔，首次绘制作为计时起点。`over_33ms` 统计超过 33.333333 ms 的次数。截图模式输出 10 张 PNG，在采样结束后还会检查重测、取消预览、列表翻页、搜索、切换火星航天器、点选与接管船的预测线拾取、参考轨道筛选和自由驾驶暂停。
 - 服务端 `server.step_ms` 计每次实况推进，`windows_ms` 按物理窗口分列检查点、IAS15、采样与 Jolt，`encode_ms` 和 `kin_bytes` 仅统计运行期间实际编码的 KIN1。`realtime` 是仿真时长与提交后实耗时间之比。客户端按最近秩求分位数，服务端使用 NumPy 默认插值。成功判定不设 FPS 门槛。
 
+**飞行操作与遮挡检查**复用上面的安装变量，检查真实窗口中三个缩放尺度的地球表面、前后景深度、月球轨迹、双船选择、完整预览、手动节点拖动、百船和两千船的 10× 运行及步进回放。诊断不提交机动。截图和计时写入 `controls`。
+
+```powershell
+$controls = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
+    '--controls', '--installation', $installation, '--output', (Join-Path $reports 'controls'))
+.\tools\wsl\run.ps1 @runner -DevArguments $controls
+```
+
 **无渲染的服务端对照**依次创建 `solar` 的 100 艘船和 `stress` 的 2000 艘船。两个关卡采用各自的固定部署和元数据传输方式，比较结果包含两者的差异。
 
 ```powershell

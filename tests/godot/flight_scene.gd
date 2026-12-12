@@ -34,6 +34,86 @@ func mouse(p: Vector2, pressed: bool, right := false):
 	win.field._gui_input(e)
 
 
+func check_surfaces(m):
+	var chart = win.field.near
+	var radius: float = m.radius("earth")
+	var mid: Vector2 = chart.size*.5
+	var axes := Basis.IDENTITY
+	# The centre is off screen but the near edge of the disk remains visible.
+	chart.present(m,axes,1.8*radius,Vector2(mid.x+24.,0.),"earth",1.)
+	check(not chart.labels.has("earth") and chart.surface_at(Vector2(mid.x*2.-4.,mid.y))=="earth","off-centre disk pick")
+	check(chart.surface_at(Vector2(4.,mid.y))!="earth","picked empty space outside the limb")
+	for height in [.85*radius,radius/chart.DIST*chart.UNIT,.4*radius,5.]:
+		chart.present(m,axes,height,Vector2.ZERO,"earth",1.)
+		check(chart.surface_at(mid)=="earth","missing surface at zoom %s"%height)
+		if not chart.spheres.has("earth"):
+			continue
+		var distance: float = chart.spheres.earth.hit(Vector3.FORWARD)
+		check(distance>chart.camera.near and is_finite(distance),"near plane cut the globe")
+		check(chart.visible_point(Vector3.FORWARD*(distance+chart.camera.near)*.5),"lost foreground")
+		check(not chart.visible_point(Vector3.FORWARD*(distance+1.)),"marker visible through surface")
+		check(chart.shapes.earth.visible and chart.shapes.earth.mesh is QuadMesh,"missing analytic near surface")
+	var radial: Vector3 = m.feed.display_relative("SC-01","earth").normalized()
+	var face = preload("res://flight/geometry.gd").look(radial,Vector3.BACK,Vector3.UP)
+	chart.present(m,face,30.,Vector2.ZERO,"SC-01",1.)
+	check(chart.labels.has("SC-01") and chart.surface_at(mid)=="earth","foreground ship against Earth")
+	var away = preload("res://flight/geometry.gd").look(-radial,Vector3.BACK,Vector3.UP)
+	chart.present(m,away,radius,Vector2.ZERO,"SC-01",1.)
+	check(chart.surface_at(mid)=="earth" and not chart.labels.has("SC-01"),"ship focus crossed Earth")
+	check(not chart.guides.circle.surface_get_material(0).no_depth_test and not chart.stroke.no_depth_test,"paths bypassed depth test")
+	win.field.refresh()
+
+
+func check_gizmo():
+	var field = win.field
+	var planner = win.planner
+	var handles = planner.handles
+	var feed = win.feed
+	var gizmo = field.gizmo
+	# The display origin follows SC-64, while the node itself uses Earth RTN.
+	var sample := preload("res://flight/sampling.gd").relative(feed.tracks,planner.pilot,win.model.reference,
+		feed.clock+handles.value(3),"left",feed.scale,feed.inertial_shift)
+	if sample.size()!=6:
+		check(false,"no FT2 state for the first impulse")
+		return
+	var pos := preload("res://flight/sampling.gd").translated(sample,[],1.,feed.displacement(win.model.reference,"earth",false,true))
+	var old := [field.camera,field.focus,field.span,field.goal,field.pan,field.instant]
+	field.instant = true
+	field.camera = preload("res://flight/geometry.gd").look(pos,Vector3.BACK,Vector3.UP)
+	field.fly(win.model.radius("earth")*3.4,"earth")
+	gizmo.layout(field,planner)
+	check(gizmo.hits.size()==7,"missing map handles")
+	var sequence: int = feed.sequence
+	for hit in gizmo.hits:
+		var start: float = handles.value(hit.axis)
+		check(gizmo.start(hit.point) and handles.active_axis==hit.axis,"wrong hit axis")
+		var step: Vector2 = hit.direction*hit.get("side",1.)*8.
+		gizmo.move_by(step,false)
+		var change: float = handles.value(hit.axis)-start
+		check(change*hit.get("side",1.)>0.,"wrong drag sign")
+		gizmo.move_by(step,true)
+		check(absf(handles.value(hit.axis)-start-change*1.05)<.0001,"map fine drag")
+		gizmo.finish(true)
+		check(handles.active_axis==-1 and handles.value(hit.axis)==start,"map drag undo")
+	if not gizmo.hits.is_empty():
+		check(gizmo.start(gizmo.hits[0].point),"start node time drag")
+		planner._append_node()
+		var next_time: float = planner.handles.value(3)
+		gizmo.move_by(Vector2(15.,15.),false)
+		gizmo.finish()
+		gizmo.layout(field,planner)
+		check(gizmo.hits.is_empty() and planner.handles.value(3)==next_time,"drag crossed into a different node")
+		planner._remove_node()
+	check(feed.sequence==sequence,"a canceled drag sent a command")
+	field.camera = old[0]
+	field.focus = old[1]
+	field.span = old[2]
+	field.goal = old[3]
+	field.pan = old[4]
+	field.instant = old[5]
+	field.refresh()
+
+
 func test():
 	win = load("res://flight/main.tscn").instantiate()
 	root.add_child(win)
@@ -52,6 +132,13 @@ func test():
 			win.return_menu()
 			check(not f.ready and f.tracks.is_empty() and not f.socket,"cross-session state")
 			await process_frame
+	check_surfaces(m)
+	win.field.instant = true
+	win.action("track","moon")
+	check(win.field.focus=="earth" and win.field.goal>9e8 and m.reference=="earth","lunar orbit framing")
+	win.action("track","moon")
+	win.field.previous_view()
+	win.field.instant = false
 	win.toggle_list()
 	check(win.roster.entries.size()==110,"incomplete roster %d/%d"%[win.roster.entries.size(),f.order.size()])
 	win.roster.search.text = "SC-37"
@@ -78,6 +165,7 @@ func test():
 	check(f.sequence==old_sequence and f.clock==0.,"read-only cursor sent command")
 	win.timeline.current()
 	win.open_plan("")
+	check_gizmo()
 	win.planner.request_preview()
 	if not await until(func(): return not win.planner.pending,"preview timeout"):
 		return
@@ -89,6 +177,16 @@ func test():
 		var right = m.review.relative(m,"SC-37","SC-64","draft")
 		check(left.has("v") and right.has("v") and left.v.distance_to(right.v)>.99,"impulse edges")
 	win.timeline.current()
+	win.open_quick("SC-64")
+	win.planner.request_window()
+	if not await until(func(): return win.planner.window_id.is_empty() and not win.planner.plot.best(false).is_empty(),"quick scan"):
+		return
+	win.planner._choose(win.planner.plot.best(false))
+	win.planner.preview_candidate.pressed.emit()
+	if not await until(func(): return not win.planner.pending,"quick preview"):
+		return
+	check(win.planner.token!="" and win.planner.nodes.size()==2 and m.partner=="SC-24" and f.clock==0.,"quick preview "+win.planner.status.text)
+	win.planner._restore()
 	win.planner.hide()
 	win.set_mode(1)
 	await process_frame
@@ -152,6 +250,27 @@ func test():
 	if not await until(func(): return m.paused(),"Neptune pause"):
 		return
 	check(f.display_clock==f.clock and f.motion.samples.is_empty(),"paused local frame")
+	var initial: float = f.clock
+	var step = win.steps
+	step.choose(1,2)
+	check(not step.validate(),"accepted a whole day past the end")
+	step.to_end()
+	check(step.duration()==86400.-initial and step.validate(),"remaining ephemeris")
+	step.choose(1,1)
+	check(step.duration()==3600.,"hour conversion")
+	step.choose(1,0)
+	step.begin()
+	if not await until(func(): return step.state=="play","no step playback"):
+		return
+	check(step.samples.size()==121 and f.clock==initial+60. and m.paused(),"missing replay samples")
+	step.toggle_playback()
+	var sequence_after: int = f.sequence
+	step.seek.value = 30.
+	check(not step.running and absf(f.display_clock-initial-30.)<.001 and f.clock==initial+60.,"replay cursor affected simulation")
+	step.show_time(30.25)
+	check(f.display_relative("SC-01","SC-02").is_finite() and f.display_rows!=f.rows,"missing Hermite replay")
+	step.stop()
+	check(f.display_clock==f.clock and f.sequence==sequence_after and f.replay.is_empty() and step.samples.is_empty(),"skip changed clock or retained samples")
 	win.return_menu()
 	await process_frame
 	win.enter("practice2")

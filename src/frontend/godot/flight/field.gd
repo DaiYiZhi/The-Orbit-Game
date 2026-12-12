@@ -26,6 +26,8 @@ var align_point := Vector2.INF
 const Sampling = preload("res://flight/sampling.gd")
 const Solar = preload("res://flight/solar.gd")
 var model
+var planner
+var gizmo = preload("res://flight/node_gizmo.gd").new()
 var cube = Cube.new()
 var near = preload("res://flight/chart.gd").new()
 var overlay := Control.new()
@@ -193,6 +195,47 @@ func focus_on(id: String) -> void:
 	remember_view()
 	near.frame_pair = false
 	fly(near.local_extent(id) if id!="" else near.full_extent(),id)
+
+
+func frame_orbit(id: String) -> void:
+	var parent: String = near.orbit_parent(id)
+	if parent=="":
+		return
+	var radius: float = model.feed.display_relative(id,parent).length()
+	if radius<=0.:
+		return
+	var height := radius*2.9
+	if focus!=parent or span<height*.8 or span>height*2.5 or not pan.is_zero_approx():
+		remember_view()
+		near.frame_pair = false
+		fly(height,parent)
+	var hint: String = model.label(id)+"绕"+model.label(parent)+"的瞬时轨道"
+	if model.reference==id:
+		hint += " · 当前参考系与对象相同，按 R 切到其他参考体后可查看预测"
+	model.notice.emit(hint)
+
+
+func locate_node() -> void:
+	if not planner.visible or not planner.handles or model.mode!=0:
+		return
+	var node: Dictionary = planner.nodes[planner.focus_index]
+	var feed = model.feed
+	var preview: bool = not planner.draft_tracks.is_empty()
+	var tracks: Dictionary = planner.draft_tracks if preview else feed.tracks
+	var t: float = planner.node_times.get(node.id,feed.clock+node.start_s)
+	var sample := Sampling.relative(tracks,planner.pilot,model.reference,t,"left",
+			1. if preview else feed.scale,feed.inertial_shift)
+	if sample.is_empty() or (planner.focus_index>0 and not planner.node_times.has(node.id)):
+		model.notice.emit("缺少这个时刻的轨迹，请先完整预览")
+		return
+	var parent: String = model.primary(planner.pilot)
+	var point := Sampling.translated(sample,[],1.,feed.displacement(model.reference,parent,false,true))
+	remember_view()
+	if not point.is_zero_approx():
+		camera = Geo.look(point,Vector3.BACK,Vector3.UP)
+	near.frame_pair = false
+	fly(maxf(near.local_extent(parent),point.length()*2.6),parent)
+	overlay.queue_redraw()
 
 
 func go_to(place: String) -> void:
@@ -700,6 +743,8 @@ func draw_scene() -> void:
 				if big:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
 		caption(Vector2(size.x*.5,38),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,"草稿" if review.branch=="draft" else "原轨迹","前" if review.side=="left" else "后"],AMBER,15,true,overlay)
+	if planner:
+		gizmo.paint(self,planner)
 
 
 func objects_at(p: Vector2, disk := true) -> Array:
@@ -722,8 +767,12 @@ func objects_at(p: Vector2, disk := true) -> Array:
 		var radius: float = near.labels.get(key,{}).get("radius",0.)
 		if p.distance_to(hits[key])<=9. or boxes_for_hits.get(key,Rect2()).has_point(p):
 			found.append(key)
-		elif p.distance_to(hits[key])<=radius and (disk or model.is_ship(key)):
+		elif p.distance_to(hits[key])<=radius and model.is_ship(key):
 			disks.append(key)
+	if disk and found.is_empty() and disks.is_empty() and near.visible:
+		var body: String = near.surface_at(p)
+		if body!="":
+			disks.append(body)
 	return disks if found.is_empty() else found
 
 
@@ -758,6 +807,14 @@ func release_hover() -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
+		if grabbed=="handle":
+			if e.pressed and e.button_index==MOUSE_BUTTON_RIGHT:
+				gizmo.finish(true)
+				grabbed = ""
+			elif not e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+				gizmo.finish()
+				grabbed = ""
+			return
 		if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 			magnify(1.2 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.2)
 			grabbed = ""
@@ -769,7 +826,9 @@ func _gui_input(e: InputEvent) -> void:
 			double_press = e.double_click
 			grabbed = "rotate" if model.mode==1 or button_down==MOUSE_BUTTON_LEFT else "pan"
 			if model.mode==0 and button_down==MOUSE_BUTTON_LEFT:
-				if model.live and find_time(origin):
+				if model.live and planner and planner.visible and gizmo.start(origin):
+					grabbed = "handle"
+				elif model.live and find_time(origin):
 					grabbed = "time"
 				elif not model.live and controls.has("node") and origin.distance_to(controls.node)<20:
 					grabbed = "node"
@@ -810,6 +869,13 @@ func _gui_input(e: InputEvent) -> void:
 		elif model.live:
 			picked.emit("" if ids.is_empty() else ids[0])
 	elif e is InputEventMouseMotion:
+		if grabbed=="handle":
+			if e.button_mask&MOUSE_BUTTON_MASK_LEFT:
+				gizmo.move_by(e.relative,e.shift_pressed)
+			else:
+				gizmo.finish()
+				grabbed = ""
+			return
 		if e.button_mask==0:
 			grabbed = ""
 			if model.live and model.mode==0:

@@ -44,14 +44,15 @@ async def run(args):
     with tempfile.TemporaryDirectory(prefix="cde2-flight-") as tmp:
         root = Path(tmp)
         stage = shutil.copytree(project, root/"project", ignore=shutil.ignore_patterns(".godot"))
-        script = Path(__file__).with_name("godot_stress.gd" if args.stress else "godot_flight.gd")
+        mode = "stress" if args.stress else "controls" if args.controls else "flight"
+        script = Path(__file__).with_name(f"godot_{mode}.gd")
         shutil.copyfile(script, stage/"measure.gd")
         host = LocalFlight(root)
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
                "CDE2_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
         env["CDE2_FLIGHT_REPORTS"] = str(directory)
         command = [binary, "--path", str(stage), "--script", "res://measure.gd", "--", str(directory)]
-        if not args.stress:
+        if mode == "flight":
             command.append(str(args.seconds))
         if args.no_captures:
             command.append("--no-captures")
@@ -63,7 +64,7 @@ async def run(args):
                 *command, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 limit=8 * 1024 * 1024)
             with (directory/"client.log").open("w", encoding="utf-8") as log:
-                async with asyncio.timeout(240 if args.stress else 150+args.seconds*11):
+                async with asyncio.timeout(150+args.seconds*11 if mode == "flight" else 240):
                     async for line in process.stdout:
                         text = line.decode("utf-8", "replace").strip()
                         print(text, file=log, flush=True)
@@ -79,8 +80,8 @@ async def run(args):
                             else:
                                 print(text, flush=True)
                     code = await process.wait()
-                complete = ((len(results) == 1 and results[0].get("ok") is True)
-                            if args.stress else len(results) == 9)
+                complete = (len(results) == 9 if mode == "flight"
+                            else len(results) == 1 and results[0].get("ok") is True)
                 if code or errors or not complete:
                     raise RuntimeError(f"Incomplete Godot flight check: {errors[:3]} (see {directory}/client.log)")
         finally:
@@ -94,7 +95,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, help="External report directory, Windows or Linux")
     parser.add_argument("--seconds", type=float, default=60., help="Duration of each ordinary camera case")
-    parser.add_argument("--stress", action="store_true", help="Run the 2,000-ship benchmark through its rendered confirmation dialog")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--stress", action="store_true", help="Run the 2,000-ship benchmark through its rendered confirmation dialog")
+    modes.add_argument("--controls", action="store_true",
+                       help="Check rendered planetary depth, Moon track, ship selection, preview and 10x playback")
     parser.add_argument("--no-captures", action="store_true", help="Skip screenshot readbacks during --stress")
     parser.add_argument("--installation", type=Path, help="Verified WSL Release installation")
     options = parser.parse_args()

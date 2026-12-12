@@ -33,6 +33,8 @@ func build(footer) -> void:
 	speed.item_selected.connect(func(i): feed.command("runtime_timing",{"time_scale":speeds[i]}))
 	speed.select(maxi(0,speeds.find(int(feed.timing.get("time_scale",1)))))
 	footer.add_child(speed)
+	if model.local():
+		ui.button(footer,"步进…",ui.steps.open,true)
 	slider = HSlider.new()
 	slider.step = .01
 	slider.focus_mode = Control.FOCUS_NONE

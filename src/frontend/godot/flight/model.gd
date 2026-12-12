@@ -544,6 +544,8 @@ func axes() -> Basis:
 
 
 func attitude(key: String) -> Dictionary:
+	if not feed.replay.is_empty():
+		return feed.replay.attitudes.get(key,{})
 	if not review.event_frame.is_empty():
 		var value = review.event_frame.get("attitudes",{}).get(key,{})
 		return {"q":value,"goal":value} if value is Array else value

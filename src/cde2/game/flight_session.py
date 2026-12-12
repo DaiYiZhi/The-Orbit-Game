@@ -24,6 +24,96 @@ def wire(packet):
     return json.dumps(packet, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+class FlightClock:
+    """Account in ticks at the rate in effect over each wall-time interval."""
+
+    def __init__(self):
+        self.speed = self.effective = 1.
+        self.last = None
+        self.debt = self.elapsed = self.completed = 0.
+
+    def set_speed(self, speed):
+        if self.speed != speed:
+            self.speed = self.effective = speed
+            self.elapsed = self.completed = 0.
+
+    def update(self, now, *, paused, benchmark=False):
+        dt = now-self.last if self.last is not None else 0.
+        self.last = now
+        if paused:
+            return
+        self.debt += dt*self.effective*REALTIME_HZ
+        if benchmark:
+            return  # A trial measures the actual backlog at a fixed 1x.
+        self.elapsed += dt
+        if self.elapsed < .5:
+            return
+        # Use end-to-end throughput, including KIN1, prediction snapshots
+        # and scheduling. Only change *future* accrual, never discard ticks.
+        throughput = self.completed/(self.elapsed*REALTIME_HZ)
+        if self.debt > 2*math.ceil(self.effective) and throughput < self.effective:
+            self.effective = max(.1, self.effective*.25, throughput*.9)
+        elif self.debt <= math.ceil(self.effective) and self.effective < self.speed:
+            self.effective = min(self.speed, self.effective+max(.25, self.effective*.2))
+        self.elapsed = self.completed = 0.
+
+    def due(self):
+        # Target one batch per 50 ms of wall time. An early ACK must not
+        # break a fast-forward batch into individual IAS15 transactions.
+        ready = int(self.debt)
+        return min(int(self.speed), ready) if ready >= math.ceil(self.effective) else 0
+
+    def consume(self, ticks):
+        self.debt -= ticks
+        self.completed += ticks
+
+    def timeout(self):
+        # aiohttp treats a zero timeout as an unbounded receive.
+        wait = (math.ceil(self.effective)-self.debt)/(REALTIME_HZ*self.effective)
+        return max(.0001, min(.016, wait))
+
+
+class FlightStep:
+    """Seek forward through live physics, sampling into the client's replay."""
+
+    def __init__(self, world, request_id, duration):
+        self.request_id = request_id
+        self.start = world.time_s
+        remaining = world.end_s-self.start
+        if type(duration) not in (int, float) or not 0 < duration <= remaining:
+            raise ValueError("步进时长必须为正，且不能超过剩余星历")
+        self.end = world.end_s if duration == remaining else min(self.start+duration, world.end_s)
+        if self.end <= self.start:
+            raise ValueError("步进时长小于当前时钟精度")
+        # Bound the client's accumulated FP64 state rows. Very short steps
+        # need no more than one display sample per ordinary simulation tick.
+        capacity = (48*1024*1024)//(48*len(world.bodies))
+        self.count = max(1, min(capacity, 240, max(120, math.ceil(duration*2)),
+                               math.ceil(duration*REALTIME_HZ)))
+        self.index = 1
+        self.report_at = time.monotonic()+.5
+        self.reason = self.error = ""
+
+    def advance(self, world):
+        """Return whether an exact replay sample or the final frame is due."""
+        goal = (self.end if self.index == self.count else
+                self.start+(self.end-self.start)*self.index/self.count)
+        sequence = world.events[-1]["sequence"] if world.events else 0
+        world.step_window(goal)
+        if (world.events and world.events[-1]["sequence"] > sequence
+                and world.events[-1]["kind"] in ("contact", "locked")):
+            self.reason = "contact"
+        elif world.time_s >= world.end_s:
+            self.reason = "coverage_end"
+        elif world.time_s == self.end:
+            self.reason = "completed"
+        elif world.time_s == goal:
+            self.index += 1
+        else:
+            return False
+        return True
+
+
 class FlightSession:
     """Serialize all changes to the authoritative world on the event loop."""
 
@@ -43,11 +133,16 @@ class FlightSession:
         self.last_timing = None
         self.last_point = 0
         self.elapsed_ms = 0.
-        self.speed = 1.
+        self.clock = FlightClock()
         self.fleet = world.scene.get("fleet", False)
         self.track_ids = ()
         self.previous_fuel = None
         self.trial_request = self.trial = None
+        self.stepping = None
+
+    @property
+    def speed(self):
+        return self.clock.speed
 
     def catalogue(self):
         w = self.world
@@ -62,18 +157,23 @@ class FlightSession:
                     metadata_revision=1, position_scale=1., G=6.67430e-11,
                     units={"position": "m", "velocity": "m/s"}, bodies=bodies)
 
-    def frame(self):
+    def frame(self, *, step_id=None):
         w = self.world
         pair = {}
         if self.pilot and self.target and w.bodies[self.target]["ship"] and self.target != self.pilot:
             pair = w.proximity(self.pilot, self.target)
-        delta_metadata = self.fleet and self.previous_fuel is not None
+        delta_metadata = (self.fleet or step_id is not None) and self.previous_fuel is not None
         fuel = {k: c.fuel_mass_kg for k, c in w.flight.crafts.items()}
         header = dict(type="state", frame_sequence=w.frame, t=w.time_s, stream_instance_id=w.session_id,
                       inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
                       context_revision=w.service.context_revision, motion_revision=w.motion_revision,
                       attitudes=w.attitudes(w.changed_poses if delta_metadata else None), fuel=fuel,
                       pilot=self.pilot, target=self.target, proximity=pair, step_ms=self.elapsed_ms)
+        if step_id is not None:
+            header["step_id"] = step_id
+        elif self.stepping is not None:
+            # Do not connect a whole skipped orbit with one history chord.
+            header["trajectory_break"] = True
         if delta_metadata:
             header["metadata_delta"] = True
             header["fuel"] = {k:v for k,v in fuel.items() if self.previous_fuel.get(k) != v}
@@ -82,7 +182,7 @@ class FlightSession:
         if self.trial and self.trial.result:
             header["benchmark_result"] = self.trial.result
         payload = encode(w.state_rows(), 1., 1, header)
-        if self.fleet:
+        if self.fleet or step_id is not None:
             self.previous_fuel = fuel
             w.changed_poses.clear()
         return payload
@@ -126,7 +226,8 @@ class FlightSession:
         if not result["ok"]:
             raise ValueError(result.get("error", "交会机动未提交"))
         self.trial = BenchmarkRun(w, preview)
-        self.speed, self.horizon = 1., config["forecast_s"]
+        self.clock = FlightClock()
+        self.horizon = config["forecast_s"]
         w.paused = False
         return ack
 
@@ -135,6 +236,34 @@ class FlightSession:
         basis = dict(basis_frame_sequence=w.frame, basis_context_revision=w.service.context_revision,
                      origin_revision=w.origin_revision)
         return isinstance(data, dict) and all(type(data.get(k)) is int and data[k] == v for k, v in basis.items())
+
+    def _start_step(self, packet):
+        w = self.world
+        if not w.paused or w.stopped or not self._matches_frame(packet):
+            raise ValueError("请暂停并等待最新仿真帧，已结束的场景需要重开")
+        step = FlightStep(w, packet["request_id"], packet.get("duration_s"))
+        self.planner.invalidate()
+        self.future.invalidate()
+        self.predict_at = 0.
+        self.commands.stepping = True
+        self.stepping = step
+        self.previous_fuel = {k: c.fuel_mass_kg for k, c in w.flight.crafts.items()}
+        w.changed_poses.clear()
+        self.dirty = False
+
+    def _step_window(self):
+        step = self.stepping
+        started = time.monotonic()
+        try:
+            self.dirty = step.advance(self.world)
+        except Exception as exc:
+            # The failed Jolt/IAS15 transaction has been rolled back. Earlier
+            # windows, fuel and command history stay committed and observable.
+            self.world.paused = True
+            self.world.frame += 1
+            step.reason, step.error = "error", str(exc) or "步进计算失败"
+            self.dirty = True
+        self.elapsed_ms = (time.monotonic()-started)*1000
 
     def _bound_request(self, packet):
         """Godot edits are relative to a specific paused KIN1 frame."""
@@ -176,10 +305,22 @@ class FlightSession:
         if packet.get("type") != "command" or not isinstance(req, str) or not req:
             raise ValueError("无效请求")
         ack = dict(type="command_ack", request_id=req, stream_instance_id=w.session_id, command=name, ok=True)
+        if name == "flight.cancel_step":
+            if not self.stepping or self.stepping.reason or packet.get("step_id") != self.stepping.request_id:
+                raise ValueError("没有匹配的步进任务")
+            self.stepping.reason = "canceled"
+            w.frame += 1
+            self.dirty = True
+            return ack
+        if self.stepping:
+            raise ValueError("步进计算中，请先取消或等待完成")
         if name in ("flight.benchmark_preview", "flight.benchmark_start"):
             return self._trial_command(packet, ack)
         if self.trial and not self.trial.result and name != "flight.tracks":
             raise ValueError("基准运行中，请按 Esc 退出")
+        if name == "flight.step":
+            self._start_step(packet)
+            return ack
         if name in ("flight.window", "maneuver.preview"):
             bound = self._bound_request(packet)
             if bound is None:
@@ -187,6 +328,9 @@ class FlightSession:
                                          error="仿真帧、原点或计划已变化，请暂停后重新计算")
             packet = bound
         if name == "runtime_timing":
+            speed = float(packet.get("time_scale", self.speed))
+            if speed not in (1., 2., 5., 10.):
+                raise ValueError("不支持该倍率")
             if "paused" in packet:
                 if type(packet["paused"]) is not bool:
                     raise ValueError("无效暂停状态")
@@ -195,11 +339,7 @@ class FlightSession:
                 if w.paused and not packet["paused"]:
                     self.planner.invalidate()
                 w.paused = packet["paused"]
-            if "time_scale" in packet:
-                speed = float(packet["time_scale"])
-                if speed not in (1., 2., 5., 10.):
-                    raise ValueError("不支持该倍率")
-                self.speed = speed
+            self.clock.set_speed(speed)
         elif name == "future_settings":
             value = float(packet["future_horizon"])
             if not 1 <= value <= 86400:
@@ -268,6 +408,7 @@ class FlightSession:
 
     async def publish(self, ws):
         w = self.world
+        step = self.stepping
         for result in self.planner.poll():
             await self.send_result(ws, result)
         for notification in self.commands.notifications():
@@ -276,19 +417,24 @@ class FlightSession:
             if event["sequence"] > self.last_event:
                 await ws.send_str(wire(dict(type="flight.event", event=event, stream_instance_id=w.session_id)))
                 self.last_event = event["sequence"]
-        if self.last_timing != (w.paused, self.speed):
-            self.last_timing = (w.paused, self.speed)
-            await ws.send_json(dict(type="runtime_timing", paused=w.paused, time_scale=self.speed))
+        timing = w.paused, self.speed, self.clock.effective
+        if self.last_timing != timing:
+            self.last_timing = timing
+            await ws.send_json(dict(type="runtime_timing", paused=w.paused, time_scale=self.speed,
+                                    effective_time_scale=self.clock.effective,
+                                    throttled=self.clock.effective < self.speed))
         generation = (w.service.context_revision, w.motion_revision)
         if self.generation != generation:
             self.generation = generation
-            self.dirty = True
+            self.dirty |= step is None
             self.future.invalidate()
             self.predict_at = 0.
             await ws.send_str(wire(self.maneuver_state()))
         if self.outstanding is None and self.dirty:
             start = time.perf_counter()
-            payload = self.frame()
+            if step and step.reason:
+                self.previous_fuel = None  # Complete, ordinary KIN1 ends the replay transfer.
+            payload = self.frame(step_id=step.request_id if step and not step.reason else None)
             if self.trial and not self.trial.result:
                 self.trial.encodes.append((time.perf_counter()-start)*1000)
                 self.trial.sent_bytes += len(payload)
@@ -296,6 +442,21 @@ class FlightSession:
             self.sent_at = time.monotonic()
             self.outstanding = w.frame
             self.dirty = False
+            if step and step.reason:
+                result = dict(type="flight.step_done", request_id=step.request_id, stream_instance_id=w.session_id,
+                              ok=not step.error, reason=step.reason, time_s=w.time_s)
+                if step.error:
+                    result["error"] = step.error
+                self.stepping = None
+                self.commands.stepping = False
+                await ws.send_json(result)
+        if step:
+            now = time.monotonic()
+            if not step.reason and now >= step.report_at:
+                await ws.send_json(dict(type="flight.step_progress", request_id=step.request_id,
+                                        stream_instance_id=w.session_id, time_s=w.time_s))
+                step.report_at = now+.5
+            return
         if self.predict_at <= w.time_s < w.end_s and not self.future.job:
             args = SimpleNamespace(future_samples=361, future_max_points=262144,
                                    future_horizon=min(self.horizon, w.end_s-w.time_s),
@@ -318,38 +479,38 @@ class FlightSession:
         await self.commands.start()
         await ws.send_str(wire(self.catalogue()))
         await ws.send_str(wire(self.maneuver_state()))
-        last = time.monotonic()
-        debt = 0.
         while not ws.closed:
             now = time.monotonic()
             if self.outstanding is not None and now-self.sent_at > 6:
                 w.paused = True
                 raise TimeoutError("客户端无响应，已暂停本局")
-            if not w.paused:
-                debt += (now-last)*self.speed
-                if debt >= 1/REALTIME_HZ:
-                    if w.time_s < w.end_s:
-                        for _ in range(min(5, int(debt*REALTIME_HZ))):
-                            if self.trial and not self.trial.result:
-                                self.trial.step(w, 1/REALTIME_HZ, debt)
-                            else:
-                                w.step(1/REALTIME_HZ)
-                            debt -= 1/REALTIME_HZ
-                            if w.paused:
-                                break
-                        self.elapsed_ms = (time.monotonic()-now)*1000
-                        self.dirty = True
-                    if w.time_s >= w.end_s or debt > 5:
-                        w.paused = True
-                        if self.trial and not self.trial.result:
-                            self.trial.finish(w, "仿真积压超过 5 秒")
-                        await ws.send_json(dict(type="command_ack", ok=False, error="已到覆盖边界或积压，暂停本局"))
-            else:
-                debt = 0.
-            last = now
+            trial = self.trial is not None and not self.trial.result
+            self.clock.update(now, paused=w.paused, benchmark=trial)
+            if self.stepping:
+                if self.outstanding is None and not self.stepping.reason:
+                    self._step_window()
+            elif not w.paused and (ticks := self.clock.due()):
+                before_s = w.time_s
+                if trial:
+                    self.trial.step(w, 1/REALTIME_HZ, self.clock.debt/REALTIME_HZ)
+                else:
+                    w.step_ticks(ticks)
+                # An impact or the end of Rail coverage can cut a tick short.
+                self.clock.consume(min(ticks, (w.time_s-before_s)*REALTIME_HZ) if w.stopped else ticks)
+                self.elapsed_ms = (time.monotonic()-now)*1000
+                self.dirty = True
+                if w.time_s >= w.end_s:
+                    await ws.send_json(dict(type="command_ack", ok=False, code="coverage_end",
+                                            error="已到星历覆盖边界，暂停本局"))
+                elif trial and not w.paused and self.clock.debt > 5*REALTIME_HZ:
+                    self.trial.finish(w, "基准仿真积压超过 5 秒")
             await self.publish(ws)
+            self.clock.update(time.monotonic(), paused=w.paused, benchmark=trial)
             try:
-                msg = await ws.receive(timeout=.016)
+                wait = .016 if w.paused else self.clock.timeout()
+                if self.stepping and self.outstanding is None:
+                    wait = .0001
+                msg = await ws.receive(timeout=wait)
             except asyncio.TimeoutError:
                 continue
             if msg.type != WSMsgType.TEXT:
@@ -357,10 +518,15 @@ class FlightSession:
             packet = json.loads(msg.data)
             before = w.frame
             try:
+                # Charge the receive interval at the old rate, including
+                # fractional ticks before a pause or speed command.
                 was_paused = w.paused
+                self.clock.update(time.monotonic(), paused=was_paused, benchmark=trial)
                 response = self.handle(packet)
                 if was_paused and not w.paused:
-                    last, debt = time.monotonic(), 0.
+                    # Revoking a paused preview may take time. Keep the old
+                    # fractional ticks, but start timing after admission.
+                    self.clock.update(time.monotonic(), paused=True)
                 await self.send_result(ws, response)
             except (ValueError, TypeError, KeyError, RuntimeError) as exc:
                 await ws.send_json(dict(type="command_ack", request_id=packet.get("request_id"),

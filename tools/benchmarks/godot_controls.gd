@@ -1,0 +1,324 @@
+extends SceneTree
+## Rendered checks in a disposable solar session. Never confirm a maneuver.
+var win
+var chart
+var planner
+var output: String
+var result := {"case":"controls","ok":false,"earth":[],"captures":[]}
+
+
+func _initialize() -> void:
+	call_deferred("run")
+
+
+func fail(reason: String) -> bool:
+	result.error = reason
+	result.diagnostics = [win.menu.result.text,win.toast.text,planner.status.text]
+	print("CASE ",JSON.stringify(result))
+	push_error(reason+" "+str(result.diagnostics))
+	quit(1)
+	return false
+
+
+func wait_for(test: Callable, reason: String, timeout_ms := 30000) -> bool:
+	var deadline := Time.get_ticks_msec()+timeout_ms
+	while not test.call():
+		if win.menu.visible or Time.get_ticks_msec()>=deadline:
+			return fail(reason)
+		await process_frame
+	return true
+
+
+func capture(name: String) -> bool:
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	if frame==null or frame.is_empty() or frame.save_png(output.path_join(name+".png"))!=OK:
+		return fail("Failed to capture "+name)
+	result.captures.append(name+".png")
+	return true
+
+
+func strip(mesh: ImmediateMesh, side: float, depth: float) -> void:
+	# Same stroke material and projected width on both sides of the centre.
+	var factor: float = depth/chart.pixels
+	for point in [Vector2(.03,-4.),Vector2(.03,4.),Vector2(.16,-4.),
+			Vector2(.16,-4.),Vector2(.03,4.),Vector2(.16,4.)]:
+		mesh.surface_set_color(Color.MAGENTA)
+		mesh.surface_add_vertex(chart.view*Vector3(point.x*side*chart.size.y*factor,point.y*factor,-depth))
+
+
+func earth(scale: float, name: String) -> bool:
+	win.field.fly(scale*win.model.radius("earth"),"earth")
+	if not await capture(name):
+		return false
+	var frame: Image = chart.viewport.get_texture().get_image()
+	if frame==null or frame.is_empty():
+		return fail("No rendered SubViewport at "+name)
+	var mid := frame.get_size()/2
+	var filled := 0
+	var background := Color("#090c0e")
+	for x in range(-4,5):
+		for y in range(-4,5):
+			var p := mid+Vector2i(Vector2(x,y)*frame.get_height()*.02)
+			var color := frame.get_pixelv(p)
+			if color.a>.95 and color.get_luminance()>background.get_luminance()+.01:
+				filled += 1
+	var sample := {"scale":scale,"center":frame.get_pixelv(mid).to_html(),"surface_samples":filled}
+	result.earth.append(sample)
+	if filled<75 or chart.surface_at(chart.size*.5)!="earth":
+		return fail("Earth did not cover the central patch at "+name)
+	# Leave the saved view pristine. Probe the actual depth buffer on the next frame.
+	var distance: float = chart.eye.length()
+	var radius: float = win.model.radius("earth")*chart.unit_scale
+	var probe := MeshInstance3D.new()
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,chart.stroke)
+	strip(mesh,-1.,(distance-radius)*.7)
+	strip(mesh,1.,distance+radius+10.)
+	mesh.surface_end()
+	probe.mesh = mesh
+	chart.viewport.add_child(probe)
+	chart.viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await process_frame
+	await RenderingServer.frame_post_draw
+	frame = chart.viewport.get_texture().get_image()
+	probe.queue_free()
+	var counts := [0,0]
+	for x in range(-frame.get_height()/5,frame.get_height()/5):
+		var c := frame.get_pixelv(mid+Vector2i(x,0))
+		if c.r>.8 and c.b>.8 and c.g<.2:
+			counts[0 if x<0 else 1] += 1
+	sample.front_pixels = counts[0]
+	sample.rear_pixels = counts[1]
+	if counts[0]<frame.get_height()*.1 or counts[1]!=0:
+		return fail("Incorrect foreground or far-side depth at "+name)
+	return true
+
+
+func pick(id: String, target: bool, name: String) -> bool:
+	var ships = planner.ships
+	if not ships.is_visible_in_tree() or planner.choosing_target!=target:
+		return fail("Missing picker "+name)
+	ships.search.text = id
+	ships.search.text_changed.emit(id)
+	if not await capture(name):
+		return false
+	if ships.filtered.size()!=1 or ships.filtered[0].id!=id or not ships.rows[0].visible:
+		return fail("Incorrect search result for "+id)
+	ships.rows[0].pressed.emit()
+	return true
+
+
+func completed_window() -> bool:
+	return planner.next_scan==0 and planner.window_id=="" and not planner.plot.cells.is_empty() and (
+		planner.plot.cells.size()==planner.plot.y_values.size() and planner.window_basis==win.feed.request_basis())
+
+
+func press(panel: Control, prefix: String) -> bool:
+	for button in panel.find_children("*","Button",true,false):
+		if button.is_visible_in_tree() and button.text.begins_with(prefix) and not button.disabled:
+			button.pressed.emit()
+			return true
+	return fail("Missing active button "+prefix)
+
+
+func preview() -> bool:
+	win.open_quick()
+	if not await pick("SC-37",false,"05-select-ship"):
+		return false
+	if not await pick("SC-64",true,"06-select-target"):
+		return false
+	if not await wait_for(completed_window,"No read-only estimate"):
+		return false
+	if not await capture("07-estimates"):
+		return false
+	if planner.pilot!="SC-37" or planner.target!="SC-64" or win.model.pilot!="" or planner.control_button.disabled:
+		return fail("Read-only choices changed control or selected the wrong ships")
+	planner.control_button.pressed.emit()
+	if not await wait_for(func(): return win.feed.frame.get("pilot")=="SC-37" and not planner.waiting_for_pilot and completed_window(),"No fresh estimate after taking control"):
+		return false
+	var best: Dictionary = planner.plot.best(false)
+	if best.is_empty():
+		return fail("No estimated candidate")
+	if not press(planner.plate,"最低"):
+		return false
+	if planner.preview_candidate.disabled or planner.selected_cell!=best:
+		return fail("Cannot select minimum delta-v")
+	if not await capture("08-lowest-delta-v"):
+		return false
+	var start := Time.get_ticks_msec()
+	planner.preview_candidate.pressed.emit()
+	if not await wait_for(func(): return not planner.pending,"No preview response",50000):
+		return false
+	result.preview = {"ms":Time.get_ticks_msec()-start,"estimate_m_s":best.delta_v_m_s,
+		"report":planner.last_review,"can_confirm":planner.token!="","status":planner.status.text}
+	if not await capture("09-full-preview"):
+		return false
+	if planner.last_review.is_empty() or not planner.draft_tracks.has("SC-37") or planner.commit_id!="":
+		return fail("Missing isolated preview or unexpected commit")
+	# Drop the uncommitted candidate so opening the manual editor starts fresh.
+	if not planner.saved.is_empty() and not press(planner.draft,"取消候选"):
+		return false
+	if planner.visible:
+		planner.close()
+	win.open_plan("")
+	if not planner.visible or planner.quick or not planner.draft.visible:
+		return fail("Missing manual node editor")
+	if not await capture("10-manual-nodes"):
+		return false
+	if not press(planner.draft,"定位节点"):
+		return false
+	await process_frame
+	await RenderingServer.frame_post_draw
+	if not await wait_for(func(): return win.field.gizmo.hits.size()==7,"No node handles"):
+		return false
+	var gizmo = win.field.gizmo
+	var hit: Dictionary = gizmo.hits[2]
+	if not gizmo.start(hit.point):
+		return fail("Cannot grab radial handle")
+	gizmo.move_by(hit.direction*18.,true)
+	if planner.handles.value(0)<=0. or planner.token!="":
+		return fail("Handle failed to change the draft or clear authorization")
+	if not await capture("10a-drag-node"):
+		return false
+	gizmo.finish(true)
+	if planner.handles.value(0)!=0.:
+		return fail("Cannot revert node edit")
+	planner.close()
+	win.field.home()
+	return true
+
+
+func playback(fleet := false) -> bool:
+	var requested := false
+	for choice in win.footer.get_children():
+		if not choice is OptionButton:
+			continue
+		for i in choice.item_count:
+			if choice.get_item_text(i)=="10×":
+				choice.select(i)
+				choice.item_selected.emit(i)
+				requested = true
+	if not requested:
+		return fail("Missing 10x speed")
+	if not await wait_for(func(): return win.feed.timing.get("time_scale")==10,"Speed change not acknowledged"):
+		return false
+	if win.model.paused():
+		win.timeline.pause.pressed.emit()
+	if not await wait_for(func(): return not win.model.paused() and win.feed.clock>0.,"Clock did not start"):
+		return false
+	var start := Time.get_ticks_usec()
+	var initial: float = win.feed.clock
+	var paused := false
+	while Time.get_ticks_usec()-start<8000000:
+		await process_frame
+		paused = paused or win.model.paused()
+	var elapsed := (Time.get_ticks_usec()-start)*1e-6
+	var advance: float = win.feed.clock-initial
+	result["fleet" if fleet else "playback"] = {"wall_s":elapsed,"sim_s":advance,"actual_rate":advance/elapsed,"unexpected_pause":paused,
+		"final_time_scale":win.feed.timing.get("time_scale"),"effective_time_scale":win.feed.timing.get("effective_time_scale"),
+		"throttled":win.feed.timing.get("throttled")}
+	if not await capture("16-fleet-10x" if fleet else "11-playback-10x"):
+		return false
+	if paused or advance<=0. or win.feed.timing.get("time_scale")!=10:
+		return fail("Playback stopped or changed speed")
+	return true
+
+
+func step_playback() -> bool:
+	var ui = win.steps
+	ui.open()
+	if not await wait_for(func(): return win.model.paused() and ui.dialog.visible,"Pause for step"):
+		return false
+	ui.choose(1,1)
+	if not await capture("12-step-hour"):
+		return false
+	var initial: float = win.feed.clock
+	var started := Time.get_ticks_msec()
+	ui.dialog.get_ok_button().pressed.emit()
+	if not await wait_for(func(): return ui.state=="compute","Step was not admitted"):
+		return false
+	if not await wait_for(func(): return ui.samples.size()>10,"No replay samples"):
+		return false
+	if not await capture("13-computing"):
+		return false
+	if not await wait_for(func(): return ui.state=="play","Replay did not start",60000):
+		return false
+	result.step = {"start_s":initial,"elapsed_ms":Time.get_ticks_msec()-started,
+		"end_s":win.feed.clock,"samples":ui.samples.size()}
+	if absf(win.feed.clock-initial-3600.)>.000001 or not win.model.paused():
+		return fail("Incorrect step result")
+	if not await wait_for(func(): return ui.cursor>300.,"Replay did not move"):
+		return false
+	ui.play.pressed.emit()
+	ui.seek.value = 1800.
+	if not await capture("14-replay-half"):
+		return false
+	if ui.running or absf(win.feed.display_clock-initial-1800.)>.0001:
+		return fail("Cannot scrub replay")
+	ui.play.pressed.emit()
+	ui.rate.select(4)
+	if not await wait_for(func(): return not ui.visible,"Replay did not finish"):
+		return false
+	if not win.model.paused() or win.feed.clock!=win.feed.display_clock or win.feed.clock!=result.step.end_s:
+		return fail("Replay changed authoritative result")
+	return await capture("15-step-complete")
+
+
+func run() -> void:
+	output = OS.get_cmdline_user_args()[0]
+	root.gui_embed_subwindows = true
+	win = load("res://flight/main.tscn").instantiate()
+	root.add_child(win)
+	chart = win.field.near
+	planner = win.planner
+	await process_frame
+	result.gpu = RenderingServer.get_video_adapter_name()
+	result.window = str(root.size)
+	win.enter("solar")
+	if not await wait_for(func(): return win.feed.ready and win.feed.tracks.size()==110,"No solar forecasts"):
+		return
+	win.field.instant = true
+	for view in [[3.4,"01-earth-3.4r"],[1.8,"02-earth-1.8r"],[.85,"03-earth-0.85r"]]:
+		if not await earth(view[0],view[1]):
+			return
+	win.action("track","moon")
+	if not await wait_for(func(): return chart.pick_paths.any(func(p): return p.id=="moon"),"No lunar track"):
+		return
+	if not await capture("04-moon-orbit"):
+		return
+	result.moon_span_m = win.field.span
+	win.field.home()
+	if not await preview():
+		return
+	if not await playback():
+		return
+	if not await step_playback():
+		return
+	win.return_menu()
+	await process_frame
+	win.enter("stress")
+	if not await wait_for(func(): return win.feed.ready and win.feed.frame.get("pilot")=="SC-01" and win.model.ship_ids.size()==2000,"Missing fleet initial frame"):
+		return
+	if not await playback(true):
+		return
+	win.pause_flight()
+	if not await wait_for(func(): return win.model.paused(),"Fleet pause"):
+		return
+	var start_s: float = win.feed.clock
+	win.steps.choose(1,0)
+	win.steps.begin()
+	if not await wait_for(func(): return win.steps.state=="play","Missing fleet replay"):
+		return
+	win.steps.seek.value = 30.
+	if not await capture("17-fleet-replay"):
+		return
+	result.fleet.step_samples = win.steps.samples.size()
+	if absf(win.feed.display_clock-start_s-30.)>.00001 or absf(win.feed.clock-start_s-60.)>.00001:
+		return fail("Incorrect fleet preview time")
+	win.steps.stop()
+	result.ok = true
+	print("CASE ",JSON.stringify(result))
+	win.return_menu()
+	quit()

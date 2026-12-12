@@ -26,6 +26,8 @@ PORT_SWEEP_RAD = math.radians(.1)
 # coordinate step. Only select a Rail tangent that at least halves the radius.
 REBASE_RADIUS_M = 2.**33
 REALTIME_HZ = 20
+# The native trajectory sampler bounds the product of epochs and body IDs.
+MAX_TRAJECTORY_ROWS = 262144
 
 
 class FlightWorld:
@@ -327,7 +329,7 @@ class FlightWorld:
                 indices.append(i)
                 owners.append(owner)
                 radii.append(port["radius_m"])
-        return keys, np.asarray(indices, dtype=np.intp), np.asarray(owners, dtype="<u4"), radii, ports
+        return keys, np.asarray(indices, dtype=np.intp), np.asarray(owners, dtype="<u4"), np.asarray(radii), ports
 
     def _contacts(self, layout, start, end, before, after, *, epoch=0., poses=None, engine=None):
         keys, indices, owners, radii, ports = layout
@@ -460,7 +462,7 @@ class FlightWorld:
             raise ValueError("Invalid flight checkpoint")
         return self.table
 
-    def _window(self, end):
+    def _window(self, end, tick_edges=()):
         """Stage an accepted window privately until every Jolt interval has an answer."""
         start = self.time_s
         flight = self.flight
@@ -495,6 +497,7 @@ class FlightWorld:
             # Never bridge an accepted integrator step, a Rail knot, a burn,
             # or a large change of port orientation in one linear cast.
             times = {start, stop}
+            times.update(t for t in tick_edges if start < t < stop)
             times.update(float(t) for t in flight.native.trajectory_intervals()[:, 1] if start < t < stop)
             dt = self.table.sample_dt
             knot = (math.floor(start/dt)+1)*dt
@@ -510,11 +513,22 @@ class FlightWorld:
             count = math.ceil((stop-start)/max_dt)
             times.update(start+(stop-start)*i/count for i in range(1, count))
             grid = sorted(times)
-            rows = self.reader.sample_trajectory(grid, pair_frame=flight.relative_pair is not None)
             if timed:
                 t3 = time.perf_counter()
-            for i, t in enumerate(grid[1:]):
-                hits = self._contacts(self._shapes, grid[i], t, rows[i], rows[i+1], epoch=start)
+            # A turning port can require hundreds of casts in a single
+            # transaction. Share the endpoint between bounded sampler calls.
+            stride = MAX_TRAJECTORY_ROWS // len(self.bodies) - 1
+            for offset in range(0, len(grid)-1, stride):
+                chunk = grid[offset:offset+stride+1]
+                if timed:
+                    sample_start = time.perf_counter()
+                rows = self.reader.sample_trajectory(chunk, pair_frame=flight.relative_pair is not None)
+                if timed:
+                    t3 += time.perf_counter()-sample_start
+                for i, t in enumerate(chunk[1:]):
+                    hits = self._contacts(self._shapes, chunk[i], t, rows[i], rows[i+1], epoch=start)
+                    if hits:
+                        break
                 if hits:
                     rewind()
                     if staged:
@@ -544,22 +558,49 @@ class FlightWorld:
             self._boundary(hits[0])
 
     def step(self, dt_s=.125):
+        if not math.isfinite(dt_s) or dt_s <= 0:
+            raise ValueError("Invalid step")
+        if dt_s == 1/REALTIME_HZ:
+            return self.step_ticks(1)
+        self._advance(min(self.end_s, self.time_s+dt_s))
+
+    def step_ticks(self, count):
+        """Share IAS15 work across due ticks, retaining the full Jolt grid."""
+        if type(count) is not int or not 1 <= count <= 10:
+            raise ValueError("Invalid real-time tick count")
+        # Form each deadline from its tick number. Adding 0.05 to a
+        # multi-year clock repeatedly otherwise accumulates a biased error.
+        if self.time_s != self._tick_epoch+self._ticks/REALTIME_HZ:
+            self._tick_epoch, self._ticks = self.time_s, 0
+        end = self._tick_epoch+(self._ticks+count)/REALTIME_HZ
+        edges = tuple(self._tick_epoch+(self._ticks+i)/REALTIME_HZ for i in range(1, count))
+        self._advance(min(self.end_s, end), edges)
+        if self.time_s == end:
+            self._ticks += count
+
+    def step_window(self, until):
+        """One paused transaction, returning control even at a successful lock."""
+        if not self.paused or self.stopped or not self.time_s < until <= self.end_s:
+            raise ValueError("Invalid paused flight interval")
+        # Limit pipe traffic per turn, including fine angular sweeps. Long
+        # coasts retain the ordinary offline one-second maximum Jolt chord.
+        casts = max(4, min(30, 30000//len(self.bodies)))
+        limit = float(casts)
+        for _, key, _ in self._shapes[-1]:
+            pose = self._attitudes[key]
+            if pose.remaining:
+                limit = min(limit, casts*PORT_SWEEP_RAD/pose.rate)
+        self._advance(min(until, self.time_s+limit), single_window=True)
+
+    def _advance(self, end, tick_edges=(), *, single_window=False):
         if self._stopped:
             self.paused = True
             raise ValueError("本局已接触暂停，请重开或返回")
-        if not math.isfinite(dt_s) or dt_s <= 0:
-            raise ValueError("Invalid step")
-        # Form each real-time deadline from its tick number. Adding 0.05 to
-        # a multi-year clock repeatedly otherwise accumulates a biased error.
-        tick = dt_s == 1/REALTIME_HZ
-        if not tick or self.time_s != self._tick_epoch+self._ticks/REALTIME_HZ:
-            self._tick_epoch, self._ticks = self.time_s, 0
-        end = min(self.end_s, self._tick_epoch+(self._ticks+1)/REALTIME_HZ if tick else self.time_s+dt_s)
         while self.time_s < end and not self._stopped:
-            self._window(min(end, self.time_s+60.))
+            self._window(min(end, self.time_s+60.), tick_edges)
             self._maybe_rebase()
-        if tick:
-            self._ticks += 1
+            if single_window:
+                break
         self.frame += 1
         if self.time_s >= self.end_s:
             self.paused = True

@@ -161,6 +161,11 @@ def test_origin_identity_live_delta_and_restore(arrival):
     for tick in range(1, 6):
         w.step(.05)
         assert w.time_s == epoch+tick/20
+    ticks = 5
+    for batch in (10, 2, 1, 5, 10):
+        w.step_ticks(batch)
+        ticks += batch
+        assert w.time_s == epoch+ticks/20
 
 
 def test_bound_frame_preview_commit_lock_and_cli(arrival):

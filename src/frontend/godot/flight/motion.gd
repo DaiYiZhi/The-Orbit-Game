@@ -52,7 +52,7 @@ func advance(now: int) -> bool:
 	if samples.size() < 2:
 		return false
 	# Delay one 50 ms physics step plus a rendering interval at 1x.
-	var delay := maxf(.035,.05/speed + 1./60.)
+	var delay := .05*ceilf(speed)/speed + 1./60.
 	var target := epoch_time + (float(now-epoch_usec)*1e-6-delay)*speed
 	var t := clampf(target,maxf(clock,samples.front().t),samples.back().t)
 	if t <= clock:

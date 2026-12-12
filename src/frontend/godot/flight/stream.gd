@@ -5,6 +5,7 @@ signal snapshot
 signal forecast_changed
 signal message(packet: Dictionary)
 signal lost
+signal step_sample(header: Dictionary, state: PackedFloat64Array)
 
 const Sampling = preload("res://flight/sampling.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
@@ -30,11 +31,16 @@ var prediction_context := -1
 var prediction_motion := -1
 var track_context := -1
 var track_motion := -1
+var replay := {}
 var display_rows: PackedFloat64Array:
 	get:
+		if not replay.is_empty():
+			return replay.rows
 		return rows if motion.samples.is_empty() else motion.rows
 var display_clock: float:
 	get:
+		if not replay.is_empty():
+			return replay.t
 		return clock if motion.samples.is_empty() else motion.clock
 var timing := {}
 var tracks := {}
@@ -53,6 +59,7 @@ var sequence := 0
 
 
 func clear_state() -> void:
+	replay = {}
 	ready = false
 	frame = {}
 	rows = PackedFloat64Array()
@@ -343,7 +350,7 @@ func accept(p: Dictionary, values: PackedFloat64Array, kin := false, received_us
 	if local_kin and (new_origin or not ready):
 		inertial_shift = Coordinates.transform(info.get("inertial_origin",{}),p.get("inertial_origin",{}))
 	if local_kin and not timing.get("paused",true):
-		var rate := float(timing.get("time_scale",1.))
+		var rate := float(timing.get("effective_time_scale",timing.get("time_scale",1.)))
 		if is_finite(rate) and rate > 0:
 			motion.add(t,values,p,rate,received_usec,pair_state)
 	frame = p.duplicate() if cut else p
@@ -399,7 +406,13 @@ func binary(data: PackedByteArray) -> bool:
 	for x in next:
 		if not is_finite(x):
 			return false
-	accept(p, next, kin)
+	if kin and not scene.is_empty() and p.has("step_id"):
+		# Step samples consume one frame credit each. They never replace the
+		# authoritative state, enter its history or provide a command basis.
+		if p.get("stream_instance_id")==info.get("stream_instance_id"):
+			step_sample.emit(p,next)
+	else:
+		accept(p, next, kin)
 	if kin and (info.has("sim_core_protocol") or not scene.is_empty()) and p.has("frame_sequence"):
 		send({"type":"kinematic_received", "stream_instance_id":info.stream_instance_id, "frame_sequence":int(p.frame_sequence)})
 	return true
@@ -476,6 +489,9 @@ func display_relative(a: String, b: String, velocity := false) -> Vector3:
 
 
 func displacement(a: String, b: String, velocity := false, display := false) -> PackedFloat64Array:
+	if display and not replay.is_empty():
+		return Coordinates.displacement(replay.rows,slots,a,b,scale,replay.shift,replay.t,
+				replay.ids,replay.delta,velocity)
 	var delayed: bool = display and not motion.samples.is_empty()
 	return Coordinates.displacement(display_rows if delayed else rows,slots,a,b,scale,inertial_shift,
 			display_clock if delayed else clock,pair_ids,motion.delta if delayed else pair_state,velocity)
@@ -484,7 +500,7 @@ func displacement(a: String, b: String, velocity := false, display := false) -> 
 func _relative(a: String, b: String, velocity: bool, display: bool) -> Vector3:
 	if not ready or not slots.has(a):
 		return Vector3.ZERO
-	if (b!="" or inertial_shift.is_empty()) and not Coordinates.pair_sign(pair_ids,a,b):
+	if (b!="" or (inertial_shift.is_empty() and replay.is_empty())) and not Coordinates.pair_sign(pair_ids,a,b):
 		var state := display_rows if display else rows
 		var k := 3 if velocity else 0
 		return relative_rows(state,slots[a]*6+k,state,slots.get(b,-1)*6+k,scale)
