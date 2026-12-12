@@ -338,7 +338,8 @@ watch(() => stream.tableFrame, (frame) => {
 
 watch(() => stream.catalog, () => {
   workspace.pruneCatalogState();
-  if (stream.tableFrame.streamInfo.sim_core_protocol) workspace.sendFutureSettings();
+  if (stream.tableFrame.streamInfo.sim_core_protocol || stream.catalog.some(body => body.tags?.source === "rail"))
+    workspace.sendFutureSettings();
 });
 watch(() => stream.viewerFrame, (frame) => runtime.updateSeekPreviewFromFrame(frame));
 watch(() => stream.eventSerial, () => {

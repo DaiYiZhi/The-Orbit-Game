@@ -10,6 +10,8 @@ from typing import Any, Iterable
 BINARY_HEADER_MAGIC = b"CDE2BIN1"
 FUTURE_MAGIC = b"CDE2FT1\x00"
 FUTURE_MAGIC_V2 = b"CDE2FT2\x00"
+RAIL_WINDOW_MAGIC = b"CDE2FT3\x00"
+RAIL_WINDOW_FORMAT = "cde2.rail-window.v1"
 HEADER_PREFIX = struct.Struct("<8sII")
 
 
@@ -71,19 +73,48 @@ def encode_future_trails_packet(packet: dict[str, Any]) -> bytes:
                         ("sampling_kind", "trajectory_id", "trajectory_events", "sample_kinds") if key in packet})
 
 
+def index_trajectory_events(times, events):
+    """An exact event also on the binary grid keeps its index across JSON readers."""
+    if events:
+        grid = {t: i for i, t in enumerate(times)}
+        for event in events:
+            if event["time_s"] in grid:
+                event["sample_index"] = grid[event["time_s"]]
+
+
 def packet_from_prediction(preview: dict[str, Any], indices: dict[str, int], factor: float,
-                           *, binary: bool) -> dict[str, Any] | bytes:
+                           *, binary: bool, revisions: dict | None = None,
+                           pair_delta: dict | None = None) -> dict[str, Any] | bytes:
     """Pack a completed physical prediction inside its isolated worker.
 
-    Binary points retain Float64 time/position and the existing CDE2FT1 layout.
-    Do not build nested point lists on the authoritative flight loop.
+    Preserve FP64 derivatives whenever the prediction supplies complete states.
     """
     times = preview["times_s"]
     metadata = {key: preview[key] for key in ("sampling_kind", "trajectory_id", "sample_kinds") if key in preview}
+    order = list(indices)
+    if revisions:
+        metadata.update(revisions)
+    if pair_delta:
+        pair, column = pair_delta["ids"], pair_delta.get("column")
+        if (not binary or "_trajectory" not in preview or column in indices
+                or len(pair) != 2 or pair[0] == pair[1] or not set(pair) <= indices.keys()):
+            raise ValueError("Invalid relative pair in future prediction")
+        metadata["pair_delta"] = {"ids": pair, "offset": len(indices)*len(times), "count": len(times)}
+        if column:
+            order.append(column)
+        else:
+            fixed = [float(x)*factor for x in pair_delta["state"]]
     metadata["trajectory_events"] = [{**event, **{side: {
         body: [[float(v)*factor for v in vector] for vector in state]
         for body, state in event[side].items() if body in indices
     } for side in ("left", "right")}} for event in preview.get("trajectory_events", [])]
+    if pair_delta:
+        for event, original in zip(metadata["trajectory_events"], preview.get("trajectory_events", []), strict=True):
+            event["pair_delta"] = {side: ([[float(v)*factor for v in vector] for vector in original[side][column]]
+                                          if column else [fixed[:3], fixed[3:]])
+                                   for side in ("left", "right")}
+    if pair_delta or revisions:
+        index_trajectory_events(times, metadata["trajectory_events"])
     horizon = times[-1] - times[0]
     dt = horizon / (len(times) - 1)
     if "_trajectory" in preview:
@@ -91,27 +122,38 @@ def packet_from_prediction(preview: dict[str, Any], indices: dict[str, int], fac
         ids, _required, states = preview["_trajectory"]
         if binary:
             # The simulation is time-major. Write the wire's body-major layout once.
-            points = np.empty((len(indices), len(times), 4), dtype="<f8")
+            columns = 6 if states.shape[-1] == 6 else 3
+            if pair_delta and columns != 6:
+                raise ValueError("A relative pair requires complete FT2 states")
+            points = np.empty((len(indices)+int(bool(pair_delta)), len(times), 1+columns), dtype="<f8")
             points[:, :, 0] = times
-            if list(indices) == list(ids):
-                np.multiply(states[:, :, :3].transpose(1, 0, 2), factor, out=points[:, :, 1:])
+            if order == list(ids):
+                np.multiply(states[:, :, :columns].transpose(1, 0, 2), factor, out=points[:len(order), :, 1:])
             else:
                 slots = {body_id: slot for slot, body_id in enumerate(ids)}
-                for body_id, track in zip(indices, points):
-                    np.multiply(states[:, slots[body_id], :3], factor, out=track[:, 1:])
+                for body_id, track in zip(order, points):
+                    np.multiply(states[:, slots[body_id], :columns], factor, out=track[:, 1:])
+            if pair_delta and not column:
+                points[-1, :, 1:] = fixed
             trails = [{"idx": index, "id": body_id, "kind": "native", "offset": slot*len(times), "count": len(times)}
                       for slot, (body_id, index) in enumerate(indices.items())]
             return _pack_tracks(trails, points.reshape(-1), schema="rebound.jolt.kinematic.v1", source="native",
-                                time_value=times[0], t0=times[0], horizon=horizon, dt=dt, metadata=metadata)
+                                time_value=times[0], t0=times[0], horizon=horizon, dt=dt, metadata=metadata,
+                                magic=FUTURE_MAGIC_V2 if columns == 6 else FUTURE_MAGIC)
         preview = {**preview, "tracks_m": {body: states[:, i, :3] for i, body in enumerate(ids)}}
     if binary:
+        velocities = preview.get("velocities_m_s", {})
+        hermite = all(len(velocities.get(body, ())) == len(times) for body in indices)
         def arrays():
             for body_id, index in indices.items():
                 values = array("d")
-                for t, point in zip(times, preview["tracks_m"].get(body_id, [])):
+                for i, (t, point) in enumerate(zip(times, preview["tracks_m"].get(body_id, []))):
                     values.extend((t, point[0]*factor, point[1]*factor, point[2]*factor))
+                    if hermite:
+                        values.extend(v*factor for v in velocities[body_id][i])
                 yield {"id": body_id, "idx": index, "kind": "native", "values": values}
-        return encode_future_trails_arrays(schema="rebound.jolt.kinematic.v1", source="native",
+        encode = encode_future_trails_hermite_arrays if hermite else encode_future_trails_arrays
+        return encode(schema="rebound.jolt.kinematic.v1", source="native",
             time_value=times[0], t0=times[0], horizon=horizon, dt=dt, trail_arrays=arrays(), metadata=metadata)
     trails = [{"body_id": body_id, "idx": index, "source_index": index, "kind": "native",
                "points": [[t, *(v*factor for v in point)] for t, point in zip(times, preview["tracks_m"].get(body_id, []))]}
@@ -139,7 +181,8 @@ def encode_future_trails_hermite_arrays(*, schema: str, source: str, time_value:
                                         horizon: float, dt: float, trail_arrays: Iterable[dict[str, Any]],
                                         metadata: dict[str, Any] | None = None) -> bytes:
     """Each little-endian row holds time, position and its derivative with respect to seconds."""
-    return _encode_arrays(trail_arrays, 7, FUTURE_MAGIC_V2, schema=schema, source=source, time_value=time_value,
+    magic = RAIL_WINDOW_MAGIC if metadata and "rail_window" in metadata else FUTURE_MAGIC_V2
+    return _encode_arrays(trail_arrays, 7, magic, schema=schema, source=source, time_value=time_value,
                           t0=t0, horizon=horizon, dt=dt, metadata=metadata)
 
 
@@ -174,6 +217,10 @@ def _encode_arrays(trail_arrays, width, magic, **header):
 def _pack_tracks(trails, data, *, schema, source, time_value, t0, horizon, dt, metadata, magic=FUTURE_MAGIC):
     header = {"type": "future_trails", "schema": schema, "t": time_value, "t0": t0, "horizon": horizon,
               "dt": dt, "source": source, "trails": trails, **(metadata or {})}
+    return pack_future_rows(header, data, magic)
+
+
+def pack_future_rows(header, data, magic=FUTURE_MAGIC_V2):
     header_bytes = json.dumps(header, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     data_offset = HEADER_PREFIX.size + len(header_bytes)
     padding = (-data_offset) % 8

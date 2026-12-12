@@ -138,6 +138,7 @@ export interface TableFrame {
 }
 
 export interface TrailSegment {
+  firstVertex?: number;
   part?: number;
   idx: BodyIndex;
   group: string;
@@ -147,7 +148,7 @@ export interface TrailSegment {
 
 /** On the ordered Worker port, points may replace a range of the preceding segment. */
 export interface WireTrailSegment extends TrailSegment {
-  patch?: { offset: number; length: number };
+  patch?: { offset: number; length: number; copyFrom?: number };
 }
 
 export interface ViewerFrame {

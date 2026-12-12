@@ -1,0 +1,565 @@
+"""A disposable, single-owner Rail/IAS15 flight world with Jolt contact authority."""
+from __future__ import annotations
+
+from copy import deepcopy
+from fractions import Fraction
+import math
+import time
+from threading import Lock
+from types import SimpleNamespace
+
+import numpy as np
+
+from cde2.maneuvers.native import NativeSampler
+from cde2.maneuvers.preview import restore
+from cde2.streams.rail_table import RailTable
+from cde2.streams.rails import RailDrivenReboundRuntime
+from .contacts import JoltContacts
+from .flight_attitude import axes, pointing
+from .flight_levels import deploy, level_file, scene_index
+from .flight_planner import FlightService
+
+
+# Maximum port-centre chord sagitta < 6 micrometres at a 14.65 m lever arm.
+PORT_SWEEP_RAD = math.radians(.1)
+# Keep the navigation anchor within roughly 2 micrometres per binary64
+# coordinate step. Only select a Rail tangent that at least halves the radius.
+REBASE_RADIUS_M = 2.**33
+REALTIME_HZ = 20
+
+
+class FlightWorld:
+    def __init__(self, scene_id=None, *, seed=None, scenes=None):
+        levels = scene_index() if scenes is None else scenes
+        scene = next((deepcopy(s) for s in levels if s["source"] == "rail" and
+                      (scene_id is None or s["id"] == scene_id)), None)
+        if not scene or scene["source"] != "rail":
+            raise ValueError("Unsupported local flight scene")
+        if seed is not None:
+            if type(seed) is not int:
+                raise ValueError("Invalid scene seed")
+            scene["seed"] = seed
+        self.scene, self.end_s = scene, float(scene["coverage_s"])
+        self.epoch, self.axes = scene["epoch"], scene["axes"]
+        self.events = []
+        self.paused = True
+        self.frame = 1
+        self._tick_epoch = 0.
+        self._ticks = 0
+        self.motion_revision = 0
+        self.window_timings = None
+        self.changed_poses = set()
+        self.locked = {}
+        self.allowed = set()
+        self._stopped = False
+        self.jolt = None
+        self._prediction_jolt = None
+        self._prediction_lock = Lock()
+        self.table = RailTable(level_file(scene["rail"]), verify_all=True)
+        self.service = FlightService(lambda: self.flight, end_time=self.end_s, snapshot=self._snapshot)
+        self.session_id = self.service.instance_id
+        try:
+            self.bodies, ships, self._attitudes = deploy(scene, self.table)
+            self.inertial_origin = self._rail_tangent(scene["primary"], 0., 0)
+            args = SimpleNamespace(_maneuver_service=self.service, rail_grouping="single-v1")
+            runtime = RailDrivenReboundRuntime(self.table, args, ships, 0., inertial_origin=self.inertial_origin)
+            self.flight = runtime.flight
+            if self.flight is None or self.flight.native is None:
+                raise RuntimeError("Local flight requires native Rail IAS15")
+            for ship in ships:
+                if "relative_to" in ship:
+                    self.flight.bind_pair((ship["body_id"], ship["relative_to"]))
+            self._pair = self.flight.relative_pair
+            self._anchor_id = self._pair[1] if self._pair else ships[0]["body_id"]
+            self.reader = NativeSampler(self.flight, self.bodies)
+            self.jolt = JoltContacts(flight=True)
+            self._shapes = self._layout(self.bodies)
+            initial = self.state_rows()[:, :3]
+            if self._contacts(self._shapes, 0., 0., initial, initial):
+                raise ValueError("Flight scene starts in contact")
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        try:
+            self.service.close(wait=True)
+        finally:
+            if self.jolt is not None:
+                self.jolt.close()
+                self.jolt = None
+            if self._prediction_jolt is not None:
+                self._prediction_jolt.close()
+                self._prediction_jolt = None
+            self.table.close()
+
+    @property
+    def stopped(self):
+        return self._stopped or self.time_s >= self.end_s
+
+    @property
+    def time_s(self):
+        return float(self.flight.sim.t)
+
+    @property
+    def origin_revision(self):
+        return self.inertial_origin["revision"]
+
+    def _rail_tangent(self, key, epoch, revision):
+        state = self.table.sample_selected(epoch, [self.bodies[key]["index"]])[0]
+        return dict(kind="linear-v1", body_id=key, epoch_s=epoch, revision=revision,
+                    position_ssb_m=list(state[:3]), velocity_ssb_m_s=list(state[3:]))
+
+    def _anchor_tangent(self, particle):
+        old = self.inertial_origin
+        # This path runs only at a migration in deep space. Round the SSB
+        # descriptor once, even if a very long extrapolation cancels out.
+        dt = Fraction(self.time_s) - Fraction(old["epoch_s"])
+        velocity = old["velocity_ssb_m_s"]
+        position = [float(Fraction(x) + dt*Fraction(v) + dx)
+                    for x, v, dx in zip(old["position_ssb_m"], velocity, map(Fraction, particle.xyz))]
+        return dict(kind="linear-v1", body_id=self._anchor_id, epoch_s=self.time_s,
+                    position_ssb_m=position, velocity_ssb_m_s=[v+dv for v, dv in zip(velocity, particle.vxyz)],
+                    revision=self.origin_revision+1)
+
+    def _maybe_rebase(self):
+        """Run only between completed Jolt transactions, including after lock."""
+        flight = self.flight
+        if self._stopped or flight._forces:
+            return
+        # The anchor is an ordinary particle before docking and the shared
+        # centre of mass afterwards. Never include the differential particle.
+        p = flight.sim.particles[flight.body_indices[self._anchor_id]]
+        if math.hypot(p.x, p.y, p.z) < REBASE_RADIUS_M:
+            return
+        rails = flight.native.rail_sample(self.time_s)
+        nearest, radius = None, REBASE_RADIUS_M/2
+        for key, i in flight.native.rail_indices.items():
+            distance = math.dist(p.xyz, rails[6*i:6*i+3])
+            if distance < radius and self.bodies[key]["mu"] > 0:
+                nearest, radius = key, distance
+        origin = (self._rail_tangent(nearest, self.time_s, self.origin_revision+1)
+                  if nearest else self._anchor_tangent(p))
+        flight.native.rebase(origin)
+        self.inertial_origin = origin
+        self.motion_revision += 1
+        self.service.invalidate_origin()
+
+    def _checkpoint(self):
+        snapshot = self.flight.snapshot()
+        snapshot["rail"] = dict(path=str(self.table.path), softening=0., descriptor=self.table.descriptor.to_dict(),
+                                inertial_origin=deepcopy(self.inertial_origin))
+        return snapshot
+
+    def _snapshot(self):
+        snapshot = self._checkpoint()
+        snapshot.update(origin_revision=self.origin_revision, context_revision=self.service.context_revision,
+                        motion_revision=self.motion_revision)
+        if self.scene.get("fleet"):
+            snapshot["fleet"] = True
+            snapshot["contact_extents_m"] = {k: v["extent"] for k, v in self.bodies.items()}
+        if self._pair and self.locked:
+            snapshot["rigid_pair"] = self._pair
+        snapshot["render_indices"] = {k: v["index"] for k, v in self.bodies.items()}
+        snapshot["rail_future_frames"] = {k: v["primary"] for k, v in self.bodies.items() if v["ship"]}
+        return snapshot
+
+    def state_rows(self):
+        """FP64 metres and metres/second in the scene's translating inertial frame."""
+        return self.reader.sample()
+
+    def attitudes(self, keys=None):
+        return {key: dict(self._attitudes[key].packet(), locked_to=self.locked.get(key))
+                for key in (self._attitudes if keys is None else keys)}
+
+    def _emit(self, kind, **fields):
+        sequence = self.events[-1]["sequence"] + 1 if self.events else 1
+        self.events.append(dict(kind=kind, sequence=sequence, time_s=self.time_s, **fields))
+        del self.events[:-512]
+
+    def point(self, body_id, direction=None, *, q=None, sequence=None, align_to=None):
+        if body_id not in self._attitudes or body_id in self.locked or self._stopped:
+            raise ValueError("航天器无法转向")
+        pose = self._attitudes[body_id]
+        if align_to:
+            self._ports(body_id, align_to)
+            target = axes(self._attitudes[align_to].q)
+            goal = pointing(pose.q, target[:, 2], up=target[:, 1])
+        elif q is not None and direction is None:
+            goal = q
+        elif direction is not None and q is None:
+            goal = pointing(pose.q, direction)
+        else:
+            raise ValueError("Specify one direction or one target quaternion")
+        pose.command(goal, sequence)
+        if self.bodies[body_id]["port"]:
+            # Even an ordinary burn preview reviews the swept docking ports.
+            self.service.invalidate()
+        self.changed_poses.add(body_id)
+        self.frame += 1
+        self._emit("point", bodies=[body_id], q=pose.q.tolist(), goal=pose.goal.tolist())
+        return pose.packet()
+
+    def _ports(self, own, target):
+        a, b = self.bodies[own]["port"], self.bodies[target]["port"]
+        if not a or not b or own == target or a["id"] != b["id"]:
+            raise ValueError("没有兼容接口")
+        return a, b
+
+    def can_maneuver(self, body_id):
+        return (not self._stopped and body_id in self.flight.crafts and body_id not in self.locked
+                and not any(body_id in pair for pair in self.allowed))
+
+    def _conflict(self, pair):
+        for key, execution in self.flight.executions.items():
+            if execution.status not in {"scheduled", "running"}:
+                continue
+            plans = [execution.plan]
+            if key in self.flight.replacements:
+                plans.append(self.flight.replacements[key][1])
+            for plan in plans:
+                for node in plan.segments:
+                    if key in pair or node.direction.reference_body_id in pair:
+                        return node.id
+        return None
+
+    def arm_lock(self, body_id, target_id, allowed=True):
+        self._ports(body_id, target_id)
+        pair = frozenset((body_id, target_id))
+        if type(allowed) is not bool or self._stopped or pair.intersection(self.locked):
+            raise ValueError("接口不可用")
+        if allowed:
+            conflict = self._conflict(pair)
+            if conflict:
+                raise ValueError("待执行节点与锁定冲突 " + conflict)
+            if any(other != pair and pair.intersection(other) for other in self.allowed):
+                raise ValueError("已有其他锁定授权")
+            self.allowed.add(pair)
+        else:
+            self.allowed.discard(pair)
+        self.frame += 1
+        self.service.invalidate()
+
+    def _port_state(self, key, port):
+        pose = self._attitudes[key]
+        basis = axes(pose.q)
+        arm = basis @ port["position_m"]
+        speed = np.cross(basis @ pose.omega, arm)
+        return basis, arm, speed
+
+    def translation(self, body_id, target_id, port_mm_s):
+        """Transform a proposed local mm/s correction without moving either body."""
+        self._ports(body_id, target_id)
+        delta = np.asarray(port_mm_s, dtype=float)
+        if delta.shape != (3,) or not np.isfinite(delta).all():
+            raise ValueError("无效平移量")
+        return (axes(self._attitudes[target_id].q) @ (delta*.001)).tolist()
+
+    def _relative_state(self, body_id, target_id):
+        pair = self.flight.relative_pair
+        if pair and (body_id, target_id) in (pair, pair[::-1]):
+            # Read the differential IAS15 particle directly, even if both
+            # members have moved far from their original deployment planet.
+            p = self.flight.sim.particles[self.flight.body_indices[pair[0]]]
+            delta = np.array([p.x, p.y, p.z, p.vx, p.vy, p.vz])
+            if body_id != pair[0]:
+                delta *= -1.
+        elif self.locked.get(body_id) == target_id:
+            offsets = self.flight.rigid_offsets_m
+            delta = np.zeros(6)
+            delta[:3] = np.subtract(offsets[body_id], offsets[target_id])
+        else:
+            rows = self.state_rows()
+            delta = rows[self.bodies[body_id]["index"]] - rows[self.bodies[target_id]["index"]]
+        return delta
+
+    def pair_delta(self):
+        if self._pair:
+            return dict(ids=list(self._pair), state=self._relative_state(*self._pair).tolist())
+        return None
+
+    def proximity(self, body_id, target_id):
+        delta = self._relative_state(body_id, target_id)
+        distance = math.hypot(*delta[:3])
+        try:
+            a, b = self._ports(body_id, target_id)
+        except ValueError:
+            return dict(distance_m=distance, compatible=False)
+        a_basis, pa, va = self._port_state(body_id, a)
+        b_basis, pb, vb = self._port_state(target_id, b)
+        # Apply the body-local offsets to the relative state.
+        p = b_basis.T @ (delta[:3] + pa - pb)
+        v = b_basis.T @ (delta[3:] + va - vb)
+        gap = float(-p[2])
+        rel = b_basis.T @ a_basis
+        angle = math.degrees(math.acos(float(np.clip(-rel[2, 2], -1., 1.))))
+        roll = math.degrees(math.atan2(rel[0, 1], rel[1, 1]))
+        speed = .6 * self.scene["capture"]["closing_m_s"]
+        # First-order aid only. The isolated IAS15 preview still owns the path.
+        suggested = -p / max(.1, gap/speed) - v
+        suggested[2] = speed - v[2]
+        return dict(distance_m=distance, compatible=True, gap_m=gap, closing_m_s=float(v[2]),
+                    offset_m=p[:2].tolist(), drift_m_s=v[:2].tolist(), angle_deg=angle, roll_deg=roll,
+                    allowed=frozenset((body_id, target_id)) in self.allowed,
+                    locked=self.locked.get(body_id) == target_id, align_direction=b_basis[:, 2].tolist(),
+                    suggested_mm_s=(1000*suggested).tolist())
+
+    def _layout(self, ids, locked=None):
+        if locked is None:
+            locked = self.locked
+        keys, indices, owners, radii, ports = [], [], [], [], []
+        for i, key in enumerate(ids):
+            meta = self.bodies[key]
+            if not meta["extent"]:
+                continue
+            owner = min(meta["index"], self.bodies[locked.get(key, key)]["index"]) + 1 if meta["ship"] else 0
+            keys.append((key, "hull" if meta["ship"] else "surface"))
+            indices.append(i)
+            owners.append(owner)
+            radii.append(meta["radius"])
+            port = meta["port"]
+            if port:
+                # The axial tip is position_m. The contact sphere's centre is
+                # one radius behind it. The larger visual extent is never cast.
+                center = np.array(port["position_m"]) - port["radius_m"]*np.array(port["normal"])
+                ports.append((len(keys), key, center))
+                keys.append((key, port["id"]))
+                indices.append(i)
+                owners.append(owner)
+                radii.append(port["radius_m"])
+        return keys, np.asarray(indices, dtype=np.intp), np.asarray(owners, dtype="<u4"), radii, ports
+
+    def _contacts(self, layout, start, end, before, after, *, epoch=0., poses=None, engine=None):
+        keys, indices, owners, radii, ports = layout
+        frame = np.empty((len(keys), 7), dtype="<f8")
+        frame[:, 0] = radii
+        frame[:, 1:4] = before[indices, :3]
+        frame[:, 4:] = after[indices, :3]
+        if ports:
+            # The same translation for every shape at each endpoint leaves
+            # every relative sweep unchanged. Apply the arms only after the
+            # subtraction, just as in proximity(), even in isolated previews.
+            anchor = indices[ports[0][0]]
+            frame[:, 1:4] -= before[anchor, :3]
+            frame[:, 4:] -= after[anchor, :3]
+        for i, key, center in ports:
+            pose = (self._attitudes if poses is None else poses)[key]
+            frame[i, 1:4] += axes(pose.at(start-epoch)) @ center
+            frame[i, 4:] += axes(pose.at(end-epoch)) @ center
+        return (engine or self.jolt).shapes(keys, owners, frame, start, end)
+
+    def contact_snapshot(self):
+        """Freeze port motion on the simulation thread before preview review.
+
+        Prediction uses its own stateless Jolt process, opened only if a
+        candidate survives the conservative trajectory bounds check.
+        """
+        epoch = self.time_s
+        locked = self.locked.copy()
+        poses = {k: deepcopy(self._attitudes[k]) for _, k, _ in self._shapes[-1]}
+
+        def query(start_s, end_s, before, after):
+            if set(before) != set(after) or not epoch <= start_s <= end_s <= self.end_s:
+                raise ValueError("Invalid prediction interval")
+            with self._prediction_lock:
+                if self._prediction_jolt is None or self._prediction_jolt.process.poll() is not None:
+                    self._prediction_jolt = JoltContacts(flight=True)
+                engine = self._prediction_jolt
+            first = np.array(list(before.values()))
+            last = np.array([after[k] for k in before])
+            layout = self._layout(before, locked)
+            # Split the short centre-line chord again if port rotation is
+            # significant. A turn can finish inside this interval.
+            times = {start_s, end_s}
+            for _, key, _ in layout[-1]:
+                pose = poses[key]
+                until = min(end_s, epoch + pose.remaining/pose.rate)
+                if until > start_s:
+                    count = math.ceil((until-start_s)*pose.rate/PORT_SWEEP_RAD)
+                    times.update(np.linspace(start_s, until, count+1).tolist())
+            if len(times) <= 2:
+                return self._contacts(layout, start_s, end_s, first, last, epoch=epoch, poses=poses, engine=engine)
+            t0, p0 = start_s, first
+            for t1 in sorted(times)[1:]:
+                p1 = first + ((t1-start_s)/(end_s-start_s))*(last-first)
+                hits = self._contacts(layout, t0, t1, p0, p1, epoch=epoch, poses=poses, engine=engine)
+                if hits:
+                    return hits
+                t0, p0 = t1, p1
+            return []
+        return query
+
+    def query_contacts(self, start_s, end_s, before, after):
+        """Stateless isolated query, no changes to the live contact or fuel ledger."""
+        return self.contact_snapshot()(start_s, end_s, before, after)
+
+    def _capture_error(self, hit):
+        first, second = hit["bodies"]
+        if "surface" in hit["shapes"]:
+            return "天体表面接触"
+        if "hull" in hit["shapes"]:
+            return "船体接触"
+        pair = frozenset((first, second))
+        if pair not in self.allowed or self._conflict(pair):
+            return "接口未获授权或存在冲突计划"
+        p = self.proximity(first, second)
+        limits = self.scene["capture"]
+        if not 0 <= p["closing_m_s"] <= limits["closing_m_s"]:
+            return "闭合速度超差"
+        if math.hypot(*p["drift_m_s"]) > limits["drift_m_s"]:
+            return "横向速度超差"
+        if math.hypot(*p["offset_m"]) > limits["offset_m"]:
+            return "横向偏心超差"
+        if p["angle_deg"] > limits["angle_deg"] or abs(p["roll_deg"]) > limits["roll_deg"]:
+            return "轴线或滚转超差"
+        return None
+
+    def _lock(self, first, second):
+        flight = self.flight
+        a = self.state_rows()[self.bodies[first]["index"]]
+        delta = self._relative_state(second, first)
+        ma, mb = (flight.crafts[k].dry_mass_kg + flight.crafts[k].fuel_mass_kg for k in (first, second))
+        offset = delta * (mb / (ma+mb))
+        center = a + offset
+        keep, remove = sorted((flight.body_indices[first], flight.body_indices[second]))
+        flight.bind_pair(None)
+        p = flight.sim.particles[keep]
+        p.x, p.y, p.z, p.vx, p.vy, p.vz = center
+        flight.sim.remove(index=remove, keep_sorted=True)
+        for key, idx in list(flight.body_indices.items()):
+            updated = keep if idx == remove else idx - int(idx > remove)
+            flight.crafts[key].index = flight.body_indices[key] = updated
+        for key, member in ((first, -offset), (second, delta-offset)):
+            flight.rigid_offsets_m[key] = tuple(member[:3].tolist())
+            pose = self._attitudes[key]
+            pose.command(pose.q, None)
+            self.changed_poses.add(key)
+        flight.sim.reset_integrator()
+        flight.bind()
+        self.reader = NativeSampler(flight, self.bodies)
+        self.allowed.discard(frozenset((first, second)))
+        self.locked.update({first: second, second: first})
+        self._shapes = self._layout(self.bodies)
+
+    def _boundary(self, hit):
+        self.service.invalidate()
+        fields = dict(bodies=hit["bodies"], shapes=hit["shapes"], source="Jolt",
+                      attitudes={k: self._attitudes[k].q.tolist() for k in hit["bodies"] if k in self._attitudes})
+        reason = self._capture_error(hit)
+        if reason:
+            self.paused = self._stopped = True
+            self._emit("contact", reason=reason, **fields)
+        else:
+            self._lock(*hit["bodies"])
+            self._emit("locked", **fields)
+
+    def rail(self, snapshot):
+        """The private rewind uses the already-open, verified read-only table."""
+        if (snapshot["rail"]["descriptor"] != self.table.descriptor.to_dict()
+                or snapshot["rail"].get("inertial_origin") != self.inertial_origin):
+            raise ValueError("Invalid flight checkpoint")
+        return self.table
+
+    def _window(self, end):
+        """Stage an accepted window privately until every Jolt interval has an answer."""
+        start = self.time_s
+        flight = self.flight
+        timed = self.window_timings is not None
+        if timed:
+            t0 = time.perf_counter()
+        session = flight._session
+        staged = session is not None and session.stage(flight)
+        # A newly scheduled epoch can change velocities before the inner
+        # transaction starts. Keep both rollback positions distinct then.
+        if not staged:
+            checkpoint = self._checkpoint()
+            history = (flight.nodes.copy(), flight.history.copy(), flight.events.copy())
+
+        def rewind():
+            if staged:
+                session.finish_stage(flight, False)
+            else:
+                self.flight, _ = restore(checkpoint, cache=self)
+                self.flight.nodes, self.flight.history, self.flight.events = history
+                self.reader = NativeSampler(self.flight, self.bodies)
+
+        try:
+            if timed:
+                t1 = time.perf_counter()
+            boundary = flight.advance_to_boundary(end, event_body_ids=())
+            if timed:
+                t2 = time.perf_counter()
+            stop = self.time_s
+            if stop <= start:
+                raise RuntimeError("IAS15 did not advance")
+            # Never bridge an accepted integrator step, a Rail knot, a burn,
+            # or a large change of port orientation in one linear cast.
+            times = {start, stop}
+            times.update(float(t) for t in flight.native.trajectory_intervals()[:, 1] if start < t < stop)
+            dt = self.table.sample_dt
+            knot = (math.floor(start/dt)+1)*dt
+            while knot < stop:
+                times.add(knot)
+                knot += dt
+            max_dt = 1.
+            for _, key, _ in self._shapes[-1]:
+                pose = self._attitudes[key]
+                if pose.remaining:
+                    max_dt = min(max_dt, PORT_SWEEP_RAD/pose.rate)
+                    times.add(min(start + pose.remaining/pose.rate, stop))
+            count = math.ceil((stop-start)/max_dt)
+            times.update(start+(stop-start)*i/count for i in range(1, count))
+            grid = sorted(times)
+            rows = self.reader.sample_trajectory(grid, pair_frame=flight.relative_pair is not None)
+            if timed:
+                t3 = time.perf_counter()
+            for i, t in enumerate(grid[1:]):
+                hits = self._contacts(self._shapes, grid[i], t, rows[i], rows[i+1], epoch=start)
+                if hits:
+                    rewind()
+                    if staged:
+                        session = flight.session
+                        if not session.stage(flight):
+                            raise RuntimeError("Cannot stage Jolt first contact")
+                    self.flight.advance(hits[0]["time_s"])
+                    break
+            if staged:
+                session.finish_stage(flight, session.batch is not None)
+        except BaseException:
+            if not staged or session.staged:
+                rewind()
+            self.paused = True
+            raise
+        elapsed = self.time_s-start
+        if timed:
+            t4 = time.perf_counter()
+            self.window_timings.append(tuple((b-a)*1000 for a,b in ((t0,t1),(t1,t2),(t2,t3),(t3,t4))))
+        for key, pose in self._attitudes.items():
+            if pose.remaining:
+                pose.advance(elapsed)
+                self.changed_poses.add(key)
+        if hits or boundary is not None:
+            self.motion_revision += 1
+        if hits:
+            self._boundary(hits[0])
+
+    def step(self, dt_s=.125):
+        if self._stopped:
+            self.paused = True
+            raise ValueError("本局已接触暂停，请重开或返回")
+        if not math.isfinite(dt_s) or dt_s <= 0:
+            raise ValueError("Invalid step")
+        # Form each real-time deadline from its tick number. Adding 0.05 to
+        # a multi-year clock repeatedly otherwise accumulates a biased error.
+        tick = dt_s == 1/REALTIME_HZ
+        if not tick or self.time_s != self._tick_epoch+self._ticks/REALTIME_HZ:
+            self._tick_epoch, self._ticks = self.time_s, 0
+        end = min(self.end_s, self._tick_epoch+(self._ticks+1)/REALTIME_HZ if tick else self.time_s+dt_s)
+        while self.time_s < end and not self._stopped:
+            self._window(min(end, self.time_s+60.))
+            self._maybe_rebase()
+        if tick:
+            self._ticks += 1
+        self.frame += 1
+        if self.time_s >= self.end_s:
+            self.paused = True

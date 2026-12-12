@@ -4,20 +4,22 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import math
+from pathlib import Path
 import time
 
 from cde2.runtime.delivery import TCPSink
 from cde2.runtime.ipc_channel import BoundaryControlServer
-from cde2.runtime.time_basis import time_basis_from_epoch
+from cde2.maneuvers.model import Units
+from cde2.runtime.time_basis import time_basis_from_metadata
 from cde2.runtime.timing import RuntimeTimingState
-from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
+from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
 from cde2.sim_core.session import SimCoreSession
+from cde2.streams.rail_gravity import G_BY_DISTANCE_UNIT
+from cde2.streams.rail_table import read_rail_header
 
 
-def constellation(world, count):
-    """SI circular initial states on separate, inclined orbital shells."""
-    earth = GravitySourceDesc((0., 0., 0.), 3.986004418e14, 6_371_000.)
-    world.set_analytic_gravity([earth])
+def constellation(world, count, mu, center):
+    """SI circular shells translated by the Earth's current position and velocity."""
     flagship = None
     for i in range(count):
         shell, member = divmod(i, 100)
@@ -26,26 +28,76 @@ def constellation(world, count):
         inclination = (shell % 12) * math.pi / 24
         c, s = math.cos(angle), math.sin(angle)
         ci, si = math.cos(inclination), math.sin(inclination)
-        speed = math.sqrt(earth.mu_m3_s2 / radius)
-        eid = world.spawn(SpawnDesc((radius*c, radius*s*ci, radius*s*si),
-                                   (-speed*s, speed*c*ci, speed*c*si), bounding_radius_m=5.,
+        speed = math.sqrt(mu / radius)
+        p = (center[0]+radius*c, center[1]+radius*s*ci, center[2]+radius*s*si)
+        v = (center[3]-speed*s, center[4]+speed*c*ci, center[5]+speed*c*si)
+        eid = world.spawn(SpawnDesc(p, v, bounding_radius_m=5.,
                                    fuel_mass_kg=250., max_thrust_n=200., faction_id=shell % 8))
         if flagship is None:
             flagship = eid
-    return [("earth", earth)], flagship
+    return flagship
+
+
+def load_rail(world, path):
+    # Pin the file descriptor across header parsing and native mmap. Atomic
+    # Rail adoption cannot mix a previous catalog with the replacement's rows.
+    with Path(path).open("rb") as stream:
+        header, _ = read_rail_header(stream)
+        units = Units.from_metadata(header)
+        gravity = []
+        metadata = {}
+        for i, row in enumerate(header["bodies"]):
+            bid = str(row.get("body_id", f"rail_{i}"))
+            if bid in metadata:
+                raise ValueError(f"Duplicate Rail body ID {bid}")
+            mass = float(row.get("mass_kg", row.get("mass", 0)))
+            mu = float(row.get("gm_m3_s2", row.get("gm", G_BY_DISTANCE_UNIT["m"] * mass)))
+            radius = float(row.get("radius", 0))*units.meters_per_unit
+            gravity.append((bid, RailGravitySource(i, mu, radius)))
+            metadata[bid] = row
+        if len(gravity) != header["body_count"]:
+            raise ValueError("Rail body catalog count mismatch")
+        start = float(header.get("t_start_seconds", 0))
+        if start > world.time_s:
+            world.step(start-world.time_s)
+        world.set_rail_gravity(f"/proc/self/fd/{stream.fileno()}", [s for _, s in gravity], meters_per_unit=0.)
+        end = float(header.get("t_end_seconds", header.get("duration_seconds",
+                    (header["frame_count"]-1)*header["sample_dt_seconds"])))
+        return gravity, metadata, header, end
 
 
 def run(args):
     timing = RuntimeTimingState(time_scale=args.time_scale, output_fps=args.output_fps)
     with ExitStack() as resources:
-        world = resources.enter_context(SimCoreWorld(SimConfig(worker_threads=args.workers, initial_capacity=args.entities)))
-        gravity, flagship = constellation(world, args.entities)
+        config = SimConfig(worker_threads=args.workers, initial_capacity=max(1, args.entities),
+                           integrator_kind=1 if args.rails else 0, rel_tol=1e-12 if args.rails else 1e-9)
+        world = resources.enter_context(SimCoreWorld(config))
+        if args.rails:
+            gravity, metadata, header, rail_end = load_rail(world, args.rails)
+        else:
+            earth = GravitySourceDesc((0., 0., 0.), 3.986004418e14, 6_371_000.)
+            world.set_analytic_gravity([earth])
+            gravity, metadata, header, rail_end = [("earth", earth)], {}, {}, math.inf
+        end = min(args.t_end or math.inf, rail_end)
+        if end <= world.time_s:
+            raise ValueError("End time must follow the start of Rail coverage")
+        if len(gravity) > args.display_limit:
+            raise ValueError("Display limit must accommodate all Rail bodies")
+        flagship = None
+        if args.entities:
+            earth = next(((i, src) for i, (bid, src) in enumerate(gravity) if bid.casefold() == "earth"
+                          or str(metadata.get(bid, {}).get("display_name", "")).casefold() == "earth"), None)
+            if earth is None or earth[1].mu_m3_s2 <= 0:
+                raise ValueError("A massive Earth is required for the initial constellation")
+            center = world.sample_gravity_body(getattr(earth[1], "rail_body_index", earth[0]), [world.time_s])[0]
+            flagship = constellation(world, args.entities, earth[1].mu_m3_s2, center)
         bridge = WebDisplayBridge(world, gravity_sources=gravity, max_display_entities=args.display_limit-len(gravity),
-                                  position_scale=args.position_scale)
+                                  position_scale=args.position_scale, gravity_metadata=metadata)
         bridge.flagship = flagship
-        session = SimCoreSession(bridge, timing)
+        session = SimCoreSession(bridge, timing, coverage_end=rail_end)
+        bridge.sampling_kind = "sim-core-dop853-v1" if args.rails else "sim-core-dopri54-v1"
         resources.callback(session.close)
-        basis = time_basis_from_epoch(args.epoch_utcgregorian) if args.epoch_utcgregorian else None
+        basis = time_basis_from_metadata(header, override_epoch=args.epoch_utcgregorian)
 
         def packets(baseline=False):
             output = session.snapshot(baseline=baseline)
@@ -65,21 +117,23 @@ def run(args):
         next_step = next_display = time.monotonic()
         version = -1
 
-        def direct(command):
+        def handle(command, *, reverse=False):
             reply = session.handle(command)
-            if reply["type"] == "runtime_timing":
-                if reply.get("paused") and session.dirty_display:
-                    for packet in packets():
-                        sink.write(packet)
+            immediate = (reply.get("ok") and command.get("command") == "add_body" or
+                         reply["type"] == "runtime_timing" and reply.get("paused"))
+            if immediate and session.dirty_display:
+                for packet in packets():
+                    sink.write(packet)
+            if reverse or reply["type"] in ("runtime_timing", "body_visuals"):
                 sink.write(reply)
             return reply
 
-        while args.t_end == 0 or world.time_s < args.t_end:
+        while world.time_s < end:
             timing.activity.clear()
             if control:
-                control.drain(direct)
+                control.drain(handle)
             for command in sink.pop_commands():
-                sink.write(session.handle(command))
+                handle(command, reverse=True)
             clock = timing.snapshot()
             now = time.monotonic()
             if version != clock.version:
@@ -101,7 +155,10 @@ def run(args):
             if args.realtime and now < next_step:
                 timing.activity.wait(max(0, min(next_step, next_display) - now))
                 continue
-            dt = min(args.dt, args.t_end-world.time_s) if args.t_end else args.dt
+            dt = args.dt
+            if args.realtime and clock.time_scale > 1 and args.entities + len(bridge.pinned) <= 64:
+                dt = min(max(dt, clock.time_scale/clock.output_fps), 60.)
+            dt = min(dt, end-world.time_s)
             events = session.step(dt)
             if events:
                 sink.write(events)
@@ -119,6 +176,7 @@ def main():
     parser.add_argument("--control-host", choices=loopback, default="127.0.0.1")
     parser.add_argument("--control-port", type=int, default=0)
     parser.add_argument("--entities", type=int, default=10_000)
+    parser.add_argument("--rails", type=Path, help="Standard Rail gravity and body catalog")
     parser.add_argument("--display-limit", type=int, default=512)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--dt", type=float, default=.1)
@@ -129,7 +187,7 @@ def main():
     parser.add_argument("--epoch-utcgregorian", default="")
     parser.add_argument("--realtime", action="store_true")
     args = parser.parse_args()
-    if (not 0 < args.port <= 65535 or not 0 <= args.control_port <= 65535 or args.entities < 1
+    if (not 0 < args.port <= 65535 or not 0 <= args.control_port <= 65535 or args.entities < (0 if args.rails else 1)
             or not 2 <= args.display_limit <= 1024 or args.workers < 0 or args.t_end < 0
             or not math.isfinite(args.t_end) or not .001 <= args.output_fps <= 240
             or not all(math.isfinite(x) and x > 0 for x in (args.dt, args.time_scale, args.position_scale))):

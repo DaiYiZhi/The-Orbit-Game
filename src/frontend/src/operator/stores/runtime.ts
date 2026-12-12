@@ -116,7 +116,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
     },
     async execute(action: OperatorAction, options: { runId?: string; params?: Record<string, unknown> } = {}): Promise<ActionResponse | null> {
       const safetyActions = new Set<OperatorAction>([
-        "process.stopGame",
+        "process.stopGame", "process.stopFlight",
         "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
         "system.stopAll", "system.shutdown",
       ]);
@@ -129,7 +129,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       }
       const config = useOperatorConfigStore();
       const safeAgainstInvalidDraft = new Set<OperatorAction>([
-        "process.stopGame",
+        "process.stopGame", "process.stopFlight", "workflow.startFlight",
         "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
         "system.stopAll", "system.shutdown", "system.openDashboard",
       ]);
@@ -144,6 +144,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       try {
         const stopSlots: Partial<Record<OperatorAction, string>> = {
           "process.stopGame": "game",
+          "process.stopFlight": "flight",
           "process.stopDashboard": "dashboard", "process.stopStreamer": "streamer", "process.stopJolt": "jolt",
           "process.stopJoltBuild": "jolt_build",
           "ephemeris.stop": "ephemeris",
@@ -153,7 +154,10 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
           this.error = `${stopSlots[action]} 没有可停止的 active run`;
           return null;
         }
-        const response = await sendAction({ action, configRevision: config.revision, previewHash: config.preview.previewHash, runId, params: options.params });
+        // The flight viewer attaches to the running Dashboard. Keep unsaved edits local.
+        const active = action === "workflow.startFlight" && config.dirty ? await getBootstrap() : null;
+        const response = await sendAction({ action, configRevision: active?.revision ?? config.revision,
+          previewHash: active?.previews.previewHash ?? config.preview.previewHash, runId, params: options.params });
         if (response.processes) this.setProcesses(response.processes);
         if (response.services) this.applyServices(response.services);
         if (response.dashboardUrl) config.dashboardUrl = response.dashboardUrl;

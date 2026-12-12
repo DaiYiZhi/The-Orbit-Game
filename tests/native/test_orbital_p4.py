@@ -13,6 +13,31 @@ from cde2.streams.rail_table import RailTable
 from tests.unit.test_orbital_p4 import fixture
 
 
+def test_inertial_origin_is_constant_velocity_across_irregular_last_interval(tmp_path):
+    # x = 1e8 + t^3 - 2t, so translating by the initial tangent leaves t^3.
+    start = 1.e8
+    table = RailTable(fixture(tmp_path/'inertial.trk', start=start))
+    try:
+        sim = rebound.Simulation()
+        sim.G = 0
+        core = NativeContext(sim)
+        core.configure_rail(table, 0, [], 0, 'earth')
+        for t in (0., 10., 12.25, 17., 2.5, 9., 11., 0.):
+            expected = [t**3, 0., 0., 3*t*t, 0., 0.]
+            np.testing.assert_allclose(core.rail_sample(start+t), expected, rtol=0, atol=1e-12)
+            np.testing.assert_array_equal(core.external_state('earth', start+t), core.rail_sample(start+t))
+        with pytest.raises(ValueError):
+            core.configure_rail(table, 0, [], 0, 'missing')
+        assert core.lib.cde2_fc_rail_inertial_v2(ct.byref(sim), table._file.fileno(), table.data_offset,
+            3, 1, 10., 0., 0., None, None, 0, start, start+17, 1) != 0
+        assert core.external_state('earth', start)[0] == 0.
+        # The source and a legacy-configured context still use the SSB frame.
+        core.configure_rail(table, 0, [], 0)
+        assert core.external_state('earth', start)[0] == table.sample(start)[0][0] == 1.e8
+    finally:
+        table.close()
+
+
 @pytest.mark.parametrize('start,dt', [(0.,10.),(1e8,10.),(1e12,10.1)])
 def test_python_flight_and_jolt_match_and_old_abi_rejects(tmp_path,start,dt):
     path=fixture(tmp_path/'rail.trk',start=start,dt=dt)

@@ -35,8 +35,10 @@
         <PathField v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" :filters="[{ name: 'REBOUND input', patterns: ['*.bin', '*.json'] }]" />
         <PathField v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
         <template v-else>
+          <label class="op-toggle"><input v-model="draft.streamer.simUseRails" type="checkbox"><span>加载标准 Rail 星历（太阳系）</span></label>
+          <PathField v-if="draft.streamer.simUseRails" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
           <TextField v-model="draft.streamer.simEntities" label="仿真航天器数量" path="streamer.simEntities" numeric />
-          <TextField v-model="draft.streamer.displayLimit" label="显示名册上限（含地球）" path="streamer.displayLimit" numeric />
+          <TextField v-model="draft.streamer.displayLimit" label="显示名册上限（含天体）" path="streamer.displayLimit" numeric />
         </template>
       </div>
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import select
 import struct
 import subprocess
+from threading import Lock
 
 import numpy as np
 
@@ -16,6 +17,8 @@ from cde2.runtime.paths import runtime_paths
 
 
 _MAGIC = b"CDE2ENC1"
+_FLIGHT_MAGIC = b"CDE2FLT1"
+_INTERVAL = struct.Struct("<dd")
 _COUNT = struct.Struct("<I")
 _PAIR = struct.Struct("<8d")
 _HIT = struct.Struct("<IIdI")
@@ -31,14 +34,16 @@ class Contact:
 
 
 class JoltContacts:
-    def __init__(self, executable: Path | None = None):
+    def __init__(self, executable: Path | None = None, *, flight=False):
         program = executable or os.environ.get("CDE2_JOLT_EXECUTABLE") or runtime_paths().app_root / "bin/JoltConsumer"
-        self.process = subprocess.Popen([str(program), "--encounter-frames"], bufsize=0,
+        self.flight = flight
+        self._lock = Lock()
+        self.process = subprocess.Popen([str(program), "--flight-frames" if flight else "--encounter-frames"], bufsize=0,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.last_candidate_count = 0
         try:
             os.set_blocking(self.process.stdin.fileno(), False)
-            if self._read_exact(len(_MAGIC)) != _MAGIC:
+            if self._read_exact(len(_MAGIC)) != (_FLIGHT_MAGIC if flight else _MAGIC):
                 raise RuntimeError("Unexpected Jolt encounter protocol")
         except BaseException:
             self.close()
@@ -67,12 +72,19 @@ class JoltContacts:
             sent = os.write(fd, remaining)
             remaining = remaining[sent:]
 
-    def _hits(self, request, payload):
+    def _hits(self, request, payload, *, interval=None, owners=None):
         """Drain one reply completely before allowing another frame onto the pipe."""
+        if (interval is not None) != self.flight:
+            raise ValueError("Wrong Jolt query mode")
         body_count = 2 if request == _MARKER else request
         try:
             self._write(_COUNT.pack(request))
+            if self.flight:
+                self._write(interval)
+                self._write(owners)
             self._write(payload)
+            if self.flight and self._read_exact(_INTERVAL.size) != interval:
+                raise RuntimeError("Jolt reply belongs to a different interval")
             tail = b""
             while True:
                 data = tail + self._read(64 * 1024)
@@ -123,6 +135,26 @@ class JoltContacts:
                     for a, b, fraction, _ in self._hits(len(ids), rows)]
         contacts.sort(key=lambda event: (event.time_s, event.bodies))
         return contacts
+
+    def shapes(self, keys, owners, rows, start_s, end_s):
+        """Run a stateless Jolt sweep. Keys are (stable body ID, shape ID)."""
+        n = len(keys)
+        if (n > _MAX_BODIES or rows.shape != (n, 7) or rows.dtype != np.dtype("<f8")
+                or not rows.flags.c_contiguous or owners.shape != (n,) or owners.dtype != np.dtype("<u4")
+                or not owners.flags.c_contiguous or not np.isfinite(rows).all() or np.any(rows[:, 0] <= 0)
+                or not math.isfinite(start_s) or not math.isfinite(end_s) or end_s < start_s):
+            raise ValueError("Invalid flight shape frame")
+        interval = _INTERVAL.pack(start_s, end_s)
+        with self._lock:
+            hits = list(self._hits(n, rows, interval=interval, owners=owners))
+        results = [
+            dict(time_s=start_s + fraction * (end_s - start_s), bodies=[keys[a][0], keys[b][0]],
+                 shapes=[keys[a][1], keys[b][1]], touching=touching)
+            for a, b, fraction, touching in hits
+        ]
+        # Never prefer capture over a simultaneous hull strike.
+        results.sort(key=lambda hit: (hit["time_s"], "hull" not in hit["shapes"], hit["bodies"]))
+        return results
 
     def between(self, radii, before, after, start_s, step_s):
         """Mapping-based entry point for callers without a packed encounter frame."""

@@ -8,7 +8,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .model import G0, Direction, ManeuverError, Plan, Segment, Units, add, orbital_basis, scale
+from .model import Direction, ManeuverError, Plan, Segment, Units, add, orbital_basis, scale, unit
+
+
+# Private sampler selector. Public maneuver identifiers cannot contain '@'.
+PAIR_DELTA = "@pair_delta"
+_ZERO_STATE = ((0., 0., 0.), (0., 0., 0.))
 
 
 @dataclass
@@ -50,6 +55,7 @@ class Execution:
     applied: set[str] = field(default_factory=set)
     observed: set[str] = field(default_factory=set)
     error: str = ""
+    origin: tuple | None = None
     _compiled: Any = field(default=None, repr=False, compare=False)
 
     def __getstate__(self):
@@ -89,6 +95,10 @@ class FlightDynamics:
         self.sim = sim
         self.units = units
         self.body_indices = dict(body_indices)
+        # Optional non-rotating docked members share one particle at their
+        # centre of mass. No offset enters the gravitational force law.
+        self.rigid_offsets_m: dict[str, tuple] = {}
+        self.relative_pair: tuple[str, str] | None = None
         self.external_state = external_state
         self.gravity = gravity
         if native is None and gravity is None and external_state is None and sim.integrator == "ias15":
@@ -96,6 +106,10 @@ class FlightDynamics:
             if enabled():
                 native = NativeContext(sim)
         self.native = native
+        self._session = None
+        self._reset_forces = False
+        self.replacement_origins = {}
+        self.node_sequence = 0
         self.grouping_policy = "single-v1"
         self.crafts: dict[str, Craft] = {}
         self.executions: dict[str, Execution] = {}
@@ -124,6 +138,41 @@ class FlightDynamics:
             return self.body_indices[body_id]
         return -2-self.native.rail_indices[body_id] if body_id in self.native.rail_indices else -1
 
+    def bind_pair(self, pair):
+        """Bind a free pair already stored as relative state and inertial anchor."""
+        if self.native is None or self.native.groups is not None:
+            raise ValueError("A relative pair requires one native Rail integrator")
+        indices = (-1, -1) if pair is None else tuple(self.body_indices[key] for key in pair)
+        self.native.relative_pair(*indices)
+        self.relative_pair = pair
+        self.rebind()
+
+    def rebind(self):
+        """Invalidate numeric slots at a roster, pair or schedule boundary."""
+        self._session = None
+        if self.native is not None and self.native.groups is not None:
+            self.native.groups.invalidate_dependencies()
+
+    @property
+    def session(self):
+        if self._session is None:
+            from .session import Session
+            self._session = Session(self)
+        return self._session
+
+    def _target_origin(self, plan):
+        settings = getattr(self.native, "_rail_settings", None)
+        if not settings or not any(s.direction.mode == "target" for s in plan.segments):
+            return None
+        frame = settings[-1]
+        if isinstance(frame, dict):
+            return frame["epoch_s"], tuple(x/self.units.meters_per_unit for x in
+                (*frame["position_ssb_m"], *frame["velocity_ssb_m_s"]))
+        if isinstance(frame, str):
+            table = settings[0]
+            return table.start, tuple(table.sample_selected(table.start, [self.native.rail_indices[frame]])[0])
+        return 0., (0.,)*6
+
     def _native_plan(self, execution):
         if self.native is None:
             return None
@@ -136,7 +185,7 @@ class FlightDynamics:
             return current
         refs = {s.direction.reference_body_id for s in execution.plan.segments if s.direction.reference_body_id}
         execution._compiled = NativePlan(execution.plan, execution.initial_fuel_kg, craft.dry_mass_kg,
-                                         {body: self._reference_index(body) for body in sorted(refs)})
+                                         {body: self._reference_index(body) for body in sorted(refs)}, execution.origin)
         return execution._compiled
 
     def register(self, body_id: str, index: int, dry: float = 850, fuel: float = 100) -> None:
@@ -147,6 +196,8 @@ class FlightDynamics:
         body_id, index = value.body_id, value.index
         if index >= self.sim.N:
             raise ManeuverError("invalid_body", "Spacecraft particle is missing from the numerical state")
+        if self.body_indices.get(body_id) != index:
+            self.rebind()
         self.body_indices[body_id] = index
         if body_id in self.crafts:
             self.crafts[body_id].index = index
@@ -155,10 +206,21 @@ class FlightDynamics:
 
     def state(self, body_id: str, t: float, sim: Any | None = None) -> tuple:
         current = self.sim if sim is None else sim
-        if body_id in self.body_indices:
-            p = current.particles[self.body_indices[body_id]]
+        if body_id == PAIR_DELTA and self.relative_pair:
+            p = current.particles[self.body_indices[self.relative_pair[0]]]
             k = self.units.meters_per_unit
             return (p.x*k, p.y*k, p.z*k), (p.vx*k, p.vy*k, p.vz*k)
+        if body_id in self.body_indices:
+            k = self.units.meters_per_unit
+            p = current.particles[self.body_indices[body_id]]
+            if self.relative_pair and body_id == self.relative_pair[0]:
+                anchor = current.particles[self.body_indices[self.relative_pair[1]]]
+                return ((p.x+anchor.x)*k, (p.y+anchor.y)*k, (p.z+anchor.z)*k), (
+                    (p.vx+anchor.vx)*k, (p.vy+anchor.vy)*k, (p.vz+anchor.vz)*k)
+            position = (p.x*k, p.y*k, p.z*k)
+            if body_id in self.rigid_offsets_m:
+                position = add(position, self.rigid_offsets_m[body_id])
+            return position, (p.vx*k, p.vy*k, p.vz*k)
         if self.external_state is not None:
             result = self.external_state(body_id, t)
             if result is not None:
@@ -166,12 +228,40 @@ class FlightDynamics:
                 return tuple(x*k for x in result[:3]), tuple(x*k for x in result[3:6])
         raise ManeuverError("reference_missing", f"Body {body_id!r} is not present in this runtime")
 
+    def _orbital_state(self, body_id: str, ref: str, t: float, sim: Any | None = None) -> tuple:
+        pair = self.relative_pair
+        if pair and (body_id, ref) in (pair, pair[::-1]):
+            delta = self.state(PAIR_DELTA, t, sim)
+            return delta if body_id == pair[0] else tuple(scale(v, -1) for v in delta)
+        p, v = self.state(body_id, t, sim)
+        rp, rv = self.state(ref, t, sim)
+        return add(p, scale(rp, -1)), add(v, scale(rv, -1))
+
     def direction(self, direction: Direction, body_id: str, t: float, elapsed: float, sim: Any | None = None) -> tuple:
+        if direction.reference_body_id:
+            relative = self._orbital_state(body_id, direction.reference_body_id, t, sim)
+            return direction.at(elapsed, *relative, _ZERO_STATE)
         position, velocity = self.state(body_id, t, sim)
-        reference = self.state(direction.reference_body_id, t, sim) if direction.reference_body_id else None
-        return direction.at(elapsed, position, velocity, reference)
+        if direction.mode == "target" and body_id in self.executions:
+            return self._target_direction(self.executions[body_id], direction, position, t)
+        return direction.at(elapsed, position, velocity, None)
+
+    def _target_direction(self, execution, direction, position, t):
+        """Translate the fixed point at the requested time, including the boost."""
+        settings = getattr(self.native, "_rail_settings", None)
+        current = settings[-1] if settings else None
+        if execution.origin is None or not isinstance(current, dict):
+            return direction.at(0, position, (), None)
+        epoch, old = execution.origin
+        k = self.units.meters_per_unit
+        return unit(tuple(math.fsum((direction.point_m[j], -position[j],
+            old[j]*k, -current["position_ssb_m"][j], (t-epoch)*old[j+3]*k,
+            (current["epoch_s"]-t)*current["velocity_ssb_m_s"][j])) for j in range(3)))
 
     def validate(self, plan: Plan, t: float, *, epoch: float | None = None, fuel: float | None = None) -> None:
+        if plan.body_id in self.rigid_offsets_m or any(
+                s.direction.reference_body_id in self.rigid_offsets_m for s in plan.segments):
+            raise ManeuverError("locked", "Docked members cannot propel or define a maneuver frame")
         craft = self.crafts.get(plan.body_id)
         if craft is None:
             raise ManeuverError("ineligible_target", "Only runtime-owned dynamic spacecraft accept maneuvers")
@@ -200,6 +290,7 @@ class FlightDynamics:
             if plan.body_id in self.replacements:
                 raise ManeuverError("revision_pending", "A confirmed revision is already scheduled")
             self.validate(plan, now, epoch=start, fuel=old.committed_fuel_at(start, craft.dry_mass_kg))
+            self.replacement_origins[plan.body_id] = self._target_origin(plan)
             self.replacements[plan.body_id] = (start, plan)
         else:
             if active or plan.body_id in self.replacements:
@@ -207,11 +298,18 @@ class FlightDynamics:
             if old is not None and old.plan.id == plan.id and plan.revision <= old.plan.revision:
                 raise ManeuverError("revision_conflict", "A previously executed revision cannot be submitted again")
             self.validate(plan, now, epoch=start)
-            self.executions[plan.body_id] = Execution(plan, start, craft.fuel_mass_kg)
+            self.executions[plan.body_id] = Execution(plan, start, craft.fuel_mass_kg,
+                                                       origin=self._target_origin(plan))
+        self.rebind()
 
     def abort(self, body_id: str, reason: str = "user_abort") -> None:
         execution = self.executions.get(body_id)
-        self.replacements.pop(body_id, None)
+        if self.native is not None and execution and execution.status in {"scheduled", "running"}:
+            self.session.abort(self, body_id, reason)
+            return
+        if self.replacements.pop(body_id, None):
+            self.replacement_origins.pop(body_id, None)
+            self.rebind()
         if execution and execution.status in {"scheduled", "running"}:
             execution.status = "aborted" if reason == "user_abort" else "failed"
             execution.error = reason
@@ -226,28 +324,36 @@ class FlightDynamics:
         ref = segment.direction.reference_body_id
         rtn = None
         if ref:
-            rp, rv = self.state(ref, t)
-            rtn = orbital_basis(add(position, scale(rp, -1)), add(velocity, scale(rv, -1)), "RTN")
+            rtn = orbital_basis(*self._orbital_state(execution.plan.body_id, ref, t), "RTN")
         direction = self.direction(segment.direction, execution.plan.body_id, t, 0)
+        refs = {key: {"position_m": state[0], "velocity_m_s": state[1]}
+                for key in self.node_reference_ids if key != PAIR_DELTA for state in [self.state(key, t)]}
+        self._append_node(execution, segment, t, position, velocity, direction, rtn, refs)
+
+    def _append_node(self, execution, segment, t, position, velocity, direction, rtn, refs):
+        self.node_sequence += 1
+        ref = segment.direction.reference_body_id
+        settings = getattr(self.native, "_rail_settings", None)
+        origin = settings[-1] if settings else None
+        frame = ({"origin_revision": origin["revision"], "inertial_origin": copy.deepcopy(origin)}
+                 if isinstance(origin, dict) and "revision" in origin else {})
         self.nodes.append({"node_id": segment.id, "segment_id": segment.id, "plan_id": execution.plan.id,
+                           **frame,
                            "revision": execution.plan.revision, "body_id": execution.plan.body_id, "time_s": t,
                            "kind": segment.kind, "position_m": position, "velocity_m_s": velocity,
                            "direction_inertial": direction, "basis_rtn": rtn, "reference_body_id": ref,
-                           "reference_states": {body_id: {"position_m": state[0], "velocity_m_s": state[1]}
-                                                for body_id in self.node_reference_ids
-                                                for state in [self.state(body_id, t)]},
+                           "reference_states": refs,
                            "delta_v_m_s": segment.delta_v_m_s, "duration_s": segment.duration_s,
                            "editable": {"time": True, "delta_v": segment.kind == "impulse", "direction": True}})
         execution.observed.add(segment.id)
 
     def _due(self) -> None:
-        if self.native is not None and self.native.groups is not None:
-            self.native.groups.prepare()
-            # Event order is independent of insertion order and worker count.
-            self.executions = dict(sorted(self.executions.items()))
-            self.replacements = dict(sorted(self.replacements.items()))
+        if self.native is not None:
+            self.session.synchronize(self)
+            return
+        # Isolated diagnostic backend only.
         now = float(self.sim.t)
-        previous_forces = {key: segment.id for key, segment in self._forces.items()}
+        previous_forces = self._forces
         for body_id, (start, plan) in list(self.replacements.items()):
             if start <= now:
                 old = self.executions[body_id]
@@ -257,29 +363,22 @@ class FlightDynamics:
                 self.executions[body_id] = Execution(plan, start, craft.fuel_mass_kg)
                 del self.replacements[body_id]
         self._forces = {}
-        for body_id, execution in self.executions.items():
+        deltas = []
+        for body_id, execution in sorted(self.executions.items()):
             if execution.status not in {"scheduled", "running"} or now < execution.start_time_s:
                 continue
             craft = self.crafts[body_id]
             execution.status = "running"
             try:
-                compiled = self._native_plan(execution)
-                for segment in compiled.due(now, execution.start_time_s) if compiled else execution.plan.segments:
+                for segment in execution.plan.segments:
                     start = execution.start_time_s + segment.start_s
                     if now == start:
                         self._node(execution, segment)
                     if segment.kind == "impulse" and start <= now and segment.id not in execution.applied:
-                        if compiled is not None:
-                            self.native.kick(compiled, segment.id, craft.index, self.units.meters_per_unit)
-                        else:
-                            direction = self.direction(segment.direction, body_id, now, 0)
-                            delta = scale(direction, segment.delta_v_m_s / self.units.meters_per_unit)
-                            p = self.sim.particles[craft.index]
-                            p.vx += delta[0]
-                            p.vy += delta[1]
-                            p.vz += delta[2]
+                        direction = self.direction(segment.direction, body_id, now, 0)
+                        delta = scale(direction, segment.delta_v_m_s / self.units.meters_per_unit)
+                        deltas.append((craft.index, delta))
                         execution.applied.add(segment.id)
-                        self.sim.reset_integrator()
                 craft.fuel_mass_kg = execution.fuel_at(now, craft.dry_mass_kg)
                 if now >= execution.start_time_s + execution.plan.duration_s:
                     execution.status = "completed"
@@ -294,16 +393,17 @@ class FlightDynamics:
                 self.abort(body_id, f"{exc.code}: {exc}")
         self.history = self.history[-256:]
         self.nodes = self.nodes[-2048:]
-        if previous_forces != {key: segment.id for key, segment in self._forces.items()}:
+        for index, delta in deltas:
+            p = self.sim.particles[index]
+            p.vx += delta[0]
+            p.vy += delta[1]
+            p.vz += delta[2]
+        if previous_forces != self._forces or deltas:
             gravity = self.sim.gravity
             self.sim.reset_integrator()
             self.sim.gravity = gravity
-            self.sim.dt = min(abs(self.sim.dt), 1.0)
-        if self.native is not None:
-            self.native.set_burns([(self._native_plan(self.executions[body_id]), self.crafts[body_id].index,
-                segment.id, self.executions[body_id].start_time_s) for body_id, segment in self._forces.items()],
-                self.units.meters_per_unit)
-            self.bind()  # reset_integrator restores BASIC gravity; Rail must restore NONE.
+            if previous_forces != self._forces:
+                self.sim.dt = min(abs(self.sim.dt), 1.0)
 
     def _additional_forces(self, ptr: Any) -> None:
         sim = ptr.contents if hasattr(ptr, "contents") else ptr
@@ -347,19 +447,21 @@ class FlightDynamics:
             craft = self.crafts[body]
             mass = craft.dry_mass_kg + execution.fuel_at(t, craft.dry_mass_kg)
             reference = segment.direction.reference_body_id
-            direction = segment.direction.at(elapsed, *state_at(body), state_at(reference) if reference else None)
+            if segment.direction.mode == "target":
+                direction = self._target_direction(execution, segment.direction, state_at(body)[0], t)
+            else:
+                direction = segment.direction.at(elapsed, *state_at(body), state_at(reference) if reference else None)
             result[body] = scale(direction, segment.thrust(elapsed) * factor / mass)
         return result
 
     def _next_boundary(self, target: float) -> float:
+        if self.native is not None:
+            self.session.synchronize(self)
+            return min(target, self.session.next)
         now = float(self.sim.t)
         result = target
         for execution in self.executions.values():
             if execution.status not in {"scheduled", "running"}:
-                continue
-            compiled = self._native_plan(execution)
-            if compiled is not None:
-                result = compiled.next_boundary(now, execution.start_time_s, result)
                 continue
             for segment in execution.plan.segments:
                 times = [segment.start_s, segment.end_s]
@@ -375,26 +477,18 @@ class FlightDynamics:
         return result
 
     def advance(self, target: float) -> None:
-        if target < self.sim.t:
+        if not math.isfinite(target) or target < self.sim.t:
             raise ManeuverError("backward_seek", "Backward propagation of maneuver history is unsupported")
+        if self.native is not None:
+            self.session.advance(self, target)
+            return
         self._due()
         while self.sim.t < target:
             boundary = self._next_boundary(target)
             before = float(self.sim.t)
             checkpoint = [(p.x, p.y, p.z, p.vx, p.vy, p.vz) for p in self.sim.particles] if self._forces and self.native is None else None
             self._force_errors = {}
-            if self.native is not None:
-                code = self.native.advance(boundary)
-                if code:
-                    from .native import error_message
-                    if not self._forces or code >= 10 or (self.native.failed_particle < 0 and code != 9):
-                        raise ManeuverError("propagation_failed", error_message(code))
-                    for body_id in self._forces:
-                        if self.crafts[body_id].index == self.native.failed_particle or code == 9:
-                            self.abort(body_id, error_message(code))
-                    self._due()
-                    continue
-            elif self.sim.N:
+            if self.sim.N:
                 self.sim.integrate(boundary, exact_finish_time=1)
             else:
                 self.sim.t = boundary
@@ -425,14 +519,28 @@ class FlightDynamics:
         # preserve function pointers. Workers always reconstruct/bind them.
         result = {"simulation": self.sim.__reduce__()[1][0], "time_s": float(self.sim.t), "units": self.units,
                 "numerical_policy": "ias15-accepted-trajectory-v1" if self.native is not None else "exact-output-stops",
-                "body_indices": dict(self.body_indices), "crafts": copy.deepcopy(self.crafts),
+                "body_indices": dict(self.body_indices),
+                # Craft has only scalar fields. Clone the ledger without a
+                # recursive traversal of thousands of records on every rewind.
+                "crafts": {k: Craft(c.body_id, c.index, c.dry_mass_kg, c.fuel_mass_kg)
+                           for k, c in self.crafts.items()},
                 "executions": copy.deepcopy(self.executions), "replacements": copy.deepcopy(self.replacements)}
         result["rail_grouping"] = self.grouping_policy
+        result["session_version"] = 1
+        result["force_signature"] = {body: (self.executions[body].plan.revision, segment.id)
+                                     for body, segment in self._forces.items()}
+        result["replacement_origins"] = self.replacement_origins.copy()
+        result["node_sequence"] = self.node_sequence
+        result["history"] = copy.deepcopy(self.history)
+        if self.relative_pair:
+            result["relative_pair"] = self.relative_pair
+        if self.rigid_offsets_m:
+            result["rigid_offsets_m"] = dict(self.rigid_offsets_m)
         if self.native is not None and self.native.groups is not None:
             result["group_states"] = self.native.groups.snapshot()
         return result
 
-    def advance_to_boundary(self, target: float, *, event_body_ids=()) -> dict | None:
+    def advance_to_boundary(self, target: float, *, event_body_ids=None) -> dict | None:
         """One sealed native transaction, ending no later than the next event.
 
         Callers consume the sealed coverage before continuing. Display requests
@@ -442,39 +550,14 @@ class FlightDynamics:
             raise ManeuverError("sampling_unavailable", "Accepted trajectories require native IAS15")
         if not math.isfinite(target) or target < self.sim.t:
             raise ManeuverError("backward_seek", "Invalid trajectory boundary")
-        self._due()
-        if target == self.sim.t:
-            return None
-        event_time = self._next_boundary(math.inf)
-        boundary = min(target, event_time)
-        self._window_burns = tuple((k, self.executions[k], s) for k, s in self._forces.items())
-        code = self.native.advance_to_boundary(boundary)
-        if code:
-            from .native import error_message
-            if not self._forces or code >= 10 or (self.native.failed_particle < 0 and code != 9):
-                raise ManeuverError("propagation_failed", error_message(code))
-            for body_id in tuple(self._forces):
-                if self.crafts[body_id].index == self.native.failed_particle or code == 9:
-                    self.abort(body_id, error_message(code))
-            self._due()
-            return self.advance_to_boundary(target, event_body_ids=event_body_ids)
-        now = float(self.sim.t)
-        event = None
-        if now == event_time:
-            ids = tuple(dict.fromkeys((*self.crafts, *event_body_ids)))
-            event = {"time_s": now, "kind": "exact-event", "left": {body: self.state(body, now) for body in ids}}
-        self._due()
-        if event is not None:
-            event["right"] = {body: self.state(body, now) for body in event["left"]}
-            event["continuous"] = event["left"] == event["right"]
-        return event
+        return self.session.advance(self, target, record=True, event_body_ids=event_body_ids)
 
     def status(self, body_ids: Iterable[str] | None = None) -> list[dict[str, Any]]:
         result = []
         for body_id in self.crafts if body_ids is None else body_ids:
             craft = self.crafts[body_id]
             execution = self.executions.get(body_id)
-            segment = execution.active(float(self.sim.t)) if execution else None
+            segment = self._forces.get(body_id) if self.native else execution.active(float(self.sim.t)) if execution else None
             result.append({"body_id": body_id, "dry_mass_kg": craft.dry_mass_kg, "fuel_mass_kg": craft.fuel_mass_kg,
                            "status": execution.status if execution else "idle", "plan": execution.plan.to_dict() if execution else None,
                            "start_time_s": execution.start_time_s if execution else None,

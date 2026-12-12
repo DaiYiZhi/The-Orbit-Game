@@ -269,6 +269,95 @@ $benchArgs = @('exec', '--', 'env', 'PYTHONPATH=src', 'python', 'tools/benchmark
 
 近距视图在模型首次进入显示范围时创建 `MultiMesh` 批次，相同资源路径共用该批次。基准回放通过每局第一个快照提供船型绑定，与安装版的交会连接一致。[船型与资源配置](../QUICKSTART_zh-CN.md#配置船型模型和动力)
 
+### Godot 2000 船压力基准
+
+在 Windows 源根用 PowerShell 运行。先完成当前 Release 的构建与校验。下面两个受管 WSL 诊断分别测量带渲染的交会过程和无机动的服务端开销，完整测试门禁仍按上文执行。[本机关卡协议](runtime-protocol.md#local-stress-scene)说明了订阅范围和授权条件。
+
+先读取当前 Windows 安装记录中的 WSL 路径和运行环境。若构建时单独传了 `-InstallRoot`，请将 `$installRoot` 设为该 Windows 目录。两个脚本的 `--installation` 指向含 `runtime-manifest.json` 的已校验 WSL 安装根，`--output` 接受外部 Windows 或 Linux 绝对目录。每轮使用新的报告目录。
+
+```powershell
+$installRoot = $env:CDE2_INSTALL_ROOT
+if (-not $installRoot) { $installRoot = Join-Path (Split-Path -Parent $PWD.Path) 'cde2_runtime' }
+$current = Get-Content -LiteralPath (Join-Path $installRoot 'current.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$record = Get-Content -LiteralPath (Join-Path $installRoot $current.installationRecord) -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($record.config -ne 'Release' -or $record.runtimeDigest -ne $current.runtimeDigest) {
+    throw '请先选择已校验的 Release 安装'
+}
+$installation = $record.wsl.payloadRoot
+$reports = Join-Path $record.tempRoot ('reports\flight-' + [guid]::NewGuid().ToString('N'))
+$runner = @{
+    Config = 'Release'
+    Distro = $record.wsl.distro
+    WslUser = $record.wsl.user
+    CondaBase = $record.wsl.condaBase
+    CondaPrefix = $record.wsl.condaPrefix
+}
+```
+
+**带渲染的交会与锁定**需要 WSLg 和 [Godot 4.6](../QUICKSTART_zh-CN.md#试玩-godot-地月交会)。脚本在临时副本中打开真实窗口和本机 WebSocket，等待 2000 艘船的暂停首帧及通过审查的预览，随后在诊断窗口中模拟确认机动与授权锁定。
+
+```powershell
+$renderArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
+    '--installation', $installation, '--output', (Join-Path $reports 'render'),
+    '--stress', '--no-captures')
+.\tools\wsl\run.ps1 @runner -DevArguments $renderArgs
+```
+
+- `--stress` 固定以 1× 推进 28 仿真秒，前 10 秒巡览地球、月球、金星和火星系统质心，随后切换到近距交会。全程保留双船遥测侧栏。脚本核对每个天区各 500 条参考轨道、近距隐藏背景线、两次点火、Jolt 锁定和最终结果。成功要求进程正常退出、日志无 `ERROR:` 且恰有一条 `ok=true` 的 `CASE`。外层超时为 240 秒。`--seconds` 仅用于普通镜头回放。
+- `--no-captures` 跳过截图回读，仍保留窗口渲染。需要截图时去掉该参数，单独记录这一轮结果。查看 `render/client.log` 和 `render/frames.json`，游戏还会尝试写入 `stress-*.json`。比较前核对 `gpu`、`window`、`vsync`、`max_fps` 和 Godot 版本。
+- 客户端 `load_ms` 从进入基准到暂停首帧和双船角色就绪，`preview_ms` 记录发出预览到收到结果的等待。`render_ms`、`orbit_ms`、`near_ms` 统计运行期间两次绘制完成之间的间隔，首次绘制作为计时起点。`over_33ms` 统计超过 33.333333 ms 的次数。截图模式输出 10 张 PNG，在采样结束后还会检查重测、取消预览、列表翻页、搜索、切换火星航天器、点选与接管船的预测线拾取、参考轨道筛选和自由驾驶暂停。
+- 服务端 `server.step_ms` 计每次实况推进，`windows_ms` 按物理窗口分列检查点、IAS15、采样与 Jolt，`encode_ms` 和 `kin_bytes` 仅统计运行期间实际编码的 KIN1。`realtime` 是仿真时长与提交后实耗时间之比。客户端按最近秩求分位数，服务端使用 NumPy 默认插值。成功判定不设 FPS 门槛。
+
+**无渲染的服务端对照**依次创建 `solar` 的 100 艘船和 `stress` 的 2000 艘船。两个关卡采用各自的固定部署和元数据传输方式，比较结果包含两者的差异。
+
+```powershell
+$serverArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_stress.py',
+    '--installation', $installation, '--output', (Join-Path $reports 'server'),
+    '--warmup', '20', '--steps', '120')
+.\tools\wsl\run.ps1 @runner -DevArguments $serverArgs
+```
+
+默认预热 20 步，再连续采样 120 步，每步真实推进 50 ms 仿真时间。加 `--unpaced` 可取消步间等待。脚本独占新建 `server/flight_stress.json`，保留安装摘要、种子、星历摘要和逐步数据。每组分别记录一次世界初始化、会话初始化与首个完整 KIN1。稳态 `metrics` 给出均值、最近秩 P50、P95、P99 和最大值。
+
+| 字段 | 统计范围 |
+|---|---|
+| `step_ms` | `FlightWorld.step`，含真实 IAS15 和 Jolt 查询 |
+| `frame_ms`、`frame_bytes` | `FlightSession.frame()` 生成 KIN1 的时间与包长 |
+| `tick_ms`、`tick_over_50_ms` | 同一步从开始推进到编码完成的耗时及超过 50 ms 的次数 |
+| `snapshot_ms` | 在最终时刻暂停，额外预热一次后重复调用 `world.service.snapshot()` 共 `--steps` 次，独立计时 |
+
+该对照没有接管飞船、机动、预测、网络、客户端回执或渲染。步间等待不计入耗时，不能从 `tick_ms` 推算客户端 FPS。
+
+### C++ 机动会话对照
+
+沿用上节的 `$runner`、`$installation` 和外部报告目录 `$reports`。迁移前保留已验证的
+Release 安装记录，在构建新版本前记下该记录的 `wsl.payloadRoot` 作为 `$baseline`。
+不要把 Git 的 HEAD 当成带有未提交改动的基线。新旧安装均需支持本机 Flight 压力关卡。
+
+```powershell
+$sessionArgs = @('exec', '--', 'python', 'tools/benchmarks/maneuver_session.py',
+    '--baseline', $baseline, '--installation', $installation, '--samples', '20')
+foreach ($suite in @('live', 'matrix', 'mixed')) {
+    $options = $sessionArgs + @('--output', (Join-Path $reports $suite))
+    if ($suite -ne 'live') { $options += "--$suite" }
+    .\tools\wsl\run.ps1 @runner -DevArguments $options
+}
+```
+
+三组分别写入新的子目录。脚本按 A/B/B/A 顺序运行，每轮把最初四次和后续至少 20 个
+样本分开记录。比较前核对运行摘要、CPU 亲和性、场景、输出量和数值差异。
+
+- 默认组记录交互与正式预览从服务收到命令到第一块和完整返回的时间、舰队推进、2000 船
+  同时燃烧的实况步进和 KIN1 编码。另做两轮新版本的 1/2/4 线程诊断和各 1000 步长跑。
+- `--matrix` 覆盖 P0 配置中的 16 组、36 组船数和引力源与采样密度组合、精确 reference
+  以及独立 sim_core 的同步预览。超点数的原请求先验证拒绝，再用等量可见列对照。
+- `--mixed` 在暂停的 2000 船世界并发请求玩家、CLI、21×21 选窗和后台 future。
+  复核结果不提交，选窗的预热样本复用已传播的轨迹。
+
+以上都是受管 WSL 诊断。浏览器另看 Playwright 的 `maneuver gesture` 与
+`interactive-performance.json`。完整工程验收仍执行上文的根命令。
+各指标范围和采用结论见[机动迁移结果](maneuver-cpp-migration-results.md)。
+
 ## Build manifest freshness
 
 `test` 与 `start` 通过 Windows `current.json` 选择当前配置/runtime digest，

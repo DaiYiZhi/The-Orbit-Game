@@ -17,12 +17,13 @@ import weakref
 from .model import ManeuverError
 
 POLICY = "rail-dependencies-v1"
+PACKED = "rail-packed-v2"
 SINGLE = "single-v1"
 MAX_GROUPS = 256
 MAX_PARTICLES = 4096
 
 
-def dependencies(body_ids, plans, rail_ids=(), *, independent=True):
+def dependencies(body_ids, plans, rail_ids=(), *, independent=True, limit=MAX_GROUPS):
     """Stable connected components; an unknown dependency conservatively joins all."""
     ids = tuple(sorted(body_ids))
     if not ids:
@@ -54,14 +55,32 @@ def dependencies(body_ids, plans, rail_ids=(), *, independent=True):
     for body in ids:
         result.setdefault(find(body), []).append(body)
     groups = tuple(tuple(result[key]) for key in sorted(result))
-    return groups if len(groups) <= MAX_GROUPS else (ids,)
+    return groups if len(groups) <= limit else (ids,)
+
+
+def packed_dependencies(body_ids, plans, rail_ids=(), *, independent=True):
+    """Largest component first, deterministic cost and ties independent of lanes."""
+    import heapq
+    ids = tuple(sorted(body_ids))
+    if len(ids) > MAX_PARTICLES:
+        raise ManeuverError("grouping_unavailable", "Too many particles for independent workspaces")
+    components = dependencies(ids, plans, rail_ids, independent=independent, limit=MAX_PARTICLES)
+    if len(components) <= 8:
+        return components
+    bins = [[] for _ in range(8)]
+    costs = [(0, i) for i in range(len(bins))]
+    for part in sorted(components, key=lambda group: (-len(group), group)):
+        cost, i = heapq.heappop(costs)
+        bins[i].extend(part)
+        heapq.heappush(costs, (cost+len(part), i))
+    return tuple(sorted(tuple(sorted(group)) for group in bins))
 
 
 def enable(flight, policy=None, *, workers=None, saved=None):
     policy = policy if policy is not None else os.environ.get("CDE2_RAIL_GROUPING", SINGLE)
-    if policy not in {SINGLE, POLICY}:
-        raise ValueError(f"CDE2_RAIL_GROUPING must be {SINGLE} or {POLICY}")
-    if saved and policy != POLICY:
+    if policy not in {SINGLE, POLICY, PACKED}:
+        raise ValueError(f"CDE2_RAIL_GROUPING must be {SINGLE}, {POLICY} or {PACKED}")
+    if saved and policy == SINGLE:
         raise ValueError("Grouped integrator state requires its grouping policy")
     if policy == SINGLE:
         if flight.native is not None and flight.native.groups is not None:
@@ -73,7 +92,8 @@ def enable(flight, policy=None, *, workers=None, saved=None):
         flight.grouping_policy = policy
         return
     core = flight.native
-    if core is None or core._rail_settings is None:
+    if (core is None or core._rail_settings is None or flight.relative_pair or flight.rigid_offsets_m
+            or flight.sim.N > MAX_PARTICLES):
         raise ManeuverError("grouping_unavailable", "Independent steps require native Rail IAS15")
     requested = int(os.environ.get("CDE2_RAIL_GROUP_WORKERS", "1")) if workers is None else workers
     if type(requested) is not int or not 1 <= requested <= 4:
@@ -83,6 +103,8 @@ def enable(flight, policy=None, *, workers=None, saved=None):
     # each reserve one lane and never recursively create a numerical pool.
     if mp.current_process().name != "MainProcess":
         requested = 1
+    elif hasattr(os, "sched_getaffinity"):
+        requested = min(requested, max(1, len(os.sched_getaffinity(0))))
     if flight.sim.N <= 1 and not saved:
         return  # Exact compatibility fast path for the frozen light workload.
     core.groups = GroupSession(flight, requested, saved)
@@ -101,6 +123,11 @@ class GroupSession:
         self._inherited = {}
         self._samplers = {}
         self.retired_metrics = {}
+        self._partition_key = None
+        self._mapping = None
+
+    def invalidate_dependencies(self):
+        self._partition_key = None
 
     @property
     def core(self):
@@ -136,9 +163,14 @@ class GroupSession:
         self.core.bind()  # Also reject a directly replaced additional_forces callback.
         if any(group.sim.t != parent.t for group in self.sessions):
             raise ManeuverError("group_boundary", "Dependencies may only change at a common accepted boundary")
-        topology = dependencies(flight.body_indices, self._plans(), self.core.rail_indices,
-                                independent=parent.exit_min_distance == 0)
-        if topology == self.topology and self._saved is None:
+        policy_key = (flight.grouping_policy, parent.exit_min_distance == 0, tuple(self.core.rail_indices))
+        if self._saved is None and self._partition_key == policy_key and self._mapping == flight.body_indices:
+            return
+        partition = packed_dependencies if flight.grouping_policy == PACKED else dependencies
+        topology = partition(flight.body_indices, self._plans(), self.core.rail_indices,
+                             independent=parent.exit_min_distance == 0)
+        if topology == self.topology and self._saved is None and self._mapping == flight.body_indices:
+            self._partition_key = policy_key
             return
         old = {group.ids: group for group in self.sessions}
         saved = self._saved
@@ -199,6 +231,14 @@ class GroupSession:
                 for key, value in group.native.metrics().items():
                     self.retired_metrics[key] = self.retired_metrics.get(key, 0)+value
         self.sessions, self.topology = staged, topology
+        self._mapping = dict(flight.body_indices)
+        self._partition_key = policy_key if saved is None else None
+        self.handles = (ct.POINTER(type(parent))*len(staged))(*(ct.pointer(g.sim) for g in staged))
+        self.routing = {flight.body_indices[body]: (i, body)
+                        for i, group in enumerate(staged) for body in group.ids}
+        self.indices = (ct.c_int32*parent.N)(*(flight.body_indices[body] for group in staged
+                    for body in sorted(group.ids, key=group.body_indices.__getitem__)))
+        self.changed = (ct.c_uint8*len(staged))()
         self._samplers.clear()
         self.generation += 1
         self._saved = None
@@ -206,20 +246,22 @@ class GroupSession:
         if saved is not None:
             self.prepare()
 
+    def _mirror(self, commit):
+        if self.sessions:
+            self.core.check(self.core.lib.cde2_fc_group_mirror(ct.byref(self.core.sim), self.handles,
+                len(self.sessions), self.indices, len(self.indices), commit, self.changed))
+
     def _synchronize(self):
         """Apply already accepted impulses/burn changes to the owning workspace."""
         from .native import NativePlan
         flight = self.owner()
-        for group in self.sessions:
-            changed = False
-            for body, index in group.body_indices.items():
-                source = flight.sim.particles[flight.body_indices[body]]
-                target = group.sim.particles[index]
-                for key in ("x", "y", "z", "vx", "vy", "vz"):
-                    value = getattr(source, key)
-                    if getattr(target, key) != value:
-                        setattr(target, key, value)
-                        changed = True
+        self._mirror(False)
+        distributed = [[] for _ in self.sessions]
+        for plan, index, segment, start, meters in self.core._burn_key or ():
+            number, body = self.routing[index]
+            distributed[number].append((body, plan, segment, start))
+        for number, group in enumerate(self.sessions):
+            changed = self.changed[number]
             burns = []
             if self.core._burn_key is None and hasattr(group, "saved_burns"):
                 # A read-only snapshot immediately after restore precedes _due.
@@ -228,19 +270,16 @@ class GroupSession:
                     group.sim.reset_integrator()
                     group.native.bind()
                 continue
-            for plan, index, segment, start, meters in self.core._burn_key or ():
-                body = next(body for body, i in flight.body_indices.items() if i == index)
-                if body not in group.body_indices:
-                    continue
+            for body, plan, segment, start in distributed[number]:
                 references = {reference: (group.body_indices[reference] if reference in group.body_indices else value)
                               for reference, value in plan.references.items()}
                 if any(value >= 0 and reference not in group.body_indices for reference, value in references.items()):
                     raise ManeuverError("group_dependency", "Dynamic reference escaped its dependency group")
-                key = (plan.plan, plan.fuel, plan.dry, references)
+                key = (plan.plan, plan.fuel, plan.dry, references, plan.origin)
                 existing = getattr(group, "plans", {})
                 compiled = existing.get(body)
                 if compiled is None or compiled[0] != key:
-                    compiled = (key, NativePlan(plan.plan, plan.fuel, plan.dry, references))
+                    compiled = (key, NativePlan(plan.plan, plan.fuel, plan.dry, references, plan.origin))
                 existing[body] = compiled
                 group.plans = existing
                 burns.append((compiled[1], group.body_indices[body], segment, start))
@@ -262,9 +301,8 @@ class GroupSession:
             self.core.sim.t = target
             return 0
         self._synchronize()
-        handles = (ct.POINTER(type(self.core.sim))*len(self.sessions))(*(ct.pointer(group.sim) for group in self.sessions))
         failed = ct.c_int32(-1)
-        code = self.core.lib.cde2_fc_group_advance(handles, len(handles), target, int(record), self.workers, ct.byref(failed))
+        code = self.core.lib.cde2_fc_group_advance(self.handles, len(self.handles), target, int(record), self.workers, ct.byref(failed))
         self.failed_particle = -1
         if code:
             if failed.value >= 0:
@@ -275,14 +313,8 @@ class GroupSession:
             return code
         # Native success certifies a complete common-time transaction. The
         # outer ledger/event owner commits fuel only after this mirror update.
-        flight = self.owner()
-        for group in self.sessions:
-            for body, index in group.body_indices.items():
-                source = group.sim.particles[index]
-                target_particle = flight.sim.particles[flight.body_indices[body]]
-                for key in ("x", "y", "z", "vx", "vy", "vz", "ax", "ay", "az"):
-                    setattr(target_particle, key, getattr(source, key))
-        flight.sim.t = target
+        self._mirror(True)
+        self.core.sim.t = target
         return 0
 
     def snapshot(self):

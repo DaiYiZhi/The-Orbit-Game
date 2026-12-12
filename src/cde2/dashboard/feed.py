@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from cde2.runtime.future_wire import FUTURE_MAGIC, FUTURE_MAGIC_V2, binary_payload_length
+from cde2.runtime.future_wire import FUTURE_MAGIC, FUTURE_MAGIC_V2, RAIL_WINDOW_FORMAT, binary_payload_length
 from cde2.runtime import state_frame
 
 
@@ -77,6 +77,7 @@ class StreamCommandChannel:
             "visual",
             "duration_s",
             "thrust_n",
+            "max_thrust_n",
             "isp_s",
             "dry_mass_kg",
             "fuel_mass_kg",
@@ -100,7 +101,8 @@ class StreamCommandChannel:
         return self._send(packet)
 
     def subscribe_kinematics(self) -> bool:
-        return self._send({"type": "display_subscribe", "kinematic_format": state_frame.FORMAT})
+        return self._send({"type": "display_subscribe", "kinematic_format": state_frame.FORMAT,
+                           "future_format": RAIL_WINDOW_FORMAT})
 
     def received_kinematics(self, sequence: int) -> bool:
         return self._send({"type": "kinematic_received", "frame_sequence": sequence})

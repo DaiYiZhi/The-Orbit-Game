@@ -36,6 +36,7 @@ SimWorld::SimWorld(const SimConfig& config)
 
 void SimWorld::set_gravity_field(std::shared_ptr<const GravityField> field) {
     previews_.clear();
+    candidate_ = {};
     if (field) {
         gravity_ = std::move(field);
     } else {
@@ -379,7 +380,7 @@ bool SimWorld::has_queued_command(EntityId id) const {
                        [id](const SimCommand& cmd) { return cmd.target == id; });
 }
 
-SimError SimWorld::preview_plan(PredictionRequest& req, std::shared_ptr<const OrbitPlan> plan, uint64_t* token) {
+SimError SimWorld::preview_plan(PredictionRequest& req, std::shared_ptr<const OrbitPlan> plan, uint64_t* token, bool stage) {
     const auto i = entities_.dense_slot(req.entity);
     if (i == EntityTable::kInvalidSlot) return SimError::NotFound;
     if (!plan || plan->epoch < time_s_ || entities_.pending_plan[i] != EntityTable::kInvalidSlot ||
@@ -399,7 +400,19 @@ SimError SimWorld::preview_plan(PredictionRequest& req, std::shared_ptr<const Or
     if (err != SimError::Ok || !token) return err;
     if (preview_sequence_ == UINT64_MAX) return SimError::OutOfRange;
     *token = ++preview_sequence_;
-    previews_.insert_or_assign(req.entity.raw(), PlanPreview{*token, entities_.revision[i], std::move(plan)});
+    candidate_id_ = req.entity.raw();
+    candidate_time_ = time_s_;
+    candidate_ = PlanPreview{*token, entities_.revision[i], std::move(plan)};
+    return stage ? SimError::Ok : publish_preview(req.entity, *token);
+}
+
+SimError SimWorld::publish_preview(EntityId id, uint64_t ticket) {
+    const auto i = entities_.dense_slot(id);
+    if (i == EntityTable::kInvalidSlot || !candidate_.plan || id.raw() != candidate_id_ ||
+        ticket != candidate_.token || time_s_ != candidate_time_ || entities_.revision[i] != candidate_.revision ||
+        has_queued_command(id)) return SimError::InvalidArgument;
+    previews_.insert_or_assign(id.raw(), candidate_);
+    candidate_ = {};
     return SimError::Ok;
 }
 

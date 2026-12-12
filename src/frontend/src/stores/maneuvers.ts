@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import { clonePlan, importDraft, newPlan, newSegment, remainingPlan, resizeSegment, unitVector, validatePlacement } from "../domain/maneuvers";
 import { nodeBasis, dot } from "../domain/maneuverGeometry";
-import { PredictionAssembly, predictionProtocol } from "../domain/predictionDelivery";
+import { PredictionAssembly, manifestProtocol, predictionProtocol } from "../domain/predictionDelivery";
 import { copyTrajectoryView } from "../domain/trajectoryChunks";
 import type { CraftManeuverState, ManeuverCapabilities, ManeuverEditorPort, ManeuverEditorSnapshot, ManeuverPlan, ManeuverPreview, ManeuverReference, ManeuverInteractionSnapshot, ManeuverEditCommand, ManeuverPredictionPurpose, ManeuverPredictionFeedback } from "../types/maneuvers";
 import type { InboundPacket, UnknownRecord } from "../types/dashboard";
@@ -139,15 +139,16 @@ export const useManeuversStore = defineStore("maneuvers", () => {
 
   function send(command: string, fields: UnknownRecord = {}): void {
     const requestId = crypto.randomUUID();
+    const protocol = capabilities.value.progress_protocol === manifestProtocol ? manifestProtocol : predictionProtocol;
     const result = stream.sendCommand({ type: "command", target: "streamer", command, request_id: requestId,
       ...(command === "maneuver.abort" && stream.tableFrame.streamInfo.sim_core_protocol
         ? { expected_revision: currentCraft.value?.entity_revision } : {}),
-      stream_instance_id: instanceId.value, body_id: draft.value.body_id, progress_protocol: predictionProtocol,
+      stream_instance_id: instanceId.value, body_id: draft.value.body_id, progress_protocol: protocol,
       ...(command === "maneuver.status" ? { state_protocol: stateProtocol } : {}), ...fields });
     if (!result.ok) { error.value = result.error || "发送失败"; return; }
     const sentAt = performance.now();
     if (command === "maneuver.preview") lastPreviewSentAt = sentAt;
-    const request = { command, assembly: new PredictionAssembly(requestId), signature: command === "maneuver.reference" ? referenceKey.value : signature.value,
+    const request = { command, assembly: new PredictionAssembly(requestId, protocol), signature: command === "maneuver.reference" ? referenceKey.value : signature.value,
       bodyId: draft.value.body_id, instance: instanceId.value, context: contextRevision.value, timer: 0,
       purpose: command === "maneuver.preview" ? fields.purpose as ManeuverPredictionPurpose || "confirm" : null,
       revision: editRevision, generation, selectedId: selectedSegmentId.value, sentAt, inputAt: lastInputAt, onTimeout: () => {}, cancelRequested: false };

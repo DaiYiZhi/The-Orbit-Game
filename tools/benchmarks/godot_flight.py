@@ -1,0 +1,103 @@
+"""Run the real loopback session and a scripted, rendered flight window via WSL exec."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def wsl_path(value):
+    value = os.fspath(value)
+    if not value.startswith("/"):
+        value = subprocess.check_output(["wslpath", "-a", value], text=True).strip()
+    return Path(value)
+
+
+async def run(args):
+    if args.installation:
+        sys.dont_write_bytecode = True
+        app = wsl_path(args.installation).resolve(strict=True)
+        sys.path.insert(0, str(app / "python"))
+        os.environ.update(CDE2_APP_ROOT=str(app), CDE2_EXAMPLES_ROOT=str(app / "examples"),
+                          CDE2_JOLT_EXECUTABLE=str(next(app.rglob("JoltConsumer"))),
+                          CDE2_FLIGHT_CORE=str(next(app.rglob("libcde2_flight_core.so"))))
+        project = app / "godot"
+    else:
+        project = Path("src/frontend/godot")
+    from cde2.game import godot_binary
+    from cde2.game.flight_session import LocalFlight
+    from cde2.runtime.paths import runtime_paths
+    binary = godot_binary()
+    if not binary:
+        raise RuntimeError("The rendered flight benchmark requires Godot 4.6 in WSL (CDE2_GODOT)")
+    if args.installation:
+        import cde2.game.flight_world
+        assert Path(cde2.game.flight_world.__file__).resolve().is_relative_to(app)
+    directory = wsl_path(args.output)
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="cde2-flight-") as tmp:
+        root = Path(tmp)
+        stage = shutil.copytree(project, root/"project", ignore=shutil.ignore_patterns(".godot"))
+        script = Path(__file__).with_name("godot_stress.gd" if args.stress else "godot_flight.gd")
+        shutil.copyfile(script, stage/"measure.gd")
+        host = LocalFlight(root)
+        env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
+               "CDE2_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
+        env["CDE2_FLIGHT_REPORTS"] = str(directory)
+        command = [binary, "--path", str(stage), "--script", "res://measure.gd", "--", str(directory)]
+        if not args.stress:
+            command.append(str(args.seconds))
+        if args.no_captures:
+            command.append("--no-captures")
+        process = None
+        results = []
+        errors = []
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                limit=8 * 1024 * 1024)
+            with (directory/"client.log").open("w", encoding="utf-8") as log:
+                async with asyncio.timeout(240 if args.stress else 150+args.seconds*11):
+                    async for line in process.stdout:
+                        text = line.decode("utf-8", "replace").strip()
+                        print(text, file=log, flush=True)
+                        if "ERROR:" in text:
+                            errors.append(text)
+                        if text.startswith("CASE "):
+                            results.append(json.loads(text[5:]))
+                            (directory/"frames.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+                            if args.stress:
+                                result = results[-1]
+                                print("CASE", json.dumps({k: result.get(k) for k in (
+                                    "ok", "gpu", "window", "render_ms", "orbit_ms", "near_ms", "error")}), flush=True)
+                            else:
+                                print(text, flush=True)
+                    code = await process.wait()
+                complete = ((len(results) == 1 and results[0].get("ok") is True)
+                            if args.stress else len(results) == 9)
+                if code or errors or not complete:
+                    raise RuntimeError(f"Incomplete Godot flight check: {errors[:3]} (see {directory}/client.log)")
+        finally:
+            if process is not None and process.returncode is None:
+                process.terminate()
+                await process.wait()
+            await host.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True, help="External report directory, Windows or Linux")
+    parser.add_argument("--seconds", type=float, default=60., help="Duration of each ordinary camera case")
+    parser.add_argument("--stress", action="store_true", help="Run the 2,000-ship benchmark through its rendered confirmation dialog")
+    parser.add_argument("--no-captures", action="store_true", help="Skip screenshot readbacks during --stress")
+    parser.add_argument("--installation", type=Path, help="Verified WSL Release installation")
+    options = parser.parse_args()
+    if options.no_captures and not options.stress:
+        parser.error("--no-captures requires --stress")
+    asyncio.run(run(options))

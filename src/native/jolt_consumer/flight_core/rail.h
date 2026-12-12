@@ -4,28 +4,43 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include "../rail_metadata.h"
+#include "inertial_frame.h"
 
 // Maps the already-open, validated RailTable descriptor, so path replacement
 // cannot pair old metadata with a new file. Pages are read-only and OS-shared;
 // sampled state/scratch belong exclusively to this simulation.
 class Rail {
-    void* mapping_ = MAP_FAILED;
+    std::shared_ptr<void> mapping_;
     size_t bytes_ = 0, offset_ = 0, frames_ = 0, bodies_ = 0;
     double dt_ = 0, time_ = std::numeric_limits<double>::quiet_NaN();
     bool hermite_ = false;
     double start_ = 0, end_ = 0;
     size_t coefficient_interval_ = std::numeric_limits<size_t>::max();
     std::vector<double> coefficients_;
-    double read(size_t frame, size_t component) const noexcept {
+    // A nonrotating inertial frame, fixed for this Rail's entire lifetime.
+    // Rebase the knots, not the interpolated state. In particular the nearby
+    // primary's displacement never has a 30 AU constant added back to it.
+    bool local_ = false;
+    InertialFrame origin_;
+    double raw(size_t frame, size_t component) const noexcept {
         double result;
-        std::memcpy(&result, static_cast<const char*>(mapping_)+offset_+
+        std::memcpy(&result, static_cast<const char*>(mapping_.get())+offset_+
                     (frame*bodies_*6+component)*sizeof(double), sizeof(double));
         return result;
+    }
+    double read(size_t frame, size_t component) const noexcept {
+        const double value = raw(frame, component);
+        if (!local_) return value;
+        const size_t j = component % 6;
+        if (j >= 3) return value - origin_.state[j];
+        const double t = frame == frames_-1 ? end_ : start_ + frame*dt_;
+        return origin_.position(value,j,t);
     }
 public:
     double g, eps2;
@@ -35,7 +50,8 @@ public:
     std::vector<double> masses, states;
     Rail(int fd, size_t offset, size_t frames, size_t bodies, double dt,
          double gravity, double softening, const int32_t* sources,
-         const double* weights, size_t count, bool hermite=false, double start=0, double end=0)
+         const double* weights, size_t count, bool hermite=false, double start=0, double end=0,
+         int32_t origin=-1, const InertialFrame* frame=nullptr)
         : offset_(offset), frames_(frames), bodies_(bodies), dt_(dt),
           hermite_(hermite), start_(start), end_(end), g(gravity), eps2(softening*softening) {
         if (!frames || !bodies || bodies>std::numeric_limits<size_t>::max()/48 ||
@@ -45,6 +61,9 @@ public:
             throw std::invalid_argument("invalid rail geometry");
         if (hermite_ && !cde2_rail::geometry(frames,dt,start,end))
             throw std::invalid_argument("invalid Hermite rail geometry");
+        if (origin < -1 || (origin >= 0 && (!hermite_ || size_t(origin) >= bodies_)) ||
+            (frame && (!hermite_ || origin >= 0)))
+            throw std::invalid_argument("invalid inertial Rail origin");
         for (size_t i=0; i<count; ++i) {
             if (sources[i]<0 || static_cast<size_t>(sources[i])>=bodies ||
                 !std::isfinite(weights[i]) || weights[i]<=0)
@@ -59,26 +78,41 @@ public:
         if (offset<12 || fstat(fd, &metadata) || metadata.st_size<0 ||
             static_cast<uint64_t>(metadata.st_size)!=bytes_)
             throw std::invalid_argument("rail size mismatch");
-        mapping_ = mmap(nullptr, bytes_, PROT_READ, MAP_PRIVATE, fd, 0);
-        if (mapping_==MAP_FAILED) throw std::runtime_error("rail mapping failed");
+        void* data=mmap(nullptr, bytes_, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (data==MAP_FAILED) throw std::runtime_error("rail mapping failed");
+        mapping_=std::shared_ptr<void>(data, [n=bytes_](void* p){ munmap(p,n); });
         uint32_t header;
-        std::memcpy(&header, static_cast<const char*>(mapping_)+8, 4);
-        if (std::memcmp(mapping_, hermite_?"CDE2TRK2":"CDE2TRK1", 8) || uint64_t(header)+12!=offset_) {
-            munmap(mapping_, bytes_);
-            mapping_ = MAP_FAILED;
+        std::memcpy(&header, static_cast<const char*>(data)+8, 4);
+        if (std::memcmp(data, hermite_?"CDE2TRK2":"CDE2TRK1", 8) || uint64_t(header)+12!=offset_) {
             throw std::invalid_argument("rail header mismatch");
         }
         if(hermite_) {
-            try {
-                cde2_rail::Metadata meta(std::string(static_cast<const char*>(mapping_)+12,header));
-                if(meta.frames!=frames_ || meta.bodies!=bodies_ || meta.dt!=dt_ || meta.start!=start_ || meta.end!=end_)
-                    throw std::invalid_argument("Rail ABI configuration differs from file");
-            } catch(...) {munmap(mapping_,bytes_);mapping_=MAP_FAILED;throw;}
+            cde2_rail::Metadata meta(std::string(static_cast<const char*>(data)+12,header));
+            if(meta.frames!=frames_ || meta.bodies!=bodies_ || meta.dt!=dt_ || meta.start!=start_ || meta.end!=end_)
+                throw std::invalid_argument("Rail ABI configuration differs from file");
+            if (origin >= 0) {
+                double row[6];
+                for (size_t j=0; j<6; ++j) row[j]=raw(0, 6*size_t(origin)+j);
+                origin_=InertialFrame(start_,row);
+                local_=true;
+            } else if (frame) {
+                origin_=*frame;
+                local_=true;
+            }
         }
+    }
+    // A retained trajectory keeps its original Rail and frame. Only the
+    // read-only mapping is shared. Both interpolation caches start empty.
+    Rail(const Rail& old, const InertialFrame& frame)
+        : mapping_(old.mapping_), bytes_(old.bytes_), offset_(old.offset_), frames_(old.frames_),
+          bodies_(old.bodies_), dt_(old.dt_), hermite_(old.hermite_), start_(old.start_), end_(old.end_),
+          coefficients_(old.coefficients_.size()), local_(true), origin_(frame), g(old.g), eps2(old.eps2),
+          indices(old.indices), masses(old.masses), states(old.states.size()) {
+        if (!hermite_) throw std::invalid_argument("inertial frames require Hermite Rail");
     }
     Rail(const Rail&) = delete;
     Rail& operator=(const Rail&) = delete;
-    ~Rail() { if (mapping_!=MAP_FAILED) munmap(mapping_, bytes_); }
+    const InertialFrame& frame() const noexcept { return origin_; }
     size_t bodies() const noexcept { return bodies_; }
     // Display queries never alter the force callback's cache or diagnostics.
     bool selected(double t, size_t body, double* out) const noexcept {

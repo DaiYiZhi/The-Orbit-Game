@@ -1,6 +1,8 @@
 import { toSceneAxes } from "../domain/viewCoordinates";
 import { flattenHermite, hermiteAt, type TrailKnot } from "../domain/hermiteTrail";
 import { TrailPatchWriter } from "../domain/viewerTrailDelivery";
+import { applyRailWindow, RAIL_WINDOW_MAGIC } from "../domain/railWindow";
+import { RailGeometry, type RailGrid } from "../domain/railGeometry";
 import type { TrailSegment } from "../types/dashboard";
 import { sealTrajectoryEvents } from "../domain/trajectoryChunks";
 import { decodeLiveState, isLiveState, isKinematicState, ORBIT_KEYS, readStateLayout, type LiveStateLayout } from "../domain/liveStateWire";
@@ -266,12 +268,17 @@ function futureTrailLength(trail: any) {
   return Array.isArray(trail.points) ? trail.points.length : 0;
 }
 
+function futureRow(trail: AnyRecord, index: number) {
+  const row = (trail.offset ?? 0) + index;
+  return (trail.grid ? row % trail.grid.capacity : row) * (trail.width ?? 4);
+}
+
 function futurePointAt(trail: any, index: any) {
   if (!trail) return null;
   if (trail.data instanceof Float64Array) {
     const count = futureTrailLength(trail);
     if (index < 0 || index >= count) return null;
-    const offset = ((Number(trail.offset) || 0) + index) * (trail.width ?? 4);
+    const offset = futureRow(trail,index);
     return {
       t: trail.data[offset],
       x: trail.data[offset + 1],
@@ -284,7 +291,7 @@ function futurePointAt(trail: any, index: any) {
 }
 
 function futurePointTime(trail: any, index: any) {
-  if (trail.data instanceof Float64Array) return trail.data[(trail.offset + index) * (trail.width ?? 4)] ?? null;
+  if (trail.data instanceof Float64Array) return trail.data[futureRow(trail,index)] ?? null;
   return trail.points?.[index]?.t ?? null;
 }
 
@@ -324,8 +331,18 @@ function bodyVisual(body: any, meta: any) {
   return defaultVisual(radius);
 }
 
+function hasVelocity(point: any): point is TrailKnot {
+  return Number.isFinite(point?.vx) && Number.isFinite(point.vy) && Number.isFinite(point.vz);
+}
+
 function point3D(body: any) {
   return { x: num(body?.x), y: num(body?.y), z: num(body?.z), t: body?.t };
+}
+
+function historyPoint(body: any, t: number): TrailPoint {
+  const x = num(body.x), y = num(body.y), z = num(body.z);
+  if (hasVelocity(body)) return {t, x, y, z, vx:body.vx, vy:body.vy, vz:body.vz};
+  return {t, x, y, z};
 }
 
 function velocity3D(body: any) {
@@ -459,7 +476,8 @@ function currentBodyPoint(idx: any) {
 
 function currentReferencePoint() {
   if (config.referenceBodyIdx == null) return null;
-  return currentBodyPoint(config.referenceBodyIdx);
+  const body = state.bodyState.get(String(config.referenceBodyIdx));
+  return body ? historyPoint(body, state.simTime) : null;
 }
 
 function currentBodyVelocity(idx: any) {
@@ -663,20 +681,12 @@ function buildDisplayTableMaps() {
   return { displayBodyState, displayBodyOrbit, displayFrames };
 }
 
-function sameTime(a: any, b: any) {
-  if (a == null || b == null) return false;
-  const aa = Number(a);
-  const bb = Number(b);
-  if (!Number.isFinite(aa) || !Number.isFinite(bb)) return false;
-  const scale = Math.max(1, Math.abs(aa), Math.abs(bb));
-  return Math.abs(aa - bb) <= scale * 1.0e-9;
-}
-
 function interpolatePoint(a: any, b: any, time: any) {
   const t0 = Number(a?.t);
   const t1 = Number(b?.t);
   const target = Number(time);
-  if (!Number.isFinite(t0) || !Number.isFinite(t1) || !Number.isFinite(target) || sameTime(t0, t1)) return null;
+  if (!(t1 > t0) || !Number.isFinite(target)) return null;
+  if (hasVelocity(a) && hasVelocity(b) && !historyAliased(a, b)) return hermiteAt(a, b, target);
   const alpha = (target - t0) / (t1 - t0);
   if (alpha < -1.0e-9 || alpha > 1.0 + 1.0e-9) return null;
   return {
@@ -687,21 +697,19 @@ function interpolatePoint(a: any, b: any, time: any) {
   };
 }
 
-function trailPointAtTime(trail: any, time: any) {
+function trailPointAtTime(trail: Trail, time: number, leftLimit = false) {
   if (!Array.isArray(trail) || trail.length === 0 || time == null) return null;
   let lo = 0;
-  let hi = trail.length - 1;
-  while (lo <= hi) {
+  let hi = trail.length;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
     const mt = Number(trail[mid]?.t);
-    if (!Number.isFinite(mt)) break;
-    if (sameTime(mt, time)) return trail[mid];
-    if (mt < time) lo = mid + 1;
-    else hi = mid - 1;
+    if (mt < time || (!leftLimit && mt === time)) lo = mid + 1;
+    else hi = mid;
   }
-  if (hi >= 0 && lo < trail.length && !trail[lo].break_before) return interpolatePoint(trail[hi], trail[lo], time);
-  if (lo < trail.length && sameTime(trail[lo]?.t, time)) return trail[lo];
-  if (hi >= 0 && sameTime(trail[hi]?.t, time)) return trail[hi];
+  if (trail[lo]?.t === time) return trail[lo]!;
+  if (trail[lo-1]?.t === time) return trail[lo-1]!;
+  if (lo > 0 && lo < trail.length && !startsHistorySegment(trail, lo)) return interpolatePoint(trail[lo-1], trail[lo], time);
   return null;
 }
 
@@ -717,7 +725,7 @@ function referencePointForTrail(trail: any, index: any) {
   const refTrail = state.trails.get(String(config.referenceBodyIdx)) || [];
   const point = trail?.[index];
   if (point && point.t != null) {
-    const matched = trailPointAtTime(refTrail, point.t);
+    const matched = trailPointAtTime(refTrail, point.t, point.event_side === "left");
     if (matched) return matched;
   }
   return currentReferencePoint();
@@ -770,7 +778,30 @@ function trailForBody(trails: Map<string, AnyRecord>, idx: any) {
   return byId.get(targetId) || direct || null;
 }
 
-function futureTrailForBody(idx: any) { return trailForBody(state.futureTrails, idx); }
+const eventGrids = new WeakMap<object, AnyRecord>();
+function futureTrailForBody(idx: any): AnyRecord | null {
+  const trail = trailForBody(state.futureTrails, idx);
+  if (trail?.width !== 7 || !trail.events?.length) return trail;
+  const cached = eventGrids.get(trail);
+  if (cached) return cached;
+  // Native IAS15 delivers exact limits separately from its requested output grid.
+  const points = [], count = futureTrailLength(trail);
+  let i = 0;
+  for (const event of trail.events) {
+    const t = event.time_s;
+    if (!count || t < futurePointTime(trail,0) || t > futurePointTime(trail,count-1)) continue;
+    while (i < count && futurePointTime(trail,i) < t) points.push(futurePointAt(trail,i++));
+    while (i < count && futurePointTime(trail,i) === t) i++;
+    for (const side of ["left", "right"]) {
+      const [[x,y,z],[vx,vy,vz]] = event[side][trail.id];
+      points.push({t,x,y,z,vx,vy,vz});
+    }
+  }
+  while (i < count) points.push(futurePointAt(trail,i++));
+  const grid = {...trail, data: undefined, points};
+  eventGrids.set(trail, grid);
+  return grid;
+}
 function maneuverTrailForBody(idx: any) {
   return trailForBody(state.maneuverTrails, idx);
 }
@@ -931,7 +962,8 @@ function futureWindow(trail: any, length: number, start: number, end: number) {
 }
 
 type FutureTransform = ReturnType<typeof createFutureFrameTransform>;
-type ForecastLine = { lines: Float32Array[]; extent: number };
+type ForecastLine = { lines: Float32Array[]; extent: number; firstVertex?: number };
+const railGeometries = new WeakMap<object, RailGeometry>();
 interface CachedForecast {
   idx: number | string; first: number; last: number; clip: number; samples: number;
   scale: number; origin: typeof renderOrigin; focus: AnyRecord;
@@ -996,7 +1028,7 @@ function hermiteGeometry(trail: AnyRecord, view: FutureTransform, scale: number,
   if (knots.length) append([knots[0]!.x,knots[0]!.y,knots[0]!.z],knots[0]!.t);
   // Reserve one vertex per remaining control point so a close-up never drops
   // the periapsis, a later impulse or the far end of the trajectory.
-  const maxVertices = 4096;
+  const maxVertices = Math.max(4096, knots.length);
   for (let i=1; i<knots.length && vertices<maxVertices; i++) {
     const a = knots[i-1]!, b = knots[i]!;
     if (a.t === b.t) {
@@ -1014,6 +1046,19 @@ function projectedHermite(trail: AnyRecord, view: FutureTransform, start: number
   end = Math.min(end,futurePointTime(trail,futureTrailLength(trail)-1));
   if (end <= start) return {lines:[],extent:0};
   const pixels = config.tessellationUnitsPerPx;
+  // An independently predicted reference needs the union of both knot grids.
+  // Co-sampled Rail tracks instead keep their flattened, reference-relative arcs.
+  if (trail.grid && (config.referenceBodyIdx == null || view.referenceTrail?.grid === trail.grid)) {
+    const reference = view.referenceTrail as RailGrid | null;
+    const tolerance = .5*pixels/scale;
+    let geometry = railGeometries.get(trail);
+    if (!geometry || geometry.reference !== reference || geometry.tolerance !== tolerance ||
+        geometry.budget < trail.count) {
+      geometry = new RailGeometry(reference,tolerance,trail.count);
+      railGeometries.set(trail,geometry);
+    }
+    return geometry.project(trail as RailGrid,start,end,view.focus,scale,renderOrigin);
+  }
   let cache = hermiteForecasts.get(trail);
   if (!cache || cache.scale !== scale || cache.pixels !== pixels || cache.origin !== renderOrigin ||
       !samePosition(cache.focus,view.focus) || cache.referenceIdx !== config.referenceBodyIdx ||
@@ -1064,7 +1109,7 @@ function projectedForecast(idx: number | string, current: AnyRecord | null, view
   const trailEnd = futurePointTime(trail, length-1);
   if (trail.adaptive && trailEnd < start) return { lines: [], extent: 0 };
   const turns = config.defaultTrajectory.futureMode ?? (trail.turns ? "turns" : "horizon");
-  const end = trail.adaptive && turns === "turns" ? trailEnd : start + settings.futureHorizon;
+  const end = trail.adaptive && trail.turns && turns === "turns" ? trailEnd : start + settings.futureHorizon;
   if (trail.width === 7 && trail.kind !== "uniform") return projectedHermite(trail,view,start,end,scale);
   const { first, last } = timed ? futureWindow(trail, length, start, end) : { first: 0, last: length - 1 };
   const anchor = timed && current ? { ...current, t: start } : null;
@@ -1192,27 +1237,39 @@ function normalizeFuturePoint(point: any): AnyRecord | null {
   return { t: num(point.t != null ? point.t : point.time), x: num(point.x), y: num(point.y), z: num(point.z) };
 }
 
+let pendingWindowFrame: ReturnType<typeof setTimeout> | null = null;
 function applyFutureMetadata(packet: any) {
   state.futureAvailableHorizon = num(packet.horizon);
   state.futureDt = num(packet.dt);
   state.futureSourceTime = num(packet.t0 != null ? packet.t0 : packet.t, state.simTime);
   state.version += 1;
-  scheduleViewer(!displayClock);
-  scheduleTable(true);
+  if (packet.rail_window && displayClock && !state.runtimeTiming.paused) {
+    // A routine refill does not need a second picture of the same instant.
+    // The next live frame consumes it. Also flush if the stream goes quiet.
+    if (pendingWindowFrame == null) pendingWindowFrame = setTimeout(() => {
+      pendingWindowFrame = null;
+      scheduleViewer(false);
+    }, 50);
+    scheduleTable(false);
+  } else {
+    scheduleViewer(!displayClock);
+    scheduleTable(true);
+  }
 }
 
 function decodeFutureTrailsBinary(buffer: any) {
   const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset || 0, buffer.byteLength);
   if (bytes.byteLength < FUTURE_PREFIX_BYTES) return null;
   const magic = decoder.decode(bytes.subarray(0, 8));
-  if (magic !== FUTURE_MAGIC && magic !== HERMITE_MAGIC) return null;
-  const width = magic === HERMITE_MAGIC ? 7 : 4;
+  if (magic !== FUTURE_MAGIC && magic !== HERMITE_MAGIC && magic !== RAIL_WINDOW_MAGIC) return null;
+  const width = magic === FUTURE_MAGIC ? 4 : 7;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const headerLen = view.getUint32(8, true);
   const dataOffset = view.getUint32(12, true);
   if (headerLen <= 0 || dataOffset < FUTURE_PREFIX_BYTES + headerLen || dataOffset > bytes.byteLength) return null;
   const headerText = decoder.decode(bytes.subarray(FUTURE_PREFIX_BYTES, FUTURE_PREFIX_BYTES + headerLen));
   const header = JSON.parse(headerText);
+  if (magic === RAIL_WINDOW_MAGIC && !header.rail_window) return null;
   if ((bytes.byteOffset + dataOffset) % 8 !== 0) return null;
   if ((bytes.byteLength-dataOffset) % (width*8) !== 0 || !Array.isArray(header.trails)) return null;
   const valueCount = (bytes.byteLength-dataOffset) / 8;
@@ -1226,6 +1283,17 @@ function applyFutureTrailsBinary(buffer: any) {
   const decoded = decodeFutureTrailsBinary(buffer);
   if (!decoded) return false;
   const { header, data, width } = decoded;
+  if (header.rail_window) {
+    if (width !== 7 || header.trajectory_events?.length) throw Error("Invalid Rail window encoding");
+    const next = applyRailWindow(header,data,state.futureTrails);
+    if (!next) {
+      self.postMessage({type:"event",event:{type:"rail_window_resync"}});
+      return true;
+    }
+    state.futureTrails = next;
+    applyFutureMetadata(header);
+    return true;
+  }
   const events = sealTrajectoryEvents(header.trajectory_events, header.trails.map((t: any) => t.id), data.length/width);
   state.futureTrails.clear();
   for (const trail of header.trails || []) {
@@ -1240,7 +1308,7 @@ function applyFutureTrailsBinary(buffer: any) {
       id: id || bodyName(idx),
       kind: trail.kind || "prediction",
       offset: Math.max(0, Math.floor(num(trail.offset))),
-      adaptive: trail.kind !== "uniform" && String(header.sampling_kind ?? "").startsWith("sim-core-adaptive"),
+      adaptive: trail.kind !== "uniform" && (width === 7 || String(header.sampling_kind ?? "").startsWith("sim-core-adaptive")),
       width,
       turns: header.future_mode === "adaptive_turns",
       count: Math.max(0, Math.floor(num(trail.count))),
@@ -1363,7 +1431,7 @@ function compactTrailByAge(idx: any, trail: any, now: any, force: any) {
   }
   if (changed) {
     state.totalHistoryPoints -= trail.length - out.length;
-    inertialHistory.delete(trail);
+    historyGeometry.delete(trail);
     trail.length = 0;
     trail.push(...out);
     refreshTrailSampleTime(trail);
@@ -1429,6 +1497,15 @@ function recoverEvents(sequence: number) {
     stream_instance_id: state.streamInfo.stream_instance_id } });
 }
 
+function clearForecast() {
+  state.futureTrails.clear();
+  state.futureAvailableHorizon = state.futureDt = state.futureSourceTime = 0;
+  if (pendingWindowFrame != null) {
+    clearTimeout(pendingWindowFrame);
+    pendingWindowFrame = null;
+  }
+}
+
 function applyInit(packet: any) {
   if (packet.stream_instance_id !== state.streamInfo.stream_instance_id) eventCursor = 0;
   nextReplayAt = 0;
@@ -1458,7 +1535,7 @@ function applyInit(packet: any) {
   const previousReference = config.referenceBodyIdx;
   state.bodyMeta.clear();
   state.catalogVersion += 1;
-  state.futureTrails.clear();
+  clearForecast();
   for (const raw of packet.bodies || []) upsertBodyMeta(raw);
   rebuildBodiesFromMeta();
   const liveKeys = new Set(state.bodies.map((body) => String(body.idx)));
@@ -1487,6 +1564,7 @@ function applyState(packet: any, layout: LiveStateLayout | null = null) {
   diagnosticsPending = !!layout?.kinematic;
   const events = sealTrajectoryEvents(packet.trajectory_events,
     (packet.bodies || []).map((body: any) => body.body_id || body.id), (packet.bodies || []).length);
+  if (packet.trajectory_break || num(packet.t,state.simTime) < state.simTime) clearForecast();
   state.simTime = num(packet.t, state.simTime);
   state.authoritativeTime = num(packet.authoritative_time_s, state.simTime);
   for (const raw of packet.bodies || []) {
@@ -1496,11 +1574,11 @@ function applyState(packet: any, layout: LiveStateLayout | null = null) {
     const trail = state.trails.get(String(raw.idx)) || [];
     if (packet.trajectory_break) trail._breakNext = true;
     state.trails.set(String(raw.idx), trail);
-    const point = point3D(raw);
-    point.t = state.simTime;
+    const point = historyPoint(raw, state.simTime);
     for (const event of events) for (const side of ["left", "right"] as const) {
-      const vector = event[side][raw.body_id || raw.id]![0];
-      appendTrailPoint(raw.idx, trail, { t: event.time_s, x: vector[0], y: vector[1], z: vector[2], event_side: side });
+      const [p, v] = event[side][raw.body_id || raw.id]!;
+      appendTrailPoint(raw.idx, trail, { t: event.time_s, x: p[0], y: p[1], z: p[2],
+        vx: v[0], vy: v[1], vz: v[2], event_side: side });
     }
     if (!events.some(event => event.time_s === state.simTime)) appendTrailPoint(raw.idx, trail, point);
   }
@@ -1607,6 +1685,7 @@ function applyRuntimeSeek(packet: any) {
   const target = num(packet.target_time, NaN);
   if (packet.ok !== false && Number.isFinite(target)) {
     if (target !== packet.previous_time) {
+      clearForecast();
       for (const trail of state.trails.values()) {
         const last = trail.at(-1);
         if (last && last.t === target) last.break_before = true;
@@ -1663,6 +1742,13 @@ function handlePacket(packet: any) {
   else if (packet.type === "state_layout") liveLayout = readStateLayout(packet);
   else if (packet.type === "state") applyState(packet);
   else if (packet.type === "future_trails") applyFutureTrails(packet);
+  else if (packet.type === "stream_delivery" && packet.connected === false) {
+    clearForecast();
+    state.version += 1;
+    scheduleViewer(false);
+    scheduleTable(true);
+    self.postMessage({type:"event",event:packet});
+  }
   else if (packet.type === "runtime_timing") applyRuntimeTiming(packet);
   else if (packet.type === "runtime_seek") applyRuntimeSeek(packet);
   else if (packet.type === "collision" || packet.type === "command_ack") self.postMessage({ type: "event", event: packet });
@@ -1698,9 +1784,25 @@ function buildLineArray(points: any, transform: any, scale: number, first = 0, e
 }
 
 let automaticScale = 8;
-const inertialHistory = new WeakMap<Trail, {
-  first: TrailPoint; scale: number; origin: typeof renderOrigin; points: Float32Array;
-  stable: number; extent: number; breaks: number[];
+const MAX_HISTORY_VERTICES = 8192;
+
+function historyAliased(a: TrailKnot, b: TrailKnot) {
+  if (a.vx*b.vx + a.vy*b.vy + a.vz*b.vz >= 0) return false;
+  const chord = Math.hypot(b.x-a.x, b.y-a.y, b.z-a.z);
+  const arc = (b.t-a.t) * .5 * (Math.hypot(a.vx,a.vy,a.vz) + Math.hypot(b.vx,b.vy,b.vz));
+  return chord > 0 && arc > 2.5 * chord;
+}
+
+interface HistoryView {
+  focus: AnyRecord; reference: AnyRecord | null; refTrail?: Trail;
+  transform: (point: TrailPoint, history?: boolean) => TrailPoint;
+}
+const historyGeometry = new WeakMap<Trail, {
+  first: TrailPoint; count: number; last?: TrailPoint; scale: number; pixels: number;
+  origin: typeof renderOrigin; focus: AnyRecord; refIdx: any; refTrail?: Trail; refCount?: number;
+  refFirst?: TrailPoint; refLast?: TrailPoint; reference: AnyRecord | null;
+  coordinates: number[]; breaks: number[]; stable: number; stableLength: number; stableBreaks: number;
+  previous?: TrailPoint; stableExtent: number; result: {lines: Float32Array[]; extent: number};
 }>();
 
 function startsHistorySegment(trail: Trail, index: number) {
@@ -1708,40 +1810,77 @@ function startsHistorySegment(trail: Trail, index: number) {
   return point.break_before || (point.event_side === "right" && point.t === trail[index - 1]?.t);
 }
 
-function inertialHistorySegments(trail: Trail, scale: number) {
+function historySegmentsFor(trail: Trail, scale: number, view: HistoryView) {
   const count = trail.length;
-  let cache = inertialHistory.get(trail);
-  if (!cache || cache.first !== trail[0] || cache.scale !== scale || cache.origin !== renderOrigin) {
-    cache = { first: trail[0]!, scale, origin: renderOrigin, points: new Float32Array(3 * count),
-      stable: 0, extent: 1, breaks: [] };
-    inertialHistory.set(trail, cache);
+  const first = Math.max(0, count - MAX_HISTORY_VERTICES);
+  const pixels = config.tessellationUnitsPerPx;
+  const {reference, refTrail} = view;
+  let cache = historyGeometry.get(trail);
+  if (!cache || cache.first !== trail[first] || cache.scale !== scale || cache.origin !== renderOrigin ||
+      cache.pixels !== pixels || !samePosition(cache.focus, view.focus) || cache.refIdx !== config.referenceBodyIdx ||
+      cache.refTrail !== refTrail || cache.refCount !== refTrail?.length || cache.refFirst !== refTrail?.[0] ||
+      cache.refLast !== refTrail?.at(-1) || !samePosition(cache.reference, reference) ||
+      cache.reference?.vx !== reference?.vx || cache.reference?.vy !== reference?.vy || cache.reference?.vz !== reference?.vz ||
+      cache.stableLength / 3 + count - cache.stable > MAX_HISTORY_VERTICES) {
+    cache = {first: trail[first]!, count: 0, scale, pixels, origin: renderOrigin, focus: view.focus,
+      refIdx: config.referenceBodyIdx, refTrail, refCount: refTrail?.length, refFirst: refTrail?.[0],
+      refLast: refTrail?.at(-1), reference, coordinates: [], breaks: [], stable: first, stableLength: 0,
+      stableBreaks: 0, stableExtent: 1, result: {lines: [], extent: 1}};
+    historyGeometry.set(trail, cache);
   }
-  if (cache.points.length < count * 3) {
-    const grown = new Float32Array(Math.max(count * 3, cache.points.length * 2));
-    grown.set(cache.points);
-    cache.points = grown;
+  if (cache.count === count && cache.last === trail.at(-1)) return cache.result;
+  const {coordinates, breaks} = cache;
+  // The live tail can be replaced between samples. Resume just before that knot.
+  coordinates.length = cache.stableLength;
+  breaks.length = cache.stableBreaks;
+  let previous = cache.previous, extent = cache.stableExtent;
+  const emit = ([x,y,z]: [number,number,number]) => { coordinates.push(x,y,z); };
+  for (let i = cache.stable; i < count; i++) {
+    if (i === count - 1) {
+      cache.stable = i;
+      cache.stableLength = coordinates.length;
+      cache.stableBreaks = breaks.length;
+      cache.previous = previous;
+      cache.stableExtent = extent;
+    }
+    const point = !view.refTrail && config.referenceBodyIdx == null && config.focusBodyIdx == null
+      ? trail[i]! : view.transform(trail[i]!, true);
+    extent = extentOfPoint(extent, point);
+    const [x,y,z] = toSceneAxes([point.x, point.y, point.z]);
+    const knot: TrailPoint = {t: point.t, x: x*scale-renderOrigin[0], y: y*scale-renderOrigin[1],
+      z: z*scale-renderOrigin[2]};
+    if (hasVelocity(point)) {
+      const [vx,vy,vz] = toSceneAxes([point.vx, point.vy, point.vz]);
+      knot.vx = vx*scale;
+      knot.vy = vy*scale;
+      knot.vz = vz*scale;
+    }
+    if (i > first && startsHistorySegment(trail,i)) {
+      breaks.push(coordinates.length);
+      previous = undefined;
+    }
+    if (hasVelocity(previous) && hasVelocity(knot) && knot.t > previous.t && !historyAliased(previous,knot)) {
+      const budget = MAX_HISTORY_VERTICES - coordinates.length/3 - (count-i-1);
+      flattenHermite(previous, knot, .5*pixels, budget, emit);
+    } else emit([knot.x,knot.y,knot.z]);
+    previous = knot;
   }
-  // Sampling can replace the live tail. Only the preceding vertices are immutable.
-  for (let i = cache.stable; i < count - 1; i++) {
-    const point = trail[i]!;
-    writeVec(cache.points, i * 3, point, scale, renderOrigin);
-    cache.extent = extentOfPoint(cache.extent, point);
-    if (i > 0 && startsHistorySegment(trail, i)) cache.breaks.push(i);
-  }
-  cache.stable = count - 1;
-  const tail = trail[count - 1]!;
-  writeVec(cache.points, (count - 1) * 3, tail, scale, renderOrigin);
-  const points = cache.points.subarray(0, count * 3);
-  const ends = cache.breaks.slice();
-  if (startsHistorySegment(trail, count - 1)) ends.push(count - 1);
-  ends.push(count);
-  const segments = [];
+  const points = new Float32Array(coordinates), lines: Float32Array[] = [];
   let start = 0;
-  for (const end of ends) {
-    if (end - start >= 2) segments.push(points.subarray(start * 3, end * 3));
+  for (const end of [...breaks, points.length]) {
+    if (end - start >= 6) lines.push(points.subarray(start,end));
     start = end;
   }
-  return {segments, extent: extentOfPoint(cache.extent, tail)};
+  cache.count = count;
+  cache.last = trail.at(-1);
+  return cache.result = {lines, extent};
+}
+
+function showsHistory(meta: AnyRecord) {
+  const key = String(meta.idx);
+  return !state.streamInfo.sim_core_protocol || meta.tags?.fleet_representative ||
+    meta.tags?.user_spawned || meta.tags?.rail_body_index != null ||
+    selectedTrails.has(key) || key in config.bodyTrajectory || sameBodyIndex(meta.idx, config.focusBodyIdx);
 }
 
 function buildViewerFrame(): {frame: AnyRecord; transfers: ArrayBuffer[]} {
@@ -1755,20 +1894,28 @@ function buildViewerFrame(): {frame: AnyRecord; transfers: ArrayBuffer[]} {
     return point;
   }
   const toFutureViewPoint = (point: any) => measured(futureTransform.toView(point));
-  const currentReference = currentReferencePoint();
+  const currentReference = futureTransform.currentReference;
   const refTrail = config.referenceBodyIdx == null ? undefined : state.trails.get(String(config.referenceBodyIdx));
   const references = new Map<number, AnyRecord | null>();
-  const toHistoryViewPoint = (point: any, history = false) => {
+  const toHistoryViewKnot = (point: TrailPoint, history = false) => {
     let reference: AnyRecord | null = currentReference;
     if (history && refTrail?.length && point.t != null) {
-      const cached = references.get(point.t);
+      const left = point.event_side === "left";
+      const cached = left ? undefined : references.get(point.t);
       if (cached === undefined) {
-        reference = trailPointAtTime(refTrail, point.t) || currentReference;
-        if (references.size <= refTrail.length) references.set(point.t, reference);
+        reference = trailPointAtTime(refTrail, point.t, left) || currentReference;
+        if (!left && references.size <= refTrail.length) references.set(point.t, reference);
       } else reference = cached;
     }
-    return measured(subtractPoint(subtractPoint(point, reference), futureTransform.focus));
+    const result: TrailPoint = subtractPoint(subtractPoint(point, reference), futureTransform.focus);
+    if (history && hasVelocity(point) && (config.referenceBodyIdx == null || hasVelocity(reference))) {
+      result.vx = point.vx - (reference?.vx ?? 0);
+      result.vy = point.vy - (reference?.vy ?? 0);
+      result.vz = point.vz - (reference?.vz ?? 0);
+    }
+    return result;
   };
+  const historyView = {transform: toHistoryViewKnot, focus: futureTransform.focus, reference: currentReference, refTrail};
   const count = state.bodies.length;
   const bodyPositions = new Float32Array(count * 3);
   const bodyRadii = new Float32Array(count);
@@ -1807,7 +1954,7 @@ function buildViewerFrame(): {frame: AnyRecord; transfers: ArrayBuffer[]} {
     bodyVisuals[i] = bodyVisual(currentBody, meta);
     bodyRadii[i] = currentRadius(current, meta, scale);
     if (point) {
-      writeVec(bodyPositions, i * 3, toHistoryViewPoint(point), scale, renderOrigin);
+      writeVec(bodyPositions, i * 3, measured(toHistoryViewKnot(point)), scale, renderOrigin);
       writeVec(bodyRelativePositions, i * 3, toReferencePoint(point), scale);
     }
     if (currentBody) {
@@ -1815,28 +1962,16 @@ function buildViewerFrame(): {frame: AnyRecord; transfers: ArrayBuffer[]} {
       writeVec(bodyVelocities, i * 3, motion, scale);
     }
 
-    const showTrail = !state.streamInfo.sim_core_protocol || meta.tags?.fleet_representative
-      || selectedTrails.has(key) || key in config.bodyTrajectory || sameBodyIndex(meta.idx, config.focusBodyIdx);
-    if (showTrail && trail.length >= 2 && config.referenceBodyIdx == null && config.focusBodyIdx == null) {
-      const history = inertialHistorySegments(trail, scale);
+    if (showsHistory(meta) && trail.length >= 2) {
+      const history = historySegmentsFor(trail, scale, historyView);
       if (!fixedExtent) fitExtent = Math.max(fitExtent, history.extent);
-      history.segments.forEach((points, part) => historySegments.push({ idx: meta.idx, group, part, points }));
-    } else if (showTrail && trail.length >= 2) {
-      let first = 0, part = 0;
-      for (let end = 1; end <= trail.length; end++) {
-        if (end < trail.length && !startsHistorySegment(trail, end)) continue;
-        if (end-first >= 2) {
-          const points = buildLineArray(trail,
-            (point: any) => toHistoryViewPoint(point, true), scale, first, end);
-          historySegments.push({ idx: meta.idx, group, part: part++, points });
-        } else toHistoryViewPoint(trail[first], true);
-        first = end;
-      }
+      history.lines.forEach((points, part) => historySegments.push({ idx: meta.idx, group, part, points }));
     }
 
     const future = projectedForecast(meta.idx, current, futureTransform, scale);
     if (fixedExtent == null) fitExtent = Math.max(fitExtent, future.extent);
-    future.lines.forEach((points, part) => futureSegments.push({ idx: meta.idx, group, part, points }));
+    future.lines.forEach((points, part) => futureSegments.push({ idx: meta.idx, group, part, points,
+      firstVertex: future.firstVertex }));
 
     const maneuverPoints = visibleManeuverPoints(meta.idx);
     if (maneuverPoints.length >= 2) {
@@ -2095,6 +2230,10 @@ function postViewer(force: any = false) {
     return;
   }
   lastViewerPostAt = now;
+  if (pendingWindowFrame != null) {
+    clearTimeout(pendingWindowFrame);
+    pendingWindowFrame = null;
+  }
   viewerDirty = false;
   const { frame, transfers } = buildViewerFrame();
   const families = ["historySegments", "futureSegments", "maneuverSegments"] as const;
@@ -2182,7 +2321,7 @@ function scheduleTable(force: any = false) {
 
 function clearHistory() {
   for (const trail of state.trails.values()) {
-    inertialHistory.delete(trail);
+    historyGeometry.delete(trail);
     trail.length = 0;
     trail._lastSampleT = null;
   }
@@ -2252,7 +2391,9 @@ self.onmessage = (event) => {
     const value = message.unitsPerPx;
     if (Number.isFinite(value) && value > 0 && value !== config.tessellationUnitsPerPx) {
       config.tessellationUnitsPerPx = value;
-      if ([...state.futureTrails.values()].some(trail => trail.width === 7)) scheduleViewer(!displayClock);
+      if ([...state.futureTrails.values()].some(trail => trail.width === 7) ||
+          state.bodies.some(meta => showsHistory(meta) && state.trails.get(String(meta.idx))?.some(hasVelocity)))
+        scheduleViewer(!displayClock);
     }
   }
   else if (message.type === "set_render_origin") {

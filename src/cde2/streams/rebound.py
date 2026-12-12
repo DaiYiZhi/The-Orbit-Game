@@ -23,7 +23,7 @@ from typing import Any, Iterable, Sequence
 from cde2.maneuvers.state_stream import ManeuverStateStream
 from cde2.runtime.future_wire import (
     binary_envelope,
-    encode_future_trails_arrays,
+    encode_future_trails_hermite_arrays,
     maybe_encode_future_packet,
     should_write_binary_future,
 )
@@ -548,15 +548,15 @@ def _future_trails(sim, args, copy_sim, *, binary, cancelled=None):
     scale = args.position_scale
     groups = []
     tracks = {}
-    positions = None
+    serialized_rows = None
     for samples, indices in by_count.items():
         steps = sorted(future_sample_steps(samples, max_samples))
-        data = np.empty((len(indices), samples, 4), dtype="<f8")
+        data = np.empty((len(indices), samples, 7 if binary else 4), dtype="<f8")
         data[:, :, 0] = [t0 + step*dt for step in steps]
         groups.append((indices, dict(zip(steps, range(samples))), data))
         tracks.update(zip(indices, data))
         if len(indices) * 2 >= count and hasattr(future, "serialize_particle_data"):
-            positions = np.empty((count, 3), dtype=np.float64)
+            serialized_rows = np.empty((count, 6 if binary else 3), dtype=np.float64)
 
     for step in range(max_samples):
         if cancelled is not None and cancelled.is_set():
@@ -568,16 +568,18 @@ def _future_trails(sim, args, copy_sim, *, binary, cancelled=None):
             slot = slots.get(step)
             if slot is None:
                 continue
-            if positions is not None and len(indices) * 2 >= count:
+            if serialized_rows is not None and len(indices) * 2 >= count:
                 if not serialized:
-                    future.serialize_particle_data(xyz=positions)
+                    future.serialize_particle_data(**{"xyzvxvyvz" if binary else "xyz": serialized_rows})
                     serialized = True
-                np.multiply(positions[indices], scale, out=data[:, slot, 1:])
+                np.multiply(serialized_rows[indices], scale, out=data[:, slot, 1:])
             else:
                 particles = future.particles
                 for row, index in enumerate(indices):
                     p = particles[index]
-                    data[row, slot, 1:] = (p.x*scale, p.y*scale, p.z*scale)
+                    data[row, slot, 1:4] = (p.x*scale, p.y*scale, p.z*scale)
+                    if binary:
+                        data[row, slot, 4:] = (p.vx*scale, p.vy*scale, p.vz*scale)
 
     trails = []
     for index in included:
@@ -590,8 +592,8 @@ def _future_trails(sim, args, copy_sim, *, binary, cancelled=None):
             trails.append({"idx": index, "source_index": index, "body_id": name, "kind": "rebound",
                            "points": tracks[index].tolist()})
     if binary:
-        return encode_future_trails_arrays(schema=SCHEMA, source="rebound", time_value=t0, t0=t0,
-                                          horizon=horizon, dt=dt, trail_arrays=trails)
+        return encode_future_trails_hermite_arrays(schema=SCHEMA, source="rebound", time_value=t0, t0=t0,
+                                                   horizon=horizon, dt=dt, trail_arrays=trails)
     return {"type": "future_trails", "schema": SCHEMA, "source": "rebound", "time": t0, "t0": t0,
             "horizon": horizon, "dt": dt, "samples": max_samples,
             "priority_samples": priority_samples if priority else 0,

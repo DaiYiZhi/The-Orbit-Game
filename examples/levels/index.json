@@ -1,0 +1,4 @@
+{
+  "schema": "cde2.flight-levels.v1",
+  "scenes": ["solar.json", "tutorial.json", "jupiter.json", "neptune.json", "stress.json"]
+}

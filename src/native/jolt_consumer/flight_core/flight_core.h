@@ -42,6 +42,9 @@ CDE2_API int cde2_fc_metrics(const struct reb_simulation*, uint64_t* output, siz
  * prepare_wall_ns, force_calls, force_wall_ns, rail_wall_ns, burn_wall_ns.
  * Diagnostic wall timings include instrumentation cost; disable for benchmarks. */
 CDE2_API int cde2_fc_force_specialization(struct reb_simulation*, int enabled);
+CDE2_API int cde2_fc_force_lanes(struct reb_simulation*, size_t lanes);
+CDE2_API int cde2_fc_trajectory_read_parallel(const void*, const double*, size_t samples,
+    const int32_t*, size_t bodies, double meters, double* out, size_t capacity, uint8_t* kinds, size_t lanes);
 CDE2_API int cde2_fc_force_metrics(const struct reb_simulation*, uint64_t* output, size_t capacity);
 CDE2_API int cde2_fc_rail(struct reb_simulation* sim, int fd, size_t offset,
                         size_t frames, size_t bodies, double dt, double g, double softening,
@@ -52,8 +55,26 @@ CDE2_API int cde2_fc_rail_sample(struct reb_simulation* sim, double t,
 CDE2_API int cde2_fc_rail_v2(struct reb_simulation*, int fd, size_t offset,
     size_t frames, size_t bodies, double dt, double g, double softening,
     const int32_t* indices, const double* masses, size_t count, double start, double end);
+/* Particle inputs must already be in the translated inertial frame. Origin
+ * follows the tangent of the selected Rail row at the initial knot (-1 off). */
+CDE2_API int cde2_fc_rail_inertial_v2(struct reb_simulation*, int fd, size_t offset,
+    size_t frames, size_t bodies, double dt, double g, double softening,
+    const int32_t* indices, const double* masses, size_t count, double start, double end, int32_t origin);
+/* Explicit SSB tangent at epoch, six doubles in Rail units. Configuration
+ * accepts particles already in that frame (including snapshot restores).
+ * Rebase is a distinct operation at an accepted IAS15 boundary. It changes
+ * the Rail and independent particles together and retires the live window.
+ * Previously retained windows stay in their original frame. */
+CDE2_API int cde2_fc_rail_frame_v2(struct reb_simulation*, int fd, size_t offset,
+    size_t frames, size_t bodies, double dt, double g, double softening,
+    const int32_t* indices, const double* masses, size_t count, double start, double end,
+    double epoch, const double* origin);
+CDE2_API int cde2_fc_rebase(struct reb_simulation*, double epoch, const double* origin);
 CDE2_API int cde2_fc_rail_selected(const struct reb_simulation*, double t, size_t body,
     double* output, size_t capacity);
+/* Bind particle layout, without changing integrator state. The follower row
+ * already holds the relative six-vector. (-1, -1) clears the layout on lock. */
+CDE2_API int cde2_fc_relative_pair(struct reb_simulation*, int32_t follower, int32_t anchor);
 CDE2_API int cde2_fc_bind(struct reb_simulation* sim, void (*after)(struct reb_simulation*));
 CDE2_API int cde2_fc_error(struct reb_simulation* sim, int clear);
 struct FCSegment;
@@ -77,11 +98,58 @@ CDE2_API int cde2_fc_plan_due(void* plan, double now, double start, int32_t* out
 CDE2_API int cde2_fc_burns(struct reb_simulation*, const struct FCBurnInput*, size_t);
 CDE2_API int cde2_fc_kick(struct reb_simulation*, void* plan, int32_t segment, int32_t particle, double meters);
 CDE2_API int cde2_fc_advance(struct reb_simulation*, double target);
+/* Maneuver session v1. Stable body IDs are sorted by the owner into slots for
+ * one generation. The session shares immutable plan handles, never caller
+ * arrays. Output spans are borrowed until the next mutation of this context.
+ * Nothing containing a pointer may be serialized. */
+struct FCExecution {
+    void *plan, *pending;
+    double epoch, replacement, balance;
+    int32_t particle, status, cursor, burn;
+};
+struct FCChange {
+    double time, balance;
+    int32_t slot, status, burn, replaced, error, cursor;
+};
+struct FCNode {
+    double time, state[6], relative[6], direction[3];
+    int32_t slot, segment, replaced;
+};
+struct FCSessionBatch {
+    uint32_t version, size;
+    double next;
+    const struct FCChange* changes;
+    size_t change_count;
+    const struct FCNode* nodes;
+    size_t node_count;
+    int32_t event, force_changed;
+};
+CDE2_API int cde2_fc_plan_frame(void* plan, double epoch, const double* state);
+CDE2_API int cde2_fc_session_bind(struct reb_simulation*, void* reset, double meters,
+    const struct FCExecution*, size_t count, size_t stride, int reset_forces);
+CDE2_API int cde2_fc_session_step(struct reb_simulation*, double target, int record,
+    const int32_t* projection, size_t columns, double* left, size_t capacity, struct FCSessionBatch*);
+CDE2_API int cde2_fc_session_abort(struct reb_simulation*, int32_t slot, int32_t error, struct FCSessionBatch*);
+/* Isolated prediction only. Up to eight existing event-free display windows.
+ * On failure discard the private job and its unpublished output workspace. */
+CDE2_API int cde2_fc_session_coast(struct reb_simulation*, const double* stops, size_t windows,
+    const double* times, size_t samples, const int32_t* projection, size_t columns,
+    double* rows, size_t capacity, uint8_t* kinds, size_t* written);
+/* Optional local Jolt transaction for a synchronized, single-session window.
+ * On rollback discard the borrowed batch and rebind from the accepted view. */
+CDE2_API int cde2_fc_stage(struct reb_simulation*);
+CDE2_API int cde2_fc_finish_stage(struct reb_simulation*, int accept);
+/* Up to 21 independent Lambert cells. Each input is two SI six-vectors
+ * and flight seconds. Each accepted output is two impulses, offset and speed. */
+CDE2_API int cde2_fc_lambert_row(const double*, size_t count, double mu, double radius,
+    double clearance, const double* terminal, double*, size_t capacity, int32_t* status);
 /* P5 extension. Distinct Rail contexts, common initial/target time, stable
  * caller order. All integrator states and trajectory caches commit together.
  * Total staged trajectory <=16 MiB, 1..256 groups, 1..4 execution lanes.
  * Failed index is in caller order; -1 denotes admission/resource failure. */
 CDE2_API int cde2_fc_group_api(void* independent_integrate);
+CDE2_API int cde2_fc_group_mirror(struct reb_simulation*, struct reb_simulation* const*, size_t count,
+    const int32_t* parent_indices, size_t particles, int commit, uint8_t* changed);
 CDE2_API int cde2_fc_group_advance(struct reb_simulation* const*, size_t count,
     double target, int trajectory, size_t workers, int32_t* failed_group);
 CDE2_API int32_t cde2_fc_error_particle(const struct reb_simulation*);
@@ -90,9 +158,15 @@ CDE2_API int32_t cde2_fc_error_particle(const struct reb_simulation*);
  * Query never integrates or modifies the simulation. Error leaves output alone.
  * Bound samples to 262144 position rows. Empty/missing coverage is error 13.
  * info: committed accepted count, step-time FNV64, cache bytes, cache steps. */
+/* Optional third symbol is the vendored IAS15 allocator, for rebase before
+ * the first step or following a discontinuity that reset the integrator. */
 CDE2_API int cde2_fc_trajectory_api(void* const*, size_t);
 CDE2_API int cde2_fc_trajectory_advance(struct reb_simulation*, double target);
 CDE2_API int cde2_fc_trajectory_sample(const struct reb_simulation*, const double* times, size_t samples,
+    const int32_t* ids, size_t bodies, double meters, double* output, size_t capacity);
+/* Contact-only view in the instantaneous pair anchor frame. Reads the
+ * follower's accepted differential polynomial directly. */
+CDE2_API int cde2_fc_trajectory_pair_frame(const struct reb_simulation*, const double* times, size_t samples,
     const int32_t* ids, size_t bodies, double meters, double* output, size_t capacity);
 CDE2_API int cde2_fc_trajectory_info(const struct reb_simulation*, uint64_t* output, size_t capacity);
 CDE2_API int cde2_fc_trajectory_intervals(const struct reb_simulation*, double* output, size_t capacity);
@@ -109,7 +183,10 @@ CDE2_API void cde2_fc_trajectory_free(void* handle);
 CDE2_API uint64_t cde2_fc_trajectory_handles(void);
 CDE2_API int cde2_fc_trajectory_read(const void* handle, const double* times, size_t samples,
     const int32_t* ids, size_t bodies, double meters, double* output, size_t capacity, uint8_t* kinds);
-/* Mixed state indices: dynamic >= 0, rail = -2-index. Batch output is
+/* Mixed state indices: dynamic >= 0, rail = -2-index. With an active pair,
+ * INT32_MIN reads its raw relative state in live and retained samples. */
+#define CDE2_FC_PAIR_DELTA INT32_MIN
+/* Batch output is
  * [time][body][6], scaled by meters. No event may occur within this batch;
  * the caller owns event admission. At most 8 samples form one transaction.
  * On error *completed is zero, output is untouched and the complete integrator

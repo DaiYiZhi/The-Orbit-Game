@@ -72,7 +72,8 @@ public:
     /// across the owned ThreadPool against the immutable GravityField (no pickle, no spawn!).
     void predict_batch(PredictionRequest* requests, size_t count);
     void predict_adaptive_batch(Cde2AdaptivePredictionRequest* requests, size_t count);
-    SimError preview_plan(PredictionRequest&, std::shared_ptr<const OrbitPlan>, uint64_t* token);
+    SimError preview_plan(PredictionRequest&, std::shared_ptr<const OrbitPlan>, uint64_t* token, bool stage=false);
+    SimError publish_preview(EntityId, uint64_t ticket);
     SimError commit_plan(EntityId, uint64_t token);
 
     /// Run probabilistic salvo queries against the latest swept SpatialIndex in parallel.
@@ -108,6 +109,10 @@ private:
     };
     bool has_queued_command(EntityId) const;
     std::unordered_map<uint64_t, PlanPreview> previews_;
+    // One uncommittable candidate for the synchronous world owner.
+    PlanPreview candidate_{};
+    uint64_t candidate_id_ = 0;
+    double candidate_time_ = 0;
     uint64_t preview_sequence_ = 0;
     size_t scheduled_entities_ = 0;
     void replace_controller(uint32_t dense, ControllerKind kind, uint32_t slot) noexcept;

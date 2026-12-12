@@ -1,10 +1,12 @@
 #include "cde2_sim/world.h"
+#include "../src/adaptive_trail.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <numbers>
+#include <numeric>
 
 using namespace cde2::sim;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::exit(1); } } while(false)
@@ -194,6 +196,28 @@ void abi_and_budgets() {
     CHECK(std::abs(track.times[first_empty-track.fuel.begin()] - ship.isp_s*kStandardGravity/20) < 1e-10);
     cde2_sim_destroy(world);
 }
+
+void hierarchical_satellite(double stellar_mu) {
+    SimWorld world({.worker_threads=1});
+    constexpr double center = 1e10, radius = 1e6, period = 1000;
+    const Vec3d planet{center, 0, 0};
+    world.set_gravity_field(std::make_shared<AnalyticGravityField>(std::vector<AnalyticGravityField::Body>{
+        {.mu_m3_s2=stellar_mu}, {.pos_m=planet, .mu_m3_s2=mu},
+        {.pos_m=planet, .mu_m3_s2=1e10, .orbit_radius_m=radius, .angular_rate_rad_s=tau/period}}));
+    Track track;
+    auto r = track.request({}, 4*period);
+    r.sampling_mode = 1;
+    CHECK(sample_body_trail(*world.gravity_field(),2,0,4*period,r) == SimError::Ok);
+    CHECK(track.times[r.out_count-1] == 4*period && r.out_count > 32);
+    for (size_t i=1; i<r.out_count; ++i) {
+        const double dt = track.times[i]-track.times[i-1];
+        CHECK(dt*tau/period <= .451);
+        const double angle = std::midpoint(track.times[i],track.times[i-1])*tau/period;
+        const auto midpoint = (track.vector(i)-planet + (track.vector(i-1)-planet))*.5 +
+                              (track.vector(i-1,3)-track.vector(i,3))*(dt/8);
+        CHECK((midpoint-Vec3d{radius*std::cos(angle),radius*std::sin(angle),0}).norm() < radius*1e-4);
+    }
+}
 } // namespace
 
 int main() {
@@ -205,6 +229,8 @@ int main() {
     orbit(.92,IntegratorKind::Dop853,false,true);
     orbit(.95,IntegratorKind::Dop853,false,true);
     boundaries();
+    hierarchical_satellite(1e20);
+    hierarchical_satellite(1e25);
     abi_and_budgets();
     determinism();
 }

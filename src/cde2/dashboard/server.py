@@ -14,7 +14,9 @@ from typing import Any, Callable
 
 from aiohttp import web, WSMsgType
 
+from cde2.dashboard.rail_window import RailWindowCache
 from cde2.dashboard.state_wire import PackedState, StateLayout, STATE_FORMAT, pack_state, legacy_encoder
+from cde2.runtime.future_wire import RAIL_WINDOW_FORMAT, RAIL_WINDOW_MAGIC
 from cde2.runtime.state_frame import FORMAT as KINEMATIC_FORMAT, KinematicFrame
 from cde2.maneuvers.state_stream import ManeuverStateCache, STATE_PROTOCOL
 from cde2.runtime.paths import runtime_paths
@@ -91,6 +93,7 @@ class _Client:
     maneuver_deltas: bool = False
     compact_states: bool = False
     kinematics: bool = False
+    rail_windows: bool = False
     frame_credit: bool = False
     awaiting_frame: int | None = None
     layout_revision: int = 0
@@ -160,6 +163,7 @@ class DashboardServer:
         self._layout_revision = 0
         self._last_future: str | None = None
         self._last_future_binary: bytes | None = None
+        self._rail_window: RailWindowCache | None = None
         self._last_runtime_timing: str | None = None
         self._last_maneuver_state: str | None = None
         self._maneuver_view: ManeuverStateCache | None = None
@@ -196,6 +200,21 @@ class DashboardServer:
                     self._enqueue(client, frame if client.kinematics else legacy)
             return
         binary = isinstance(data, bytes)
+        if binary and data.startswith(RAIL_WINDOW_MAGIC):
+            with self._lock:
+                cache = self._rail_window or RailWindowCache()
+                reset = cache.apply(data)
+                self._rail_window = cache
+                self._last_future = self._last_future_binary = None
+                delta = _Message.create(data, "future_trails")
+                for client in self._client_state.values():
+                    # If this would replace an unsent dependency, replace it
+                    # with a standalone snapshot instead. In-flight is ordered.
+                    if reset or not client.rail_windows or "future_trails" in client.outbox.latest:
+                        self._enqueue(client, _Message.create(cache.snapshot(), "future_trails"))
+                    else:
+                        self._enqueue(client, delta)
+            return
         kind = "future_trails" if binary else data.get("type", "")
         if kind == "state":
             self._broadcast_state(data)
@@ -206,6 +225,9 @@ class DashboardServer:
         payload = data if binary else _json_text(data)
         message = _Message.create(payload, "trajectory_event" if not binary and data.get("trajectory_events") else kind)
         with self._lock:
+            if (kind in {"init", "future_trails"} or kind == "runtime_seek" and data.get("ok")
+                    or kind == "stream_delivery" and not data.get("connected")):
+                self._rail_window = None
             if kind == "init" or kind == "stream_delivery" and not data.get("connected"):
                 self._sim_instance = data.get("stream_instance_id") if data.get("sim_core_protocol") else None
                 for client in self._client_state.values():
@@ -365,7 +387,8 @@ class DashboardServer:
                                   (visuals, "body_visuals"),
                                   (self._last_runtime_timing, "runtime_timing"),
                                   (self._maneuver_snapshot(), "maneuver_state"),
-                                  (self._last_future_binary or self._last_future, "future_trails")):
+                                  (self._rail_window.snapshot() if self._rail_window else
+                                   self._last_future_binary or self._last_future, "future_trails")):
                 if payload is not None:
                     self._enqueue(client, _Message.create(payload, kind))
         client.task = asyncio.create_task(self._send_client(ws, client), name="dashboard-sender")
@@ -397,8 +420,15 @@ class DashboardServer:
                 if client is not None:
                     client.compact_states = True
                     client.kinematics = packet.get("kinematic_format") == KINEMATIC_FORMAT
+                    client.rail_windows = packet.get("future_format") == RAIL_WINDOW_FORMAT
                     client.frame_credit = client.kinematics and packet.get("frame_credit") == 1
                     client.layout_revision = 0
+            return
+        if packet.get("type") == "rail_window_resync":
+            with self._lock:
+                client = self._client_state.get(ws)
+                if client and client.rail_windows and self._rail_window:
+                    self._enqueue(client, _Message.create(self._rail_window.snapshot(), "future_trails"))
             return
         if packet.get("type") == "kinematic_received":
             with self._lock:

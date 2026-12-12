@@ -1009,7 +1009,7 @@ static void QueryEncounterPair(uint32_t a, uint32_t b, double radius_a, double r
     if (hit.fraction >= 0) WriteEncounterRecord(a, b, hit.fraction, hit.ends_in_contact);
 }
 
-static int RunEncounterFrames()
+static int RunEncounterFrames(bool flight = false)
 {
     using cde2_encounter::SpherePath;
     static_assert(sizeof(double) == 8 && numeric_limits<double>::is_iec559);
@@ -1023,9 +1023,10 @@ static int RunEncounterFrames()
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
     JoltFoundation foundation(true);
-    cout.write("CDE2ENC1", 8).flush();
+    cout.write(flight ? "CDE2FLT1" : "CDE2ENC1", 8).flush();
     cde2_encounter::BroadPhase broad_phase;
     vector<SpherePath> bodies;
+    vector<uint32_t> owners;
     for (;;) {
         uint32_t count;
         if (!cin.read(reinterpret_cast<char *>(&count), sizeof(count))) {
@@ -1033,6 +1034,24 @@ static int RunEncounterFrames()
             throw runtime_error("Truncated encounter frame header");
         }
         count = EncounterLittleEndian(count);
+        // Each row is one shape. Its index identifies (body, shape) in the
+        // request's immutable catalog. Equal owners are one rigid assembly;
+        // owner zero is reserved for all non-interacting Rail surfaces.
+        if (flight) {
+            if (count > max_bodies) throw runtime_error("Invalid flight shape count");
+            double times[2];
+            if (!cin.read(reinterpret_cast<char *>(times), sizeof(times)))
+                throw runtime_error("Missing flight interval");
+            const double start = EncounterLittleEndian(times[0]), end = EncounterLittleEndian(times[1]);
+            if (!isfinite(start) || !isfinite(end) || end < start)
+                throw runtime_error("Invalid flight interval");
+            owners.resize(count);
+            if (count && !cin.read(reinterpret_cast<char *>(owners.data()), count * sizeof(uint32_t)))
+                throw runtime_error("Missing flight shape owners");
+            // Echo the exact interval before hits. Only the normal footer
+            // certifies a complete query, including queries with zero hits.
+            cout.write(reinterpret_cast<const char *>(times), sizeof(times));
+        }
         uint64_t candidates = 1;
         if (count == marker) {
             array<double, 8> pair;
@@ -1061,6 +1080,7 @@ static int RunEncounterFrames()
             }
             auto heartbeat = chrono::steady_clock::now();
             candidates = broad_phase.visit_candidates(bodies, [&](uint32_t a, uint32_t b) {
+                if (flight && owners[a] == owners[b]) return;
                 const auto &first = bodies[a], &second = bodies[b];
                 auto relative = [](const auto &p, const auto &q) {
                     return DVec3(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
@@ -1992,6 +2012,8 @@ int main(int argc, char **argv)
             return RunEncounterQueries();
         if (argc == 2 && string(argv[1]) == "--encounter-frames")
             return RunEncounterFrames();
+        if (argc == 2 && string(argv[1]) == "--flight-frames")
+            return RunEncounterFrames(true);
         if (argc == 2 && string(argv[1]) == "--rail-flight-contacts")
             return RunRailFlightContacts();
         // Read-only numerical diagnostic before Jolt's display scaling/contact.

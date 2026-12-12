@@ -61,6 +61,25 @@ def hermite(a, b, u, h):
     return tuple(position + velocity)
 
 
+def read_rail_header(stream):
+    magic = stream.read(8)
+    if magic not in (MAGIC, MAGIC_V2):
+        raise ValueError('Unsupported Rail cache magic')
+    encoded_length = stream.read(4)
+    if len(encoded_length) != 4:
+        raise ValueError('Truncated Rail header length')
+    length, = struct.unpack('<I', encoded_length)
+    if not 0 < length <= HEADER_MAX:
+        raise ValueError('Invalid Rail header length')
+    raw = stream.read(length)
+    if len(raw) != length:
+        raise ValueError('Truncated Rail header')
+    header = json.loads(raw.decode('utf-8'), object_pairs_hook=_object)
+    if not isinstance(header, dict):
+        raise ValueError('Invalid Rail header')
+    return header, magic + encoded_length + raw
+
+
 class RailTable:
     def __init__(self, path: Path, *, expected=None, verify_all=False):
         self.path = Path(path)
@@ -69,20 +88,9 @@ class RailTable:
         self._read_lock = Lock()
         try:
             before = os.fstat(self._file.fileno())
-            self.magic = self._file.read(8)
-            if self.magic not in (MAGIC, MAGIC_V2):
-                raise ValueError('Unsupported Rail cache magic')
-            encoded_length = self._file.read(4)
-            if len(encoded_length) != 4:
-                raise ValueError('Truncated Rail header length')
-            length, = struct.unpack('<I', encoded_length)
-            if not 0 < length <= HEADER_MAX:
-                raise ValueError('Invalid Rail header length')
-            raw = self._file.read(length)
-            self.header = json.loads(raw.decode('utf-8'), object_pairs_hook=_object)
-            if len(raw) != length or not isinstance(self.header, dict):
-                raise ValueError('Invalid Rail header')
-            self.data_offset = 12+length
+            self.header, prefix = read_rail_header(self._file)
+            self.magic = prefix[:8]
+            self.data_offset = len(prefix)
             for key in ('frame_count', 'body_count'):
                 value = self.header.get(key)
                 if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -112,7 +120,7 @@ class RailTable:
                              (self.frame_count-1)*self.sample_dt)))
             if self.hermite:
                 self._validate_v2()
-            digest = hashlib.sha256(self.magic+encoded_length+raw)
+            digest = hashlib.sha256(prefix)
             while chunk := self._file.read(1024*1024):
                 digest.update(chunk)
                 if (self.hermite or verify_all) and not np.isfinite(np.frombuffer(chunk, dtype='<f8')).all():

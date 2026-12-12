@@ -33,7 +33,7 @@ from cde2.operator.app import (
     create_operator_app,
     stop_operator,
 )
-from cde2.operator.commands import CommandSpec
+from cde2.operator.commands import CommandFactory, CommandSpec
 from cde2.operator.controller import (
     OperatorController,
     OperatorError,
@@ -41,13 +41,31 @@ from cde2.operator.controller import (
     _service_signature,
 )
 from cde2.operator.events import EventHub
-from cde2.operator.models import default_config
+from cde2.operator.models import default_config, parse_config
 from cde2.operator.persistence import ConfigStore
 from cde2.operator.supervisor import ProcessSupervisor, RunConflict, SupervisorError
 from tests._support import REPO_ROOT
 
 
 ROOT = REPO_ROOT
+
+
+def test_sim_core_rail_configuration_and_command(tmp_path):
+    payload = default_config(tmp_path).to_dict()
+    streamer = payload["streamer"]
+    streamer.pop("simUseRails")
+    streamer.update(source="sim_core", mode="tcp")
+    cfg, issues = parse_config(payload, tmp_path)
+    factory = CommandFactory(tmp_path)
+    assert not issues and not cfg.streamer.sim_use_rails and "--rails" not in factory.streamer(cfg).argv
+    streamer["simEntities"] = "0"
+    assert any(i.path == "streamer.simEntities" for i in parse_config(payload, tmp_path)[1])
+    streamer.update(simUseRails=True, railsPath="data/rails/星历 test.trk")
+    cfg, issues = parse_config(payload, tmp_path)
+    assert not issues and cfg.to_dict()["streamer"]["simUseRails"]
+    argv = factory.streamer(cfg).argv
+    assert argv[argv.index("--rails")+1] == str(factory.data_root/"rails"/"星历 test.trk")
+    assert argv[argv.index("--entities")+1] == "0"
 
 
 def _minimal_rail_bytes() -> bytes:

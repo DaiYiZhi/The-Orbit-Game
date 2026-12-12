@@ -379,7 +379,9 @@ def load_sim_core(path: str | Path | None = None) -> ct.CDLL:
         "preview_plan": [ct.c_void_p, ct.POINTER(CManeuverPlan), ct.c_double,
                          ct.POINTER(CPredictionRequest), ct.POINTER(ct.c_uint64)],
         "commit_plan": [*entity, ct.c_uint64],
+        "publish_preview": [*entity, ct.c_uint64],
     }
+    signatures["stage_preview"] = signatures["preview_plan"]
     for name, args in signatures.items():
         function = getattr(lib, "cde2_sim_" + name)
         function.restype = ct.c_int32
@@ -645,7 +647,7 @@ class SimCoreWorld:
                 for i, r in enumerate(requests)]
 
     def preview_plan(self, entity_id: int, plan: CompiledPlan, sample_times_s: Sequence[float], *,
-                     effective_time_s: float | None = None, confirmable: bool = True) -> PlanPreview:
+                     effective_time_s: float | None = None, confirmable: bool = True, stage: bool = False) -> PlanPreview:
         """Preview from the live state through the candidate's end without arming it."""
         epoch = self.time_s if effective_time_s is None else float(effective_time_s)
         plan.plan.validate_times(epoch)
@@ -658,9 +660,16 @@ class SimCoreWorld:
         request = CPredictionRequest(_unsigned(entity_id, 64), times.ctypes.data_as(_DoublePtr), times.size,
             states.ctypes.data_as(_DoublePtr), states.size, fuel.ctypes.data_as(_DoublePtr), fuel.size, 0, 0)
         token = ct.c_uint64()
-        self._call(self._lib.cde2_sim_preview_plan, ct.byref(plan.buffers), epoch, ct.byref(request),
-                   ct.byref(token) if confirmable else None)
+        evaluate = self._lib.cde2_sim_stage_preview if stage else self._lib.cde2_sim_preview_plan
+        self._call(evaluate, ct.byref(plan.buffers), epoch, ct.byref(request),
+                   ct.byref(token) if confirmable or stage else None)
         return PlanPreview(entity_id, epoch, states, fuel, self, token.value)
+
+    def publish_preview(self, preview: PlanPreview) -> PlanConfirmation:
+        if preview._owner is not self:
+            raise ValueError("The preview belongs to another world")
+        self._call(self._lib.cde2_sim_publish_preview, preview.entity_id, preview._token)
+        return preview.confirmation()
 
     def commit_plan(self, preview: PlanPreview | PlanConfirmation) -> None:
         """Explicitly confirm the latest successful preview for this entity in this world."""

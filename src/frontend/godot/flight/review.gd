@@ -1,0 +1,181 @@
+extends RefCounted
+## All displayed samples for one branch belong to a single immutable forecast.
+const Sampling = preload("res://flight/sampling.gd")
+const Coordinates = preload("res://flight/coordinates.gd")
+var pinned := NAN
+var hover := NAN
+var side := "left"
+var branch := "base"
+var fixed_branch := "base"
+var fixed_side := "left"
+var watched := {}
+var selection_track := ""
+var groups := []
+var draft := {}
+var legacy := {}
+var nodes := []
+var frames := []
+var path_revision := 0
+var replay := {}
+var candidates := []
+var sticky := {}
+var event_frame := {}
+
+
+func time() -> float:
+	return hover if is_finite(hover) else pinned
+
+
+func current() -> void:
+	pinned = NAN
+	hover = NAN
+	side = "left"
+	branch = "base"
+	sticky.clear()
+	candidates.clear()
+	event_frame.clear()
+
+
+func pin(t: float, edge := "left", path := "base") -> void:
+	event_frame.clear()
+	hover = NAN
+	pinned = t
+	fixed_side = edge
+	fixed_branch = path
+	leave()
+
+
+func leave() -> void:
+	hover = NAN
+	side = fixed_side
+	branch = fixed_branch
+	sticky = {}
+	candidates = []
+
+
+func remember(feed) -> void:
+	var revision := int(feed.frame.get("origin_revision",-1))
+	if not frames.is_empty() and (feed.clock < frames.back().time or feed.scale != frames.back().scale or frames.back().origin_revision != revision):
+		frames.clear()
+	var events: Array = feed.frame.get("trajectory_events",[])
+	var cut: bool = feed.frame.get("trajectory_break",false)
+	if frames.is_empty() or feed.clock-frames.back().time >= .25 or cut or not events.is_empty():
+		if frames.size() >= (240 if feed.info.get("scene",{}).get("fleet",false) else 720):
+			frames.pop_front()
+		frames.append({"time":feed.clock,"rows":feed.rows,"slots":feed.slots,
+			"origin_revision":revision,"frame":feed.inertial_shift,"pair":feed.pair_ids,"delta":feed.pair_state,
+			"scale":feed.scale,"cut":cut,"events":events})
+
+
+func _flush_history(id: String, xyz: PackedFloat64Array, times: PackedFloat64Array, ongoing := false) -> void:
+	if times.size() >= 2 or (ongoing and not times.is_empty()):
+		groups.append({"xyz":xyz,"times":times,"id":id,"branch":"history","ongoing":ongoing})
+
+
+func _history(id: String, ref: String) -> void:
+	var xyz := PackedFloat64Array()
+	var times := PackedFloat64Array()
+	var prior := -INF
+	for snap in frames:
+		var known: bool = snap.slots.has(id) and (ref=="" or snap.slots.has(ref))
+		if snap.cut or not known:
+			_flush_history(id,xyz,times)
+			xyz = PackedFloat64Array()
+			times = PackedFloat64Array()
+		if not known:
+			prior = snap.time
+			continue
+		for event in snap.events:
+			if event.time_s < prior or event.time_s > snap.time:
+				continue
+			for edge in ["left","right"]:
+				if edge == "right":
+					_flush_history(id,xyz,times)
+					xyz = PackedFloat64Array()
+					times = PackedFloat64Array()
+				var states: Dictionary = event.get(edge,{})
+				if states.has(id) and (ref == "" or states.has(ref)):
+					times.append(event.time_s)
+					for d in 3:
+						var origin := float(states[ref][0][d]) if ref != "" else 0.
+						var offset := Coordinates.offset(snap.frame,event.time_s,d) if ref=="" else 0.
+						xyz.append((states[id][0][d]-origin)*snap.scale+offset)
+		times.append(snap.time)
+		xyz.append_array(Coordinates.displacement(snap.rows,snap.slots,id,ref,snap.scale,
+				snap.frame,snap.time,snap.pair,snap.delta))
+		prior = snap.time
+	_flush_history(id,xyz,times,true)
+
+
+func _visible_ids() -> Array:
+	# Fleet selection borrows a priority forecast without pinning a roster checkbox.
+	var ids := watched.keys()
+	if selection_track!="" and not watched.has(selection_track):
+		ids.append(selection_track)
+	return ids
+
+
+func rebuild(model) -> void:
+	path_revision += 1
+	groups.clear()
+	var feed = model.feed
+	var ref: String = model.reference
+	for id in _visible_ids():
+		if not feed.slots.has(id):
+			continue
+		_history(id,ref)
+		add_path(feed.tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
+	if not draft.is_empty() and model.pilot!="":
+		add_path(draft,model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
+
+
+func refresh_history(model) -> void:
+	var predictions := groups.filter(func(group): return group.branch!="history")
+	groups.clear()
+	for id in _visible_ids():
+		if model.feed.slots.has(id):
+			_history(id,model.reference)
+	groups.append_array(predictions)
+
+
+func add_path(tracks: Dictionary, id: String, ref: String, scale: float, since: float, path: String, frame: PackedFloat64Array) -> void:
+	if not tracks.has(id) or (ref!="" and not tracks.has(ref)):
+		return
+	for part in Sampling.segments(tracks,id,ref,scale,since,frame):
+		part.id = id
+		part.branch = path
+		groups.append(part)
+
+
+func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.,0.,0.])) -> Dictionary:
+	var feed = model.feed
+	var tracks: Dictionary = draft if path=="draft" else feed.tracks
+	var factor: float = 1. if path=="draft" else feed.scale
+	var ref: String = model.reference
+	var result := {}
+	for id in tracks:
+		var a := Sampling.relative(tracks,id,ref,t,side,factor,feed.inertial_shift)
+		if a.is_empty():
+			continue
+		var row := {"p":Sampling.translated(a,[],1.,shift)}
+		if a.size()==6:
+			row.v = Vector3(a[3],a[4],a[5])
+		result[id] = row
+	return result
+
+
+func relative(model, first: String, second: String, path: String) -> Dictionary:
+	var feed = model.feed
+	if not is_finite(time()):
+		if not feed.slots.has(first) or (second!="" and not feed.slots.has(second)):
+			return {}
+		return {"p":feed.relative(first,second),"v":feed.relative(first,second,true)}
+	var tracks: Dictionary = draft if path=="draft" else feed.tracks
+	var scale: float = 1. if path=="draft" else feed.scale
+	var a := Sampling.relative(tracks,first,second,time(),side,scale,feed.inertial_shift)
+	if a.is_empty():
+		return {}
+	var result := {"p":Vector3(a[0],a[1],a[2])}
+	if a.size()==6:
+		result.v = Vector3(a[3],a[4],a[5])
+	return result

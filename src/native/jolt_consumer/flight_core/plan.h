@@ -31,6 +31,11 @@ inline bool normalize(Vec& a) noexcept {
 }
 struct Segment {
     FCSegment data;
+    // A fixed target is a point in the tangent frame at scheduling time.
+    // Keep the public segment ABI unchanged for both integrators.
+    bool has_origin=false;
+    double epoch=0;
+    std::array<double,6> origin{};
     std::vector<FCThrustKey> thrust;
     std::vector<FCDirectionKey> direction;
     std::vector<double> integral;

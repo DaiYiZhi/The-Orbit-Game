@@ -13,6 +13,7 @@ import threading
 import time
 import warnings
 import uuid
+from bisect import bisect_right
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,28 @@ from .delivery import SCHEMA as CHUNK_SCHEMA, ChunkReader, ChunkWriter, Delivery
 
 SAMPLING_POLICY = "ias15-accepted-trajectory-v1"
 EXACT_POLICY = "exact-output-stops"
+
+
+def budgeted_samples(snapshot, count, requested, now, end, proposed):
+    """Reserve both limits of every possible boundary before sampling a large flight."""
+    count += int(bool(snapshot.get("relative_pair") or snapshot.get("rigid_pair")))
+    plans = [proposed, *snapshot.get("replacements", {}).values()]
+    plans.extend((execution.start_time_s, execution.plan) for execution in snapshot.get("executions", {}).values()
+                 if execution.status in {"scheduled", "running"})
+    boundaries = {epoch for epoch, _ in snapshot.get("replacements", {}).values() if now < epoch <= end}
+    for epoch, plan in plans:
+        for segment in plan.segments:
+            offsets = (segment.start_s, segment.end_s,
+                       *(segment.start_s+t for t, _ in segment.thrust_curve),
+                       *(segment.start_s+t for t, _ in segment.direction.keys))
+            boundaries.update(epoch+t for t in offsets if now <= epoch+t <= end)
+    # A newly proposed replacement may also take effect before its first burn.
+    if proposed[1].body_id in snapshot.get("executions", {}) and now < proposed[0] <= end:
+        boundaries.add(proposed[0])
+    limit = MAX_POINTS // max(1, count) - 2*len(boundaries)
+    if limit < 2:
+        raise ManeuverError("preview_too_large", "Required exact maneuver boundaries exceed point budget")
+    return min(requested, limit)
 
 
 def reference_plan(request: dict[str, Any]) -> dict | None:
@@ -56,7 +79,13 @@ def rail_identity(snapshot: dict[str, Any]) -> tuple | None:
             descriptor = table.descriptor.to_dict()
         finally:
             table.close()
-    return (json.dumps(descriptor, sort_keys=True, separators=(",", ":")),)
+    key = (json.dumps(descriptor, sort_keys=True, separators=(",", ":")),)
+    origin = snapshot["rail"].get("inertial_origin")
+    if isinstance(origin, dict):
+        # Distinguish successive tangents of the same body, even across
+        # independently restored sessions with the same revision number.
+        origin = ("frame", json.dumps(origin, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    return key if origin is None else (*key, origin)
 
 
 @dataclass(frozen=True)
@@ -202,13 +231,16 @@ def restore(snapshot: dict[str, Any], cache: PredictionCache | None = None,
         from cde2.streams.rail_table import RailTable
         from cde2.streams.rail_gravity import RailForces, gravity_sources, source_gravity_constant
         rail = snapshot["rail"]
+        origin = rail.get("inertial_origin")
+        if origin is not None and not enabled():
+            raise ManeuverError("sampling_unavailable", "Inertial Rail origins require native IAS15")
         table = cache.rail(snapshot) if cache is not None else RailTable(Path(rail["path"]), expected=rail.get("descriptor"))
         sources = gravity_sources(table)
         g = float(source_gravity_constant(table) or 0)
         softening = float(rail.get("softening", 0))
         if enabled():
             native = NativeContext(sim)
-            native.configure_rail(table, g, sources, softening)
+            native.configure_rail(table, g, sources, softening, origin)
             external = native.external_state
         else:
             gravity = RailForces(table, g, sources, softening, timings)
@@ -216,9 +248,23 @@ def restore(snapshot: dict[str, Any], cache: PredictionCache | None = None,
     flight = FlightDynamics(sim, snapshot["units"], dict(snapshot["body_indices"]),
                             external_state=external, gravity=gravity, native=native)
     flight.crafts = copy.deepcopy(snapshot["crafts"])
+    flight.rigid_offsets_m = dict(snapshot.get("rigid_offsets_m", {}))
     flight.executions = copy.deepcopy(snapshot["executions"])
     flight.replacements = copy.deepcopy(snapshot["replacements"])
+    if snapshot.get("session_version", 1) != 1:
+        raise ManeuverError("invalid_snapshot", "Unsupported maneuver session version")
+    flight.replacement_origins = dict(snapshot.get("replacement_origins", {}))
+    flight.node_sequence = snapshot.get("node_sequence", 0)
+    flight.history = copy.deepcopy(snapshot.get("history", []))
+    for body, (revision, segment_id) in snapshot.get("force_signature", {}).items():
+        execution = flight.executions[body]
+        segment = execution.active(float(sim.t))
+        if not segment or segment.id != segment_id or execution.plan.revision != revision:
+            raise ManeuverError("invalid_snapshot", "Burn identity changed at a checkpoint")
+        flight._forces[body] = segment
     policy = snapshot.get("rail_grouping", "single-v1")
+    if snapshot.get("relative_pair"):
+        flight.bind_pair(snapshot["relative_pair"])
     if policy != "single-v1" or snapshot.get("group_states"):
         from .groups import enable
         try:
@@ -250,7 +296,7 @@ def trajectory_lists(value: dict, *, start=0, stop=None) -> dict:
 
 def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: PredictionCache | None = None,
               on_progress: Callable[[dict], None] | None = None, array_output: bool = False,
-              incremental: bool = False, check_active=None) -> dict[str, Any]:
+              incremental: bool = False, check_active=None, future_times=None, refinement=None) -> dict[str, Any]:
     import numpy as np
     from .native import enabled
     if snapshot.get("numerical_policy") not in (None, SAMPLING_POLICY, EXACT_POLICY):
@@ -295,6 +341,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 "numerical_policy": sampling_policy, "backend": "native" if native_backend else "python",
                 "plan": prefix, "effective": start,
                 "required_body_ids": request.get("required_body_ids", []),
+                "review_ids": request.get("review_ids"),
                 "replace": bool(request.get("replace_active"))}, sort_keys=True).encode()).hexdigest()
             # The selected node has not fired at a strictly earlier checkpoint.
             candidates = [key for key in cache.prefixes if isinstance(key, tuple)
@@ -308,7 +355,8 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
     builder = None
     if (cache is not None and cache.reuse_trajectories and native_backend and not reference
             and request.get("command") == "maneuver.preview" and sampling_policy == SAMPLING_POLICY
-            and snapshot.get("rail_grouping", "single-v1") == "single-v1" and not snapshot.get("group_states")):
+            and snapshot.get("rail_grouping", "single-v1") == "single-v1" and not snapshot.get("group_states")
+            and not snapshot.get("rigid_offsets_m")):
         branch_end = local_start+horizon if interactive else max(initial_t+horizon, start+plan.duration_s if plan else initial_t)
         branch_end = min(branch_end, float(request.get("end_time_s", branch_end)))
         branch_key = physical_key(base_identity, request, plan_value,
@@ -334,6 +382,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             flight.replacements[plan.body_id] = (boundary, plan)
         else:
             flight.executions[plan.body_id].plan = plan
+        flight.rebind()
         cache.prefixes.move_to_end(restored_key)
     else:
         if flight is None:
@@ -359,10 +408,14 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
         if table is not None:
             table.require_coverage(initial_t, end)
         samples = max(2, min(64 if interactive else 8192, int(request.get("samples", 256))))
+        if future_times is not None:
+            samples = len(future_times)
         required = list(dict.fromkeys(request.get("required_body_ids", [])))
         if interactive and plan and plan.body_id not in required:
             required.insert(0, plan.body_id)
-        flight.node_reference_ids = required
+        flight.node_reference_ids = request.get("review_ids", required)
+        if snapshot.get("fleet") and not request.get("review_ids"):
+            flight.node_reference_ids = []
         body_ids = required if reference or interactive else list(dict.fromkeys([*snapshot.get("render_indices", flight.body_indices), *required]))
         point_budget = min(MAX_POINTS, int(request.get("_max_points", MAX_POINTS)))
         if samples*max(1, len(body_ids)) > point_budget:
@@ -407,9 +460,10 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             sample_kinds.append(2 if any(e["time_s"] == t for e in trajectory_events) else 0 if dense else 3)
             timings["sampling"] += (time.perf_counter()-sampling)*1000
 
-        def packet(complete: bool) -> dict:
+        def packet(complete: bool, *, progress=False) -> dict:
             nonlocal published
             constructing = time.perf_counter()
+            defer_metadata = progress and request.get("progress_protocol") != CHUNK_SCHEMA
             if plan:
                 execution = flight.executions.get(plan.body_id)
                 if execution and execution.status == "failed":
@@ -431,7 +485,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                       "sampling_kind": sampling_policy,
                       "trajectory_id": trajectory_id,
                       "authoritative_time_s": float(flight.sim.t),
-                      "trajectory_events": copy.deepcopy(trajectory_events),
+                      "trajectory_events": [] if defer_metadata else copy.deepcopy(trajectory_events),
                       "timings_ms": {**timings, "total": (time.perf_counter()-began)*1000}}
             if incremental:
                 result["start_index"] = offset
@@ -440,7 +494,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 result.update(reference_body_id=request.get("reference_body_id", ""),
                               view_reference_body_id=request.get("view_reference_body_id", ""),
                               before_segment_id=request.get("before_segment_id", ""))
-            else:
+            elif not defer_metadata and (not snapshot.get("fleet") or plan):
                 result.update(nodes=copy.deepcopy(flight.nodes),
                               final_states={body_id: flight.state(body_id, float(flight.sim.t)) for body_id in flight.crafts},
                               crafts=flight.status())
@@ -452,13 +506,17 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                     "schema": "cde2.prediction-diagnostics.v1",
                     "native": flight.native.metrics() if flight.native is not None else None,
                     "output_points": len(times)*len(body_ids),
+                    "restores": 1, "refinement_rounds": 0,
+                    "session_calls": flight.native.session_calls if flight.native else 0,
+                    "metadata_bytes": len(pickle.dumps({k:v for k,v in result.items()
+                        if k not in ("_trajectory", "tracks_m", "velocities_m_s")}, protocol=5)),
                     "packet_copy_ms": (time.perf_counter()-constructing)*1000,
                     "sampling_kind": sampling_policy,
                     "trajectory": flight.native.trajectory_info() if dense else None,
                     "accepted_intervals": accepted_intervals.copy() if dense else None,
                     "integration_timing_includes_batch_sampling": not dense,
                     "reuse": {"windows": 0, "cache_bytes": cache.nbytes if cache else 0,
-                              "recomputed_intervals": recomputed_intervals.copy()},
+                              "recomputed_intervals": [] if refinement else recomputed_intervals.copy()},
                 }
             if complete and builder is not None:
                 cache.put_branch(branch_key, builder.finish(result, body_ids, required, states[0], local_start, end))
@@ -478,7 +536,8 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 cache.put_prefix((prefix_key, float(flight.sim.t)), flight, snapshot)
             times.clear()
             sample_kinds.clear()
-        output_times = [local_start+(end-local_start)*i/(samples-1) for i in range(samples)]
+        output_times = future_times if future_times is not None else [
+            local_start+(end-local_start)*i/(samples-1) for i in range(samples)]
         if interactive:
             # Sub-ULP interior requests coincide; preserve both representable endpoints.
             output_times = list(dict.fromkeys(output_times))
@@ -509,54 +568,79 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 nonlocal event_bytes, event_points
                 if event is None:
                     return
+                if snapshot.get("fleet") and not request.get("review_ids"):
+                    # The integrator applies *all* scheduled maneuvers. FT2 and
+                    # a Lambert scan only retain their own sampled event columns.
+                    for side in ("left", "right"):
+                        event[side] = {key: event[side][key] for key in body_ids}
                 event_bytes += len(pickle.dumps(event, protocol=5))
                 event_points += 2*len(event["left"])
                 if event_bytes+states.nbytes+len(output_times)*8 > MAX_BYTES or event_points+len(output_times)*len(body_ids) > point_budget:
                     raise ManeuverError("preview_too_large", "Required event states exceed prediction budget")
                 trajectory_events.append(event)
 
-            if float(flight.sim.t) == local_start:
-                left = {body: flight.state(body, local_start) for body in body_ids}
-                old_nodes = len(flight.nodes)
-                advance(local_start)
-                if len(flight.nodes) != old_nodes:
-                    right = {body: flight.state(body, local_start) for body in body_ids}
-                    retain_event({"time_s": local_start, "kind": "exact-event", "left": left,
-                                  "right": right, "continuous": left == right})
+            if float(flight.sim.t) == local_start and (flight.executions or flight.replacements):
+                if check_active:
+                    check_active()
+                integration = time.perf_counter()
+                retain_event(flight.session.synchronize(flight, body_ids))
+                timings["integration"] += (time.perf_counter()-integration)*1000
             i = 0
             while i < len(output_times) and output_times[i] <= float(flight.sim.t):
                 sample(output_times[i]); i += 1
             window = 30.0 if interactive else 300.0
             window_end = min(end, float(flight.sim.t)+window)
+            # Keep one-window ownership for retained trajectories and detailed
+            # diagnostics. Exact reference queries never reach this branch.
+            batch_coasts = (not interactive and not diagnostic and builder is None and refinement is None
+                            and flight.native.groups is None and bool(body_ids) and end > window_end)
+            if batch_coasts:
+                flight.session.synchronize(flight)
             while float(flight.sim.t) < end:
                 if check_active:
                     check_active()
                 integration = time.perf_counter()
                 before = float(flight.sim.t)
-                event = flight.advance_to_boundary(window_end, event_body_ids=body_ids)
-                if builder is not None:
-                    builder.append(sampler)
-                if diagnostic:
-                    accepted_intervals.extend(flight.native.trajectory_intervals().tolist())
-                    recomputed_intervals.append([before, float(flight.sim.t)])
-                timings["integration"] += (time.perf_counter()-integration)*1000
-                retain_event(event)
-                reached = float(flight.sim.t)
-                stop = i
-                while stop < len(output_times) and output_times[stop] <= reached:
-                    stop += 1
-                if stop > i:
-                    sampling = time.perf_counter()
-                    rows, kinds = sampler.sample_trajectory(output_times[i:stop], with_kinds=True)
-                    if event is not None:
-                        kinds[np.asarray(output_times[i:stop]) == event["time_s"]] = 2
-                    states[len(times):len(times)+len(rows)] = rows
-                    times.extend(output_times[i:stop])
+                if batch_coasts and not flight.session.watched and window_end < end:
+                    stops = [window_end]
+                    while len(stops) < 8 and stops[-1] < end:
+                        stops.append(min(end, stops[-1]+window))
+                    stop = bisect_right(output_times, stops[-1], lo=i)
+                    kinds = sampler.predict_coast(stops, output_times[i:stop], states[i:stop])
+                    times.extend(output_times[i:i+len(kinds)])
                     sample_kinds.extend(kinds.tolist())
-                    timings["sampling"] += (time.perf_counter()-sampling)*1000
-                    i = stop
-                if reached >= window_end:
-                    window_end = min(end, window_end+window)
+                    i += len(kinds)
+                    reached = float(flight.sim.t)
+                    window_end = next((t for t in stops if t > reached), min(end, stops[-1]+window))
+                    timings["integration"] += (time.perf_counter()-integration)*1000
+                    timings["coast_batch"] = timings.get("coast_batch", 0.)+(time.perf_counter()-integration)*1000
+                else:
+                    event = flight.advance_to_boundary(window_end, event_body_ids=body_ids)
+                    if builder is not None:
+                        builder.append(sampler)
+                    if refinement is not None:
+                        refinement.append(sampler, window_end)
+                    if diagnostic:
+                        accepted_intervals.extend(flight.native.trajectory_intervals().tolist())
+                        recomputed_intervals.append([before, float(flight.sim.t)])
+                    timings["integration"] += (time.perf_counter()-integration)*1000
+                    retain_event(event)
+                    reached = float(flight.sim.t)
+                    stop = i
+                    while stop < len(output_times) and output_times[stop] <= reached:
+                        stop += 1
+                    if stop > i:
+                        sampling = time.perf_counter()
+                        rows, kinds = sampler.sample_trajectory(output_times[i:stop], with_kinds=True)
+                        if event is not None:
+                            kinds[np.asarray(output_times[i:stop]) == event["time_s"]] = 2
+                        states[len(times):len(times)+len(rows)] = rows
+                        times.extend(output_times[i:stop])
+                        sample_kinds.extend(kinds.tolist())
+                        timings["sampling"] += (time.perf_counter()-sampling)*1000
+                        i = stop
+                    if reached >= window_end:
+                        window_end = min(end, window_end+window)
                 current = time.perf_counter()
                 if reached < end and interactive and current-began >= budget_s:
                     if not times or times[-1] != reached:
@@ -565,7 +649,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 progress_enabled = interactive or (request.get("command") == "maneuver.preview"
                     and request.get("_progress_enabled", request.get("purpose") == "confirm"))
                 if reached < end and len(times) >= 2 and progress_enabled and on_progress is not None and current-last_progress >= .05:
-                    on_progress(packet(False)); last_progress = current
+                    on_progress(packet(False, progress=incremental)); last_progress = current
             return packet(True)
 
         i = 0
@@ -613,7 +697,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 progress_enabled = interactive or (request.get("command") == "maneuver.preview"
                     and request.get("_progress_enabled", request.get("purpose") == "confirm"))
                 if progress_enabled and on_progress is not None and current-last_progress >= .05:
-                    on_progress(packet(False))
+                    on_progress(packet(False, progress=incremental))
                     last_progress = current
             i += 1
         return packet(True)
@@ -622,6 +706,62 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             builder.close()
         if table is not None and cache is None:
             table.close()
+
+
+def _adaptive_future(initial, request, cache, check_active, *, rounds=6):
+    """One propagation, then read only the new times chosen by the global grid."""
+    from .native import enabled
+    from .reuse import Refinement
+    from cde2.streams.rail_future_sampling import refined_prediction_times
+    frames = initial.get("rail_future_frames", {})
+    table = cache.rail(initial) if frames else None
+    retained = (Refinement(max(0, cache.max_bytes-cache.nbytes)) if frames and enabled()
+                and initial.get("rail_grouping", "single-v1") == "single-v1"
+                and request.get("_sampling_policy") != EXACT_POLICY else None)
+    try:
+        value = calculate(initial, request, cache=cache, array_output=True,
+                          check_active=check_active, refinement=retained)
+        for depth in range(rounds if frames else 0):
+            grid = refined_prediction_times(value, frames, initial, table, request["_max_points"])
+            if grid is None:
+                break
+            check_active()
+            if retained is None:
+                value = calculate(initial, request, cache=cache, array_output=True,
+                                  check_active=check_active, future_times=grid)
+            else:
+                retained.refine(value, grid, initial, cache, check_active)
+            if "diagnostics" in value:
+                value["diagnostics"]["refinement_rounds"] = depth+1
+        return value
+    finally:
+        if retained is not None:
+            retained.close()
+
+
+def _rolling_future(initial, request, cache, check_active):
+    """Keep the orbital integrator and its adaptive output for moving craft only."""
+    window = request["_rail_window"]
+    table = cache.rail(initial)
+    indices = request["_future_packet"]["indices"]
+    moving = [bid for bid, idx in indices.items() if idx >= table.body_count]
+    prediction = None
+    if moving:
+        frames = initial.get("rail_future_frames", {})
+        # Sampling a primary together with its craft gives the refinement test
+        # exact relative states. Only the fixed grid for that primary is sent.
+        selected = dict.fromkeys([*moving, *(ref for ref in frames.values() if ref in indices)])
+        fixed_count = len(indices) - len(moving)
+        spare = request["_max_points"] - fixed_count * window.count
+        cap = min(8192, spare // len(moving), MAX_POINTS // len(selected),
+                  (MAX_POINTS - fixed_count * window.capacity) // len(moving))
+        snapshot = {**initial, "render_indices": {bid: indices[bid] for bid in selected}}
+        settings = {**request, "horizon_s": window.end-window.start, "samples": window.count,
+                    "_max_points": cap * len(selected), "required_body_ids": moving}
+        prediction = _adaptive_future(snapshot, settings, cache, check_active)
+    check_active()
+    return window.encode(table, indices, request["_rail_scale"], dynamic=prediction,
+                         factor=request["_future_packet"]["factor"])
 
 
 def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dict[str, Any] | None = None,
@@ -656,12 +796,25 @@ def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dic
                 check_active()
                 def progress(value: dict) -> None:
                     chunks.emit(value, key)
-                chunks = ChunkWriter(request.get("_job_id"), request.get("_generation"), deliver)
+                chunks = ChunkWriter(request.get("_job_id"), request.get("_generation"), deliver,
+                                     legacy_metadata=request.get("progress_protocol") == CHUNK_SCHEMA)
                 incremental = persistent and future_format is None
-                value = calculate(snapshot.restore(), request, cache=cache, array_output=True,
-                                  on_progress=progress if incremental else None, incremental=incremental,
-                                  check_active=check_active if generation is not None else None)
-                if future_format is not None:
+                initial = snapshot.restore()
+                review_flight = (initial.get("fleet") and request.get("command") == "maneuver.preview"
+                                 and request.get("purpose") == "confirm" and initial.get("contact_extents_m"))
+                if request.get("_rail_window") is not None:
+                    value = _rolling_future(initial, request, cache, check_active)
+                elif future_format is not None and future_format["binary"] and initial.get("rail_future_frames"):
+                    value = _adaptive_future(initial, request, cache, check_active)
+                else:
+                    value = calculate(initial, request, cache=cache, array_output=True,
+                                      on_progress=progress if incremental and not review_flight else None, incremental=incremental,
+                                      check_active=check_active if generation is not None else None)
+                    if review_flight:
+                        from cde2.game.flight_review import select_review_tracks
+                        check_active()
+                        select_review_tracks(value, request, initial)
+                if future_format is not None and request.get("_rail_window") is None:
                     from cde2.runtime.future_wire import packet_from_prediction
                     value = packet_from_prediction(value, **future_format)
                 if incremental:

@@ -350,17 +350,33 @@ int32_t cde2_sim_sample_gravity_body_adaptive(const Cde2SimWorld* world, uint32_
     });
 }
 
-int32_t cde2_sim_preview_plan(Cde2SimWorld* world, const Cde2ManeuverPlan* plan, double effective,
-                              Cde2PredictionRequest* request, uint64_t* token) {
+static int32_t evaluate_plan(Cde2SimWorld* world, const Cde2ManeuverPlan* plan, double effective,
+                             Cde2PredictionRequest* request, uint64_t* token, bool stage) {
     if (!world || !plan || !request || request->coast) return CDE2_SIM_INVALID_ARGUMENT;
     if (token) *token = 0;
     request->status = checked([&] {
         PredictionRequest r;
         auto err = prediction_request(*request, r);
         if (err != SimError::Ok) return err;
-        return world->impl.preview_plan(r, OrbitPlan::compile(*plan, effective), token);
+        return world->impl.preview_plan(r, OrbitPlan::compile(*plan, effective), token, stage);
     });
     return request->status;
+}
+
+int32_t cde2_sim_preview_plan(Cde2SimWorld* world, const Cde2ManeuverPlan* plan, double effective,
+                              Cde2PredictionRequest* request, uint64_t* token) {
+    return evaluate_plan(world, plan, effective, request, token, false);
+}
+
+int32_t cde2_sim_stage_preview(Cde2SimWorld* world, const Cde2ManeuverPlan* plan, double effective,
+                               Cde2PredictionRequest* request, uint64_t* ticket) {
+    if (!ticket) return CDE2_SIM_INVALID_ARGUMENT;
+    return evaluate_plan(world, plan, effective, request, ticket, true);
+}
+
+int32_t cde2_sim_publish_preview(Cde2SimWorld* world, uint64_t id, uint64_t ticket) {
+    if (!world) return CDE2_SIM_INVALID_ARGUMENT;
+    return checked([&] { return world->impl.publish_preview(EntityId::from_raw(id), ticket); });
 }
 
 int32_t cde2_sim_commit_plan(Cde2SimWorld* world, uint64_t id, uint64_t token) {

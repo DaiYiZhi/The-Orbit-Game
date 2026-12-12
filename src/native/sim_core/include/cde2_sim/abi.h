@@ -274,6 +274,9 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(const Cde2SimWorld* w
 /// A null token requests a read-only trajectory without replacing a confirmable preview.
 CDE2_SIM_API int32_t cde2_sim_preview_plan(Cde2SimWorld* world, const Cde2ManeuverPlan* plan,
     double effective_time_s, Cde2PredictionRequest* request, uint64_t* token);
+CDE2_SIM_API int32_t cde2_sim_stage_preview(Cde2SimWorld* world, const Cde2ManeuverPlan* plan,
+    double effective, Cde2PredictionRequest* request, uint64_t* ticket);
+CDE2_SIM_API int32_t cde2_sim_publish_preview(Cde2SimWorld* world, uint64_t entity_id, uint64_t ticket);
 CDE2_SIM_API int32_t cde2_sim_commit_plan(Cde2SimWorld* world, uint64_t entity_id, uint64_t token);
 CDE2_SIM_API int32_t cde2_sim_despawn(Cde2SimWorld* world, uint64_t entity_id);
 

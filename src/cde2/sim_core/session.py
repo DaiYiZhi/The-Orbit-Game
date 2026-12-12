@@ -16,11 +16,19 @@ from cde2.maneuvers.model import identifier, number, orbital_basis, parse_plan, 
 from cde2.maneuvers.storage import PlanStore
 from cde2.runtime.future_wire import encode_future_trails_hermite_arrays, packet_from_prediction
 from cde2.runtime.paths import runtime_paths
+from cde2.streams.visual import normalize_visual, visual_result
+from .bindings import SpawnDesc
 from .maneuver_compiler import compile_plan
 
 
 def body_id(eid):
     return f"ent_{eid:016x}"
+
+
+def _display_visual(value, radius):
+    visual = normalize_visual(value, radius)
+    json.dumps(visual, allow_nan=False)
+    return visual
 
 
 def _integer(value, name, low, high):
@@ -42,11 +50,17 @@ class FutureSettings:
 
 
 class SimCoreSession:
-    def __init__(self, bridge, timing):
+    def __init__(self, bridge, timing, *, coverage_end=math.inf):
         self.bridge = bridge
         self.world = bridge.world
         self.timing = timing
-        self.refs = {name: i for i, (name, _) in enumerate(bridge.gravity_sources)}
+        self.coverage_end = coverage_end
+        self.gravity_ids = {index: bid for bid, index in bridge.gravity_indices.items()}
+        self.refs = dict(bridge.gravity_indices)
+        for bid, index in bridge.gravity_indices.items():
+            display = bridge.gravity_metadata.get(bid, {}).get("display_name") or bid
+            for alias in (bid.casefold(), display, display.casefold()):
+                self.refs.setdefault(alias, index)
         self.store = PlanStore(runtime_paths().data_root)
         self.previews = {}
         self.plans = {}
@@ -96,7 +110,7 @@ class SimCoreSession:
         names = {3: "fuel_depleted", 4: "impulse", 5: "plan_completed", 6: "contact"}
         for ev in self.world.get_events():
             if ev.kind in names:
-                other = self.bridge.gravity_sources[ev.aux_id][0] if ev.kind == 6 else None
+                other = self.gravity_ids.get(ev.aux_id) if ev.kind == 6 else None
                 rows.append((ev.time_s, ev.entity_a, 0, names[ev.kind], other))
             if ev.kind in (3, 5):
                 state = self.replacements.get(ev.entity_a)
@@ -138,13 +152,16 @@ class SimCoreSession:
         settings = self.future_settings
         horizon, samples = settings.horizon, settings.samples
         start = self.world.time_s
+        horizon = min(horizon, self.coverage_end-start)
+        if horizon <= 0:
+            return None
         self.next_future = start + settings.every
         current = {b["body_id"]: b["source_index"] for b in self.catalog["bodies"]}
         ids = [bid for bid in settings.selected if bid in current]
         dynamic = [bid for bid in ids if bid not in self.refs]
         entities = [int(bid[4:], 16) for bid in dynamic]
         if settings.mode != "uniform":
-            predictions = self.world.predict_adaptive_batch(entities, min_horizon_s=settings.minimum,
+            predictions = self.world.predict_adaptive_batch(entities, min_horizon_s=min(settings.minimum, horizon),
                 max_horizon_s=horizon, max_turns=settings.turns if settings.mode == "adaptive_turns" else 0,
                 max_angle_rad=math.radians(settings.angle_deg) if settings.angle_deg is not None else 0.,
                 rel_chord_tol=1e-5, sampling_mode=1, max_points=samples)
@@ -184,7 +201,8 @@ class SimCoreSession:
             if bid in self.refs:
                 tracks[bid] = self.world.sample_gravity_body(self.refs[bid], times)
         rows = np.stack(list(tracks.values()), axis=1) if tracks else np.empty((samples, 0, 6))
-        return packet_from_prediction({"times_s": times, "_trajectory": (list(tracks), [], rows)},
+        # The explicitly selected uniform compatibility mode publishes CDE2FT1.
+        return packet_from_prediction({"times_s": times, "_trajectory": (list(tracks), [], rows[:, :, :3])},
                                       {bid: current[bid] for bid in tracks}, self.bridge.position_scale, binary=True)
 
     def _entity(self, value):
@@ -196,6 +214,74 @@ class SimCoreSession:
         if value != body_id(eid) or not len(slots):
             raise ValueError("Unknown entity")
         return eid, int(slots[0]), soa
+
+    def _display_body(self, name, index):
+        rows = self.catalog["bodies"] if self.catalog else []
+        if name:
+            key = str(name).casefold()
+            for field in ("body_id", "display_name"):
+                for row in rows:
+                    if row[field].casefold() == key:
+                        return row
+        elif type(index) is int:
+            for row in rows:
+                if row["source_index"] == index:
+                    return row
+        raise ValueError("Unknown reference or display body")
+
+    def _add_body(self, cmd):
+        scale = self.bridge.position_scale
+        components = [number(cmd.get(k, 0), k)/scale for k in ("x", "y", "z", "vx", "vy", "vz")]
+        radius = number(cmd.get("radius", 0), "radius", minimum=0)
+        dry = number(cmd.get("dry_mass_kg", 850), "dry_mass_kg", minimum=0)
+        fuel = number(cmd.get("fuel_mass_kg", 100), "fuel_mass_kg", minimum=0)
+        thrust = number(cmd.get("max_thrust_n", 200), "max_thrust_n", minimum=0)
+        isp = number(cmd.get("isp_s", 300), "isp_s", minimum=0)
+        if dry == 0 or isp == 0:
+            raise ValueError("Dry mass and specific impulse must be positive")
+        group = cmd.get("group", "probe")
+        if group not in ("ship", "probe", "debris"):
+            raise ValueError("Unknown spacecraft group")
+        display = str(cmd.get("display_name") or cmd.get("body_id") or "Probe")
+        tags = {"user_spawned": True}
+        mode = cmd.get("frame_mode") or "inertial"
+        if mode in ("body", "reference", "primary", "focus", "relative"):
+            frame_id, frame_idx = cmd.get("frame_body_id"), cmd.get("frame_idx")
+            # A qualified entity or source index may outlive its LOD membership.
+            if not frame_id and type(frame_idx) is int and frame_idx >= len(self.bridge.gravity_sources):
+                ids = self.world.view_soa()["entity_ids"]
+                slots = np.flatnonzero((ids & 0xffffffff) == frame_idx-len(self.bridge.gravity_sources))
+                if not len(slots):
+                    raise ValueError("Unknown spacecraft frame")
+                frame_id = body_id(int(ids[slots[0]]))
+            if isinstance(frame_id, str) and frame_id.startswith("ent_") and frame_id not in self.refs:
+                bid = frame_id
+            else:
+                row = self._display_body(frame_id, frame_idx)
+                bid, frame_idx = row["body_id"], row["source_index"]
+            if bid in self.refs:
+                base = self.world.sample_gravity_body(self.refs[bid], [self.world.time_s])[0]
+            else:
+                ref_eid, slot, soa = self._entity(bid)
+                frame_idx = len(self.bridge.gravity_sources) + (ref_eid & 0xffffffff)
+                base = [soa[k][slot] for k in ("x", "y", "z", "vx", "vy", "vz")]
+            tags.update(frame_body_id=bid, frame_idx=frame_idx)
+            components = [v+float(origin) for v, origin in zip(components, base)]
+        elif mode != "inertial":
+            raise ValueError("Unknown spawn frame")
+        if not all(math.isfinite(v) for v in (*components, radius/scale)):
+            raise ValueError("Spawn state exceeds SI range")
+        if len(self.bridge.pinned) >= self.bridge.max_display_entities:
+            raise ValueError("Display roster has no space for another pinned spacecraft")
+        meta = {"display_name": display, "group": group, "tags": tags,
+                "visual": _display_visual(cmd.get("visual"), radius)}
+        eid = self.world.spawn(SpawnDesc(tuple(components[:3]), tuple(components[3:]), bounding_radius_m=radius/scale,
+                               dry_mass_kg=dry, fuel_mass_kg=fuel, max_thrust_n=thrust, isp_s=isp))
+        self.bridge.pinned.append(eid)
+        self.bridge.entity_meta[eid] = meta
+        self.dirty_display = True
+        self.next_future = 0.
+        return {"entity_id": body_id(eid), "body_id": body_id(eid), "display_name": display, "revision": 1}
 
     def _craft(self, eid, slot, soa):
         state = self.plans.get(eid, {})
@@ -279,6 +365,8 @@ class SimCoreSession:
             result["error"] = str(exc)
             if name == "runtime_timing":
                 result.update(self.timing.snapshot().packet(ok=False, error=str(exc)))
+            elif name == "set_visual":
+                result.update(type="body_visuals", bodies=[])
             for field in ("entity_id", "body_id", "command_id", "request_id"):
                 if not isinstance(result[field], str):
                     result[field] = None
@@ -289,6 +377,21 @@ class SimCoreSession:
         return result
 
     def _command(self, name, target, cmd):
+        if name == "add_body":
+            return self._add_body(cmd)
+        if name == "set_visual":
+            row = self._display_body(target, cmd.get("idx", cmd.get("source_index")))
+            bid = row["body_id"]
+            visual = _display_visual(cmd.get("visual"), row["shape"]["radius"])
+            if bid in self.refs:
+                meta = self.bridge.gravity_metadata.setdefault(bid, {})
+            else:
+                eid, _, _ = self._entity(bid)
+                meta = self.bridge.entity_meta.setdefault(eid, {})
+            meta["visual"] = visual
+            # Update the reconnect baseline without forcing a topology change.
+            row["visual"] = visual
+            return visual_result(cmd, row["source_index"], bid, visual)
         if name == "runtime_timing":
             if "expected_revision" in cmd and cmd["expected_revision"] != self.timing.snapshot().version:
                 raise ValueError("Stale timing revision")
@@ -312,8 +415,13 @@ class SimCoreSession:
             ids = cmd.get("future_priority_body_ids", [])
             if not isinstance(ids, list) or not all(isinstance(bid, str) for bid in ids):
                 raise ValueError("Expected display body IDs")
-            selected = list(dict.fromkeys(ids))
+            def canonical(bid):
+                index = self.refs.get(bid, self.refs.get(bid.casefold()))
+                return self.gravity_ids.get(index, bid)
+            selected = list(dict.fromkeys(canonical(bid) for bid in ids))
             reference = cmd.get("reference_body_id")
+            if isinstance(reference, str):
+                reference = canonical(reference)
             if isinstance(reference, str) and reference in self.refs:
                 selected = [bid for bid in selected if bid != reference][:32] + [reference]
             else:
@@ -395,6 +503,7 @@ class SimCoreSession:
         if _integer(expected, "expected_revision", 0, 0xffffffff) != revision:
             raise ValueError(f"Stale entity revision (current {revision})")
         if name in ("maneuver.commit", "maneuver.update"):
+            self._check_revision(eid, preview["plan"], preview["replace"])
             self.world.commit_plan(preview["native"])
             schedules = self.replacements if name == "maneuver.update" else self.plans
             schedules[eid] = {"plan": preview["plan"], "start_time_s": preview["native"].effective_time_s,
@@ -427,10 +536,26 @@ class SimCoreSession:
         start = self.world.time_s
         horizon = number(cmd.get("horizon_s", 3600), "horizon_s", minimum=0)
         end = max(start + horizon, end_min)
+        if end_min > self.coverage_end:
+            raise ValueError("Maneuver extends beyond Rail coverage")
+        end = min(end, self.coverage_end)
         if end - start > 7 * 86400:
             raise ValueError("Prediction horizon exceeds seven days")
         count = _integer(cmd.get("samples", 256), "samples", 2, 1024)
         return np.unique(np.concatenate((np.linspace(start, end, count), extra)))
+
+    def _check_revision(self, eid, plan, replace):
+        state = self.plans.get(eid, {})
+        active = state.get("status") in ("running", "scheduled")
+        previous = state.get("plan", {})
+        same = previous.get("id") == plan["id"]
+        if eid in self.replacements:
+            raise ValueError("A confirmed revision is already scheduled")
+        if replace:
+            if not active or not same or previous["revision"]+1 != plan["revision"]:
+                raise ValueError("The active plan revision changed")
+        elif active or (same and previous["revision"] >= plan["revision"]):
+            raise ValueError("Preview a new revision of the active plan")
 
     def _preview(self, eid, slot, soa, cmd, reference):
         bid = body_id(eid)
@@ -439,8 +564,8 @@ class SimCoreSession:
         plan = parse_plan(document) if document is not None else None
         if (plan and (plan.body_id != bid or plan.scene_frame != "simulation_inertial")) or (not reference and not plan):
             raise ValueError("Plan must belong to the selected spacecraft and scene")
-        if not reference and self._craft(eid, slot, soa)["status"] in ("running", "scheduled") and not cmd.get("replace_active"):
-            raise ValueError("Preview an update to replace the active plan")
+        if not reference:
+            self._check_revision(eid, plan.to_dict(), cmd.get("replace_active"))
         before = cmd.get("before_segment_id")
         if reference and before and plan:
             indices = [i for i, seg in enumerate(plan.segments) if seg.id == before]
@@ -462,7 +587,7 @@ class SimCoreSession:
         confirmable = not reference and purpose == "confirm"
         if plan:
             native = self.world.preview_plan(eid, compile_plan(plan, self.refs), sample_times, effective_time_s=epoch,
-                                             confirmable=confirmable)
+                                             confirmable=False, stage=confirmable)
             indices = np.searchsorted(sample_times, times)
             states, fuel = native.states[indices], native.fuel_kg[indices]
         else:
@@ -476,11 +601,15 @@ class SimCoreSession:
             ref_ids.update(s.direction.reference_body_id for s in plan.segments)
         if len(times) * (1 + len(ref_ids - {None, "", bid})) > 8192:
             raise ValueError("Preview exceeds the reference track budget")
-        for ref in filter(None, ref_ids):
+        dynamic = []
+        for ref in sorted(filter(None, ref_ids)):
             if ref in self.refs:
                 tracks[ref] = self.world.sample_gravity_body(self.refs[ref], times)
             elif ref != bid:
-                prediction, = self.world.predict_batch([self._entity(ref)[0]], times)
+                dynamic.append(ref)
+        if dynamic:
+            predictions = self.world.predict_batch([self._entity(ref)[0] for ref in dynamic], times)
+            for ref, prediction in zip(dynamic, predictions, strict=True):
                 if prediction.status:
                     raise ValueError("Reference body prediction failed")
                 tracks[ref] = prediction.states
@@ -517,7 +646,7 @@ class SimCoreSession:
         token = None
         if confirmable:
             token = uuid4().hex
-            self.previews[eid] = {"native": native.confirmation(), "revision": revision, "token": token, "plan": plan.to_dict(),
+            self.previews[eid] = {"native": self.world.publish_preview(native), "revision": revision, "token": token, "plan": plan.to_dict(),
                                   "id": cmd.get("command_id", cmd.get("request_id")), "replace": bool(cmd.get("replace_active"))}
         return {"preview": value, "preview_token": token, "revision": revision, "purpose": purpose,
                 "edit_revision": cmd.get("edit_revision", 0)}

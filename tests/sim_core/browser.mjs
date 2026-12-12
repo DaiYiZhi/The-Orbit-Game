@@ -104,20 +104,19 @@ try {
     return new Promise(resolve => requestAnimationFrame(()=>resolve(workspace.tessellationUnitsPerPx)));
   });
   assert.ok(Number.isInteger(Math.log2(zoomBucket)) && [512,1024].includes(cameraBucket/zoomBucket));
-  const fixture = await readFile(process.argv[3]);
   const workerUrl = page.workers().find(w => w.url().includes("streamStore.worker"))?.url();
   assert.ok(workerUrl, "bundled stream Worker");
-  const measured = await page.evaluate(async ({workerUrl,bytes}) => {
+  const measure = async (file, eccentricity, zooms) => page.evaluate(async ({workerUrl,bytes,eccentricity,zooms}) => {
     const buffer = Uint8Array.from(bytes).buffer;
     const header = JSON.parse(new TextDecoder().decode(buffer.slice(16,16+new DataView(buffer).getUint32(8,true))));
-    const ship = header.trails.find(t=>t.id.startsWith("ent_"));
+    const ship = header.trails.find(t=>t.id.startsWith("ent_") || t.id === "probe_1");
     const earth = header.trails.find(t=>t.id==="earth");
     const worker = new Worker(workerUrl,{type:"module"});
     try {
       worker.postMessage({type:"ingest",text:JSON.stringify({type:"init",bodies:header.trails.map(({id,idx})=>({id,idx}))})});
       worker.postMessage({type:"ingest_binary",buffer},[buffer]);
       const results = [];
-      for (const zoom of [1,1000]) {
+      for (const zoom of zooms) {
         worker.postMessage({type:"configure",config:{viewExtentOverride:8, referenceBodyIdx:earth.idx,
           defaultTrajectory:{futureHorizon:300000}}});
         worker.postMessage({type:"set_tessellation_scale",unitsPerPx:2**Math.floor(Math.log2(1/(32*zoom)))});
@@ -137,7 +136,7 @@ try {
         });
         let errorPx=0, nearErrorPx=0;
         for (let i=0;i<16384;i++) {
-          const E=2*Math.PI*i/16384, x=Math.cos(E)-.92, y=Math.sqrt(1-.92**2)*Math.sin(E);
+          const E=2*Math.PI*i/16384, x=Math.cos(E)-eccentricity, y=Math.sqrt(1-eccentricity**2)*Math.sin(E);
           let best=Infinity;
           for (let j=3;j<line.length;j+=3) {
             const ax=line[j-3], ay=-line[j-1], dx=line[j]-ax, dy=-line[j+2]-ay;
@@ -152,11 +151,16 @@ try {
       }
       return results;
     } finally { worker.terminate(); }
-  }, {workerUrl,bytes:[...fixture]});
+  }, {workerUrl,bytes:[...await readFile(file)],eccentricity,zooms});
+  const measured = await measure(process.argv[3], .92, [1,1000]);
   console.log("sim_core FT2 ellipse",JSON.stringify(measured));
   assert.ok(measured[0].nodes >= 24 && measured[0].nodes <= 64 && measured[0].vertices<200);
   assert.ok(measured[1].vertices>measured[0].vertices && measured[1].vertices<=4096);
   assert.ok(measured.every(m=>m.errorPx<.75));
+  const [probe] = await measure(process.argv[4], .6, [256]);
+  const kmPerPx = 18000/(32*probe.zoom);
+  console.log("Rail FT2 probe", JSON.stringify({...probe, maxKm:probe.errorPx*kmPerPx, periapsisKm:probe.nearErrorPx*kmPerPx}));
+  assert.ok(probe.nodes > 32 && probe.vertices > probe.nodes && probe.nearErrorPx*kmPerPx < 7.2);
 } finally {
   await browser.close();
 }

@@ -68,6 +68,9 @@ def attach_rail_flight(runtime: Any, bodies: list[dict]) -> None:
         flight.crafts = old.crafts
         flight.executions = old.executions
         flight.replacements = old.replacements
+        flight.replacement_origins = old.replacement_origins.copy()
+        flight.nodes = old.nodes
+        flight.node_sequence = old.node_sequence
         flight.history = old.history
         flight.events = old.events
     for index, body in enumerate(bodies):
@@ -79,6 +82,9 @@ def attach_rail_flight(runtime: Any, bodies: list[dict]) -> None:
     flight.crafts = {body: craft for body, craft in flight.crafts.items() if body in ids}
     flight.executions = {body: execution for body, execution in flight.executions.items() if body in ids}
     flight.replacements = {body: plan for body, plan in flight.replacements.items() if body in ids}
+    if old:
+        flight._forces = {body: burn for body, burn in old._forces.items() if body in ids}
+        flight.replacement_origins = {k:v for k,v in flight.replacement_origins.items() if k in ids}
     from cde2.maneuvers.groups import enable
     enable(flight, getattr(args, "rail_grouping", None), workers=getattr(args, "rail_group_workers", None))
     if (old is not None and old.native is not None and old.native.groups is not None
@@ -91,9 +97,13 @@ def attach_rail_flight(runtime: Any, bodies: list[dict]) -> None:
 
 
 def rail_snapshot(args: Any, table: Any, bodies: list[dict]) -> dict:
+    from .rail_future_sampling import reference_indices
     snapshot = args._maneuver_flight.snapshot()
     snapshot["rail"] = {"path": str(table.path), "softening": float(getattr(args, "dynamic_softening", 0)),
                         "descriptor": table.descriptor.to_dict()}
     snapshot["render_indices"] = {str(body.get("body_id", f"rail_{i}")): i for i, body in enumerate(table.bodies)}
     snapshot["render_indices"].update({str(body["body_id"]): int(body["source_index"]) for body in bodies})
+    snapshot["rail_future_frames"] = {
+        bid: table.bodies[i].get("body_id", f"rail_{i}")
+        for bid, i in reference_indices(table, bodies, snapshot["time_s"]).items()}
     return snapshot

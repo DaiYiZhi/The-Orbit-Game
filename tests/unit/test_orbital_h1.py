@@ -58,6 +58,20 @@ def test_a_b_a_and_density_reuse_without_restoring_or_integrating(interactive, m
         cache.close()
 
 
+def test_review_selection_is_part_of_cached_node_projection():
+    snapshot = reference_flight().snapshot()
+    cache = preview.PredictionCache()
+    try:
+        # Fleet prediction includes all participants in required_body_ids,
+        # while the observed node references can change with the watch list.
+        for body in ("ship", "reference", "ship"):
+            command = {**request(), "review_ids": [body]}
+            value = preview.calculate(snapshot, command, cache=cache, array_output=True)
+            assert all(list(node["reference_states"]) == [body] for node in value["nodes"])
+    finally:
+        cache.close()
+
+
 @pytest.mark.parametrize("change", ["fuel", "particle", "ias15", "units", "plan", "revision", "effective", "bodies", "policy"])
 def test_dependencies_invalidate_completed_branches(change):
     runtime = reference_flight()

@@ -1,5 +1,20 @@
 {
   "schema": "cde2.ship-types.v1",
+  "flight": {
+    "dry_mass_kg": 4000,
+    "fuel_mass_kg": 8000,
+    "isp_s": 1200,
+    "turn_deg_s": 30,
+    "radius_m": 5,
+    "docking_radius_m": 14.5,
+    "port": {
+      "id": "A1",
+      "position_m": [0, 0, -14.8],
+      "normal": [0, 0, -1],
+      "up": [0, 1, 0],
+      "radius_m": 0.15
+    }
+  },
   "default_type": "utility",
   "types": {
     "courier": {

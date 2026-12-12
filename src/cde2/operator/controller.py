@@ -61,13 +61,13 @@ from cde2.operator.supervisor import (
 
 SAFE_ACTIONS = frozenset((
     "process.stopDashboard", "process.stopStreamer", "process.stopJolt",
-    "process.stopJoltBuild", "process.stopGame",
+    "process.stopJoltBuild", "process.stopGame", "process.stopFlight",
     "ephemeris.stop",
     "system.stopAll", "system.shutdown", "system.openDashboard",
 ))
 
 ALL_ACTIONS = SAFE_ACTIONS | frozenset((
-    "workflow.startRealtime", "workflow.startDemo", "workflow.startGame",
+    "workflow.startRealtime", "workflow.startDemo", "workflow.startGame", "workflow.startFlight",
     "process.startDashboard", "process.startStreamer", "process.startJolt", "process.buildJolt",
     "ephemeris.downloadKernels", "ephemeris.listKernels", "ephemeris.convert",
     "ephemeris.useDownloadKeys", "ephemeris.useReboundOutput", "ephemeris.useRailsOutput",
@@ -189,7 +189,7 @@ class OperatorController:
             action: {"available": True} for action in sorted(ALL_ACTIONS)
         }
         if not godot_binary():
-            actions["workflow.startGame"] = {
+            actions["workflow.startGame"] = actions["workflow.startFlight"] = {
                 "available": False, "reason": "请在 WSL 安装 Godot 4.6，或通过 CDE2_GODOT 指定可执行文件。",
             }
         if not (self.root / "tools" / "build" / "dev.py").is_file():
@@ -319,6 +319,13 @@ class OperatorController:
             return await self._start_realtime(params)
         if action == "workflow.startDemo":
             return await self._start_demo(params)
+        if action == "workflow.startFlight":
+            dashboard = self.supervisor.record("dashboard")
+            config = dashboard.active_config if dashboard and dashboard.state in ACTIVE_STATES else self.config
+            record, created = await self._start("flight", self.factory.flight(config), config, params)
+            return {"runId": record.run_id, "created": created}
+        if action == "process.stopFlight":
+            return await self._stop("flight", run_id)
         if action == "workflow.startGame":
             record, created = await self._start("game", self.factory.game(self.config), self.config, params)
             return {"runId": record.run_id, "created": created}
@@ -1062,7 +1069,8 @@ class OperatorController:
                 return True
             settings = record.active_config.streamer if slot == "streamer" else record.active_config.jolt
             mode = settings.source if slot == "streamer" else settings.mode
-            return mode == "rails" and Path(self.factory.path(settings.rails_path)).resolve() == destination.resolve()
+            reads_rail = mode == "rails" or (mode == "sim_core" and settings.sim_use_rails)
+            return reads_rail and Path(self.factory.path(settings.rails_path)).resolve() == destination.resolve()
         if self._workflow_lock.locked() or any(uses_target(slot) for slot in ("streamer", "jolt", "ephemeris_convert")):
             raise OperatorError(409, "rail_consumers_running", "Stop Rail consumers and generation before adoption")
         source = Path(self.factory.path(self.config.ephemeris.rails_output_path))
@@ -1268,7 +1276,7 @@ class OperatorController:
         c = config.streamer
         if c.source == "rebound":
             self._require_file(c.input_path, "streamer.inputPath")
-        elif c.source == "rails":
+        elif c.source == "rails" or (c.source == "sim_core" and c.sim_use_rails):
             self._require_file(c.rails_path, "streamer.railsPath")
         current = self.supervisor.record("streamer")
         active = current.active_config.streamer if current and current.state in ACTIVE_STATES else None

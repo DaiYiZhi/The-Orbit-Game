@@ -13,6 +13,7 @@ import numpy as np
 from .trajectory_blocks import TrajectoryBlocks
 
 SCHEMA = "cde2.prediction-chunks.v1"
+MANIFEST_SCHEMA = "cde2.prediction-chunks.v2"
 MAX_POINTS = 262144
 MAX_BYTES = 32 * 1024 * 1024
 CHUNK_BYTES = 256 * 1024
@@ -74,9 +75,17 @@ def _write_frame(connection, payload, timeout):
     return len(payload)
 
 
+def row_metadata(value):
+    """Keep the row shape stable. The v2 manifest owns the complete metadata."""
+    return {**{k: v for k, v in value.items() if k not in (
+        "nodes", "crafts", "final_states", "trajectory_events", "diagnostics")},
+        "nodes": [], "crafts": [], "final_states": {}, "trajectory_events": []}
+
+
 class ChunkWriter:
-    def __init__(self, job_id, generation, send):
+    def __init__(self, job_id, generation, send, *, legacy_metadata=False):
         self.job_id, self.generation, self.send = job_id, generation, send
+        self.legacy_metadata = legacy_metadata
         self.sequence = self.count = self.bytes = 0
         self.start = self.end = None
 
@@ -89,7 +98,8 @@ class ChunkWriter:
         step = max(1, CHUNK_BYTES // max(8 + 48 * len(ids), 1))
         for left in range(0, len(times), step):
             right = min(left + step, len(times))
-            block = {**value, "times_s": times[left:right], "start_index": self.count,
+            meta = value if self.legacy_metadata else row_metadata(value)
+            block = {**meta, "times_s": times[left:right], "start_index": self.count,
                      "_trajectory": (ids, required, states[left:right]), "complete": False}
             if "sample_kinds" in value:
                 block["sample_kinds"] = value["sample_kinds"][left:right]

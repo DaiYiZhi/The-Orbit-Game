@@ -57,8 +57,11 @@ class ManeuverStateStream:
         service = self.service
         flight = service.get_flight()
         context = (service.context_revision, service.event_sequence)
-        watched = {body for body, execution in flight.executions.items()
-                   if execution.status in ("scheduled", "running")} if flight else set()
+        if flight and flight._session is not None:
+            watched = flight.session.watched.copy()
+        else:
+            watched = {body for body, execution in flight.executions.items()
+                       if execution.status in ("scheduled", "running")} if flight else set()
         if baseline or flight is not self._flight:
             packet = service.state_packet()
             self._rows = {row["body_id"]: row for row in packet["crafts"]}

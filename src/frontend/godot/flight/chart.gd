@@ -1,0 +1,436 @@
+extends "res://flight/proximity.gd"
+## Perspective camera in a floating frame. One rendered height is UNIT scene units.
+## Keep the same mapping for spheres, path vertices, ship meshes and HUD anchors.
+const Geo = preload("res://flight/geometry.gd")
+const Sampling = preload("res://flight/sampling.gd")
+const Globe = preload("res://flight/globe.gdshader")
+const UNIT := 100.0
+const FOV := 40.0
+const DIST := UNIT * .5 / tan(deg_to_rad(FOV*.5))
+const FAR_LAYER := 1800.0
+const BASE := Color("#9ec3d3")
+const PLAN := Color("#ff753d")
+const PATH := Color("#566268")
+var worlds := {}
+var spheres := {}
+var shapes := {}
+var labels := {}
+var curves := ImmediateMesh.new()
+var guides = preload("res://flight/orbit_guides.gd").new()
+var pick_paths := []
+var stroke := StandardMaterial3D.new()
+var globe := SphereMesh.new()
+var unit_scale := 1.0
+var eye := Vector3.ZERO
+var pivot := Vector3.ZERO
+var view := Basis.IDENTITY
+var pixels := 1.0
+var span := 1.0
+var self_point := Vector3.ZERO
+var other_point := Vector3.ZERO
+var reference_point := Vector3.ZERO
+var reference_shift := PackedFloat64Array([0.,0.,0.])
+var node_pos := Vector3.INF
+var apoapsis := Vector3.INF
+var ring_screen := PackedVector2Array()
+var model
+var look_at_id := ""
+var origin_id := ""
+var frame_pair := false
+var drawing := false
+var pool := []
+var used := 0
+const MAX_MODELS := 36
+var cached_extent := 0.0
+var extent_session := ""
+var extent_frame := -999
+
+
+func _ready() -> void:
+	super()
+	globe.radius = 1.0
+	globe.height = 2.0
+	globe.radial_segments = 112
+	globe.rings = 64
+	stroke.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	stroke.vertex_color_use_as_albedo = true
+	stroke.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var lines := MeshInstance3D.new()
+	lines.mesh = curves
+	lines.custom_aabb = AABB(Vector3.ONE*-4000,Vector3.ONE*8000)
+	viewport.add_child(lines)
+	viewport.add_child(guides)
+
+
+func full_extent() -> float:
+	if not model.live:
+		return model.solar.full
+	if not model.feed.ready:
+		return 1.0
+	var session: String = model.instance
+	var frame := int(model.feed.frame.get("frame_sequence",0))
+	if model.fleet and cached_extent>0. and session==extent_session and frame>=extent_frame and frame-extent_frame<120:
+		return cached_extent
+	var central: String = "sun" if model.feed.slots.has("sun") else model.reference
+	var high := 0.0
+	for key in model.feed.order:
+		high = maxf(high,model.feed.relative(key,central).length()+model.radius(key))
+	cached_extent = maxf(1e-16,high*2.65)
+	extent_session = session
+	extent_frame = frame
+	return cached_extent
+
+
+func local_extent(key: String) -> float:
+	if model.live:
+		if model.is_ship(key):
+			return maxf(model.radius(key)*14.,50.)
+		return maxf(model.radius(key)*3.4,1.)
+	if key=="earth":
+		return 1.15e9
+	if key=="moon" or key=="":
+		return 1.24e7
+	return maxf(1.0,model.solar.objects[key].r*4.0)
+
+
+func pair_extent() -> float:
+	if not model.live:
+		return maxf(15.0,(model.center+Vector3.BACK*ARM).length()+2*ARM)*1.25
+	if model.pair_ready():
+		var r: float = model.feed.display_relative(model.subject(),model.partner).length()
+		return maxf(1,(r+model.hull_radii[model.subject()]+model.hull_radii[model.partner])*1.25)
+	return maxf(1,model.radius(model.subject())*4)
+
+
+func center_on(delta: Vector3) -> void:
+	# Blend between nested centres in log-scale navigation. The two limiting
+	# cases are exact, so AU terms never enter a metre-scale subtraction.
+	var weight := smoothstep(delta.length()*1.85,delta.length()*5.2,span)
+	if weight>0.0:
+		pivot = pivot.lerp(delta,weight)
+
+
+func align_practice() -> void:
+	origin_id = ""
+	# Keep the port offsets small even if the lunar primary is billions of metres away.
+	var home: Vector3 = model.port_origin
+	var frame: Basis = model.port_frame
+	var between: Vector3 = (model.center-Vector3.BACK*ARM)*.5
+	pivot = frame*(model.tip()*.5).lerp(between,smoothstep(1.5,12.0,span))
+	worlds = {}
+	for key in model.solar.objects:
+		var entry: Dictionary = model.solar.objects[key]
+		worlds[key] = {"p":entry.p-home,"r":entry.r,"label":entry.label}
+	if worlds.has(look_at_id):
+		pivot = worlds[look_at_id].p
+	else:
+		for key in ["moon","earth","sun"]:
+			if worlds.has(key):
+				center_on(worlds[key].p)
+	self_point = frame*model.center
+	other_point = -frame.z*ARM
+	reference_point = -home
+
+
+func align_live() -> void:
+	var f = model.feed
+	var key: String = model.subject()
+	origin_id = look_at_id
+	pivot = Vector3.ZERO
+	if frame_pair and model.pair_ready() and origin_id=="":
+		origin_id = key
+		pivot = f.display_relative(model.partner,key)*.5
+	self_point = f.display_relative(key,origin_id)
+	other_point = f.display_relative(model.partner,origin_id)
+	worlds = {}
+	for id in model.world_ids:
+		worlds[id] = {"p":f.display_relative(id,origin_id),"r":model.radius(id),"label":model.label(id)}
+	# Recompute this translation on each display tick, independent of forecast
+	# cadence. An empty key denotes the inertial origin, never the first body.
+	reference_shift = f.displacement(model.reference,origin_id,false,true)
+	reference_point = Vector3(reference_shift[0],reference_shift[1],reference_shift[2])
+
+
+func camera_position(point: Vector3) -> Vector3:
+	return (point-pivot)*unit_scale - eye
+
+
+func screen_point(p: Vector3) -> Vector2:
+	var q := view.transposed()*p
+	if q.z>=-.05:
+		return Vector2.INF
+	return size*.5+Vector2(q.x,-q.y)*pixels/(-q.z)
+
+
+func visible_point(p: Vector3, ignore := "") -> bool:
+	if p.dot(view.z)>=-.05:
+		return false
+	for key in spheres:
+		if key==ignore:
+			continue
+		var globe_data: Vector4 = spheres[key]
+		var c := Vector3(globe_data.x,globe_data.y,globe_data.z)
+		var t := clampf(c.dot(p)/p.length_squared(),0,1)
+		if (p*t-c).length_squared()<globe_data.w*globe_data.w:
+			return false
+	return true
+
+
+func anchor(world: Vector3) -> Vector2:
+	var p := camera_position(world)
+	return screen_point(p) if visible_point(p) else Vector2.INF
+
+
+func make_sphere(key: String) -> MeshInstance3D:
+	var sphere := MeshInstance3D.new()
+	sphere.mesh = globe
+	var mat := ShaderMaterial.new()
+	mat.shader = Globe
+	sphere.material_override = mat
+	viewport.add_child(sphere)
+	shapes[key] = sphere
+	return sphere
+
+
+func place_spheres() -> void:
+	for key in shapes.keys():
+		if not worlds.has(key):
+			shapes[key].queue_free()
+			shapes.erase(key)
+		else:
+			shapes[key].visible = false
+	spheres.clear()
+	for key in worlds:
+		var item: Dictionary = worlds[key]
+		var p := camera_position(item.p)
+		var r: float = item.r*unit_scale
+		var d := p.length()
+		if r<=0 or d<=r or p.dot(view.z)>=r or pixels*r/d<.8:
+			continue
+		spheres[key] = Vector4(p.x,p.y,p.z,r)
+		# Compress distant directions around the eye without changing angular size.
+		var ratio := minf(1.0,FAR_LAYER/maxf(.01,d-r))
+		var sphere: MeshInstance3D = shapes[key] if shapes.has(key) else make_sphere(key)
+		sphere.visible = true
+		sphere.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*r*ratio),p*ratio)
+	for key in worlds:
+		var item: Dictionary = worlds[key]
+		var p := camera_position(item.p)
+		var q := screen_point(p)
+		if not Rect2(Vector2.ZERO,size).grow(12).has_point(q) or not visible_point(p,key):
+			continue
+		var r := float(item.r)*unit_scale*pixels/maxf(.01,-p.dot(view.z))
+		if r < size.y*.54:
+			labels[key] = {"pos":q,"name":item.label,"radius":r,"ship":false}
+
+
+func path(points: PackedVector3Array, origin: Vector3, color: Color, dashed := false, thick := 2.0, tail := false) -> void:
+	if points.size()<2:
+		return
+	var a := camera_position(points[0]+origin)
+	var forward := -view.z
+	for i in range(1,points.size()):
+		var b := camera_position(points[i]+origin)
+		if i%2 or not dashed or (tail and i==points.size()-1):
+			var z1 := a.dot(forward)
+			var z2 := b.dot(forward)
+			if maxf(z1,z2)>.2 and minf(z1,z2)<FAR_LAYER:
+				var start := a if z1>=.2 else a.lerp(b,(.2-z1)/(z2-z1))
+				var end := b if z2>=.2 else b.lerp(a,(.2-z2)/(z1-z2))
+				var axis := start.cross(end)
+				if axis.length_squared()>1e-16:
+					if not drawing:
+						curves.surface_begin(Mesh.PRIMITIVE_TRIANGLES,stroke)
+						drawing = true
+					var unit := axis.normalized()*(thick*.5/pixels)
+					var l := unit*maxf(.2,z1)
+					var r := unit*maxf(.2,z2)
+					curves.surface_set_color(color)
+					curves.surface_add_vertex(start+l)
+					curves.surface_add_vertex(start-l)
+					curves.surface_add_vertex(end+r)
+					curves.surface_add_vertex(end+r)
+					curves.surface_add_vertex(start-l)
+					curves.surface_add_vertex(end-r)
+		a = b
+
+
+func live_guides() -> void:
+	# Context only. Draw osculating curves from this frame's position/velocity.
+	var f = model.feed
+	if not f.metric or not f.slots.has("sun") or span<1e9:
+		return
+	var gm: float = float(f.info.get("G",0))*float(f.bodies.sun.m)*pow(f.scale,3)
+	if not is_finite(gm) or gm<=0:
+		return
+	for key in worlds:
+		if key=="sun" or not preload("res://flight/solar.gd").NAMES.has(key) or key=="moon":
+			continue
+		var r: Vector3 = f.display_relative(key,"sun")
+		var v: Vector3 = f.display_relative(key,"sun",true)
+		if not r.is_zero_approx() and not r.cross(v).is_zero_approx() and span>r.length()*.12 and span<r.length()*1200:
+			var ring := preload("res://flight/solar.gd").ellipse(r,v,gm,worlds.sun.p)
+			if not ring.is_empty():
+				path(ring.points,Vector3.ZERO,PATH,false,1.7)
+
+
+func draw_paths() -> void:
+	curves.clear_surfaces()
+	pick_paths.clear()
+	drawing = false
+	apoapsis = Vector3.INF
+	node_pos = Vector3.INF
+	ring_screen.clear()
+	if not model.live:
+		for key in model.solar.rings:
+			var ring: Dictionary = model.solar.rings[key]
+			if not ring.is_empty() and span>ring.a*.12 and span<ring.a*1200:
+				path(ring.points,reference_point,PATH,false,1.7)
+		if span>1e5 and span<1.2e9:
+			path(model.example.base,reference_point,BASE)
+			if model.delta>0:
+				path(model.example.future,reference_point,PLAN,true,1.9)
+				var far := Vector3.ZERO
+				for v in model.example.future:
+					if v.length_squared()>far.length_squared():
+						far = v
+				if model.previous_ref!="earth" and model.example.pe>0:
+					apoapsis = far+reference_point
+			node_pos = model.example.future[0]+reference_point
+			for v in model.example.base:
+				ring_screen.append(anchor(v+reference_point))
+	else:
+		live_guides()
+		for group in model.review.groups:
+			if model.mode==2:
+				continue
+			var live: Vector3 = model.feed.display_relative(group.id,origin_id)
+			var part := Sampling.display_group(group,reference_shift,model.feed.display_clock,live,span,size.y)
+			if part.is_empty():
+				continue
+			var col := PLAN if group.branch=="draft" else (Color("#748188") if group.branch=="history" else BASE)
+			if model.local() and group.branch=="base":
+				col = Color("#c3edff")
+			path(part.display,Vector3.ZERO,col,group.branch!="base",2.1 if group.id in [model.pilot,model.selected] else 1.15,group.branch=="history")
+			if group.branch!="history":
+				pick_paths.append(part)
+		var legacy: Dictionary = model.review.legacy
+		if model.review.draft.is_empty() and legacy.has(model.pilot) and legacy.has(model.reference):
+			# Older previews have no time grid. Draw their paired samples without
+			# inventing arrival times or allowing a scrub on this branch.
+			var vertices := PackedVector3Array()
+			for i in legacy[model.pilot].size():
+				vertices.append(Sampling.translated(legacy[model.pilot][i],legacy[model.reference][i],1.,reference_shift))
+			path(vertices,Vector3.ZERO,PLAN,true,1.9)
+	if drawing:
+		curves.surface_end()
+
+
+func vessel(node: Node3D, key: String, title: String, p: Vector3, attitude: Basis, radius: float) -> void:
+	var at := camera_position(p)
+	var q := screen_point(at)
+	var r := radius*unit_scale
+	var px := r*pixels/maxf(.01,-at.dot(view.z))
+	node.visible = px>=1.5 and at.length()<FAR_LAYER and at.dot(view.z)<r
+	if node.visible:
+		place(node,attitude,at,r)
+	if Rect2(Vector2.ZERO,size).grow(10).has_point(q) and visible_point(at):
+		labels[key] = {"pos":q,"name":title,"radius":px,"ship":true}
+
+
+func place_ships() -> void:
+	own.visible = false
+	target.visible = false
+	if not model.live:
+		vessel(own,"@own",model.practice_names[0],self_point,model.body(),ARM)
+		vessel(target,"@target",model.practice_names[1],other_point,model.port_frame*Basis(Vector3.UP,PI),ARM)
+		return
+	var f = model.feed
+	used = 0
+	for node in pool:
+		node.visible = false
+	var selected: String = model.subject()
+	var keys: Array = model.ship_ids
+	if model.fleet and model.mode==2 and frame_pair and model.pair_ready():
+		keys = [selected,model.partner]
+	var projection := view.transposed()
+	var viewport_rect := Rect2(Vector2.ZERO,size)
+	var half_size := size*.5
+	var radii: Dictionary = model.hull_radii
+	var names: Dictionary = model.titles
+	var attitudes: Dictionary = f.frame.get("attitudes",{})
+	var replay: bool = not model.review.event_frame.is_empty()
+	for key in keys:
+		var at := camera_position(f.display_relative(key,origin_id))
+		var v := projection*at
+		if v.z>=-.05:
+			continue
+		var q := half_size+Vector2(v.x,-v.y)*pixels/(-v.z)
+		var r: float = radii[key]
+		var px := r*unit_scale*pixels/(-v.z)
+		if not viewport_rect.grow(minf(px+6,size.y)).has_point(q) or not visible_point(at):
+			continue
+		var known: bool = not model.attitude(key).is_empty() if replay else attitudes.has(key)
+		# Preserve every visible ID for picking. The overlay batches small
+		# markers and limits text independently from the 3D instance budget.
+		labels[key] = {"pos":q,"name":names[key],"radius":px if known else 0.,"ship":true}
+		if not known or px<1.5 or at.length()>=FAR_LAYER:
+			continue
+		var node: Node3D
+		if key==selected:
+			node = own
+		elif key==model.partner:
+			node = target
+		else:
+			if used>=MAX_MODELS:
+				labels[key].radius = 0.
+				continue
+			if used==pool.size():
+				var extra := own.duplicate()
+				viewport.add_child(extra)
+				pool.append(extra)
+			node = pool[used]
+			used += 1
+		node.visible = true
+		place(node,model.basis_for(key),at,r*unit_scale)
+
+
+func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: String, port_zoom: float) -> void:
+	if size.y<1:
+		return
+	model = state
+	view = axes
+	span = height_m
+	look_at_id = anchor_id
+	unit_scale = UNIT/span
+	pixels = size.y*DIST/UNIT
+	eye = view.z*DIST - (view.x*pan.x-view.y*pan.y)*(UNIT/size.y)
+	camera.set_perspective(FOV,.2,4200.0)
+	camera.transform = Transform3D(view,Vector3.ZERO)
+	labels.clear()
+	if model.live:
+		align_live()
+	else:
+		align_practice()
+	var port: bool = model.mode==2 and model.port_view and not model.live
+	if not port and span<2.5 and (not model.live or model.feed.metric):
+		# A narrow lens keeps the eye outside the mating rims during extreme zoom.
+		var ratio := minf(1.0,span/2.5)
+		unit_scale *= ratio
+		pixels /= ratio
+		camera.set_frustum(.2*UNIT*ratio/DIST,Vector2.ZERO,.2,4200.0)
+	if port:
+		unit_scale = UNIT/3.0
+		pivot = self_point
+		eye = -view.z*(ARM-1.4)*unit_scale
+		var port_fov := clampf(64.0/port_zoom,12,105)
+		camera.fov = port_fov
+		pixels = size.y*.5/tan(deg_to_rad(port_fov*.5))
+	place_spheres()
+	guides.present(self)
+	draw_paths()
+	place_ships()
+	if port:
+		own.visible = false
+		labels.clear()
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE

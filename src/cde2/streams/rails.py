@@ -20,12 +20,14 @@ from cde2.maneuvers.service import ManeuverService
 from cde2.maneuvers.future import ManeuverFuture, refresh_future_worker
 from cde2.streams.native_maneuvers import attach_rail_flight, rail_snapshot
 from cde2.streams.rail_contacts import RailFlightContacts
+from cde2.streams.rail_future_sampling import reference_indices, refined_times
+from cde2.streams.rail_window import RailWindow
 from cde2.streams.rail_gravity import (
     G_BY_DISTANCE_UNIT, RailForces, source_gravity_constant, gravity_sources, dynamic_acceleration,
 )
 from cde2.runtime.future_wire import (
     binary_envelope,
-    encode_future_trails_arrays,
+    encode_future_trails_hermite_arrays,
     maybe_encode_future_packet,
     should_write_binary_future,
 )
@@ -304,7 +306,8 @@ def rk4_dynamic_step(
 
 
 class RailDrivenReboundRuntime:
-    def __init__(self, table: RailTable, args: argparse.Namespace, dynamic_bodies: list[dict[str, Any]], t: float) -> None:
+    def __init__(self, table: RailTable, args: argparse.Namespace, dynamic_bodies: list[dict[str, Any]], t: float,
+                 *, inertial_origin: str | dict | None = None) -> None:
         rb = load_rebound_module()
         self.table = table
         self.args = args
@@ -322,8 +325,10 @@ class RailDrivenReboundRuntime:
         from cde2.maneuvers.native import NativeContext, enabled
         self.native = NativeContext(self.sim) if enabled() else None
         if self.native is not None:
-            self.native.configure_rail(table, self.G, self.sources, self.softening)
+            self.native.configure_rail(table, self.G, self.sources, self.softening, inertial_origin)
         else:
+            if inertial_origin is not None:
+                raise RuntimeError("Inertial Rail origins require native IAS15")
             self.sim.gravity = "none"
             self._additional_forces = RailForces(table, self.G, self.sources, self.softening)
             self.sim.additional_forces = self._additional_forces
@@ -694,7 +699,8 @@ def rail_future_arrays_for_indices(
         sample_t = t + step * dt
         states = table.sample_selected(sample_t, indices)
         for values, state in zip(values_by_index.values(), states):
-            values.extend((sample_t, state[0] * scale, state[1] * scale, state[2] * scale))
+            values.append(sample_t)
+            values.extend(value * scale for value in state)
     return [
         {
             "idx": i,
@@ -762,10 +768,33 @@ def dynamic_future_trails_for_bodies(
     samples: int,
     args: argparse.Namespace,
     dynamic_bodies: list[dict[str, Any]],
+    hermite_limit: int = 0,
 ) -> list[dict[str, Any]]:
-    dynamic_prediction = clone_dynamic_bodies(dynamic_bodies)
+    import numpy as np
+    times = [t + step*dt for step in range(samples)]
+    refs = reference_indices(table, dynamic_bodies, t) if hermite_limit else {}
+    # Refine independent predictions on their own time grid. Every inserted state
+    # comes from the same force model and epoch as its endpoints.
+    for depth in range(7):
+        dynamic_prediction = clone_dynamic_bodies(dynamic_bodies)
+        rows = np.empty((len(times), len(dynamic_prediction), 6))
+        runtime = None
+        previous = t
+        for step, sample_t in enumerate(times):
+            runtime = advance_dynamic_bodies(table, args, dynamic_prediction, previous, sample_t, runtime)
+            rows[step] = [dynamic_state_at(body, sample_t) for body in dynamic_prediction]
+            previous = sample_t
+        if depth == 6 or not refs or len(times) >= hermite_limit:
+            break
+        indices = list(dict.fromkeys(refs.values()))
+        centers = np.asarray([table.sample_selected(at, indices) for at in times])
+        new_times = refined_times(times, (rows[:, i] - centers[:, indices.index(refs[body["body_id"]])]
+                                  for i, body in enumerate(dynamic_prediction) if body["body_id"] in refs), hermite_limit)
+        if new_times is None:
+            break
+        times = new_times
     trails = []
-    for body in dynamic_prediction:
+    for i, body in enumerate(dynamic_prediction):
         idx = int(body["source_index"])
         trails.append(
             {
@@ -773,21 +802,9 @@ def dynamic_future_trails_for_bodies(
                 "idx": idx,
                 "source_index": idx,
                 "kind": "dynamic",
-                "points": [],
+                "points": np.column_stack((times, rows[:, i, :6 if hermite_limit else 3]*args.position_scale)).tolist(),
             }
         )
-    scale = args.position_scale
-    last_dynamic_t = float(t)
-    runtime: RailDrivenReboundRuntime | None = None
-    for step in range(samples):
-        sample_t = t + step * dt
-        runtime = advance_dynamic_bodies(table, args, dynamic_prediction, last_dynamic_t, sample_t, runtime)
-        for i, body in enumerate(dynamic_prediction):
-            state = dynamic_state_at(body, sample_t)
-            trails[i]["points"].append(
-                [sample_t, state[0] * scale, state[1] * scale, state[2] * scale]
-            )
-        last_dynamic_t = sample_t
     return trails
 
 
@@ -798,16 +815,17 @@ def dynamic_future_trails_parallel(
     samples: int,
     args: argparse.Namespace,
     dynamic_bodies: list[dict[str, Any]],
+    hermite_limit: int = 0,
 ) -> list[dict[str, Any]]:
     workers = future_worker_count(args, len(dynamic_bodies))
     if workers <= 1:
-        return dynamic_future_trails_for_bodies(table, t, dt, samples, args, dynamic_bodies)
+        return dynamic_future_trails_for_bodies(table, t, dt, samples, args, dynamic_bodies, hermite_limit)
 
     chunks = split_evenly(dynamic_bodies, workers)
     trails: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="future-body") as executor:
         futures = [
-            (chunk, executor.submit(dynamic_future_trails_for_bodies, table, t, dt, samples, args, chunk))
+            (chunk, executor.submit(dynamic_future_trails_for_bodies, table, t, dt, samples, args, chunk, hermite_limit))
             for chunk in chunks
         ]
         for chunk, future in futures:
@@ -819,7 +837,7 @@ def dynamic_future_trails_parallel(
                     f"falling back to serial chunk: {exc}",
                     file=sys.stderr,
                 )
-                trails.extend(dynamic_future_trails_for_bodies(table, t, dt, samples, args, chunk))
+                trails.extend(dynamic_future_trails_for_bodies(table, t, dt, samples, args, chunk, hermite_limit))
     return trails
 
 
@@ -887,44 +905,43 @@ def future_trails_binary_packet(
     if horizon <= 0.0:
         return None
 
-    duration = float(table.header.get("duration_seconds", 0.0))
-    if duration > 0.0:
-        horizon = max(0.0, min(horizon, duration - t))
+    if table.end > table.start:
+        horizon = min(horizon, table.end - t)
     if horizon <= 0.0:
         return None
 
     protected_indices = dynamic_reference_rail_indices(table, dynamic_prediction) if dynamic_prediction else set()
+    protected_indices.update(reference_indices(table, dynamic_prediction, t).values())
     protected_indices.update(priority_rail_indices(args, table))
+    configured = int(getattr(args, "future_max_points", 6000))
+    budget = min(262144, configured) if configured > 0 else 262144
+    if 2*max(1, len(protected_indices) + len(dynamic_prediction)) > budget:
+        return None
     rail_samples, dynamic_samples = future_sample_counts(
         args.future_samples,
         table.body_count,
         len(dynamic_prediction),
-        getattr(args, "future_max_points", 6000),
+        budget,
         len(protected_indices),
     )
-    rail_dt = horizon / (rail_samples - 1) if rail_samples >= 2 else 0.0
     dynamic_dt = horizon / (dynamic_samples - 1)
     scale = args.position_scale
     protected = sorted(protected_indices)
     background = [i for i in range(table.body_count) if i not in protected_indices]
     trails = []
     trails.extend(rail_future_arrays_for_indices(table, protected, t, horizon, dynamic_samples, scale))
-    trails.extend(rail_future_arrays_for_indices(table, background, t, horizon, rail_samples, scale))
     if dynamic_prediction:
-        for trail in dynamic_future_trails_parallel(table, t, dynamic_dt, dynamic_samples, args, dynamic_prediction):
-            values = array("d")
-            for point in trail.get("points", []) or []:
-                if len(point) >= 4:
-                    values.extend((float(point[0]), float(point[1]), float(point[2]), float(point[3])))
-            trails.append(
-                {
-                    "idx": trail.get("source_index", trail.get("idx", 0)),
-                    "id": trail.get("body_id", trail.get("id", "")),
-                    "kind": trail.get("kind", "dynamic"),
-                    "values": values,
-                }
-            )
-    return encode_future_trails_arrays(
+        available = budget - dynamic_samples*len(protected)
+        limit = max(dynamic_samples, min(8192, (available - 2*len(background)) // len(dynamic_prediction)))
+        dynamic = dynamic_future_trails_parallel(table, t, dynamic_dt, dynamic_samples, args, dynamic_prediction, limit)
+        if background:
+            rail_samples = min(rail_samples, (available - sum(len(d["points"]) for d in dynamic)) // len(background))
+        trails.extend({"idx": d["idx"], "id": d["body_id"], "kind": d["kind"], "values": d["points"]} for d in dynamic)
+    elif background and rail_samples >= 2:
+        background = background[:(budget-dynamic_samples*len(protected)) // rail_samples]
+    trails.extend(rail_future_arrays_for_indices(table, background, t, horizon, rail_samples, scale))
+    rail_dt = horizon/(rail_samples-1) if rail_samples >= 2 else 0.
+    return encode_future_trails_hermite_arrays(
         schema=SCHEMA,
         source="rail",
         time_value=t,
@@ -932,6 +949,7 @@ def future_trails_binary_packet(
         horizon=horizon,
         dt=min(value for value in (rail_dt, dynamic_dt) if value > 0.0),
         trail_arrays=trails,
+        metadata={"sampling_kind": "rail-hermite-v2"},
     )
 
 
@@ -955,8 +973,9 @@ class FutureTrailWorker:
         self._native = ManeuverFuture()
         self._rail_path = rail_path
         self._table = None
+        self._window = None
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="future-rails")
-        self._pending: Future[dict[str, Any] | bytes | None] | None = None
+        self._pending: Future[tuple[RailWindow | None, dict[str, Any] | bytes | None]] | None = None
 
     def request(self, t: float, args: argparse.Namespace, dynamic_bodies: list[dict[str, Any]] | None = None) -> bool:
         if getattr(args, "_maneuver_flight", None) is not None:
@@ -969,17 +988,29 @@ class FutureTrailWorker:
             t,
             args,
             clone_dynamic_bodies(dynamic_bodies),
+            self._window,
         )
         return True
 
-    def _predict(self, t, args, bodies):
+    def _predict(self, t, args, bodies, previous):
         path = Path(self._rail_path)
         if self._table is None or self._table.file_stat != RailTable._stat_key(path.stat()):
             self._close_table()
             self._table = RailTable(path)
         if should_write_binary_future(getattr(args, "mode", "stdout"), getattr(args, "future_wire_format", "auto")):
-            return future_trails_binary_packet(self._table, t, args, bodies)
-        return future_trails_packet(self._table, t, args, bodies)
+            cadence = getattr(args, "_rail_window_cadence", 0.)
+            if cadence and not bodies:
+                table = self._table
+                indices = {b.get("body_id", f"rail_{i}"): i for i, b in enumerate(table.bodies)}
+                window = RailWindow.plan(previous, start=t, limit=min(table.end, args.t_end or table.end),
+                    horizon=args.future_horizon, samples=max(2, min(8192, args.future_samples)),
+                    budget=min(args.future_max_points or 262144, 262144), indices=indices,
+                    cadence=cadence, time_scale=args.time_scale, output_dt=args.dt_out,
+                    descriptor=table.descriptor.to_dict(), scale=args.position_scale, context=None)
+                if window:
+                    return window, window.encode(table, indices, args.position_scale)
+            return None, future_trails_binary_packet(self._table, t, args, bodies)
+        return None, future_trails_packet(self._table, t, args, bodies)
 
     def _close_table(self):
         if self._table is not None:
@@ -994,7 +1025,8 @@ class FutureTrailWorker:
         if not wait and not self._pending.done():
             return None
         try:
-            return self._pending.result()
+            self._window, packet = self._pending.result()
+            return packet
         except Exception as exc:
             print(f"[rails_to_jolt] future worker failed: {exc}", file=sys.stderr)
             return None
@@ -1010,6 +1042,7 @@ class FutureTrailWorker:
         self._pending = None
 
     def invalidate(self):
+        self._window = None
         self._native.invalidate()
         if self._pending is not None:
             self._pending.cancel()
@@ -1437,6 +1470,13 @@ def run(args: argparse.Namespace) -> None:
                         responder.respond(response)
                 if topology_changed:
                     contacts.topology(dynamic_bodies, t, states)
+                # A TCP reconnect (including while paused) always gets a new
+                # forecast baseline. Only a negotiated display peer gets tails.
+                epoch = getattr(sink, "rail_window_epoch", None)
+                if epoch != getattr(args, "_rail_window_epoch", None):
+                    args._rail_window_epoch = epoch
+                    settings_changed = True
+                args._rail_window_cadence = effective_future_every(args, dt_out) if epoch is not None else 0.
                 return settings_changed, topology_changed, maneuver_changed, timing_changed, seek_target
 
             apply_timing_status(timing_snapshot.packet(ok=True))
@@ -1450,15 +1490,17 @@ def run(args: argparse.Namespace) -> None:
                 request_future_if_idle(future_worker, 0.0, args, dynamic_bodies)
                 next_future_t = effective_future_every(args, dt_out)
 
-            def refresh_future_after_seek(t: float) -> None:
-                nonlocal future_worker, next_future_t, trajectory_schedule
-                trajectory_schedule = TrajectorySchedule(t)
+            def reset_future(t: float, *, clear=False) -> None:
+                nonlocal future_worker, next_future_t
                 future_worker = refresh_future_worker(future_worker, args.future_horizon, FutureTrailWorker, args.input)
+                if ((clear or future_worker is None) and getattr(args, "_rail_window_cadence", 0)
+                        and should_write_binary_future(args.mode, args.future_wire_format)):
+                    sink.write_future(encode_future_trails_hermite_arrays(schema=SCHEMA, source="rail",
+                        time_value=t, t0=t, horizon=0., dt=0., trail_arrays=()), args)
+                next_future_t = float("inf")
                 if future_worker is not None:
                     if request_future_if_idle(future_worker, t, args, dynamic_bodies):
                         next_future_t = t + effective_future_every(args, dt_out)
-                else:
-                    next_future_t = float("inf")
 
             sampler = None
             sampler_revision = None
@@ -1526,29 +1568,19 @@ def run(args: argparse.Namespace) -> None:
                         next_future_t = min(next_future_t, t + effective_future_every(args, dt_out))
                     if seek_target is not None:
                         t = seek_target
-                        refresh_future_after_seek(t)
+                        trajectory_schedule = TrajectorySchedule(t)
+                        reset_future(t)
                         continue
                     if topology_changed:
                         dynamic_runtime = None
                         dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, dynamic_runtime)
                         status_stream.write_topology(create_packet(table, args, dynamic_bodies))
                         sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                        future_worker = refresh_future_worker(future_worker, args.future_horizon, FutureTrailWorker, args.input)
-                        if args.future_horizon > 0.0:
-                            if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                                next_future_t = t + effective_future_every(args, dt_out)
-                    if settings_changed:
-                        future_worker = refresh_future_worker(future_worker, args.future_horizon, FutureTrailWorker, args.input)
-                        if future_worker is not None:
-                            if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                                next_future_t = t + effective_future_every(args, dt_out)
-                        else:
-                            next_future_t = float("inf")
                     if maneuver_changed and not topology_changed:
                         dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, dynamic_runtime)
                         sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                        if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                            next_future_t = t + effective_future_every(args, dt_out)
+                    if topology_changed or settings_changed or maneuver_changed:
+                        reset_future(t, clear=maneuver_changed)
                     if future_worker is not None:
                         packet = future_worker.pop_ready()
                         if packet is not None:
@@ -1573,20 +1605,16 @@ def run(args: argparse.Namespace) -> None:
                         if seek_target is not None:
                             t = seek_target
                             states = table.sample(t)
-                            refresh_future_after_seek(t)
+                            trajectory_schedule = TrajectorySchedule(t)
+                            reset_future(t)
                             continue
-                        if settings_changed:
-                            future_worker = refresh_future_worker(future_worker, args.future_horizon, FutureTrailWorker, args.input)
-                            if future_worker is not None:
-                                if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                                    next_future_t = t + effective_future_every(args, dt_out)
-                            else:
-                                next_future_t = float("inf")
                         if topology_changed or command_maneuver_changed:
                             dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, None if topology_changed else dynamic_runtime)
                             status_stream.write_topology(create_packet(table, args, dynamic_bodies))
                             sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
                             status_stream.publish()
+                        if topology_changed or settings_changed or command_maneuver_changed:
+                            reset_future(t)
                         timing_snapshot = timing.snapshot()
                         if not timing_snapshot.paused or t >= t_end:
                             break
@@ -1641,7 +1669,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dynamic-backend", choices=("rebound", "rk4", "constant"), default="rebound", help="Backend for web-created dynamic bodies in rail mode.")
     parser.add_argument("--dynamic-max-step", type=float, default=60.0, help="Maximum integration step for web-created dynamic bodies, in seconds.")
     parser.add_argument("--dynamic-softening", type=float, default=0.0, help="Gravity softening length for dynamic bodies, in rail distance units.")
-    parser.add_argument("--rail-grouping", choices=("single-v1", "rail-dependencies-v1"), default=None,
+    parser.add_argument("--rail-grouping", choices=("single-v1", "rail-dependencies-v1", "rail-packed-v2"), default=None,
                         help="Explicit numerical policy; default CDE2_RAIL_GROUPING or single-v1.")
     parser.add_argument("--rail-group-workers", type=int, choices=range(1, 5), default=None,
                         help="Live numerical lanes, 1..4; preview/future each reserve one separate lane.")

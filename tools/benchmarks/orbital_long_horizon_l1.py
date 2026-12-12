@@ -94,11 +94,12 @@ class PreviewSummary:
 
 
 def future_summary(payload, expected_ids, samples, start, end):
-    """Decode actual CDE2FT1 bounds and all FP64 points; no product re-encoding."""
+    """Validate every FP64 component in the delivered trajectory."""
     if len(payload) < 16:
         raise ValueError("truncated future prefix")
     magic, header_size, offset = struct.unpack_from("<8sII", payload)
-    if magic != b"CDE2FT1\0" or not 0 < header_size <= 4*1024**2 or offset < 16+header_size or offset > len(payload):
+    row = {b"CDE2FT1\0": struct.Struct("<4d"), b"CDE2FT2\0": struct.Struct("<7d")}.get(magic)
+    if row is None or not 0 < header_size <= 4*1024**2 or offset < 16+header_size or offset > len(payload):
         raise ValueError("invalid future header")
     header = json.loads(payload[16:16+header_size])
     trails = header["trails"]
@@ -110,17 +111,17 @@ def future_summary(payload, expected_ids, samples, start, end):
             raise ValueError("future count/offset mismatch")
         previous = None
         for i in range(samples):
-            pos = offset+32*(consumed+i)
-            if pos+32 > len(payload):
+            pos = offset+row.size*(consumed+i)
+            if pos+row.size > len(payload):
                 raise ValueError("truncated future data")
-            point = struct.unpack_from("<4d", payload, pos)
+            point = row.unpack_from(payload, pos)
             if not all(math.isfinite(v) for v in point) or (previous is not None and point[0] <= previous):
                 raise ValueError("invalid future FP64 point/grid")
             if (i == 0 and point[0] != start) or (i == samples-1 and point[0] != end):
                 raise ValueError("future was clipped relative to original horizon")
             previous = point[0]
         consumed += samples
-    if offset+consumed*32 != len(payload) or header["t0"] != start or header["horizon"] != end-start:
+    if offset+consumed*row.size != len(payload) or header["t0"] != start or header["horizon"] != end-start:
         raise ValueError("future payload size/horizon mismatch")
     metadata = {key: header.get(key) for key in ("t0", "horizon", "dt", "source", "sampling_kind", "trajectory_id")}
     return {"points": consumed, "body_ids": [t["id"] for t in trails], "metadata": metadata,

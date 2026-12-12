@@ -240,9 +240,20 @@ SimError sample_body_trail(const GravityField& field, uint32_t body, double star
     if (!field.sample_sources(start, src)) return SimError::OutOfRange;
     double mu = 0;
     for (uint32_t i = 0; i < src.count; ++i) if (src.body_index[i] == body) mu = src.mu[i];
-    int parent = -1;
-    for (uint32_t i = 0; i < src.count; ++i)
-        if (src.mu[i] > mu) { parent = static_cast<int>(src.body_index[i]); break; }
+    int parent = -1, local = -1;
+    double strongest = 0, largest_gradient = 0;
+    for (uint32_t i = 0; i < src.count; ++i) {
+        if (src.body_index[i] == body || src.mu[i] <= mu) continue;
+        const Vec3d source{src.x[i], src.y[i], src.z[i]};
+        const double r2 = (first.state.p-source).norm_sq() + src.softening_sq;
+        if (r2 <= 0) continue;
+        const double g = src.mu[i]/r2;
+        if (g > strongest) { strongest = g; parent = static_cast<int>(src.body_index[i]); }
+        // The Sun accelerates the Moon more than Earth does. Also test the
+        // frame with the largest local gravity gradient for satellite curvature.
+        const double gradient = g/std::sqrt(r2);
+        if (gradient > largest_gradient) { largest_gradient = gradient; local = static_cast<int>(src.body_index[i]); }
+    }
     const double angle = angle_limit(r), tol = error_limit(r);
     struct SegmentError {
         TrailNode a, m, b;
@@ -252,14 +263,16 @@ SimError sample_body_trail(const GravityField& field, uint32_t body, double star
     std::priority_queue<SegmentError> queue;
     auto add = [&](TrailNode a, TrailNode b) {
         const auto m = node(std::midpoint(a.t,b.t));
-        auto ra = relative(field,a,parent), rm = relative(field,m,parent), rb = relative(field,b,parent);
-        double err = interval_error(ra, rm, rb, b.t-a.t, true, r.sampling_mode, angle, tol);
-        if (parent >= 0)
-            err = std::max(err,interval_error(a.state,m.state,b.state,b.t-a.t,false,r.sampling_mode,angle,tol));
-        // Instantaneous angular rate distinguishes complete revolutions whose
-        // endpoints and midpoint happen to coincide.
-        const auto rate = [](const OrbitState& s) { return s.p.cross(s.v).norm()/std::max(1.,s.p.norm_sq()); };
-        err = std::max(err, (b.t-a.t)*std::min({rate(ra),rate(rm),rate(rb)})/angle);
+        auto frame_error = [&](int reference) {
+            const auto ra = relative(field,a,reference), rm = relative(field,m,reference), rb = relative(field,b,reference);
+            // Endpoint directions can coincide after whole revolutions.
+            const auto rate = [](const OrbitState& s) { return s.p.cross(s.v).norm()/std::max(1.,s.p.norm_sq()); };
+            return std::max(interval_error(ra,rm,rb,b.t-a.t,true,r.sampling_mode,angle,tol),
+                            (b.t-a.t)*std::min({rate(ra),rate(rm),rate(rb)})/angle);
+        };
+        double err = frame_error(parent);
+        if (local >= 0 && local != parent) err = std::max(err,frame_error(local));
+        if (parent >= 0) err = std::max(err,interval_error(a.state,m.state,b.state,b.t-a.t,false,r.sampling_mode,angle,tol));
         if ((a.state.p-b.state.p).norm_sq() == 0 && (m.state.p-a.state.p).norm_sq() == 0 &&
             a.state.v.norm_sq() == 0 && m.state.v.norm_sq() == 0 && b.state.v.norm_sq() == 0) err = 0;
         if (m.t > a.t && m.t < b.t && err > 1) queue.push({a,m,b,err});

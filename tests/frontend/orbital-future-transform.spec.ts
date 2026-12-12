@@ -9,6 +9,7 @@ type Sample = {
     positionsAreFloat32: boolean;
     bodyPositions: number[];
     renderOrigin: number[];
+    historySegments: Array<{idx: number; part: number; points: number[]}>;
     futureSegments: Array<{ idx: number; part: number; points: number[] }>;
     previewBodyIdx: number[];
     previewBodyPositions: number[];
@@ -17,6 +18,7 @@ type Sample = {
   snapshot: Packet;
   displayBodyOrbit: Packet;
   futureBytes: number;
+  resyncs: number;
 };
 
 async function openWorker(page: Page, patches = false) {
@@ -29,6 +31,7 @@ async function openWorker(page: Page, patches = false) {
     if (patches) worker.postMessage({ type: "enable_trail_patches" });
     let latestFrame: any;
     let futureBytes = 0;
+    let resyncs = 0;
     let displayBodyOrbit: any;
     let serial = 0;
     let failure: Error | undefined;
@@ -43,6 +46,7 @@ async function openWorker(page: Page, patches = false) {
     };
     worker.onerror = (event) => fail(Error(event.message));
     worker.onmessage = ({ data }) => {
+      if (data.type === "event" && data.event.type === "rail_window_resync") resyncs++;
       if (data.type === "parse_error") fail(Error(data.error));
       if (data.type === "viewer_frame") {
         latestFrame = data.frame;
@@ -63,6 +67,9 @@ async function openWorker(page: Page, patches = false) {
           positionsAreFloat32: latestFrame.futureSegments.every((segment: any) => segment.points instanceof Float32Array),
           bodyPositions: Array.from(latestFrame.bodyPositions),
           renderOrigin: latestFrame.renderOrigin,
+          historySegments: latestFrame.historySegments.map((s: any) => ({
+            idx: s.idx, part: s.part, points: Array.from(s.points),
+          })),
           futureSegments: latestFrame.futureSegments.map((segment: any) => ({
             idx: segment.idx, part: segment.part, points: Array.from(segment.points),
           })),
@@ -73,6 +80,7 @@ async function openWorker(page: Page, patches = false) {
         snapshot: data.snapshot,
         displayBodyOrbit,
         futureBytes,
+        resyncs,
       });
     };
     const send = (message: any) => {
@@ -93,7 +101,7 @@ async function openWorker(page: Page, patches = false) {
       const offset = Math.ceil((16 + header.length) / 8) * 8;
       const buffer = new ArrayBuffer(offset + values.length * 8);
       const bytes = new Uint8Array(buffer);
-      bytes.set(new TextEncoder().encode(message.hermite ? "CDE2FT2\0" : "CDE2FT1\0"));
+      bytes.set(new TextEncoder().encode(message.delta ? "CDE2FT3\0" : message.hermite ? "CDE2FT2\0" : "CDE2FT1\0"));
       const view = new DataView(buffer);
       view.setUint32(8, header.length, true);
       view.setUint32(12, offset, true);
@@ -165,6 +173,146 @@ const defaultConfig = {
   tableIntervalMs: 60_000,
   defaultTrajectory: { futureHorizon: 10, futureSamples: 64 },
 };
+
+test("rolling Rail trims and appends across ring wraps, with FP64 reference subtraction and recovery", async ({page}) => {
+  await openWorker(page,true);
+  const bodies = [{idx:0,id:"earth"},{idx:1,id:"moon"}];
+  const live = (t:number) => ingest({type:"state",t,bodies:bodies.map(b=>({...b,
+    x:1e12+t+(b.idx ? t+.5 : 0),y:0,z:0,vx:b.idx+1,vy:0,vz:0}))});
+  const refill = (first:number,append=first,generation="a") => ({
+    type:"test_binary_future",hermite:true,delta:append!==first,packet:{
+      t0:first,dt:1,horizon:32,
+      rail_window:{generation,first,stop:first+40,append,capacity:41,limit:1e5},
+      trails:bodies.map(b=>({...b,kind:"rail",points:Array.from({length:first+40-append},(_,i)=>{
+        const t=append+i;
+        return [t,1e12+t+(b.idx?t+.5:0),0,0,b.idx+1,0,0];
+      })})),
+    }});
+  const options={...defaultConfig,referenceBodyIdx:0,defaultTrajectory:{futureHorizon:32,futureSamples:33}};
+  await sample(page,[ingest({type:"init",bodies}),configure(options),live(0),refill(0)]);
+  for (let first=4;first<=112;first+=4) {
+    const s=await sample(page,[live(first+.25),refill(first,first+36)]);
+    expect(xs(s,1)).toEqual([first+.75,...Array.from({length:32},(_,i)=>first+i+1.5),first+32.75]);
+    expect(s.snapshot.futureTrails["1"].points.map((p:any)=>p.t)).toEqual(Array.from({length:40},(_,i)=>first+i));
+    expect(s.futureBytes).toBeLessThanOrEqual(2*6*3*4);
+    expect(s.resyncs).toBe(0);
+  }
+  const switched=await sample(page,[configure({...options,referenceBodyIdx:1})]);
+  expect(xs(switched,0)[0]).toBe(-112.75);
+  const missing=await sample(page,[refill(120,156)]);
+  expect(missing.resyncs).toBe(1);
+  expect(missing.snapshot.futureSourceTime).toBe(112);
+  const recovered=await sample(page,[live(120),refill(120)]);
+  expect(xs(recovered,0).at(-1)).toBe(-152.5);
+  const seek=await sample(page,[ingest({type:"runtime_seek",ok:true,previous_time:120,target_time:0}),refill(124,160)]);
+  expect(seek.resyncs).toBe(2);
+  expect(seek.frame.futureSegments).toEqual([]);
+  const reset=await sample(page,[live(0),refill(0,0,"b")]);
+  expect(xs(reset,0).at(-1)).toBe(-32.5);
+});
+
+test("incremental curved Rail shares the same Hermite shape as full delivery, including moving craft", async ({page})=>{
+  await openWorker(page,true);
+  const bodies=[{idx:0,id:"primary"},{idx:1,id:"moon"},{idx:2,id:"craft"}];
+  const make=(first:number,append:number,rolling:boolean)=>({
+    type:"test_binary_future",hermite:true,delta:rolling&&first!==append,packet:{
+      t0:first,dt:1,horizon:6,...(rolling?{rail_window:{generation:"grid",first,stop:first+11,append,capacity:12,limit:100}}:{}),
+      trails:bodies.map(b=>{
+        const start=b.idx===2?first:append;
+        const dt=b.idx===2?.5:1;
+        return {...b,kind:b.idx===2?"native":"rail",points:Array.from({length:(first+10-start)/dt+1},(_,j)=>{
+          const t=start+j*dt, r=b.idx;
+          return [t,100*t+r*Math.cos(t),r*Math.sin(t),r,100-r*Math.sin(t),r*Math.cos(t),0];
+        })};
+      })
+    }});
+  const live=(t:number)=>ingest({type:"state",t,bodies});
+  const setup={...defaultConfig,referenceBodyIdx:0,defaultTrajectory:{futureHorizon:6,futureSamples:7}};
+  await sample(page,[ingest({type:"init",bodies}),configure(setup),live(0),make(0,0,true)]);
+  const rolled=await sample(page,[live(3.25),make(3,11,true)]);
+  const full=await sample(page,[make(3,3,false)]);
+  expect(rolled.frame.futureSegments).toEqual(full.frame.futureSegments);
+  expect(line(rolled,1).length).toBeGreaterThan(24);
+});
+
+test("120-second Earth-relative history resolves an eccentric periapsis at two zoom levels", async ({page}) => {
+  await openWorker(page);
+  const bodies = [{idx:0,id:"earth"}, {idx:1,id:"probe_1"}];
+  const a = 18000, e = .6, n = Math.sqrt(398600.4418 / a**3);
+  const orbit = (t: number) => {
+    let E = n*t;
+    for (let i=0; i<8; i++) E -= (E-e*Math.sin(E)-n*t)/(1-e*Math.cos(E));
+    const b = a*Math.sqrt(1-e*e), rate = n/(1-e*Math.cos(E));
+    return {x:a*(Math.cos(E)-e), y:b*Math.sin(E), vx:-a*Math.sin(E)*rate, vy:b*Math.cos(E)*rate};
+  };
+  const messages: Packet[] = [ingest({type:"init",bodies}), configure({...defaultConfig, referenceBodyIdx:0})];
+  for (let t=-720; t<=720; t+=120) {
+    const earth = {x:1.5e8+.001*t*t,y:30*t,z:0,vx:.002*t,vy:30,vz:0}, p = orbit(t);
+    messages.push(ingest({type:"state",t,bodies:[{...bodies[0],...earth},
+      {...bodies[1],...earth,x:earth.x+p.x,y:earth.y+p.y,vx:earth.vx+p.vx,vy:earth.vy+p.vy}]}));
+  }
+  await sample(page,messages);
+  for (const unitsPerPx of [4,.25]) {
+    const frame = (await sample(page,[{type:"set_tessellation_scale",unitsPerPx}])).frame;
+    const points = frame.historySegments.find(s => s.idx === 1)!.points;
+    expect(points.length/3).toBeGreaterThan(13);
+    let worst = 0;
+    for (let t=-720; t<=720; t++) {
+      const p = orbit(t);
+      let nearest = Infinity;
+      for (let i=3; i<points.length; i+=3) {
+        const x = points[i-3]!, y = -points[i-1]!, dx = points[i]!-x, dy = -points[i+2]!-y;
+        const u = Math.max(0,Math.min(1,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy)));
+        nearest = Math.min(nearest,Math.hypot(p.x-x-u*dx,p.y-y-u*dy));
+      }
+      worst = Math.max(worst,nearest/unitsPerPx);
+    }
+    console.log(`history ${unitsPerPx} km/px, ${points.length/3} vertices, max ${worst.toFixed(4)} px`);
+    expect(worst).toBeLessThan(.75);
+  }
+});
+
+test("history uses both impulse limits and splits the next trajectory break", async ({page}) => {
+  await openWorker(page);
+  const bodies = [{idx:0,id:"earth"}, {idx:1,id:"probe_1"}];
+  const frame = (t:number, x:number, vx:number, dx:number, dv:number, extra:Packet={}) =>
+    ingest({type:"state",t,...extra,bodies:bodies.map((b,i) => ({...b,x:x+i*dx,y:0,z:0,vx:vx+i*dv,vy:0,vz:0}))});
+  const side = (x:number, vx:number, dx:number, dv:number) => Object.fromEntries(bodies.map((b,i) =>
+    [b.id,[[x+i*dx,0,0],[vx+i*dv,0,0]]]));
+  const event = {kind:"exact-event",continuous:false,time_s:2,left:side(20,10,2,1),right:side(100,-2,8,-3)};
+  const result = await sample(page,[ingest({type:"init",bodies}), configure({...defaultConfig,referenceBodyIdx:0}),
+    frame(0,0,10,0,1), frame(2,100,-2,8,-3,{trajectory_events:[event]}),frame(3,98,-2,5,-3),
+    frame(4,0,0,50,1,{trajectory_break:true}),frame(5,0,0,51,1)]);
+  expect(result.frame.historySegments.filter(s=>s.idx===1).map(s=>s.points.filter((_,i)=>i%3===0)))
+    .toEqual([[0,2],[8,5],[50,51]]);
+  expect(result.snapshot.trails["1"].points.filter((p:Packet)=>p.event_side).map((p:Packet)=>p.vx)).toEqual([11,-5]);
+});
+
+test("a 250-degree history step falls back to its chord", async ({page}) => {
+  await openWorker(page);
+  const body = {idx:0,id:"probe_1"};
+  const stateAt = (t:number) => ingest({type:"state",t,bodies:[{...body,x:Math.cos(t),y:Math.sin(t),z:0,
+    vx:-Math.sin(t),vy:Math.cos(t),vz:0}]});
+  const result = await sample(page,[ingest({type:"init",bodies:[body]}),configure(defaultConfig),
+    {type:"set_tessellation_scale",unitsPerPx:1e-6},stateAt(0),stateAt(250*Math.PI/180)]);
+  expect(result.frame.historySegments[0]!.points).toHaveLength(6);
+});
+
+test("native FT2 honors off-grid impulse limits and the adaptive Rail display grid", async ({page}) => {
+  await openWorker(page);
+  const b = {idx:0,id:"probe"}, knots = [0,1,2,3,5];
+  const event = {time_s:2.5,kind:"exact-event",continuous:false,
+    left:{probe:[[2.5,0,0],[1,0,0]]},right:{probe:[[102.5,0,0],[2,0,0]]}};
+  const view = await sample(page,[ingest({type:"init",bodies:[b]}),
+    configure({...defaultConfig,defaultTrajectory:{futureSamples:2,futureHorizon:5}}),
+    {type:"test_binary_future",hermite:true,packet:{t0:0,horizon:5,sampling_kind:"rail-hermite-v2",
+      trajectory_events:[event],trails:[{...b,points:knots.map(t =>
+        [t,t<2.5?t:102.5+2*(t-2.5),0,0,t<2.5?1:2,0,0])}]}}]);
+  expect(xs(view,0,0)).toEqual([0,1,2,2.5]);
+  expect(xs(view,0,1)).toEqual([102.5,103.5,107.5]);
+  const clipped = await sample(page,[configure({defaultTrajectory:{futureMode:"turns",futureHorizon:2}})]);
+  expect(xs(clipped)).toEqual([0,1,2]);
+});
 
 test("FT2 reference interpolation and impulse tangents survive independent grids", async ({page}) => {
   await openWorker(page);

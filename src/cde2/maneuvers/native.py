@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ctypes as ct
 from functools import lru_cache
+import math
+from numbers import Real
 import os
 from pathlib import Path
 import weakref
@@ -16,6 +18,30 @@ import rebound
 
 
 from .plan_buffers import DirectionKey, SegmentInput, ThrustKey, plan_buffers
+
+
+class SessionEntry(ct.Structure):
+    _fields_ = ([("plan", ct.c_void_p), ("pending", ct.c_void_p)]
+                + [(name, ct.c_double) for name in ("epoch", "replacement", "balance")]
+                + [(name, ct.c_int32) for name in ("particle", "status", "cursor", "burn")])
+
+
+class SessionChange(ct.Structure):
+    _fields_ = ([("time", ct.c_double), ("balance", ct.c_double)]
+                + [(name, ct.c_int32) for name in ("slot", "status", "burn", "replaced", "error", "cursor")])
+
+
+class SessionNode(ct.Structure):
+    _fields_ = ([("time", ct.c_double), ("state", ct.c_double*6), ("relative", ct.c_double*6),
+                 ("direction", ct.c_double*3)]
+                + [(name, ct.c_int32) for name in ("slot", "segment", "replaced")])
+
+
+class SessionBatch(ct.Structure):
+    _fields_ = [("version", ct.c_uint32), ("size", ct.c_uint32), ("next", ct.c_double),
+                ("changes", ct.POINTER(SessionChange)), ("change_count", ct.c_size_t),
+                ("nodes", ct.POINTER(SessionNode)), ("node_count", ct.c_size_t),
+                ("event", ct.c_int32), ("force_changed", ct.c_int32)]
 
 
 class BurnInput(ct.Structure):
@@ -84,6 +110,7 @@ def library():
                              ct.POINTER(ct.c_int32), ct.c_size_t, ct.c_double, ct.POINTER(ct.c_double), ct.c_size_t]),
         "diagnostics": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_int]),
         "force_specialization": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_int]),
+        "force_lanes": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_size_t]),
         "force_metrics": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.POINTER(ct.c_uint64), ct.c_size_t]),
         "metrics": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.POINTER(ct.c_uint64), ct.c_size_t]),
         "rail": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_int, ct.c_size_t, ct.c_size_t,
@@ -97,6 +124,7 @@ def library():
                                ct.c_double, ct.c_double]),
         "rail_selected": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_double, ct.c_size_t,
                                     ct.POINTER(ct.c_double), ct.c_size_t]),
+        "relative_pair": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_int32, ct.c_int32]),
         "bind": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_void_p]),
         "error": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_int]),
         "rebound_api": (ct.c_int, [ct.POINTER(ct.c_void_p), ct.c_size_t]),
@@ -113,6 +141,8 @@ def library():
         "kick": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_void_p, ct.c_int32, ct.c_int32, ct.c_double]),
         "advance": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.c_double]),
         "group_api": (ct.c_int, [ct.c_void_p]),
+        "group_mirror": (ct.c_int, [ct.POINTER(rebound.Simulation), ct.POINTER(ct.POINTER(rebound.Simulation)),
+            ct.c_size_t, ct.POINTER(ct.c_int32), ct.c_size_t, ct.c_int, ct.POINTER(ct.c_uint8)]),
         "group_advance": (ct.c_int, [ct.POINTER(ct.POINTER(rebound.Simulation)), ct.c_size_t,
                                    ct.c_double, ct.c_int, ct.c_size_t, ct.POINTER(ct.c_int32)]),
         "error_particle": (ct.c_int32, [ct.POINTER(rebound.Simulation)]),
@@ -131,6 +161,27 @@ def library():
         "send_godot_positions": (ct.c_int, [ct.c_int, ct.POINTER(ct.c_double), ct.c_size_t,
                                             ct.c_char_p, ct.c_size_t, ct.c_int64]),
     }
+    sim = ct.POINTER(rebound.Simulation)
+    signatures.update(
+        lambert_row=(ct.c_int, [ct.POINTER(ct.c_double), ct.c_size_t, ct.c_double, ct.c_double, ct.c_double,
+            ct.POINTER(ct.c_double), ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(ct.c_int32)]),
+        plan_frame=(ct.c_int, [ct.c_void_p, ct.c_double, ct.POINTER(ct.c_double)]),
+        session_bind=(ct.c_int, [sim, ct.c_void_p, ct.c_double, ct.POINTER(SessionEntry),
+                                  ct.c_size_t, ct.c_size_t, ct.c_int]),
+        session_step=(ct.c_int, [sim, ct.c_double, ct.c_int, ct.POINTER(ct.c_int32), ct.c_size_t,
+                                  ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(SessionBatch)]),
+        session_abort=(ct.c_int, [sim, ct.c_int32, ct.c_int32, ct.POINTER(SessionBatch)]))
+    signatures["stage"] = (ct.c_int, [sim])
+    signatures["session_coast"] = (ct.c_int, [sim, ct.POINTER(ct.c_double), ct.c_size_t,
+        ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(ct.c_int32), ct.c_size_t,
+        ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(ct.c_uint8), ct.POINTER(ct.c_size_t)])
+    signatures["finish_stage"] = (ct.c_int, [sim, ct.c_int])
+    signatures["rail_inertial_v2"] = (ct.c_int, [*signatures["rail_v2"][1], ct.c_int32])
+    frame_args = [ct.c_double, ct.POINTER(ct.c_double)]
+    signatures["rail_frame_v2"] = (ct.c_int, [*signatures["rail_v2"][1], *frame_args])
+    signatures["rebase"] = (ct.c_int, [ct.POINTER(rebound.Simulation), *frame_args])
+    signatures["trajectory_pair_frame"] = signatures["trajectory_sample"]
+    signatures["trajectory_read_parallel"] = (ct.c_int, [*signatures["trajectory_read"][1], ct.c_size_t])
     for name, (result, arguments) in signatures.items():
         function = getattr(lib, "cde2_fc_"+name)
         function.restype, function.argtypes = result, arguments
@@ -166,8 +217,8 @@ def library():
         raise RuntimeError("Vendored REBOUND diagnostics missing; rebuild/install the matching vendored package") from exc
     if lib.cde2_fc_diagnostics_api(diagnostic_symbols, len(diagnostic_symbols)):
         raise RuntimeError("Flight core refused mismatched REBOUND diagnostics")
-    trajectory_symbols = (ct.c_void_p*2)(*(ct.cast(getattr(rebound.clibrebound, name), ct.c_void_p).value
-        for name in ("reb_simulation_trajectory_begin", "reb_simulation_trajectory_end")))
+    trajectory_symbols = (ct.c_void_p*3)(*(ct.cast(getattr(rebound.clibrebound, name), ct.c_void_p).value
+        for name in ("reb_simulation_trajectory_begin", "reb_simulation_trajectory_end", "reb_integrator_ias15_alloc")))
     if lib.cde2_fc_trajectory_api(trajectory_symbols, len(trajectory_symbols)):
         raise RuntimeError("Flight core refused mismatched REBOUND trajectory adapter")
     if lib.cde2_fc_group_api(ct.cast(rebound.clibrebound.reb_simulation_integrate_independent, ct.c_void_p)):
@@ -183,8 +234,8 @@ METRIC_NAMES = (
 
 
 class NativePlan:
-    """Immutable compiled data; all mutable execution history stays in Execution."""
-    def __init__(self, plan, fuel, dry, references):
+    """Immutable compiled input. The bound C++ session owns execution state."""
+    def __init__(self, plan, fuel, dry, references, origin=None):
         self.plan, self.fuel, self.dry = plan, fuel, dry
         self.references = references
         self.lib = library()
@@ -194,6 +245,9 @@ class NativePlan:
         NativeContext.check(self.lib.cde2_fc_plan_create(segments, len(segments), thrust, len(thrust), directions, len(directions),
             fuel, dry, ct.byref(self.handle)))
         self._finalizer = weakref.finalize(self, self.lib.cde2_fc_plan_free, self.handle)
+        self.origin = origin
+        if origin is not None:
+            NativeContext.check(self.lib.cde2_fc_plan_frame(self.handle, origin[0], (ct.c_double*6)(*origin[1])))
         self._due_buffer = (ct.c_int32*len(segments))()
 
     def remaining(self, now, epoch=0.0, *, left=False):
@@ -213,6 +267,41 @@ class NativePlan:
         return (self.plan.segments[i] for i in self._due_buffer[:count])
 
 
+def _linear_frame(table, origin):
+    """Detach the public SI descriptor and convert its six-vector to Rail units."""
+    if (not table.hermite or not isinstance(origin, dict) or origin.get("kind") != "linear-v1"
+            or not isinstance(origin.get("body_id"), str) or not origin["body_id"].strip()
+            or type(origin.get("revision")) is not int or origin["revision"] < 0):
+        raise ValueError("Invalid Hermite Rail inertial frame")
+
+    def scalar(value):
+        if not isinstance(value, Real) or isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError("Expected finite inertial frame component")
+        return float(value)
+
+    def vector(name):
+        values = origin.get(name)
+        if not isinstance(values, (list, tuple)) or len(values) != 3:
+            raise ValueError("Expected three inertial frame components")
+        return [scalar(x) for x in values]
+
+    position, velocity = vector("position_ssb_m"), vector("velocity_ssb_m_s")
+    epoch = scalar(origin.get("epoch_s"))
+    frame = dict(kind="linear-v1", body_id=origin["body_id"], epoch_s=epoch,
+                 position_ssb_m=position, velocity_ssb_m_s=velocity, revision=origin["revision"])
+    meters = {"cm": .01, "m": 1., "km": 1000.}[table.header["units"]["position"]]
+    return frame, (epoch, (ct.c_double*6)(*(x/meters for x in position+velocity)))
+
+
+def _lanes(workers):
+    import multiprocessing as mp
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError("Expected 1 to 4 native workers")
+    if mp.current_process().name != "MainProcess":
+        return 1
+    return min(workers, max(1, len(os.sched_getaffinity(0)))) if hasattr(os, "sched_getaffinity") else workers
+
+
 class NativeContext:
     """Keep the Simulation alive; REBOUND frees the C++ context with its particles."""
     def __init__(self, sim):
@@ -229,6 +318,7 @@ class NativeContext:
         self._rail_settings = None
         self._diagnostics_enabled = False
         self._force_specialization_enabled = False
+        self.session_calls = 0
 
     @staticmethod
     def check(code):
@@ -241,19 +331,42 @@ class NativeContext:
         self.check(self.lib.cde2_fc_states(ct.byref(self.sim), indices, len(indices), result, len(result)))
         return result
 
-    def configure_rail(self, table, g, sources, softening):
+    def configure_rail(self, table, g, sources, softening, inertial_origin=None):
         if table._stat_key(os.fstat(table._file.fileno())) != table.file_stat:
             raise ValueError("Rail changed after validation")
         indices = (ct.c_int32*len(sources))(*(i for i, _ in sources))
         masses = (ct.c_double*len(sources))(*(mass for _, mass in sources))
+        slots = {str(body.get("body_id", f"rail_{i}")): i for i, body in enumerate(table.bodies)}
         configure = self.lib.cde2_fc_rail_v2 if table.hermite else self.lib.cde2_fc_rail
+        extra = (table.start, table.end) if table.hermite else ()
+        if isinstance(inertial_origin, dict):
+            inertial_origin, frame = _linear_frame(table, inertial_origin)
+            configure = self.lib.cde2_fc_rail_frame_v2
+            extra += frame
+        elif inertial_origin is not None:
+            if not table.hermite or not isinstance(inertial_origin, str) or inertial_origin not in slots:
+                raise ValueError("Missing inertial origin in Hermite Rail")
+            configure = self.lib.cde2_fc_rail_inertial_v2
+            extra += (slots[inertial_origin],)
         self.check(configure(ct.byref(self.sim), table._file.fileno(), table.data_offset,
             table.frame_count, table.body_count, table.sample_dt, float(g or 0), max(0., softening),
-            indices, masses, len(sources), *((table.start, table.end) if table.hermite else ())))
+            indices, masses, len(sources), *extra))
         self._rail_buffer = (ct.c_double*(table.body_count*6))()
-        self.rail_indices = {str(body.get("body_id", f"rail_{i}")): i for i, body in enumerate(table.bodies)}
+        self.rail_indices = slots
         self.has_gravity = bool(g and g > 0 and sources)
-        self._rail_settings = (table, g, sources, softening)
+        self._rail_settings = (table, g, sources, softening, inertial_origin)
+
+    def rebase(self, origin: dict):
+        """Atomically translate the live Rail and IAS15 state at an accepted boundary."""
+        if self._rail_settings is None or self.groups is not None:
+            raise ValueError("Rebasing requires a single native Rail integrator")
+        table = self._rail_settings[0]
+        if table._stat_key(os.fstat(table._file.fileno())) != table.file_stat:
+            raise ValueError("Rail changed after validation")
+        frame, args = _linear_frame(table, origin)
+        settings = (*self._rail_settings[:-1], frame)
+        self.check(self.lib.cde2_fc_rebase(ct.byref(self.sim), *args))
+        self._rail_settings = settings
 
     def rail_sample(self, t):
         output = self._rail_buffer
@@ -261,6 +374,10 @@ class NativeContext:
             raise RuntimeError("Flight core has no Rail table")
         self.check(self.lib.cde2_fc_rail_sample(ct.byref(self.sim), t, output, len(output)))
         return output
+
+    def relative_pair(self, follower, anchor):
+        """Register the existing particle layout, including after an IAS15 restore."""
+        self.check(self.lib.cde2_fc_relative_pair(ct.byref(self.sim), follower, anchor))
 
     def external_state(self, body_id, t):
         index = self.rail_indices.get(body_id)
@@ -320,6 +437,12 @@ class NativeContext:
         if self.groups is not None:
             for group in self.groups.sessions:
                 group.native.force_specialization(enabled)
+
+    def force_lanes(self, workers):
+        """Diagnostic only. Independent workspaces cannot start a nested pool."""
+        if self.groups is not None:
+            raise ValueError("Cannot nest native workers")
+        self.check(self.lib.cde2_fc_force_lanes(ct.byref(self.sim), _lanes(workers)))
 
     def force_metrics(self):
         """H3 exclusive sections; force wall time contains Rail and burn time."""
@@ -382,6 +505,7 @@ class SealedTrajectory:
     def __init__(self, sampler):
         self.lib = sampler.core.lib
         self.ids = sampler.ids
+        self.offsets = sampler.offsets
         self.meters = sampler.meters
         self.handle = ct.c_void_p()
         size = ct.c_size_t()
@@ -398,42 +522,84 @@ class SealedTrajectory:
     def __del__(self):
         self.close()
 
-    def sample(self, times):
+    def sample(self, times, *, workers=1):
         import numpy as np
         targets = np.ascontiguousarray(times, dtype=np.float64)
         output = np.empty((len(targets), len(self.ids), 6), dtype=np.float64)
         kinds = np.empty(len(targets), dtype=np.uint8)
-        NativeContext.check(self.lib.cde2_fc_trajectory_read(self.handle,
+        read = self.lib.cde2_fc_trajectory_read if workers == 1 else self.lib.cde2_fc_trajectory_read_parallel
+        extra = () if workers == 1 else (_lanes(workers),)
+        NativeContext.check(read(self.handle,
             targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets), self.ids, len(self.ids), self.meters,
             output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size,
-            kinds.ctypes.data_as(ct.POINTER(ct.c_uint8))))
+            kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)), *extra))
+        for i, offset in self.offsets:
+            output[:, i, :3] += offset
         return output, kinds
 
 
 class NativeSampler:
     """Stable body mapping and owned contiguous results, never shared scratch."""
     def __init__(self, flight, body_ids):
+        from .dynamics import PAIR_DELTA
+        from .model import ManeuverError
         self.flight = flight
         self.core = flight.native
         self.meters = flight.units.meters_per_unit
         self.body_ids = tuple(body_ids)
         ids = []
         for body_id in self.body_ids:
-            if body_id in flight.body_indices:
+            if body_id == PAIR_DELTA:
+                if not flight.relative_pair:
+                    raise ManeuverError("reference_missing", "No active differential pair")
+                ids.append(-(1 << 31))  # CDE2_FC_PAIR_DELTA
+            elif body_id in flight.body_indices:
                 ids.append(flight.body_indices[body_id])
             elif body_id in self.core.rail_indices:
                 ids.append(-2-self.core.rail_indices[body_id])
             else:
-                from .model import ManeuverError
                 raise ManeuverError("reference_missing", f"Body {body_id!r} is not present in this runtime")
         self.ids = (ct.c_int32*len(ids))(*ids)
+        offsets = getattr(flight, "rigid_offsets_m", {})
+        self.offsets = tuple((i, offsets[key]) for i, key in enumerate(self.body_ids) if key in offsets)
+
+    def _members(self, rows):
+        for i, offset in self.offsets:
+            rows[..., i, :3] += offset
+        return rows
 
     def sample(self):
         import numpy as np
         output = np.empty((len(self.ids), 6), dtype=np.float64)
         self.core.check(self.core.lib.cde2_fc_sample(ct.byref(self.core.sim), self.ids, len(self.ids),
             self.meters, output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size))
-        return output
+        return self._members(output)
+
+    def predict_coast(self, stops, times, output):
+        """Fill private prediction rows. The caller discards the whole job on error."""
+        import numpy as np
+        f = self.flight
+        if (self.core.groups is not None or f.session.watched or f.session.staged or
+                output.dtype != np.float64 or not output.flags.c_contiguous or not output.flags.writeable or
+                output.shape != (len(times), len(self.ids), 6)):
+            raise ValueError("Invalid prediction coast workspace")
+        windows = (ct.c_double*len(stops))(*stops)
+        targets = np.ascontiguousarray(times, dtype=np.float64)
+        kinds = np.empty(len(times), dtype=np.uint8)
+        written = ct.c_size_t()
+        double_p = ct.POINTER(ct.c_double)
+        code = self.core.lib.cde2_fc_session_coast(ct.byref(f.sim), windows, len(stops),
+            targets.ctypes.data_as(double_p), len(times), self.ids, len(self.ids),
+            output.ctypes.data_as(double_p), output.size,
+            kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)), ct.byref(written))
+        self.core.session_calls += 1
+        f.sim.process_messages()
+        if code:
+            from .model import ManeuverError
+            raise ManeuverError("propagation_failed", error_message(code))
+        self._members(output[:written.value])
+        f.session.synced = float(f.sim.t)
+        return kinds[:written.value]
 
     def batch(self, times):
         """At most eight event-free stops; failure returns no committed rows."""
@@ -450,18 +616,22 @@ class NativeSampler:
         code = self.core.lib.cde2_fc_batch(ct.byref(self.core.sim), targets, len(times), self.ids, len(self.ids),
             self.meters, output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size, ct.byref(completed))
         self.core.sim.process_messages()
-        return output[:completed.value], code
+        return self._members(output[:completed.value]), code
 
-    def sample_trajectory(self, times, *, with_kinds=False):
+    def sample_trajectory(self, times, *, with_kinds=False, pair_frame=False):
         """Read sealed accepted steps; arbitrary order, no extrapolation."""
         import numpy as np
+        if pair_frame and not self.flight.relative_pair:
+            raise ValueError("No active pair for contact samples")
         if self.core.groups is not None and self.core.groups.sessions:
             return self.core.groups.sample(self.body_ids, times, meters=self.meters, with_kinds=with_kinds)
         targets = np.ascontiguousarray(times, dtype=np.float64)
         output = np.empty((len(targets), len(self.ids), 6), dtype=np.float64)
-        self.core.check(self.core.lib.cde2_fc_trajectory_sample(ct.byref(self.core.sim),
+        sample = self.core.lib.cde2_fc_trajectory_pair_frame if pair_frame else self.core.lib.cde2_fc_trajectory_sample
+        self.core.check(sample(ct.byref(self.core.sim),
             targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets), self.ids, len(self.ids), self.meters,
             output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size))
+        self._members(output)
         if not with_kinds:
             return output
         kinds = np.empty(len(targets), dtype=np.uint8)

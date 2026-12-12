@@ -162,7 +162,7 @@ def main():
             listener.listen(2)
             token = secrets.token_urlsafe()
             env = {**os.environ, "CDE2_GAME_KEY": token, "XDG_DATA_HOME": str(Path(tmp) / "data")}
-            child = subprocess.Popen([binary, "--path", str(staged), "--", str(listener.getsockname()[1])], env=env)
+            child = subprocess.Popen([binary, "--path", str(staged), "res://encounter.tscn", "--", str(listener.getsockname()[1])], env=env)
             try:
                 with authenticate(listener, child, token) as sock:
                     print("Godot connected | Earth–Moon | 10 spacecraft", flush=True)

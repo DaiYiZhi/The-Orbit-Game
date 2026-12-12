@@ -109,6 +109,7 @@ export interface ManeuverCapabilities {
   meters_per_unit: number | null;
   target_ids: string[];
   reference_query?: boolean;
+  progress_protocol?: string;
 }
 export interface ManeuverEditorSnapshot {
   schema: "cde2.maneuver-editor.v1";

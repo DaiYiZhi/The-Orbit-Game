@@ -13,7 +13,7 @@ from uuid import uuid4
 import numpy as np
 
 from cde2.runtime import state_frame
-from .bindings import GravitySourceDesc, SimCoreWorld
+from .bindings import GravitySourceDesc, RailGravitySource, SimCoreWorld
 
 
 class WebDisplayBridge:
@@ -23,15 +23,22 @@ class WebDisplayBridge:
         self,
         world: SimCoreWorld,
         *,
-        gravity_sources: Sequence[tuple[str, GravitySourceDesc]] = (),
+        gravity_sources: Sequence[tuple[str, GravitySourceDesc | RailGravitySource]] = (),
+        gravity_metadata: dict[str, dict] | None = None,
         position_scale: float = 1.0,
         max_display_entities: int = 512,
         gravity_constant_si: float = 6.6743e-11,
     ) -> None:
         self.world = world
         self.gravity_sources = list(gravity_sources)
+        self.gravity_metadata = gravity_metadata or {}
+        self.gravity_indices = {bid: getattr(src, "rail_body_index", i)
+                                for i, (bid, src) in enumerate(self.gravity_sources)}
+        self.pinned: list[int] = []
+        self.entity_meta: dict[int, dict] = {}
+        self.sampling_kind = "sim-core-dopri54-v1"
         self.position_scale = float(position_scale)
-        self.max_display_entities = max(1, int(max_display_entities))
+        self.max_display_entities = max(0, int(max_display_entities))
         self.gravity_constant_si = float(gravity_constant_si)
         self.instance_id = uuid4().hex
         self.metadata_revision = 0
@@ -56,7 +63,7 @@ class WebDisplayBridge:
             self._order = np.argsort(eids)
             _, first = np.unique(self._factions[self._order], return_index=True)
             self._representatives = self._order[first]
-        priority = [eid for eid in (self.focus, self.flagship) if eid is not None]
+        priority = [*self.pinned, *(eid for eid in (self.focus, self.flagship) if eid is not None)]
         if self.interest_center is not None and self.world.spatial_ready:
             center = self.interest_center
             if self.follow_focus and self.focus is not None:
@@ -90,31 +97,38 @@ class WebDisplayBridge:
 
         bodies: list[dict[str, Any]] = []
         for idx, (name, src) in enumerate(self.gravity_sources):
+            meta = self.gravity_metadata.get(name, {})
             mass_kg = src.mu_m3_s2 / self.gravity_constant_si if self.gravity_constant_si > 0 else 0.0
             bodies.append({
                 "body_id": name,
-                "display_name": name,
+                "display_name": meta.get("display_name") or name,
                 "source_index": idx,
                 "motion_type": "kinematic",
                 "shape": {"type": "sphere", "radius": src.radius_m * self.position_scale},
                 "mass": mass_kg,
-                "tags": {"group": "planet", "source": "sim_core"},
+                "tags": {"group": meta.get("group", "planet"), "source": "sim_core",
+                         **({"rail_body_index": src.rail_body_index} if isinstance(src, RailGravitySource) else {}),
+                         **{k: meta[k] for k in ("parent_body_id", "barycenter") if k in meta},
+                         **meta.get("tags", {})},
+                **({"visual": meta["visual"]} if meta.get("visual") else {}),
             })
 
         base_index = len(bodies)
         representatives = set(self._representatives)
         for slot in dense:
             eid = int(soa["entity_ids"][slot])
+            meta = self.entity_meta.get(eid, {})
             bodies.append({
                 "body_id": f"ent_{eid:016x}",
-                "display_name": f"Craft {eid & 0xFFFFFFFF}",
-                "visual": {"icon_size_px": 5},
+                "display_name": meta.get("display_name", f"Craft {eid & 0xFFFFFFFF}"),
+                "visual": meta.get("visual", {"icon_size_px": 5}),
                 "source_index": base_index + (eid & 0xFFFFFFFF),
                 "motion_type": "kinematic",
                 "shape": {"type": "sphere", "radius": float(soa["radius_m"][slot]) * self.position_scale},
                 "mass": 0.0,
                 "tags": {
-                    "group": "ship",
+                    "group": meta.get("group", "ship"),
+                    **meta.get("tags", {}),
                     "dynamic": True,
                     "faction_id": int(soa["faction_ids"][slot]),
                     "fleet_representative": slot in representatives,
@@ -164,7 +178,7 @@ class WebDisplayBridge:
         self.frame_sequence += 1
         rows = self.world.pack_kinematics(dense, scale=self.position_scale)
         if self.gravity_sources:
-            sources = [self.world.sample_gravity_body(i, [t]) for i in range(len(self.gravity_sources))]
+            sources = [self.world.sample_gravity_body(i, [t]) for i in self.gravity_indices.values()]
             rows = np.concatenate([np.vstack(sources) * self.position_scale, rows])
         header = {
             **extra,
@@ -172,7 +186,7 @@ class WebDisplayBridge:
             "t": t,
             "frame_sequence": self.frame_sequence,
             "authoritative_time_s": t,
-            "sampling_kind": "sim-core-dopri54-v1",
+            "sampling_kind": self.sampling_kind,
             "total_sim_entities": total,
             "displayed_entities": len(rows),
         }

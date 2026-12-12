@@ -1,0 +1,419 @@
+extends SceneTree
+const Geo = preload("res://flight/geometry.gd")
+
+var win
+var failed := false
+
+
+func _initialize():
+	call_deferred("test")
+
+
+func check(ok: bool, why: String):
+	if not ok:
+		push_error(why)
+		failed = true
+
+
+func until(condition: Callable, detail: String) -> bool:
+	var end := Time.get_ticks_msec()+6000
+	while not condition.call():
+		if Time.get_ticks_msec()>end:
+			check(false,detail)
+			quit(1)
+			return false
+		await process_frame
+	return true
+
+
+func check_motion():
+	var feed = preload("res://flight/stream.gd").new()
+	feed.scene = "solar"
+	feed.control({"type":"init","stream_instance_id":"motion","units":{"position":"m"},
+		"bodies":[{"idx":0,"id":"earth"},{"idx":1,"id":"ship"}]})
+	feed.control({"type":"runtime_timing","paused":false,"time_scale":1.})
+	var au := 149597870700.
+	var first := PackedFloat64Array([au,0,0,29000,0,0, au+.001,2,0,29000,0,0])
+	var second := PackedFloat64Array([au+1450,0,0,29000,0,0, au+1450.001,2.0025,0,29000,.1,0])
+	var packet := {"type":"state","stream_instance_id":"motion","frame_sequence":1,"t":1.,
+		"motion_revision":0,"attitudes":{"ship":{"q":[0,0,0,1]}}}
+	feed.accept(packet,first,true,1000000)
+	var next := packet.duplicate(true)
+	next.t = 1.05
+	next.frame_sequence = 2
+	next.attitudes.ship.q = [0,0,sin(.1),cos(.1)]
+	feed.accept(next,second,true,1050000)
+	check(feed.motion.advance(1091667),"presentation did not move between KIN1 frames")
+	var t: float = feed.display_clock-1.
+	check(absf(t-.025)<1e-6,"presentation clock outside bracket")
+	var p: Vector3 = feed.display_relative("ship","earth")
+	check(absf(p.y-(2.+t*t))<2e-7 and absf(p.x-.001)<2e-5,"display lost FP64 relative position")
+	check(absf(feed.display_relative("ship","earth",true).y-2.*t)<1e-7,"display derivative mismatch")
+	var q: Quaternion = feed.motion.attitude("ship",Quaternion.IDENTITY)
+	check(absf(q.get_angle()-.1)<1e-5,"display attitude out of step with position")
+	check(feed.clock==1.05 and feed.rows==second and feed.relative("ship","earth").y>p.y,"presentation mutated the live state")
+	check(feed.display_relative("earth","ship").is_equal_approx(-p),"reference switched to a different display time")
+	feed.control({"type":"runtime_timing","paused":true,"time_scale":1.})
+	check(feed.display_clock==feed.clock and feed.display_rows==second,"pause retained a delayed frame")
+	feed.control({"type":"runtime_timing","paused":false,"time_scale":1.})
+	feed.accept(next,second,true,1200000)
+	var jump := next.duplicate(true)
+	jump.frame_sequence = 3
+	jump.motion_revision = 1
+	jump.t = 1.1
+	feed.tracks = {"ship":{"a":PackedFloat64Array([1.,2.,3.,4.]),"stride":4}}
+	feed.accept(jump,first,true,1250000)
+	check(feed.frame.trajectory_break and feed.display_rows==first and feed.tracks.is_empty(),"maneuver revision was smoothed or kept an old forecast")
+	feed.accept(next,second,true,1251000)
+	check(feed.clock==1.1 and feed.rows==first,"stale local KIN1 replaced a new state")
+	feed.control({"type":"flight.event","event":{"kind":"locked"},"stream_instance_id":"motion"})
+	jump = jump.duplicate(true)
+	jump.t = 1.15
+	jump.frame_sequence = 4
+	jump.context_revision = 2
+	jump.motion_revision = 2
+	feed.control({"type":"maneuver_state","stream_instance_id":"motion","context_revision":2,"motion_revision":2})
+	feed.control({"type":"future_trails","trails":[{"idx":1,"points":[[1.15,2.,0.,0.]]}]})
+	feed.accept(jump,second,true,1300000)
+	check(feed.frame.trajectory_break and feed.display_rows==second and feed.tracks.has("ship"),"lock event interpolated or dropped a fresh forecast")
+	for i in range(1,21):
+		var state := jump.duplicate(true)
+		state.frame_sequence += i
+		state.t += .05*i
+		feed.accept(state,first,true,1300000+i*50000)
+	check(feed.motion.samples.size()<=8,"unbounded display queue")
+	feed.motion.advance(3000000)
+	check(feed.display_clock==feed.clock and feed.display_rows==first,"display extrapolated beyond newest frame")
+	feed.clear_state()
+	check(feed.display_rows.is_empty() and feed.motion.samples.is_empty(),"local presentation leaked across sessions")
+
+
+func check_timeline():
+	var feed = win.feed
+	var model = win.model
+	var line = win.timeline
+	var start: float = feed.clock
+	var horizon: float = model.horizon
+	var sequence: int = feed.sequence
+	model.horizon = 600.
+	for epoch in [20.,300000000.125]:
+		feed.clock = epoch
+		line.pin(epoch+150.,"left","base")
+		check(line.slider.min_value==0. and line.slider.max_value==600. and line.slider.ratio==.25,"timeline collapsed onto an absolute epoch")
+		line.slider.drag_started.emit()
+		feed.clock += 1.
+		line.update()
+		line.slider.value = 153.25
+		line.slider.drag_ended.emit(true)
+		check(model.review.time()==epoch+153.25,"timeline changed the drag origin")
+		line.update()
+		check(line.slider.value==152.25,"timeline did not follow the advancing clock")
+	feed.clock = start
+	model.horizon = horizon
+	line.current()
+	check(feed.sequence==sequence and feed.request_basis().is_empty(),"shared read-only time cursor issued commands")
+
+
+func check_stress_catalogue():
+	var model = preload("res://flight/model.gd").new()
+	model.live = true
+	var feed = model.feed
+	feed.scene = "custom-deployment"
+	var bodies := [{"idx":0,"id":"earth","m":1.,"r":6371000.}]
+	var ids := []
+	var rows := PackedFloat64Array([0,0,0,0,0,0])
+	var attitudes := {}
+	var fuel := {}
+	for index in range(1,2001):
+		var id := "SC-%02d"%index
+		ids.append(id)
+		bodies.append({"idx":index,"id":id,"r":5.5,"tags":{"dynamic":true,"primary":"earth"}})
+		rows.append_array(PackedFloat64Array([7000000.,index*200.,0,0,7500.,0]))
+		attitudes[id] = {"q":[0,0,0,1]}
+		fuel[id] = 100.
+	feed.control({"type":"init","stream_instance_id":"fleet","units":{"position":"m"},"bodies":bodies,"G":3.986e14,
+		"maneuver_capabilities":{"target_ids":ids},"scene":{"fleet":true,"reference":"earth"}})
+	feed.control({"type":"runtime_timing","paused":false,"time_scale":1.})
+	var packet := {"type":"state","stream_instance_id":"fleet","frame_sequence":1,
+		"t":0.,"attitudes":attitudes,"fuel":fuel}
+	feed.accept(packet,rows,true,1000000)
+	check(model.fleet and model.ship_ids.size()==2000 and model.world_ids==["earth"],"fleet catalogue")
+	var newer := {"type":"state","stream_instance_id":"fleet","frame_sequence":2,"t":.05,"metadata_delta":true,
+		"attitudes":{"SC-01":{"q":[0,0,sin(.1),cos(.1)]}},"fuel":{"SC-1999":99.}}
+	feed.accept(newer,rows,true,1050000)
+	check(feed.frame.attitudes.size()==2000 and feed.frame.fuel.size()==2000 and feed.frame.fuel["SC-1999"]==99.,"delta lost unmoved ships or fuel")
+	check(feed.frame.attitudes["SC-01"].q[2]>0. and attitudes["SC-01"].q[2]==0. and fuel["SC-1999"]==100.,"delta mutated baseline")
+	check(feed.motion.advance(1091667) and absf(feed.motion.attitude("SC-01",Quaternion.IDENTITY).get_angle()-.1)<.00001,"delta altered prior pose")
+	newer = newer.duplicate()
+	newer.frame_sequence = 3
+	newer.t = .1
+	newer.attitudes = {}
+	newer.fuel = {}
+	feed.accept(newer,rows,true,1100000)
+	check(feed.frame.attitudes["SC-01"].q[2]>0. and feed.frame.fuel["SC-1999"]==99.,"empty delta reset previous values")
+	feed.accept(packet,rows,true,1110000)
+	check(feed.frame.frame_sequence==3,"old frame replaced merged state")
+	model.role("pilot","SC-2000")
+	model.role("target","SC-1999")
+	model.role("select","SC-1998")
+	model.role("reference","SC-1997")
+	for i in range(1,27):
+		model.role("track","SC-%02d"%i)
+	var watch: Array = model.forecast_ids("SC-1996")
+	check(model.pilot=="SC-2000" and model.review.watched.size()==16 and watch.size()==16,"overflowing forecast budget")
+	for id in ["SC-2000","SC-1999","SC-1998","SC-1997","SC-1996","SC-26"]:
+		check(watch.has(id),"missing priority ship "+id)
+	var chart = preload("res://flight/chart.gd").new()
+	root.add_child(chart)
+	chart.size = Vector2(1280.,720.)
+	model.mode = 2
+	chart.frame_pair = true
+	chart.model = model
+	chart.present(model,Basis.IDENTITY,chart.pair_extent(),Vector2.ZERO,"",1.)
+	check(chart.own.visible and chart.target.visible and chart.pool.is_empty(),"200 m pair not framed")
+	check(chart.guides.visible_count==0,"orbital guides intruded into docking")
+	check(absf(chart.self_point.distance_to(chart.other_point)-200.)<.001,"pair display baseline")
+	model.mode = 0
+	chart.frame_pair = false
+	chart.present(model,Basis.IDENTITY,2e6,Vector2.ZERO,"SC-2000",1.)
+	check(chart.labels.has("SC-01") and chart.labels.has("SC-2000") and chart.labels.size()>=2000,"map dropped visible ships")
+	check(chart.pool.size()<=chart.MAX_MODELS,"unbounded ship meshes")
+	check(chart.guides.visible_count==2000 and chart.guides.batches.size()==1,"missing instanced background orbits")
+	check(chart.pick_paths.is_empty(),"osculating guides exposed fake forecast samples")
+	chart.guides.display = 1
+	chart.present(model,Basis.IDENTITY,2e7,Vector2.ZERO,"earth",1.)
+	check(chart.guides.visible_count==18,"unexpected focus guide set")
+	chart.guides.display = 2
+	chart.present(model,Basis.IDENTITY,2e7,Vector2.ZERO,"earth",1.)
+	check(chart.guides.visible_count==0,"disabled orbital guides remained visible")
+	var orbit := preload("res://flight/orbit_guides.gd")
+	var circular = orbit.ellipse(Vector3(8,0,0),Vector3(0,2,0),32,1.)
+	check((circular*Vector3.RIGHT).is_equal_approx(Vector3(8,0,0)),"bad circular radius")
+	var eccentric = orbit.ellipse(Vector3(8,0,0),Vector3(0,0,2.5),32,1.)
+	check((eccentric*Vector3.RIGHT).distance_to(Vector3(8,0,0))<.0001,"guide missed periapsis")
+	check(orbit.ellipse(Vector3(8,0,0),Vector3(0,3,0),32,1.).basis.x.is_zero_approx(),"closed escape trajectory")
+	check_selection_tracks(model,chart)
+	chart.queue_free()
+	var history = model.review
+	for i in 260:
+		feed.clock = float(i)+1.
+		history.remember(feed)
+	check(history.frames.size()==240 and history.frames.back().slots["SC-2000"]==2000,"unbounded large roster history")
+	feed.clear_state()
+	check(history.frames.back().slots.has("SC-2000"),"clearing current topology mutated history slots")
+
+
+func check_selection_tracks(model, chart):
+	var feed = model.feed
+	var review = model.review
+	var pinned: Array = review.watched.keys()
+	model.role("reference","earth")
+	model.role("select","SC-01")
+	check(review.watched.keys()==pinned and not pinned.has("SC-01"),"fleet selection pinned a track")
+	check(not review.groups.any(func(g): return g.branch=="base"),"missing forecast invented a path")
+	feed.tracks = {"earth":{"stride":7,"a":PackedFloat64Array([0,0,0,0,0,0,0,20,0,0,0,0,0,0])}}
+	for id in ["SC-01","SC-2000"]:
+		var y: float = feed.rows[feed.slots[id]*6+1]
+		feed.tracks[id] = {"stride":7,"a":PackedFloat64Array([0,7e6,y,0,0,7500,0,20,7e6,y+15e4,0,0,7500,0])}
+	feed.forecast_changed.emit()
+	review.refresh_history(model)
+	chart.present(model,Basis.IDENTITY,2e6,Vector2.ZERO,"SC-01",1.)
+	check(chart.pick_paths.size()==2 and not model.future.is_empty(),"missing pilot or temporary forecast")
+	var mouse: Vector2 = chart.anchor(Vector3(0.,75000.,0.))
+	var hits := preload("res://flight/sampling.gd").pick(chart.pick_paths,mouse,chart.anchor)
+	check(hits.size()==1 and hits[0].id=="SC-01" and absf(hits[0].time-10.)<.01,"selected FT2 track not pickable")
+	model.role("select","SC-2000")
+	check(not review.groups.any(func(g): return g.id=="SC-01"),"selection left a stale trajectory")
+	check(review.groups.filter(func(g): return g.branch=="base").size()==1,"duplicate pilot path")
+	model.role("select","SC-01")
+	check(review.groups.any(func(g): return g.branch=="base" and g.id=="SC-01"),"cached selection not redrawn")
+	model.role("track","SC-01")
+	model.role("select","")
+	check(review.watched.has("SC-01") and review.groups.any(func(g): return g.id=="SC-01"),"lost explicit track")
+	model.role("select","SC-01")
+	model.role("track","SC-01")
+	check(not review.watched.has("SC-01") and not review.groups.any(func(g): return g.id=="SC-01"),"uncheck left a visible selection")
+
+
+func check_practice():
+	var model = preload("res://flight/model.gd").new()
+	check(model.body().is_finite() and model.tip().z>0. and not model.example.future.is_empty(),"standalone geometry missing")
+	var scene := {"reference":"earth","practice":{
+		"node_s":750.,"delta_v_m_s":45.,"burn_deg":[-20.,17.],"attitude_deg":[21.,3.,41.],
+		"center_m":[.1,.2,7.],"velocity_m_s":[0.,.004,-.002],"angles_deg":[1.,2.,3.],"step_m":.001}}
+	model.configure_practice(scene)
+	var initial := Geo.pose(Geo.orbit(750.),21.,3.,41.)
+	check(model.offset==750. and model.delta==45. and model.previous_ref=="earth","tutorial node or reference ignored")
+	check(model.burn.is_equal_approx(-Geo.pose(Basis.IDENTITY,-20.,17.).z),"tutorial RTN direction ignored")
+	check(model.body().is_equal_approx(initial),"tutorial orientation did not account for initial port angles")
+	check((model.port_origin+model.port_frame*model.center).is_equal_approx(Geo.orbit(0.).x*Geo.RADIUS),"tutorial origin moved")
+	scene.practice.center_m[0] = 4.
+	model.center = Vector3.ZERO
+	model.velocity = Vector3.ZERO
+	model.angles = Vector3.ZERO
+	model.step = 1.
+	model.elapsed = 80.
+	model.playing = true
+	model.port_view = true
+	model.offset = 21.
+	model.delta = 11.
+	model.burn = Vector3.RIGHT
+	model.set_selection("","moon")
+	model.reset_practice()
+	check(model.center==Vector3(.1,.2,7.) and model.velocity==Vector3(0.,.004,-.002),"tutorial reset lost deployment")
+	check(model.angles==Vector3(1.,2.,3.) and model.body().is_equal_approx(initial),"tutorial reset moved the port frame")
+	check(model.step==.001 and not model.playing and model.elapsed==0. and not model.port_view,"tutorial reset lost controls")
+	check(model.offset==21. and model.delta==11. and model.burn==Vector3.RIGHT and model.previous_ref=="moon","tutorial reset discarded orbit edits")
+	model.live = true
+	model.configure_practice(scene)
+	check(model.offset==21. and model.burn==Vector3.RIGHT,"tutorial changed a live draft")
+
+
+func check_scale(model, field):
+	var chart = field.near
+	var saved_cam: Basis = field.camera
+	var saved_pose: Basis = model.body()
+	var saved_port: Vector3 = model.tip()
+	check(model.solar.objects.has("sun") and model.solar.objects.has("neptune_barycenter"),"DE440 practice snapshot")
+	check(field.span>1e13 and chart.labels.has("@own"),"initial full-system frame")
+	field.magnify(1.2)
+	check(field.goal<field.span,"scroll did not target a smaller visible height")
+	field.go_to("pair")
+	var last: float = field.span
+	var heights := []
+	for i in 240:
+		field._process(1.0/60.0)
+		check(field.span<=last and field.span>0.0,"zoom is not monotone")
+		last = field.span
+		heights.append(field.span)
+		if field.span==field.goal:
+			break
+	check(heights.size()>70 and field.span<32 and model.mode==0,"zoom must not switch tools")
+	check(chart.own.visible and chart.target.visible,"missing close-range models")
+	check(saved_pose.is_equal_approx(model.body()) and saved_cam.is_equal_approx(field.camera) and saved_port==model.tip(),"zoom changed attitude or local coordinates")
+	check(chart.own.basis.orthonormalized().is_equal_approx(field.miniature.own.basis.orthonormalized()),"miniature uses another pose")
+	field.turn(Vector2(43,-29))
+	check(field.miniature.camera.basis.is_equal_approx(model.body()),"tail view must remain ship-relative")
+	var nominal: Vector3 = chart.own.to_global(Vector3.FORWARD*5.5)
+	check(nominal.distance_to(chart.camera_position(model.port_frame*model.tip()))<.0003,"ship nose does not end on the logical port")
+	field.go_to("orbit")
+	for i in 180:
+		field._process(1.0/60.0)
+	check(model.mode==0 and field.span==field.goal,"return to orbit")
+	field.snap(Vector3(0,1,.15).normalized())
+	var moon: Vector3 = chart.camera_position(chart.reference_point)
+	var ray := moon.normalized()
+	var diameter: float = chart.unit_scale*model.solar.objects.moon.r*2
+	check(not chart.visible_point(moon+ray*diameter),"back-side marker leaks")
+	check(chart.visible_point(moon-ray*diameter),"front-side marker clipped")
+	var sphere = chart.shapes.moon
+	check(sphere.mesh is SphereMesh and not chart.stroke.no_depth_test,"missing opaque depth geometry")
+	var world_axes = sphere.basis.orthonormalized()
+	field.snap(Vector3(0,-1,.15).normalized())
+	check(world_axes.is_equal_approx(sphere.basis.orthonormalized()),"globe rotates with camera")
+	check(chart.camera.basis.is_equal_approx(field.camera),"globe view did not turn")
+	field.go_to("all")
+	for i in 180:
+		field._process(1.0/60.0)
+	check(field.span==field.goal and field.span>1e13 and model.tip()==saved_port,"roundtrip zoom")
+
+
+func test():
+	check_motion()
+	check_stress_catalogue()
+	check_practice()
+	win = load("res://flight/main.tscn").instantiate()
+	root.add_child(win)
+	var model = win.model
+	var feed = model.feed
+	await process_frame
+	check(win.menu.visible and not feed.socket,"menu started a session")
+	win.enter("tutorial")
+	await process_frame
+	check(model.offset==1620. and model.delta==110. and model.center==Vector3(.016,-.01,6.32),"menu ignored tutorial.json")
+	check_scale(model,win.field)
+	await process_frame
+	var draft: Vector3 = model.burn
+	var orientation: Basis = model.body()
+	win.set_mode(1)
+	for x in [-1,0,1]:
+		for y in [-1,0,1]:
+			for z in [-1,0,1]:
+				var dir := Vector3(x,y,z)
+				if dir.length_squared()>0:
+					win.field.snap(dir.normalized())
+					check(win.field.camera.z.is_equal_approx(model.axes()*dir.normalized()),"cube orientation")
+	check(model.body()==orientation and model.burn==draft,"camera changed a command")
+	win.align_ship()
+	check((-model.body().z).is_equal_approx(model.burn_world()),"single alignment")
+	model.set_selection("","earth")
+	check(model.burn==draft,"display reference changed RTN draft")
+	win.set_mode(2)
+	win.exercise_reset()
+	check(model.angles==Vector3(1.35,-.8,8.) and model.velocity==Vector3(-.002,.001,-.01),"menu reset ignored tutorial.json")
+	model.step = .001
+	var old_tip: Vector3 = model.tip()
+	win.translate_ship(Vector3.RIGHT)
+	check(absf(model.tip().x-old_tip.x-.001)<1e-6,"millimetre adjustment")
+	model.angles = Vector3.ZERO
+	model.center = Vector3(0,0,5.51)
+	model.velocity = Vector3(0,0,-.002)
+	model.playing = true
+	model.advance(6.0)
+	check(not model.playing and absf(model.tip().z)<1e-6,"plane overshoot")
+	win.return_menu()
+	win.enter("live")
+	check(model.offset==0. and model.delta==20. and model.burn==Vector3.UP,"live draft inherited tutorial settings")
+	if not await until(func(): return feed.ready and feed.tracks.size()==3 and feed.clock==20.0,"waiting for real Dashboard socket"):
+		return
+	check_timeline()
+	check(model.selected=="" and model.partner=="" and model.pilot=="","implicit live command roles")
+	win.action("select","a")
+	check(not model.review.groups.any(func(g): return g.id=="a"),"shared selection implicitly showed a track")
+	win.action("pilot","a")
+	win.action("target","b")
+	await process_frame
+	check(model.selected=="a" and model.reference=="earth","initial selection")
+	check(feed.relative("a","b").is_equal_approx(Vector3(-11.125,0,0)),"lost FP64 difference")
+	check(is_equal_approx(feed.relative("a","b",true).x,.0002),"relative velocity")
+	check(feed.tracks.a.a.size()==21 and feed.tracks.a.a[0]==20.0 and feed.tracks.a.a[14]==40.0,"FT3 tail")
+	check(model.future.size()>=3 and model.future[0].is_equal_approx(Vector3(7000000,0,0)),"moving prediction")
+	check(model.can_plan() and model.paused(),"capabilities and timing")
+	win.set_mode(2)
+	check(model.pair_ready(),"live pair")
+	for i in 210:
+		win.field._process(1.0/60.0)
+	var live_chart = win.field.near
+	check(not live_chart.own.visible and not live_chart.target.visible,"unknown attitudes shown as authoritative")
+	check(absf(live_chart.self_point.distance_to(live_chart.other_point)-11.125)<.0001,"live positions lost precision")
+	win.set_mode(0)
+	win.maneuver()
+	win.action("select","b")
+	win.change_time(60)
+	model.request_preview()
+	if not await until(func(): return model.can_confirm(),"preview response"):
+		return
+	check(model.preview_line.size()==2,"preview track")
+	var stale: String = model.token
+	win.change_angle(2,21)
+	model.confirm(stale)
+	check(not model.can_confirm() and model.commit_id=="","stale preview accepted")
+	model.request_preview()
+	if not await until(func(): return model.can_confirm(),"second preview"):
+		return
+	win.ask_confirm()
+	check(model.commit_id=="","sent before confirmation")
+	win.dialog.confirmed.emit()
+	win.dialog.hide()
+	if not await until(func(): return model.commit_id=="" and feed.clock==30.0,"commit or POS1 not received"):
+		return
+	check(not model.can_confirm(),"confirmation replay")
+	var before: Vector3 = feed.relative("a","b")
+	check(before.is_equal_approx(Vector3(-11.25,0,0)),"POS1 layout")
+	check(model.paused(),"paused clock lost after preview")
+	feed.control(feed.info.duplicate(true))
+	check(feed.timing.get("paused",false),"same-session catalogue lost the paused clock")
+	feed.control({"type":"stream_delivery","connected":false})
+	check(not feed.ready and model.history.is_empty() and not model.can_confirm(),"disconnect retained geometry")
+	print("FLIGHT_CHECK ",not failed)
+	quit(1 if failed else 0)

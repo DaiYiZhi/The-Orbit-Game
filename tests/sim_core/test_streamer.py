@@ -20,8 +20,10 @@ from cde2.runtime.future_wire import binary_envelope, binary_payload_length
 from cde2.runtime import state_frame
 from cde2.runtime.state_frame import KinematicFrame
 from cde2.runtime.timing import RuntimeTimingState, send_control_command
-from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
+from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
 from cde2.sim_core.session import SimCoreSession, body_id
+from cde2.streams import rails
+from tests.integration.test_rails_future_hermite import decode_ft2, earth_probe, ellipse, moving_earth_rail
 
 
 def port():
@@ -48,6 +50,112 @@ def child(module, *args, env=None):
 
 def request(name, **fields):
     return {"type": "command", "command": name, "command_id": uuid4().hex, **fields}
+
+
+def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
+    path = moving_earth_rail(tmp_path / "星历 test.trk")
+    control = port()
+    with ExitStack() as stack:
+        listener = stack.enter_context(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(10)
+        process = stack.enter_context(child("cde2.streams.sim_core_streamer", "--rails", path, "--entities", 0,
+            "--workers", 1, "--display-limit", 3, "--port", listener.getsockname()[1], "--control-port", control,
+            "--realtime", "--position-scale", .001))
+        sock = stack.enter_context(listener.accept()[0])
+        sock.settimeout(8)
+        stream = stack.enter_context(sock.makefile("rb"))
+
+        def read():
+            line = stream.readline()
+            assert line, "stream closed before the requested packet"
+            size = binary_payload_length(line.rstrip())
+            if not size:
+                return json.loads(line)
+            packet = stream.read(size)
+            if packet.startswith(state_frame.MAGIC):
+                start = state_frame.PREFIX.size
+                length = state_frame.PREFIX.unpack_from(packet)[3]
+                seq = json.loads(packet[start:start+length])["frame_sequence"]
+                sock.sendall((json.dumps({"type":"kinematic_received", "frame_sequence":seq})+"\n").encode())
+            return packet
+
+        def until(predicate):
+            while True:
+                packet = read()
+                if predicate(packet):
+                    return packet
+
+        catalog = read()
+        sock.sendall(b'{"type":"display_subscribe","kinematic_format":"cde2.kinematics.v1"}\n')
+        earth, = catalog["bodies"]
+        assert earth["tags"]["group"] == "planet" and earth["shape"]["radius"] == 6371
+        assert catalog["time_basis"]["epoch_utcgregorian"] == "01 Jan 2026 00:00:00.000"
+        assert catalog["G"]*earth["mass"] == pytest.approx(398600.4418)
+        instance = catalog["stream_instance_id"]
+
+        def direct(command):
+            return send_control_command("127.0.0.1", control, command, timeout=5)
+
+        def cmd(name, **fields):
+            return request(name, stream_instance_id=instance, **fields)
+
+        paused = direct(cmd("runtime_timing", paused=True))
+        t0 = paused["time_s"]
+        spawn = cmd("add_body", body_id="probe_1", display_name="probe_1", group="probe", frame_mode="reference",
+                    frame_body_id="Earth", frame_idx=0, x=7200, y=0, z=0, vx=0, vy=(398600.4418*1.6/7200)**.5,
+                    vz=0, radius=.01, visual={"geometry":"cone"})
+        for invalid in ({"frame_body_id":"missing"}, {"dry_mass_kg":0}, {"fuel_mass_kg":-1}, {"radius":-1}):
+            assert not direct({**spawn, **invalid, "command_id":uuid4().hex})["ok"]
+        ack = direct(spawn)
+        assert ack["ok"] and ack["revision"] == 1 and direct(spawn) == ack
+        bid = ack["body_id"]
+        assert bid == ack["entity_id"]
+        cat = until(lambda p: isinstance(p, dict) and p["type"] == "create_bodies" and len(p["bodies"]) == 2)
+        probe = cat["bodies"][1]
+        assert (probe["body_id"], probe["display_name"], probe["tags"]["group"]) == (bid, "probe_1", "probe")
+        assert probe["visual"]["geometry"] == "cone" and probe["shape"]["radius"] == .01
+        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2KIN1")),
+                                    cat["metadata_revision"], 2)
+        assert frame.header["t"] == t0 and frame.header["sampling_kind"] == "sim-core-dop853-v1"
+        np.testing.assert_allclose(frame.rows[1]-frame.rows[0], [7200,0,0,0,spawn["vy"],0], atol=1e-9)
+        # A second, body-relative spawn travels over the reverse display TCP channel.
+        follower = cmd("add_body", display_name="wing", frame_mode="body", frame_body_id=bid, x=-1)
+        sock.sendall((json.dumps(follower)+"\n").encode())
+        cat = until(lambda p: isinstance(p, dict) and p["type"] == "create_bodies" and len(p["bodies"]) == 3)
+        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2KIN1")),
+                                    cat["metadata_revision"], 3)
+        np.testing.assert_allclose(frame.rows[2]-frame.rows[1], [-1,0,0,0,0,0], atol=1e-9)
+        visual = direct(cmd("set_visual", body_id=bid, visual={"geometry":"box"}))
+        assert visual["ok"] and until(lambda p: isinstance(p, dict) and p["type"] == "body_visuals") == visual
+        assert direct(cmd("future_settings", future_priority_body_ids=[bid], reference_body_id="Earth",
+                          future_horizon=86400, future_mode="adaptive_horizon", future_samples=1024))["ok"]
+        _, tracks = decode_ft2(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2FT2")))
+        track = tracks[bid]
+        pos = track[:,1:4] - np.array([1.5e8+track[:,0]*0, 30*track[:,0], track[:,0]*0]).T
+        errors = np.linalg.norm(pos - [ellipse(t-t0) for t in track[:,0]], axis=1)
+        assert len(track) > 32 and track[-1,0] <= 86400 and max(errors) < .001*7200
+        plan = {"schema":"cde2.maneuver-plan.v1","id":"probe-plan","revision":1,"body_id":bid,
+                "segments":[{"id":"pulse","kind":"impulse","start_s":1,"delta_v_m_s":2,"isp_s":300,
+                             "direction":{"mode":"frame","frame":"RTN","reference_body_id":"earth","vector":[0,1,0]}}]}
+        preview = direct(cmd("maneuver.preview", body_id=bid, plan=plan, samples=16, horizon_s=5))
+        assert preview["ok"], preview
+        assert direct(cmd("maneuver.commit", body_id=bid, preview_token=preview["preview_token"]))["ok"]
+        assert direct(cmd("runtime_timing", paused=False, time_scale=3600))["ok"]
+        replay = direct(cmd("sim_core.events", after_sequence=0))
+        deadline = time.monotonic()+3
+        while not any(e["event"] == "impulse" for e in replay["events"]):
+            assert time.monotonic() < deadline
+            replay = direct(cmd("sim_core.events", after_sequence=0))
+        pulse, = [e for e in replay["events"] if e["event"] == "impulse"]
+        assert pulse["body_id"] == bid and pulse["t"] == pytest.approx(t0+1)
+        status = direct(cmd("maneuver.status", body_id=bid))["state"]["crafts"][0]
+        assert status["fuel_mass_kg"] < 100
+        assert direct(cmd("runtime_timing", time_scale=1e9))["ok"]
+        end = until(lambda p: isinstance(p, dict) and p["type"] == "end")
+        assert end["time"] == 86400
+        assert process.wait(timeout=10) == 0
 
 
 def test_adaptive_future_frame_selection_and_independent_times():
@@ -103,6 +211,35 @@ def test_adaptive_future_frame_selection_and_independent_times():
             session.close()
 
 
+def test_reordered_rail_catalog_uses_file_indices_for_states_and_references(tmp_path):
+    path = tmp_path/"indices.trk"
+    header = {"body_count":3, "frame_count":2, "sample_dt_seconds":10, "duration_seconds":10,
+              "units":{"position":"km"}, "bodies":[{"body_id":bid} for bid in ("sun","unused","moon")]}
+    encoded = json.dumps(header).encode()
+    rows = np.zeros((2,3,6), dtype="<f8")
+    rows[:,2,0] = [100.,120.]
+    rows[:,2,3] = 2.
+    path.write_bytes(b"CDE2TRK1"+struct.pack("<I",len(encoded))+encoded+rows.tobytes())
+    gravity = [("moon",RailGravitySource(2,1e6,10)), ("sun",RailGravitySource(0,1e9,20))]
+    with SimCoreWorld(SimConfig(worker_threads=1)) as world:
+        world.set_rail_gravity(path, [src for _,src in gravity])
+        bridge = WebDisplayBridge(world, gravity_sources=gravity, position_scale=.001,
+                                  gravity_metadata={"moon":{"group":"moon","display_name":"Luna"},
+                                                    "sun":{"group":"star"}})
+        session = SimCoreSession(bridge, RuntimeTimingState(), coverage_end=10)
+        try:
+            catalog, payload = session.snapshot()
+            moon = catalog["bodies"][0]
+            assert moon["source_index"] == 0 and moon["tags"] == {"source":"sim_core","group":"moon","rail_body_index":2}
+            frame = KinematicFrame.read(payload, catalog["metadata_revision"], 2)
+            np.testing.assert_equal(frame.rows[0], [100,0,0,2,0,0])
+            assert session.handle(request("future_settings", reference_body_id="luna", future_horizon=30))["ok"]
+            _, tracks = decode_ft2(session.future_frame())
+            np.testing.assert_equal(tracks["moon"][-1], [10,120,0,0,2,0,0])
+        finally:
+            session.close()
+
+
 def test_lod_snapshot_and_confirmed_boundary():
     with SimCoreWorld(SimConfig(worker_threads=2)) as world:
         source = GravitySourceDesc((0, 0, 0), 0, 1, velocity_m_s=(2, 0, 0))
@@ -132,12 +269,19 @@ def test_lod_snapshot_and_confirmed_boundary():
                     "isp_s": 300, "delta_v_m_s": .25, "direction": {"mode": "vector", "vector": [1, 0, 0]}}]}
             preview = call("maneuver.preview", body_id=bid, plan=plan, effective_time_s=1, samples=5, horizon_s=2)
             assert preview["ok"] and preview["preview"]["nodes"][0]["node_id"] == "node-1"
+            assert not call("maneuver.preview", body_id=bid, plan=plan, samples=5, horizon_s=2,
+                            view_reference_body_id="unknown")["ok"]
+            assert not call("maneuver.preview", body_id=bid, plan=plan, samples=5, horizon_s=2,
+                            replace_active=True)["ok"]
             assert call("maneuver.reference", body_id=bid, plan=plan, samples=2, horizon_s=2)["ok"]
             assert call("sim_core.coast", entity_id=body_id(ids[0]), expected_revision=1)["ok"]
             confirmation = request("maneuver.commit", body_id=bid, stream_instance_id=bridge.instance_id,
                                    preview_token=preview["preview_token"])
             ack = host.handle(confirmation)
             assert ack["ok"] and ack["revision"] == 2 and ack == host.handle(confirmation)
+            for change in (dict(id="wrong", revision=2), dict(revision=3)):
+                assert not call("maneuver.preview", body_id=bid, plan={**plan, **change},
+                                replace_active=True, samples=5, horizon_s=2)["ok"]
             assert not host.handle({**confirmation, "body_id": body_id(ids[0])})["ok"]
             assert not call("sim_core.coast", entity_id=bid, expected_revision=1)["ok"]
             events = host.step(2)
@@ -270,6 +414,13 @@ def test_production_browser_10000_by_512(tmp_path):
     # scale. One unzoomed semi-major axis spans 32 CSS pixels in the test camera.
     ecc, rp, mu = .92, 6.8e6, 3.986004418e14
     fixture = tmp_path / "eccentric.ft2"
+    rail_fixture = tmp_path / "rail-probe.ft2"
+    table = rails.RailTable(moving_earth_rail(tmp_path / "moving-earth.trk"))
+    try:
+        args, bodies = earth_probe(table, scale=1/18000)
+        rail_fixture.write_bytes(rails.future_trails_binary_packet(table, 0, args, bodies))
+    finally:
+        table.close()
     with SimCoreWorld(SimConfig(worker_threads=1)) as world:
         earth = GravitySourceDesc((0, 0, 0), mu)
         world.set_analytic_gravity([earth])
@@ -287,7 +438,8 @@ def test_production_browser_10000_by_512(tmp_path):
     with child("cde2.dashboard", "--listen", f"127.0.0.1:{tcp}", "--port", web,
                "--control-target", f"127.0.0.1:{control}", env=env), child(
             "cde2.streams.sim_core_streamer", "--port", tcp, "--control-port", control):
-        subprocess.run(["node", str(Path(__file__).with_name("browser.mjs")), f"http://127.0.0.1:{web}", str(fixture)],
+        subprocess.run(["node", str(Path(__file__).with_name("browser.mjs")), f"http://127.0.0.1:{web}",
+                        str(fixture), str(rail_fixture)],
                        check=True, timeout=90)
 
 

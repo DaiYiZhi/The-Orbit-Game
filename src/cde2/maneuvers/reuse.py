@@ -31,7 +31,8 @@ def physical_key(snapshot_id, request, plan, policy, start, local_start, end, *,
     """
     return hashlib.sha256(json.dumps((SCHEMA, snapshot_id, policy, backend, plan, start, local_start, end, samples,
         request.get("purpose", "confirm"), bool(request.get("replace_active")),
-        request.get("required_body_ids", [])), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        request.get("required_body_ids", []), request.get("review_ids")),
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class Branch:
             metrics = dict.fromkeys(METRIC_NAMES, 0)
             metrics.update(samples=calls, sampled_rows=(len(times)-first_stop)*len(self.ids))
             result["diagnostics"] = {"schema": "cde2.prediction-diagnostics.v1",
+                "restores": 0, "refinement_rounds": 0, "session_calls": 0, "metadata_bytes": len(self.metadata),
                 "native": metrics, "output_points": len(times)*len(self.ids),
                 "accepted_intervals": [], "sampling_kind": result["sampling_kind"], "trajectory": None,
                 "integration_timing_includes_batch_sampling": False,
@@ -154,3 +156,120 @@ class BranchBuilder:
         self.windows.clear()  # Transfer ownership atomically to the completed node.
         return Branch(metadata, tuple(ids), tuple(required), first, begin, end, windows,
                       tuple(window.end for window in windows), size)
+
+
+class Refinement:
+    """Request-local sealed prefix. One full restart point bounds overflow replay."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.windows = []
+        self.size = 0
+        self.restart = None
+        self.full = False
+
+    def close(self):
+        for window in self.windows:
+            window.close()
+        self.windows.clear()
+        self.restart = None
+
+    def append(self, sampler, window_end):
+        if self.full:
+            return
+        from .native import SealedTrajectory
+        window = SealedTrajectory(sampler)
+        cost = window.nbytes+256
+        if self.size+cost > self.budget:
+            window.close()
+            self.full = True
+            return
+        self.windows.append(window)
+        self.size += cost
+        # Do not checkpoint each accepted window. Keep a recent exact restart
+        # only when the retained working set approaches its limit.
+        if self.size > self.budget*.6 and self.restart is None:
+            data = pickle.dumps(sampler.flight.snapshot(), protocol=5)
+            if self.size+len(data)+256 <= self.budget:
+                self.restart = (data, window_end)
+                self.size += len(data)+256
+
+    def refine(self, value, grid, initial, cache, check_active):
+        import numpy as np
+        from .preview import restore
+        from .native import NativeSampler
+        began = time.perf_counter()
+        ids, required, old = value["_trajectory"]
+        times = value["times_s"]
+        events = value["trajectory_events"]
+        if (len(grid)*len(ids)+sum(2*len(e["left"]) for e in events) > MAX_POINTS or
+                (len(grid)+2)*len(ids)*48+8*len(grid)+len(pickle.dumps(events, protocol=5)) > MAX_BYTES):
+            raise ManeuverError("preview_too_large", "Refined trajectory exceeds prediction budget")
+        occupied = np.searchsorted(grid, times)
+        fresh = np.ones(len(grid), dtype=bool)
+        fresh[occupied] = False
+        indices = np.flatnonzero(fresh)
+        query = np.asarray(grid)[indices]
+        rows = np.empty((len(grid), len(ids), 6))
+        kinds = np.empty(len(grid), dtype=np.uint8)
+        rows[occupied], kinds[occupied] = old, value["sample_kinds"]
+        cursor = 0
+        diagnostic = value.get("diagnostics")
+        for window in self.windows:
+            stop = bisect_right(query, window.end, lo=cursor)
+            if stop > cursor:
+                check_active()
+                slots = indices[cursor:stop]
+                rows[slots], kinds[slots] = window.sample(query[cursor:stop])
+                cursor = stop
+            if cursor == len(query):
+                break
+        if cursor < len(query):
+            # No integrator state is inferred from display points. Reproduce
+            # the original 300 s window boundaries, including resource stops.
+            end = value["requested_end_s"]
+            snapshot = initial
+            limit = min(end, initial["time_s"]+300.)
+            if self.restart:
+                data, limit = self.restart
+                snapshot = {**initial, **pickle.loads(data)}
+            flight, _ = restore(snapshot, cache)
+            sampler = NativeSampler(flight, ids)
+            if diagnostic:
+                diagnostic["restores"] += 1
+                flight.native.diagnostics()
+            while cursor < len(query):
+                check_active()
+                before = float(flight.sim.t)
+                if before >= limit:
+                    limit = min(end, limit+300.)
+                flight.advance_to_boundary(limit, event_body_ids=())
+                reached = float(flight.sim.t)
+                if reached <= before:
+                    raise RuntimeError("No accepted trajectory progress")
+                if diagnostic:
+                    diagnostic["reuse"]["recomputed_intervals"].append([before, reached])
+                stop = bisect_right(query, reached, lo=cursor)
+                if stop > cursor:
+                    slots = indices[cursor:stop]
+                    rows[slots], kinds[slots] = sampler.sample_trajectory(query[cursor:stop], with_kinds=True)
+                    cursor = stop
+            if diagnostic:
+                diagnostic["session_calls"] += flight.native.session_calls
+                for name, count in flight.native.metrics().items():
+                    diagnostic["native"][name] += count
+        for event in events:
+            t = event["time_s"]
+            i = bisect_left(grid, t)
+            if i < len(grid) and grid[i] == t:
+                kinds[i] = 2
+        rows = np.frombuffer(rows.tobytes(), dtype=np.float64).reshape(rows.shape)
+        value.update(times_s=grid, sample_kinds=kinds.tolist(), _trajectory=(ids, required, rows))
+        elapsed = (time.perf_counter()-began)*1000
+        timings = value["timings_ms"]
+        timings["refinement"] = timings.get("refinement", 0.)+elapsed
+        timings["total"] += elapsed
+        if diagnostic:
+            diagnostic["output_points"] = len(grid)*len(ids)
+            diagnostic["reuse"].update(windows=len(self.windows), cache_bytes=self.size,
+                                       new_samples=diagnostic["reuse"].get("new_samples", 0)+len(query))

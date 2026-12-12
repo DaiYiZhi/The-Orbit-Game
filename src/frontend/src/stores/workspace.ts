@@ -356,6 +356,10 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     Object.entries(trajectorySelection.value).forEach(([idx, selected]) => { if (selected) add(idx); });
     add(focusBodyIdx.value);
     add(referenceBodyIdx.value);
+    if (stream.tableFrame.streamInfo.sim_core_protocol) {
+      for (const body of stream.catalog) if (body.tags?.user_spawned) add(body.idx);
+      for (const body of stream.catalog) if (body.tags?.rail_body_index != null) add(body.idx);
+    }
     const live = new Set(stream.catalog.map((body) => String(Number(body.idx))));
     return [...indices].filter((idx) => live.has(String(idx)));
   }
@@ -365,26 +369,37 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     const request = effectiveFutureRequest();
     const priority = futurePriorityIndices();
     const reference = stream.catalog.find(b => sameBodyIndex(b.idx, referenceBodyIdx.value));
+    const bodyIds = new Map(stream.catalog.map(b => [Number(b.idx), b.bodyId || b.id]));
     const bodyCount = Math.max(1, stream.catalog.length);
     const priorityCount = priority.length;
     const requestedPoints = priorityCount > 0
       ? request.samples * priorityCount + Math.max(0, bodyCount - priorityCount) * 2
       : request.samples * bodyCount;
-    const maxPoints = Math.min(FUTURE_MAX_POINTS_COMMAND_MAX, Math.max(FUTURE_MAX_POINTS_DEFAULT, requestedPoints));
+    const every = request.horizon > 0 ? Math.max(FUTURE_REFRESH_MIN, futureRefresh.value || 3_600) : 0;
+    let windowPoints = 0;
+    if (every && !stream.tableFrame.streamInfo.sim_core_protocol && stream.catalog.some(body => body.tags?.source === "rail")) {
+      // Budget all admitted tracks at the requested spacing, including the
+      // refill interval, delivery time, and partially clipped edge intervals.
+      const timing = stream.tableFrame.runtimeTiming;
+      const guard = Math.max(2*timing.dt_out, 2*timing.time_scale, every/4);
+      const knots = request.samples + Math.ceil(request.samples*(every+guard)/request.horizon) + 3;
+      windowPoints = Math.min(262144,bodyCount*Math.min(FUTURE_SAMPLES_MAX,knots));
+    }
+    const maxPoints = Math.min(FUTURE_MAX_POINTS_COMMAND_MAX, Math.max(FUTURE_MAX_POINTS_DEFAULT, requestedPoints, windowPoints));
     const command: DashboardCommand = {
       type: "command",
       target: "streamer",
       command: "future_settings",
       future_horizon: request.horizon,
       future_samples: request.samples,
-      future_every: request.horizon > 0 ? Math.max(FUTURE_REFRESH_MIN, futureRefresh.value || 3_600) : 0,
+      future_every: every,
       future_max_points: maxPoints,
       future_priority_indices: priority,
       ...(stream.tableFrame.streamInfo.sim_core_protocol ? {
         future_mode: trajectoryDefault.value.futureMode === "horizon" ? "adaptive_horizon" : "adaptive_turns",
         future_turns: trajectoryDefault.value.futureTurns ?? 1.25,
         reference_body_id: reference?.bodyId || reference?.id,
-        future_priority_body_ids: stream.catalog.filter(b => priority.includes(Number(b.idx))).map(b => b.bodyId || b.id),
+        future_priority_body_ids: priority.map(idx => bodyIds.get(idx)!),
       } : {}),
     };
     stream.sendCommand(command);

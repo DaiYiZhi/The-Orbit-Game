@@ -809,14 +809,14 @@ def test_native_future_packs_binary_in_worker_with_same_units_and_epoch(monkeypa
         payload = future.pop_ready(wait=True)
         assert isinstance(payload, bytes)
         magic, header_len, offset = future_wire.HEADER_PREFIX.unpack_from(payload)
-        assert magic == future_wire.FUTURE_MAGIC
+        assert magic == future_wire.FUTURE_MAGIC_V2
         header = json.loads(payload[16:16+header_len])
         assert header['t0'] == 1e8 and header['horizon'] == 10
         assert header['trails'][0]['id'] == 'ship' and header['trails'][0]['count'] == 20
-        points = list(struct.iter_unpack('<4d', payload[offset:]))
+        points = list(struct.iter_unpack('<7d', payload[offset:]))
         for actual, wanted in zip(points, expected['trails'][0]['points'], strict=True):
-            assert actual == pytest.approx(wanted, rel=0, abs=0)
-        assert points[0] == (1e8, 250, 0, 0)
+            assert actual[:4] == pytest.approx(wanted, rel=0, abs=0)
+        assert points[0][:4] == (1e8, 250, 0, 0)
         assert runtime.sim.t == 1e8 and runtime.crafts['ship'].fuel_mass_kg == 100
         # A completed result from the previous scene/revision remains invalid.
         assert future.request(service, args)

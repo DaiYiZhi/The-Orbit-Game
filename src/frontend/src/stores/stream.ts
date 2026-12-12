@@ -1,6 +1,7 @@
 import { computed, markRaw, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { LIVE_STATE_FORMAT, KINEMATIC_FORMAT } from "../domain/liveStateWire";
+import { RAIL_WINDOW_FORMAT } from "../domain/railWindow";
 import { TrailPatchReader } from "../domain/viewerTrailDelivery";
 import StreamStoreWorker from "../workers/streamStore.worker.ts?worker";
 import type {
@@ -100,7 +101,7 @@ export const useStreamStore = defineStore("stream", () => {
       return;
     }
     if (value.type === "event") {
-      if (value.event.type === "kinematic_received") {
+      if (value.event.type === "kinematic_received" || value.event.type === "rail_window_resync") {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value.event));
         return;
       }
@@ -191,7 +192,7 @@ export const useStreamStore = defineStore("stream", () => {
       next.onopen = () => {
         if (generation !== socketGeneration) return;
         next.send(JSON.stringify({ type: "display_subscribe", state_format: LIVE_STATE_FORMAT,
-          kinematic_format: KINEMATIC_FORMAT, frame_credit: 1 }));
+          kinematic_format: KINEMATIC_FORMAT, frame_credit: 1, future_format: RAIL_WINDOW_FORMAT }));
         status.value = "connected";
         lastError.value = "";
         connectionEpoch.value += 1;

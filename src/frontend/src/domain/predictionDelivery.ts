@@ -3,6 +3,7 @@ import { sealTrajectoryEvents, trajectoryView, type TrajectoryChunk } from "./tr
 import type { Vector3 } from "../types/maneuvers";
 
 export const predictionProtocol = "cde2.prediction-chunks.v1";
+export const manifestProtocol = "cde2.prediction-chunks.v2";
 
 /** One request owns one bounded generation. A failed/finished generation stays closed. */
 export class PredictionAssembly {
@@ -17,7 +18,7 @@ export class PredictionAssembly {
   private closed = false;
   private physics: string | undefined;
   private sampling: string | undefined;
-  constructor(private readonly job: string) {}
+  constructor(private readonly job: string, private readonly protocol = predictionProtocol) {}
 
   accept(packet: InboundPacket): InboundPacket {
     const descriptor = packet.trajectory;
@@ -25,7 +26,7 @@ export class PredictionAssembly {
     const key = packet.command === "maneuver.reference" ? "reference" : "preview";
     const value = packet[key];
     try {
-      if (this.closed || descriptor.schema !== predictionProtocol || descriptor.job_id !== this.job
+      if (this.closed || descriptor.schema !== this.protocol || descriptor.job_id !== this.job
           || typeof descriptor.generation !== "string" || descriptor.sequence !== this.sequence || !isRecord(value)) throw Error();
       const ids = descriptor.body_ids, required = descriptor.required_ids;
       if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string") || new Set(ids).size !== ids.length
@@ -42,7 +43,7 @@ export class PredictionAssembly {
       if (!Array.isArray(coverage) || coverage.length !== 2 || !coverage.every(Number.isFinite)) throw Error();
       if (descriptor.kind === "chunk") {
         const times = value.times_s;
-        if (descriptor.start_index !== this.count || !Array.isArray(times) || !times.length
+        if (packet.preview_token !== undefined || descriptor.start_index !== this.count || !Array.isArray(times) || !times.length
             || !times.every(Number.isFinite) || (this.count+times.length)*Math.max(1, ids.length) > 262144
             || times.some((t, i) => t < (i ? times[i-1] : this.end))
             || times[0] !== coverage[0] || times.at(-1) !== coverage[1]) throw Error();

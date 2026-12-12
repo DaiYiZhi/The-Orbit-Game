@@ -1,0 +1,25 @@
+{
+  "schema": "cde2.flight-level.v1",
+  "id": "tutorial",
+  "title": "月球轨道 · 近距操作练习",
+  "summary": "月轨双船，支持天球定向、接口相机与毫米步进",
+  "source": "tutorial",
+  "epoch": "教学相对时间 T+0",
+  "reference": "moon",
+  "focus": "moon",
+  "count": 2,
+  "practice": {
+    "names": ["隼", "雨燕"],
+    "port_id": "A1",
+    "node_s": 1620,
+    "delta_v_m_s": 110,
+    "burn_deg": [11, 5],
+    "attitude_deg": [-13, 13, 22],
+    "center_m": [0.016, -0.01, 6.32],
+    "angles_deg": [1.35, -0.8, 8],
+    "velocity_m_s": [-0.002, 0.001, -0.01],
+    "step_m": 0.01
+  },
+  "goals": ["到达接口平面"],
+  "capabilities": ["practice"]
+}

@@ -1,0 +1,65 @@
+{
+  "schema": "cde2.flight-level.v1",
+  "id": "stress",
+  "title": "太阳系 · 2000 艘压力测试",
+  "summary": "四个天区同步飞行，地球轨道的 SC-01 与 SC-02 初始相距 200 米",
+  "source": "rail",
+  "rail": "flight-day1.trk",
+  "sha256": "cbf1b38eb09b7af0d5f06cfc55e45380faeb125d701f5474412b07874fd160f0",
+  "epoch": "2026-05-21 00:00:00 UTC",
+  "axes": "ECLIPJ2000",
+  "units": {"length": "m", "time": "s", "mass": "kg"},
+  "coverage_s": 86400,
+  "reference": "earth",
+  "focus": "earth",
+  "primary": "earth",
+  "pilot": "SC-01",
+  "target": "SC-02",
+  "seed": 20261212,
+  "count": 2000,
+  "prefix": "SC-",
+  "regions": [
+    {"primary": "earth", "label": "地球", "count": 500, "altitude_range_km": [600, 2588]},
+    {"primary": "moon", "label": "月球", "count": 500, "altitude_range_km": [120, 1118]},
+    {"primary": "venus", "label": "金星", "count": 500, "altitude_range_km": [500, 2496]},
+    {"primary": "mars", "label": "火星系统质心", "count": 500, "altitude_range_km": [300, 1797]}
+  ],
+  "inclination_range_deg": [0, 85],
+  "pair": {"indices": [1, 2], "names": ["隼", "雨燕"], "altitude_km": 420, "separation_m": 200.0, "tilt_deg": 0.0},
+  "benchmark": {
+    "plan_id": "stress-rendezvous",
+    "stop_s": 28,
+    "forecast_s": 120,
+    "horizon_s": 30,
+    "samples": 61,
+    "port_id": "A1",
+    "arm_after": "brake",
+    "burns": [
+      {"id": "approach", "label": "加速接近", "at_s": 3, "delta_v_m_s": [-0.268092383883, 10.621451581034, 0]},
+      {"id": "brake", "label": "减速至 60 mm/s", "at_s": 19, "delta_v_m_s": [0.042520802548, -10.564559928173, 0]}
+    ],
+    "constraint": {
+      "arrival_s": 26,
+      "offset_m": [0, -29.6, 0],
+      "relative_velocity_m_s": [0, 0.06, 0],
+      "position_tolerance_m": 0.01,
+      "speed_tolerance_m_s": 0.001,
+      "budget_m_s": 22
+    },
+    "turn_rad_s": -0.055,
+    "pair_zoom": 1.16,
+    "camera": [
+      {"at_s": 0, "mode": "orbit", "body": "earth", "label": "地球"},
+      {"at_s": 4, "mode": "orbit", "body": "moon", "label": "月球"},
+      {"at_s": 6, "mode": "orbit", "body": "venus", "label": "金星"},
+      {"at_s": 8, "mode": "orbit", "body": "mars", "label": "火星系统质心"},
+      {"at_s": 10, "mode": "near", "body": "earth", "label": "交会接近"}
+    ]
+  },
+  "goals": [
+    "让 SC-01 与 SC-02 交会并通过 A1 接口对接。",
+    "可自行操纵，也可预览默认机动草稿，确认后运行。"
+  ],
+  "capabilities": ["clock", "forecast", "maneuver", "attitude", "docking", "observe"],
+  "capture": {"offset_m": 0.020, "angle_deg": 2, "roll_deg": 3, "closing_m_s": 0.100, "drift_m_s": 0.020}
+}

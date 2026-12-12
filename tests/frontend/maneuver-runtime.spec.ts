@@ -83,6 +83,7 @@ for (const backend of ["rebound", "rails"]) {
       await expect.poll(async () => Boolean((await snapshot(page)).gestureOwner)).toBe(true);
       const visiblePaths = new Set<string>();
       let localPreviewFrames = 0;
+      let firstVisibleMs: number | undefined;
       const firstInteractive = commands.length;
       const dragStarted = performance.now();
       // Keep input active longer than the former 250 ms debounce. A successful
@@ -105,7 +106,10 @@ for (const backend of ["rebound", "rails"]) {
         });
         expect(frame.gestureOwner).toBeTruthy();
         expect(frame.canConfirm).toBe(false);
-        if (frame.path && frame.purpose === "interactive") visiblePaths.add(frame.path);
+        if (frame.path && frame.purpose === "interactive") {
+          firstVisibleMs ??= performance.now() - dragStarted;
+          visiblePaths.add(frame.path);
+        }
         if (frame.title?.includes("局部预览") && frame.coverage?.includes("已预测至 t=")) localPreviewFrames++;
       }
       expect(performance.now() - dragStarted).toBeGreaterThanOrEqual(5000);
@@ -113,6 +117,8 @@ for (const backend of ["rebound", "rails"]) {
       expect(localPreviewFrames, "local coverage must be visible while edits continue").toBeGreaterThanOrEqual(3);
       const interactiveCommands = commands.slice(firstInteractive).filter(p => p.command === "maneuver.preview" && p.purpose === "interactive");
       expect(interactiveCommands.length).toBeGreaterThanOrEqual(3);
+      expect(interactiveCommands.every(p => p.progress_protocol === "cde2.prediction-chunks.v2")).toBe(true);
+      expect(results.some(p => p.purpose === "interactive" && p.trajectory?.schema === "cde2.prediction-chunks.v2")).toBe(true);
       expect(results.filter(p => p.purpose === "interactive").every(p => !p.preview_token)).toBe(true);
       await expect(card.getByTestId("maneuver-prediction-coverage")).toContainText("已预测至 t=");
       // After the last edit, the intentional 250 ms idle preview may already
@@ -123,6 +129,8 @@ for (const backend of ["rebound", "rails"]) {
       await page.mouse.up();
       await expect.poll(async () => (await snapshot(page)).canConfirm, { timeout: 15_000 }).toBe(true);
       const completeAfterReleaseMs = performance.now() - releaseTime;
+      console.log("maneuver gesture", JSON.stringify({ backend, firstVisibleMs, completeAfterReleaseMs,
+        visiblePathVersions: visiblePaths.size, requests: interactiveCommands.length }));
       const state = await snapshot(page);
       expect(state.selectedSegmentId).toBe(id);
       expect(state.plan.segments[0].delta_v_m_s).toBeCloseTo(20, 3);
@@ -185,7 +193,7 @@ for (const backend of ["rebound", "rails"]) {
       ].map(name => [name, performance.getEntriesByName(name).map(entry => entry.duration)])));
       await testInfo.attach("interactive-performance.json", { contentType: "application/json", body: JSON.stringify({
         backend, dragMs: releaseTime - dragStarted, visiblePathVersions: visiblePaths.size, localPreviewFrames,
-        interactiveRequests: interactiveCommands.length, completeAfterReleaseMs,
+        interactiveRequests: interactiveCommands.length, firstVisibleMs, completeAfterReleaseMs,
         renderMeasurements,
         interactiveRequestToFirstResultMs: interactiveCommands.filter(p => responseTimes.has(p.request_id))
           .map(p => responseTimes.get(p.request_id)! - requestTimes.get(p.request_id)!),

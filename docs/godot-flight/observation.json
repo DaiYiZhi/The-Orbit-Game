@@ -1,0 +1,60 @@
+{
+  "schema": "cde2.flight.observation.v1",
+  "session_id": "S-04",
+  "frame_seq": 1842,
+  "context_revision": 9,
+  "t_s": 378.4,
+  "paused": true,
+  "source": "scenario",
+  "time_basis": {
+    "type": "seconds_since_epoch",
+    "unit": "s",
+    "epoch_utcgregorian": "21 May 2026 00:00:00.000"
+  },
+  "axes": "ECLIPJ2000",
+  "origin_id": "earth",
+  "primary_id": "earth",
+  "mu_m3_s2": 398600408823999.94,
+  "bodies": [
+    {
+      "body_id": "SC-37",
+      "state": {
+        "position_m": [-6272549.513099696, -940273.1132353235, 3722060.405577711],
+        "velocity_m_s": [-1851.8810743834101, -5636.092143553173, -4364.5878343945315]
+      },
+      "mass": {
+        "dry_kg": 9300,
+        "fuel_kg": 2700
+      },
+      "elements": {
+        "kind": "osculating",
+        "a_m": 7360000,
+        "e": 0.0124,
+        "i_rad": 0.9012880257298718,
+        "node_longitude_rad": 0.6318091892219474,
+        "argp_rad": 0.921533845053006,
+        "true_anomaly_rad": 1.5184364492350666,
+        "periapsis_radius_m": 7268736,
+        "apoapsis_radius_m": 7451264,
+        "period_s": 6283.877641739662
+      },
+      "energy": {
+        "specific_kinetic_j_kg": 27122312.564213,
+        "specific_potential_j_kg": -54201144.685408644,
+        "specific_orbital_j_kg": -27078832.121195648,
+        "orbital_j": -324945985454.3478
+      },
+      "attitude": {
+        "from": "body",
+        "to": "ECLIPJ2000",
+        "q_xyzw": [-0.08708801746377531, -0.39729262635871515, -0.8681844606797267, 0.28430615274642856],
+        "target_q_xyzw": [-0.35818641595634637, -0.5132829131464213, -0.7674326185463975, 0.13888959099691528],
+        "angular_velocity_body_rad_s": [0, 0, 0],
+        "remaining_angle_rad": 0.6911696796498321,
+        "last_request_id": "P-18",
+        "status": "accepted"
+      },
+      "issues": []
+    }
+  ]
+}

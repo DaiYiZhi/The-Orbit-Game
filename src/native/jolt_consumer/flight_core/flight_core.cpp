@@ -12,10 +12,14 @@
 #include <chrono>
 #include <ctime>
 #include <cstdio>
+#include <set>
+#include "event_queue.h"
+#include "work_pool.h"
 #include "rail.h"
 #include "plan.h"
 #include "display.h"
 #include "trajectory.h"
+#include "relative_pair.h"
 
 
 namespace {
@@ -55,11 +59,14 @@ struct ReboundAPI {
     decltype(&reb_simulation_diagnostics_end) diagnostics_end = nullptr;
     decltype(&reb_simulation_trajectory_begin) trajectory_begin = nullptr;
     decltype(&reb_simulation_trajectory_end) trajectory_end = nullptr;
+    void (*allocate_ias15)(reb_simulation*) = nullptr;
 } api;
 std::mutex api_mutex;
 void* api_symbols[10] = {};
 void* diagnostics_symbols[2] = {};
-void* trajectory_symbols[2] = {};
+void* trajectory_symbols[3] = {};
+class ManeuverSession;
+struct FlightStage;
 struct Context {
     uint64_t calls = 0;
     bool diagnostics = false;
@@ -76,14 +83,20 @@ struct Context {
     // Keep the default callback's fields and Burn stride in their original layout.
     uint64_t force_metrics[6] = {};
     bool force_specialization = false;
+    size_t force_lanes=1;
     std::vector<PreparedBurn> prepared_burns;
+    RelativePair pair;
+    std::shared_ptr<ManeuverSession> session;
+    std::shared_ptr<FlightStage> stage;
     Context() { ++context_count; }
     ~Context() { --context_count; }
 };
 struct SealedTrajectory {
+    RelativePair pair;
     std::shared_ptr<const Trajectory> trajectory;
     std::shared_ptr<const Rail> rail;
     std::vector<std::array<double,6>> endpoint;
+    std::array<double,6> pair_delta{};
     double time=0;
     SealedTrajectory() { ++trajectory_handle_count; }
     ~SealedTrajectory() { --trajectory_handle_count; }
@@ -98,16 +111,34 @@ Context* context(const reb_simulation* sim) noexcept {
     return sim && sim->extras_cleanup == cleanup ? static_cast<Context*>(sim->extras) : nullptr;
 }
 int direction(Context& ctx,reb_simulation* sim,const Segment& s,int32_t index,double meters,double elapsed,Vec& out) noexcept {
-    if (index<0 || static_cast<unsigned>(index)>=sim->N) return 8;
-    const auto& p=sim->particles[index];
+    if (index<0 || static_cast<unsigned>(index)>=sim->N || !ctx.pair.valid(sim->N)) return 8;
+    const auto& pair=ctx.pair;
+    const auto id=s.data.reference;
+    if (s.data.frame && pair.active() && ((index==pair.follower && id==pair.anchor) ||
+                                          (index==pair.anchor && id==pair.follower))) {
+        // RTN/VNB of either member relative to the other. Never construct and
+        // subtract two inertial states to recover this already local vector.
+        const double origin[6]{};
+        const double k=index==pair.follower ? meters : -meters;
+        const auto& d=sim->particles[pair.follower];
+        return s.direction_at(elapsed,{d.x*k,d.y*k,d.z*k},{d.vx*k,d.vy*k,d.vz*k},origin,out);
+    }
+    double p[6];
+    ctx.pair.state(sim,index,p);
+    if (s.data.mode==1 && s.has_origin && ctx.rail) {
+        const InertialFrame original(s.epoch,s.origin.data());
+        const auto shift=original.shift(ctx.rail->frame(),sim->t);
+        for (size_t j=0;j<3;++j) {
+            out[j]=shift[j].scale(meters).add(FrameScalar::sum(s.data.point[j],-p[j]*meters)).hi;
+        }
+        return normalize(out) ? 0 : 6;
+    }
     double reference[6];
     const double* ref=nullptr;
     if (s.data.frame) {
-        int32_t id=s.data.reference;
         if (id>=0 && static_cast<unsigned>(id)<sim->N) {
-            const auto& r=sim->particles[id];
-            reference[0]=r.x*meters; reference[1]=r.y*meters; reference[2]=r.z*meters;
-            reference[3]=r.vx*meters; reference[4]=r.vy*meters; reference[5]=r.vz*meters;
+            ctx.pair.state(sim,id,reference);
+            for (double& value:reference) value*=meters;
             ref=reference;
         } else if (id<=-2 && ctx.rail && static_cast<size_t>(-int64_t(id)-2)<ctx.rail->bodies()) {
             if (!ctx.rail->sample(sim->t)) return 5;
@@ -116,8 +147,8 @@ int direction(Context& ctx,reb_simulation* sim,const Segment& s,int32_t index,do
             ref=reference;
         }
     }
-    return s.direction_at(elapsed,{p.x*meters,p.y*meters,p.z*meters},
-                          {p.vx*meters,p.vy*meters,p.vz*meters},ref,out);
+    return s.direction_at(elapsed,{p[0]*meters,p[1]*meters,p[2]*meters},
+                          {p[3]*meters,p[4]*meters,p[5]*meters},ref,out);
 }
 std::vector<PreparedBurn> prepare_burns(Context& ctx,const std::vector<Burn>& burns) {
     Timer timer(ctx.diagnostics ? &ctx.force_metrics[1] : nullptr);
@@ -176,6 +207,10 @@ bool burn_forces(Context& ctx,reb_simulation* sim) noexcept {
             if (!error) {
                 auto& p=sim->particles[burn.particle];
                 p.ax+=acceleration[0]; p.ay+=acceleration[1]; p.az+=acceleration[2];
+                if (burn.particle == ctx.pair.anchor) {
+                    auto& d=sim->particles[ctx.pair.follower];
+                    d.ax-=acceleration[0]; d.ay-=acceleration[1]; d.az-=acceleration[2];
+                }
             }
         }
         if (error) { ctx.error=error; ctx.failed_particle=burn.particle; sim->status=REB_STATUS_USER; return false; }
@@ -192,24 +227,45 @@ void detailed_forces(reb_simulation* sim) noexcept {
     if (ctx->rail) {
         Timer rail_timer(ctx->diagnostics ? &ctx->force_metrics[4] : nullptr);
         auto& rail = *ctx->rail;
-        if (!rail.sample(sim->t)) { ctx->error=5; sim->status=REB_STATUS_USER; return; }
-        for (unsigned j=0; j<sim->N; ++j) {
-            auto& p = sim->particles[j];
-            double ax=0, ay=0, az=0;
-            for (size_t i=0; i<rail.indices.size(); ++i) {
-                const double* s = rail.states.data()+6*rail.indices[i];
-                double dx=s[0]-p.x, dy=s[1]-p.y, dz=s[2]-p.z;
-                double r2=dx*dx+dy*dy+dz*dz+rail.eps2;
-                if (r2<=0) continue;
-                double inv = 1.0 / std::sqrt(r2);
-                double factor=rail.g*rail.masses[i]*inv*inv*inv;
-                ax+=dx*factor; ay+=dy*factor; az+=dz*factor;
-            }
-            if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az)) {
-                ctx->error=5; sim->status=REB_STATUS_USER; return;
-            }
-            p.ax+=ax; p.ay+=ay; p.az+=az;
+        if (!rail.sample(sim->t) || !ctx->pair.valid(sim->N) ||
+            (ctx->pair.active() && !ctx->pair.gravity(sim,rail))) {
+            ctx->error=5; sim->status=REB_STATUS_USER; return;
         }
+        auto range=[&](unsigned first,unsigned stop) noexcept {
+            for (unsigned j=first; j<stop; ++j) {
+                if (j==unsigned(ctx->pair.follower)) continue;
+                auto& p = sim->particles[j];
+                double ax=0, ay=0, az=0;
+                for (size_t i=0; i<rail.indices.size(); ++i) {
+                    const double* s = rail.states.data()+6*rail.indices[i];
+                    double dx=s[0]-p.x, dy=s[1]-p.y, dz=s[2]-p.z;
+                    double r2=dx*dx+dy*dy+dz*dz+rail.eps2;
+                    if (r2<=0) continue;
+                    double inv = 1.0 / std::sqrt(r2);
+                    double factor=rail.g*rail.masses[i]*inv*inv*inv;
+                    ax+=dx*factor; ay+=dy*factor; az+=dz*factor;
+                }
+                if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az)) {
+                    return false;
+                }
+                p.ax+=ax; p.ay+=ay; p.az+=az;
+            }
+            return true;
+        };
+        // The Rail cache is prepared once on the owner. Work items own
+        // disjoint targets and accumulate the same ordered source list.
+        bool ok=true;
+        if (ctx->force_lanes>1 && !ctx->pair.active() && sim->N>=256) {
+            const size_t lanes=ctx->force_lanes;
+            std::array<int,4> passed{};
+            try {
+                shared_pool().run(lanes,lanes,[&](size_t i) noexcept {
+                    passed[i]=range(sim->N*i/lanes,sim->N*(i+1)/lanes);
+                });
+                for (size_t i=0;i<lanes;++i) ok=ok && passed[i];
+            } catch (...) { ctx->error=3; sim->status=REB_STATUS_USER; return; }
+        } else ok=range(0,sim->N);
+        if (!ok) { ctx->error=5; sim->status=REB_STATUS_USER; return; }
     }
     if (!ctx->burns.empty()) {
         Timer burn_timer(ctx->diagnostics ? &ctx->force_metrics[5] : nullptr);
@@ -271,7 +327,7 @@ bool owned_forces(const reb_simulation* sim) noexcept {
     return !sim->additional_forces || sim->additional_forces==forces || sim->additional_forces==detailed_forces;
 }
 void select_forces(reb_simulation* sim,const Context& ctx) noexcept {
-    sim->additional_forces=ctx.force_specialization || ctx.diagnostics ? detailed_forces : forces;
+    sim->additional_forces=ctx.force_lanes>1 || ctx.force_specialization || ctx.diagnostics || ctx.pair.active() ? detailed_forces : forces;
 }
 }
 
@@ -319,13 +375,13 @@ int cde2_fc_detach(reb_simulation* sim) {
 int cde2_fc_states(const reb_simulation* sim, const int32_t* indices,
                    size_t count, double* output, size_t capacity) {
     if (!sim || (count && (!indices || !output)) || count > capacity/6) return 1;
+    const auto* ctx=context(sim);
+    const auto pair=ctx ? ctx->pair : RelativePair{};
+    if (!pair.valid(sim->N)) return 2;
     for (size_t i=0; i<count; ++i)
         if (indices[i]<0 || static_cast<unsigned>(indices[i])>=sim->N) return 2;
     for (size_t i=0; i<count; ++i) {
-        const auto& p = sim->particles[indices[i]];
-        double* out = output+6*i;
-        out[0]=p.x; out[1]=p.y; out[2]=p.z;
-        out[3]=p.vx; out[4]=p.vy; out[5]=p.vz;
+        pair.state(sim,indices[i],output+6*i);
     }
     return 0;
 }
@@ -359,6 +415,14 @@ int cde2_fc_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) 
         output[5]=ctx->rail->queries;
         output[6]=ctx->rail->evaluations;
     }
+    return 0;
+}
+int cde2_fc_force_lanes(reb_simulation* sim,size_t lanes) {
+    auto* ctx=context(sim);
+    if (!ctx || !ctx->rail || ctx->after || !owned_forces(sim) || !lanes || lanes>4 ||
+        (lanes>1 && ctx->pair.active())) return 1;
+    ctx->force_lanes=lanes;
+    select_forces(sim,*ctx);
     return 0;
 }
 int cde2_fc_force_specialization(reb_simulation* sim,int enabled) {
@@ -406,14 +470,97 @@ int cde2_fc_rail_sample(reb_simulation* sim, double t, double* output, size_t ca
 int cde2_fc_rail_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
     size_t bodies, double dt, double g, double softening,
     const int32_t* indices, const double* masses, size_t count, double start, double end) {
+    return cde2_fc_rail_inertial_v2(sim,fd,offset,frames,bodies,dt,g,softening,
+                                   indices,masses,count,start,end,-1);
+}
+static int configure_hermite(reb_simulation* sim, int fd, size_t offset, size_t frames,
+    size_t bodies, double dt, double g, double softening,
+    const int32_t* indices, const double* masses, size_t count, double start, double end, int32_t origin,
+    const InertialFrame* frame) {
     auto* ctx=context(sim);
-    if (!ctx || sim->G!=0) return 2;
+    if (!ctx || sim->G!=0 || !owned_forces(sim) || !ctx->pair.valid(sim->N) ||
+        (ctx->pair.active() && ctx->after)) return 2;
     for (unsigned i=0;i<sim->N;++i) if(sim->particles[i].m!=0) return 2;
     try {
-        auto rail=std::make_unique<Rail>(fd,offset,frames,bodies,dt,g,softening,indices,masses,count,true,start,end);
+        auto rail=std::make_shared<Rail>(fd,offset,frames,bodies,dt,g,softening,indices,masses,count,true,start,end,origin,frame);
         rail->diagnostics=ctx->diagnostics;
         ctx->rail=std::move(rail);
+        ctx->trajectory.reset();
         return cde2_fc_bind(sim,ctx->after);
+    } catch(const std::bad_alloc&) { return 3; } catch(...) { return 4; }
+}
+int cde2_fc_rail_inertial_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
+    size_t bodies, double dt, double g, double softening,
+    const int32_t* indices, const double* masses, size_t count, double start, double end, int32_t origin) {
+    return configure_hermite(sim,fd,offset,frames,bodies,dt,g,softening,indices,masses,count,start,end,origin,nullptr);
+}
+int cde2_fc_rail_frame_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
+    size_t bodies, double dt, double g, double softening,
+    const int32_t* indices, const double* masses, size_t count, double start, double end,
+    double epoch, const double* origin) {
+    try {
+        const InertialFrame frame(epoch,origin);
+        return configure_hermite(sim,fd,offset,frames,bodies,dt,g,softening,indices,masses,count,start,end,-1,&frame);
+    } catch(...) { return 4; }
+}
+int cde2_fc_rebase(reb_simulation* sim,double epoch,const double* origin) {
+    auto* ctx=context(sim);
+    if (!ctx || !ctx->rail || ctx->after || !owned_forces(sim) || !ctx->pair.valid(sim->N) ||
+        sim->G!=0 || sim->integrator!=reb_simulation::REB_INTEGRATOR_IAS15 || sim->N_var ||
+        sim->status!=REB_STATUS_SUCCESS || !std::isfinite(sim->t)) return 2;
+    auto& ri=sim->ri_ias15;
+    const bool cold=!ri.N_allocated;
+    if ((cold && sim->N && !api.allocate_ias15) ||
+        (!cold && (ri.N_allocated!=3ULL*sim->N || !ri.csx || !ri.csv || !ri.x0 || !ri.v0)) ||
+        (ri.N_allocated_map && (!ri.map || ri.N_allocated_map<sim->N))) return 2;
+    try {
+        const InertialFrame frame(epoch,origin);
+        auto rail=std::make_shared<Rail>(*ctx->rail,frame);
+        if (!rail->sample(sim->t)) return 5;
+        rail->diagnostics=ctx->diagnostics;
+        rail->queries=ctx->rail->queries;
+        rail->evaluations=ctx->rail->evaluations;
+        const auto shift=ctx->rail->frame().shift(frame,sim->t);
+        std::vector<std::array<FrameScalar,6>> staged(sim->N);
+        for (size_t i=0;i<sim->N;++i) {
+            if (sim->particles[i].m!=0 || (ri.N_allocated_map && size_t(ri.map[i])!=i)) return 2;
+            double row[6];
+            RelativePair{}.state(sim,i,row); // raw particles, never reconstructed followers
+            for (size_t j=0;j<6;++j) {
+                // IAS15 stores the opposite sign to the low part of a sum.
+                const double c=cold ? 0. : (j<3 ? ri.csx : ri.csv)[3*i+j%3];
+                FrameScalar value{row[j],-c};
+                if (i!=size_t(ctx->pair.follower)) value=value.add(shift[j]);
+                if (!std::isfinite(value.hi) || !std::isfinite(value.lo)) return 9;
+                staged[i][j]=value;
+            }
+        }
+        // All validation and staging finished. A newly reset simulation needs
+        // storage for low parts even when the first step is still in the future.
+        if (cold && sim->N) {
+            api.allocate_ias15(sim);
+            std::fill_n(ri.at,ri.N_allocated,0.);
+            std::fill_n(ri.a0,ri.N_allocated,0.);
+            std::fill_n(ri.csa0,ri.N_allocated,0.);
+        }
+        for (size_t i=0;i<sim->N;++i) {
+            if (i==size_t(ctx->pair.follower) && !cold) continue;
+            const auto& r=staged[i];
+            auto& p=sim->particles[i];
+            p.x=r[0].hi; p.y=r[1].hi; p.z=r[2].hi;
+            p.vx=r[3].hi; p.vy=r[4].hi; p.vz=r[5].hi;
+            for (size_t j=0;j<3;++j) {
+                ri.x0[3*i+j]=r[j].hi; ri.v0[3*i+j]=r[j+3].hi;
+                ri.csx[3*i+j]=-r[j].lo; ri.csv[3*i+j]=-r[j+3].lo;
+            }
+        }
+        // With unrotated axes and constant boosts the acceleration series and
+        // accepted step sizes remain valid. Preserve all b/e/br/er histories.
+        ctx->rail=std::move(rail);
+        ctx->trajectory.reset();
+        sim->gravity=reb_simulation::REB_GRAVITY_NONE;
+        select_forces(sim,*ctx);
+        return 0;
     } catch(const std::bad_alloc&) { return 3; } catch(...) { return 4; }
 }
 int cde2_fc_rail_selected(const reb_simulation* sim, double t, size_t body, double* output, size_t capacity) {
@@ -424,10 +571,20 @@ int cde2_fc_rail_selected(const reb_simulation* sim, double t, size_t body, doub
     std::copy(row,row+6,output);
     return 0;
 }
+int cde2_fc_relative_pair(reb_simulation* sim,int32_t follower,int32_t anchor) {
+    auto* ctx=context(sim);
+    const RelativePair layout{follower,anchor};
+    if (!ctx || !ctx->rail || !owned_forces(sim) || ctx->after || !layout.valid(sim->N) ||
+        (!layout.active() && (follower!=-1 || anchor!=-1))) return 2;
+    ctx->pair=layout;
+    ctx->trajectory.reset();
+    select_forces(sim,*ctx);
+    return 0;
+}
 int cde2_fc_bind(reb_simulation* sim, void (*after)(reb_simulation*)) {
     auto* ctx = context(sim);
     if (!ctx) return 2;
-    if (!owned_forces(sim)) return 2;
+    if (!owned_forces(sim) || !ctx->pair.valid(sim->N) || (ctx->pair.active() && after)) return 2;
     if (ctx->rail) {
         if (sim->G!=0) return 2;
         for (unsigned i=0; i<sim->N; ++i) if (sim->particles[i].m!=0) return 2;
@@ -493,6 +650,21 @@ int cde2_fc_plan_create(const FCSegment* segments,size_t n,const FCThrustKey* th
       catch (...) { return 4; }
 }
 void cde2_fc_plan_free(void* plan) { delete static_cast<PlanHandle*>(plan); }
+int cde2_fc_plan_frame(void* handle,double epoch,const double* state) {
+    if (!handle || !state || !std::isfinite(epoch)) return 1;
+    try {
+        const InertialFrame frame(epoch,state);
+        auto& plan=*static_cast<PlanHandle*>(handle);
+        auto copy=std::make_shared<Plan>(*plan);
+        for (auto& segment:copy->segments) if (segment.data.mode==1) {
+            segment.has_origin=true;
+            segment.epoch=epoch;
+            segment.origin=frame.state;
+        }
+        plan=std::move(copy);
+        return 0;
+    } catch (...) { return 4; }
+}
 double cde2_fc_plan_fuel(void* plan,double elapsed) {
     return cde2_fc_plan_fuel_at(plan,elapsed,0.,0);
 }
@@ -559,6 +731,11 @@ int cde2_fc_kick(reb_simulation* sim,void* handle,int32_t segment,int32_t partic
     Vec delta=times(vector,s.data.dv/meters);
     auto& p=sim->particles[particle];
     if (!std::isfinite(p.vx+delta[0]) || !std::isfinite(p.vy+delta[1]) || !std::isfinite(p.vz+delta[2])) return 5;
+    if (particle==ctx->pair.anchor) {
+        auto& d=sim->particles[ctx->pair.follower];
+        if (!std::isfinite(d.vx-delta[0]) || !std::isfinite(d.vy-delta[1]) || !std::isfinite(d.vz-delta[2])) return 5;
+        d.vx-=delta[0]; d.vy-=delta[1]; d.vz-=delta[2];
+    }
     p.vx+=delta[0]; p.vy+=delta[1]; p.vz+=delta[2];
     return 0;
 }
@@ -624,6 +801,14 @@ struct Transaction {
         return error;
     }
 };
+struct FlightStage {
+    Transaction entry;
+    std::shared_ptr<const Trajectory> trajectory;
+    uint64_t hash, steps;
+    bool used=false;
+    FlightStage(reb_simulation* sim,Context* ctx):entry(sim,ctx),trajectory(ctx->trajectory),
+        hash(ctx->trajectory_hash),steps(ctx->trajectory_steps) {}
+};
 int advance_unchecked(reb_simulation* sim,Context* ctx,double target,bool independent=false) {
     ctx->error=0;
     ctx->failed_particle=-1;
@@ -649,6 +834,29 @@ int advance_unchecked(reb_simulation* sim,Context* ctx,double target,bool indepe
     return error;
 }
 }
+int cde2_fc_stage(reb_simulation* sim) {
+    auto* ctx=context(sim);
+    if (!ctx || !ctx->session || !api.save || ctx->after || ctx->stage) return 1;
+    try {
+        auto stage=std::make_shared<FlightStage>(sim,ctx);
+        if (int code=stage->entry.save()) return code;
+        ctx->stage=std::move(stage);
+        return 0;
+    } catch (...) { return 3; }
+}
+int cde2_fc_finish_stage(reb_simulation* sim,int accept) {
+    auto* ctx=context(sim);
+    if (!ctx || !ctx->stage || (accept!=0 && accept!=1)) return 1;
+    auto stage=std::move(ctx->stage);
+    if (accept) return 0;
+    ctx->trajectory=std::move(stage->trajectory);
+    ctx->trajectory_hash=stage->hash;
+    ctx->trajectory_steps=stage->steps;
+    ctx->session.reset();
+    ctx->burns.clear();
+    ctx->prepared_burns.clear();
+    return stage->entry.rollback(0);
+}
 int cde2_fc_advance(reb_simulation* sim,double target) {
     auto* ctx=context(sim);
     if (!ctx || !api.create || !std::isfinite(target) || target<sim->t) return 1;
@@ -667,13 +875,14 @@ int32_t cde2_fc_error_particle(const reb_simulation* sim) {
 }
 
 int cde2_fc_trajectory_api(void* const* symbols,size_t count) {
-    if (!symbols || count!=2 || !symbols[0] || !symbols[1]) return 1;
+    if (!symbols || (count!=2 && count!=3) || !symbols[0] || !symbols[1] || (count==3 && !symbols[2])) return 1;
     try {
     std::lock_guard<std::mutex> guard(api_mutex);
-    for (size_t i=0;i<2;++i) if (trajectory_symbols[i] && trajectory_symbols[i]!=symbols[i]) return 2;
-    std::copy(symbols,symbols+2,trajectory_symbols);
+    for (size_t i=0;i<count;++i) if (trajectory_symbols[i] && trajectory_symbols[i]!=symbols[i]) return 2;
+    std::copy(symbols,symbols+count,trajectory_symbols);
     api.trajectory_begin=reinterpret_cast<decltype(api.trajectory_begin)>(symbols[0]);
     api.trajectory_end=reinterpret_cast<decltype(api.trajectory_end)>(symbols[1]);
+    if (count==3) api.allocate_ias15=reinterpret_cast<decltype(api.allocate_ias15)>(symbols[2]);
     return 0;
     } catch (...) { return 3; }
 }
@@ -688,8 +897,13 @@ int cde2_fc_trajectory_advance(reb_simulation* sim,double target) {
     try {
         auto staged=std::make_shared<Trajectory>();
         const double initial_time=sim->t;
-        Transaction transaction(sim,ctx);
-        if (int code=transaction.save()) return code;
+        Transaction local(sim,ctx);
+        // Only the first attempt starts exactly at the outer checkpoint.
+        // A retry after a per-craft failure has a different force set.
+        const bool reuse=ctx->stage && !ctx->stage->used;
+        Transaction& transaction=reuse ? ctx->stage->entry : local;
+        if (reuse) ctx->stage->used=true;
+        else if (int code=transaction.save()) return code;
         if (api.trajectory_begin(sim,Trajectory::observe,staged.get())) return 11;
         int error=advance_unchecked(sim,ctx,target);
         api.trajectory_end(sim);
@@ -746,15 +960,17 @@ int cde2_fc_trajectory_kinds(const reb_simulation* sim,const double* times,size_
 
 int cde2_fc_trajectory_retain(const reb_simulation* sim,void** handle,size_t* bytes) {
     const auto* ctx=context(sim);
-    if (!ctx || !ctx->trajectory || !handle || !bytes) return 1;
+    if (!ctx || !ctx->trajectory || !handle || !bytes || !ctx->pair.valid(sim->N)) return 1;
     try {
         auto value=std::make_unique<SealedTrajectory>();
         value->trajectory=ctx->trajectory; value->rail=ctx->rail; value->time=sim->t;
+        value->pair=ctx->pair;
         value->endpoint.resize(sim->N);
         for (size_t i=0;i<sim->N;++i) {
-            const auto& p=sim->particles[i];
-            value->endpoint[i]={p.x,p.y,p.z,p.vx,p.vy,p.vz};
+            value->pair.state(sim,i,value->endpoint[i].data());
         }
+        if (ctx->pair.active())
+            RelativePair{}.state(sim,ctx->pair.follower,value->pair_delta.data());
         // Charge shared window/rail scratch conservatively on every handle.
         *bytes=sizeof(SealedTrajectory)+ctx->trajectory->bytes+value->endpoint.capacity()*48+4096+
             (ctx->rail ? ctx->rail->bodies()*256 : 0);
@@ -771,6 +987,10 @@ int cde2_fc_trajectory_read(const void* handle,const double* times,size_t sample
         (bodies && (!ids || samples>capacity/(6*bodies))) || (samples && bodies && !out)) return 1;
     for (size_t j=0;j<bodies;++j) {
         int64_t id=ids[j];
+        if (id==CDE2_FC_PAIR_DELTA) {
+            if (!value->pair.active()) return 1;
+            continue;
+        }
         if (id>=0 ? size_t(id)>=value->endpoint.size() :
             (id==-1 || !value->rail || size_t(-id-2)>=value->rail->bodies())) return 1;
     }
@@ -783,13 +1003,15 @@ int cde2_fc_trajectory_read(const void* handle,const double* times,size_t sample
             flags[i]=times[i]==value->time || (step && (times[i]==step->begin || times[i]==step->end)) ? 0 : 1;
             for (size_t j=0;j<bodies;++j) {
                 double* row=staged.data()+(i*bodies+j)*6;
-                if (ids[j]<0) {
+                if (ids[j]==CDE2_FC_PAIR_DELTA) {
+                    if (times[i]==value->time) std::copy(value->pair_delta.begin(),value->pair_delta.end(),row);
+                    else if (!RelativePair{}.sample(*step,value->pair.follower,times[i],row)) return 13;
+                } else if (ids[j]<0) {
                     if (!value->rail->selected(times[i],size_t(-int64_t(ids[j])-2),row)) return 5;
                 } else if (times[i]==value->time) {
                     std::copy(value->endpoint[ids[j]].begin(),value->endpoint[ids[j]].end(),row);
                 } else {
-                    if (size_t(ids[j])>=step->rows.size()) return 13;
-                    step->sample(ids[j],times[i],row);
+                    if (!value->pair.sample(*step,ids[j],times[i],row)) return 13;
                 }
                 for (int k=0;k<6;++k) { row[k]*=meters; if (!std::isfinite(row[k])) return 9; }
             }
@@ -800,12 +1022,38 @@ int cde2_fc_trajectory_read(const void* handle,const double* times,size_t sample
     } catch (...) { return 3; }
 }
 
+int cde2_fc_trajectory_read_parallel(const void* handle,const double* times,size_t samples,
+    const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity,uint8_t* kinds,size_t lanes) {
+    if (!lanes || lanes>4 || !samples || !bodies || samples>262144/bodies ||
+        capacity<samples*bodies*6 || !out || !kinds || !times) return 1;
+    if (lanes==1 || samples<lanes)
+        return cde2_fc_trajectory_read(handle,times,samples,ids,bodies,meters,out,capacity,kinds);
+    try {
+        std::array<int,4> errors{};
+        std::vector<double> staged(samples*bodies*6);
+        std::vector<uint8_t> flags(samples);
+        shared_pool().run(lanes,lanes,[&](size_t i) noexcept {
+            size_t first=samples*i/lanes, n=samples*(i+1)/lanes-first;
+            errors[i]=cde2_fc_trajectory_read(handle,times+first,n,ids,bodies,meters,
+                staged.data()+first*bodies*6,n*bodies*6,flags.data()+first);
+        });
+        for (int error:errors) if (error) return error;
+        std::copy(staged.begin(),staged.end(),out);
+        std::copy(flags.begin(),flags.end(),kinds);
+        return 0;
+    } catch (...) { return 3; }
+}
+
 namespace {
 bool valid_indices(const reb_simulation* sim,const int32_t* ids,size_t count) noexcept {
     auto* ctx=context(sim);
-    if (!ctx || (count && !ids)) return false;
+    if (!ctx || (count && !ids) || !ctx->pair.valid(sim->N)) return false;
     for (size_t i=0;i<count;++i) {
         int64_t id=ids[i];
+        if (id==CDE2_FC_PAIR_DELTA) {
+            if (!ctx->pair.active()) return false;
+            continue;
+        }
         if (id>=0 ? static_cast<uint64_t>(id)>=sim->N :
             (id==-1 || !ctx->rail || static_cast<uint64_t>(-id-2)>=ctx->rail->bodies())) return false;
     }
@@ -821,9 +1069,10 @@ int cde2_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double me
     if (ctx->rail && !ctx->rail->sample(sim->t)) return 5;
     for (size_t i=0;i<count;++i) {
         double* row=out+6*i;
-        if (ids[i]>=0) {
-            const auto& p=sim->particles[ids[i]];
-            row[0]=p.x; row[1]=p.y; row[2]=p.z; row[3]=p.vx; row[4]=p.vy; row[5]=p.vz;
+        if (ids[i]==CDE2_FC_PAIR_DELTA) {
+            RelativePair{}.state(sim,ctx->pair.follower,row);
+        } else if (ids[i]>=0) {
+            ctx->pair.state(sim,ids[i],row);
         } else {
             const double* state=ctx->rail->states.data()+6*(-int64_t(ids[i])-2);
             std::copy(state,state+6,row);
@@ -835,12 +1084,14 @@ int cde2_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double me
     }
     return 0;
 }
-int cde2_fc_trajectory_sample(const reb_simulation* sim,const double* times,size_t samples,
-    const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity) {
+static int sample_window(const reb_simulation* sim,const double* times,size_t samples,
+    const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity,bool pair_frame) {
     if (!valid_indices(sim,ids,bodies) || !std::isfinite(meters) || meters<=0 ||
         (samples && !times) || bodies>262144 || samples>262144/std::max(size_t(1),bodies) ||
         bodies>capacity/6 || (bodies && samples>capacity/(6*bodies)) || (samples && bodies && !out)) return 1;
     auto* ctx=context(sim);
+    if (pair_frame && !ctx->pair.active()) return 1;
+    const RelativePair layout = pair_frame ? RelativePair{} : ctx->pair;
     Timer timer(ctx->diagnostics ? &ctx->metrics[15] : nullptr);
     try {
         std::vector<double> staged(samples*bodies*6);
@@ -848,17 +1099,25 @@ int cde2_fc_trajectory_sample(const reb_simulation* sim,const double* times,size
             const auto* step=ctx->trajectory ? ctx->trajectory->at(times[i]) : nullptr;
             // Exact current state includes impulses applied after sealing.
             if (!std::isfinite(times[i]) || (times[i]!=sim->t && !step)) return 13;
+            double anchor[6];
+            if (pair_frame) {
+                if (times[i]==sim->t) layout.state(sim,ctx->pair.anchor,anchor);
+                else if (!layout.sample(*step,ctx->pair.anchor,times[i],anchor)) return 13;
+            }
             for (size_t j=0;j<bodies;++j) {
                 double* row=staged.data()+(i*bodies+j)*6;
-                if (ids[j]<0) {
+                if (ids[j]==CDE2_FC_PAIR_DELTA) {
+                    if (times[i]==sim->t) RelativePair{}.state(sim,ctx->pair.follower,row);
+                    else if (!RelativePair{}.sample(*step,ctx->pair.follower,times[i],row)) return 13;
+                } else if (ids[j]<0) {
                     if (!ctx->rail->selected(times[i],size_t(-int64_t(ids[j])-2),row)) return 5;
                 } else if (times[i]==sim->t) {
-                    const auto& p=sim->particles[ids[j]];
-                    row[0]=p.x; row[1]=p.y; row[2]=p.z; row[3]=p.vx; row[4]=p.vy; row[5]=p.vz;
+                    layout.state(sim,ids[j],row);
                 } else {
-                    if (size_t(ids[j])>=step->rows.size()) return 13;
-                    step->sample(ids[j],times[i],row);
+                    if (!layout.sample(*step,ids[j],times[i],row)) return 13;
                 }
+                if (pair_frame && ids[j]!=ctx->pair.follower && ids[j]!=CDE2_FC_PAIR_DELTA)
+                    for (int k=0;k<6;++k) row[k]-=anchor[k];
                 for (int k=0;k<6;++k) { row[k]*=meters; if (!std::isfinite(row[k])) return 9; }
             }
         }
@@ -866,6 +1125,14 @@ int cde2_fc_trajectory_sample(const reb_simulation* sim,const double* times,size
         if (!staged.empty()) std::copy(staged.begin(),staged.end(),out);
         return 0;
     } catch (const std::bad_alloc&) { return 3; }
+}
+int cde2_fc_trajectory_sample(const reb_simulation* sim,const double* times,size_t samples,
+    const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity) {
+    return sample_window(sim,times,samples,ids,bodies,meters,out,capacity,false);
+}
+int cde2_fc_trajectory_pair_frame(const reb_simulation* sim,const double* times,size_t samples,
+    const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity) {
+    return sample_window(sim,times,samples,ids,bodies,meters,out,capacity,true);
 }
 int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const int32_t* ids,size_t bodies,
                   double meters,double* out,size_t capacity,size_t* completed) {
@@ -904,6 +1171,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
     }
 }
 
+#include "maneuver_session.h"
 #include "groups.h"
 
 int cde2_fc_display(const double* states,const int32_t* ids,size_t count,double g,double softening,

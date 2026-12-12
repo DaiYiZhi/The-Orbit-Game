@@ -1,6 +1,7 @@
 """Full REBOUND gravity partitioning through the stream and runtime entry points."""
 
 import json
+import struct
 from pathlib import Path
 import threading
 
@@ -8,7 +9,6 @@ import pytest
 
 from cde2.streams import binary
 from cde2.streams import rebound as stream
-from cde2.runtime.future_wire import encode_future_trails_packet
 
 
 @pytest.mark.parametrize("budget", [6, 16, 200])
@@ -20,7 +20,13 @@ def test_compatibility_prediction_formats_share_priority_samples(budget):
     args.future_priority_indices = [1]
     packet = stream.native_future_trails_packet(sim, args)
     encoded = stream.native_future_trails_binary_packet(sim, args)
-    assert encoded == encode_future_trails_packet(packet)
+    magic, size, offset = struct.unpack_from("<8sII", encoded)
+    assert magic == b"CDE2FT2\0"
+    rows = list(struct.iter_unpack("<7d", encoded[offset:]))
+    for header, reference in zip(json.loads(encoded[16:16+size])["trails"], packet["trails"], strict=True):
+        start = header["offset"]
+        assert [row[:4] for row in rows[start:start+header["count"]]] == list(map(tuple, reference["points"]))
+        assert rows[start][4:] == tuple(v*args.position_scale for v in sim.particles[header["idx"]].vxyz)
     assert len(packet["trails"][0 if budget == 6 else 1]["points"]) == 6
     assert sim.t == 0
     cancelled = threading.Event()

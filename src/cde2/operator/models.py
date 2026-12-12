@@ -97,6 +97,7 @@ class FutureConfig:
 class StreamerConfig:
     source: str = "rebound"
     sim_entities: int = 10000
+    sim_use_rails: bool = False
     display_limit: int = 512
     input_units: str = "auto"
     input_path: str = "examples/inputs/many_body_100.bin"
@@ -196,6 +197,7 @@ class OperatorConfig:
             "streamer": {
                 "source": self.streamer.source,
                 "simEntities": str(self.streamer.sim_entities),
+                "simUseRails": self.streamer.sim_use_rails,
                 "displayLimit": str(self.streamer.display_limit),
                 "inputPath": self.streamer.input_path,
                 "inputUnits": self.streamer.input_units,
@@ -450,7 +452,8 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
         ),
         streamer=StreamerConfig(
             source=r.choice(streamer, "source", defaults.streamer.source, "streamer.source", ("rebound", "rails", "sim_core")),
-            sim_entities=r.integer(streamer, "simEntities", defaults.streamer.sim_entities, "streamer.simEntities", minimum=1),
+            sim_entities=r.integer(streamer, "simEntities", defaults.streamer.sim_entities, "streamer.simEntities", minimum=0),
+            sim_use_rails=r.boolean(streamer, "simUseRails", defaults.streamer.sim_use_rails, "streamer.simUseRails"),
             display_limit=r.integer(streamer, "displayLimit", defaults.streamer.display_limit, "streamer.displayLimit", minimum=2, maximum=1024),
             input_units=r.choice(streamer, "inputUnits", defaults.streamer.input_units, "streamer.inputUnits", ("auto", "cm", "m", "km")),
             input_path=r.text(streamer, "inputPath", defaults.streamer.input_path, "streamer.inputPath"),
@@ -543,7 +546,10 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
             r.issue(f"dashboard.controlTargets[{index}]", "loopback", "control target must be loopback-only")
     if cfg.streamer.source == "rebound" and not cfg.streamer.input_path:
         r.issue("streamer.inputPath", "required", "streamer.inputPath is required for REBOUND")
-    if cfg.streamer.source == "rails" and not cfg.streamer.rails_path:
+    sim_rail = cfg.streamer.source == "sim_core" and cfg.streamer.sim_use_rails
+    if not sim_rail and cfg.streamer.sim_entities < 1:
+        r.issue("streamer.simEntities", "range", "Zero spacecraft requires sim_core with Rail enabled")
+    if (cfg.streamer.source == "rails" or sim_rail) and not cfg.streamer.rails_path:
         r.issue("streamer.railsPath", "required", "streamer.railsPath is required for rails")
     if cfg.streamer.source == "sim_core" and cfg.streamer.mode != "tcp":
         r.issue("streamer.mode", "choice", "sim_core requires TCP display delivery")

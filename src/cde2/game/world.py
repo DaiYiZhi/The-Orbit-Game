@@ -111,6 +111,9 @@ class Encounter:
             del self.flight.body_indices[key], self.bodies[key], self.flight.crafts[key]
             self.flight.executions.pop(key, None)
             self.flight.replacements.pop(key, None)
+            self.flight.replacement_origins.pop(key, None)
+            self.flight._forces.pop(key, None)
+        self.flight.rebind()
         for index, key in enumerate(self.bodies):
             self.flight.body_indices[key] = index
             if key in self.flight.crafts:

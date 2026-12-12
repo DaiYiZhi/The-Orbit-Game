@@ -136,6 +136,58 @@ massive body and keep their original stream indices. An explicit archive
 partition, a mixed mass ordering, or custom test-particle, variational, collision
 or boundary settings retain their original behavior.
 
+### Godot flight viewer
+
+Operator action `workflow.startFlight` launches the independent `flight` process slot using the active Dashboard port, with the saved port as fallback. The launcher stages the installed Godot project in disposable storage. `process.stopFlight` requires the slot's run ID. The legacy ten-ship launcher explicitly loads `res://encounter.tscn` and retains G3P1.
+
+The menu reads [scene summaries](../examples/levels/README.md) before world creation. The launcher supplies a random loopback port and per-launch key to its child. The first message on `/flight` authenticates and selects a local scene. Each new connection owns a fresh Rail/IAS15 world, Jolt session, command permissions and prediction workers. Ending the connection releases them. A scene restart keeps the seed and changes the session ID. Local connection loss returns to the menu without automatic command replay.
+
+The local `init` maps stable IDs to versioned body slots. Both `init` and each KIN1 header carry `origin_revision` and the entire `inertial_origin` with `kind=linear-v1`, `revision`, `body_id`, `epoch_s`, `position_ssb_m` and `velocity_ssb_m_s`. The ID labels the body whose tangent defined this frame. Its axes stay parallel to ECLIPJ2000. For SSB export add `position_ssb_m + velocity_ssb_m_s * (t - epoch_s)` to each local position and add `velocity_ssb_m_s` to each local velocity, using the descriptor for that sample. Maneuver nodes preserve their own descriptor. A change in physical origin retains the same body slots, simulation clock, committed plans and fuel ledger.
+
+Local KIN1 can carry `pair_delta={ids:[follower,anchor],state:[x,y,z,vx,vy,vz]}` in SI units. This is the direct follower-minus-anchor state, including fixed offsets after docking. Local FT2 can append a block of seven FP64 columns per sample (time and six state components) described by `pair_delta={ids,offset,count}` in row units, outside the list of renderable trails. A reviewed preview publishing both members uses `pair_delta={ids,states}` aligned with `times_s`. On trajectory events the optional `pair_delta.left` and `pair_delta.right` each contain a position triple and a velocity triple. An exact event on the sample grid carries a zero-based `sample_index`. Clients reverse the sign for the opposite reference.
+
+A local KIN1 frame carries FP64 position and velocity, relative time, frame sequence, context revision, attitude and fuel maps, roles and the applicable proximity reading. The client returns `kinematic_received` after decoding a frame. Only one display frame can be outstanding, with a six-second acknowledgement deadline. Commands and sequenced `flight.event` records are sent independently. KIN1 and `maneuver_state` share a per-session `motion_revision`. A confirmed plan, maneuver boundary or Jolt contact updates this revision, invalidates pending forecasts and breaks presentation interpolation. The new `maneuver_state` precedes the replacement FT2 even when KIN1 is awaiting credit.
+
+Local FT2 and previews carry the producing snapshot's `origin_revision`, `context_revision` and `motion_revision`. A rebase changes all three. The viewer discards older forecasts, defers a forecast ahead of KIN1 and starts a new history at the first frame in the new origin. The empty display reference remains the initial inertial frame.
+
+Local timing schedules each 50 ms step from an epoch and an integer tick count. The client retains up to eight received samples for presentation. At 1× it targets a delay of about 67 ms and samples positions and velocities with cubic Hermite interpolation and attitudes with quaternion SLERP. It never extrapolates. Pause, time-scale changes, discontinuities and session changes reset the buffer. Telemetry, command validation and history use the authoritative frame. Jolt determines physical contact at the event boundary using [versioned shape sweeps](../examples/levels/README.md).
+
+Commands carry a request ID and stream instance ID. The routing field `target` remains `streamer`. `flight.roles` uses `pilot` and `target_id`. `flight.point` carries the piloted `body_id`, a monotone sequence and either an inertial direction or `align_to`. `flight.lock` requires the current pair and a Boolean `allowed`. Authority validates the pilot and session for each physical action. See [window and preview semantics](native-maneuvers.md).
+
+The shared live source subscribes directly to the Dashboard loopback WebSocket, including JSON, POS1, KIN1 and FT1/FT2/FT3. Conversion to meters requires metadata. A single RTN impulse requires a paused capable stream, fresh preview and explicit confirmation. Center distance cannot produce contact events. Missing attitude is unknown. The separate lunar tutorial uses a static DE440 background and an analytic local exercise. It does not send physical commands.
+
+#### Local stress scene
+
+The launcher resolves the [built-in index](../examples/levels/index.json) and optional `<DataRoot>/levels/index.json` once per window. It passes the same validated catalog to the menu and to the server. Catalogs of at least 96 KiB use a file in the launcher's private temporary directory. Personal files cannot replace a built-in ID or point to an external Rail. The client sends only the chosen ID when opening a session.
+
+The [stress level](../examples/levels/stress.json) supplies a `benchmark` object. Its roles, inertial impulses, terminal constraint, capture authorization boundary, stop time and camera sequence come from that definition. Four regions each contain 500 simulated spacecraft. SC-01 and SC-02 begin 200 m apart in low Earth orbit. Free flight and the scripted benchmark share the same local session protocol. The [managed diagnostics](build-test.md#godot-2000-船压力基准) cover both a rendered rendezvous and a separate server coast.
+
+**State and forecast subscriptions**
+
+The server derives `scene.fleet=true` for levels with more than 128 ships or a benchmark definition. This flag enables the following bounded delivery policy in either mode.
+
+- Every KIN1 carries all position and velocity rows in the slot order from `init`. The first frame supplies complete `attitudes` and `fuel` maps. Subsequent stress frames set `metadata_delta=true`. Merge each map by stable body ID, replacing the whole record for each supplied key. Missing keys retain their previous values. Empty maps leave the baseline intact. Reject a delta without a full baseline in the same session. Preserve older attitude records for interpolation. A new connection starts with fresh maps.
+- The stress session's `maneuver_state.crafts` lists craft with execution records, including completed plans. Use `init` for the full roster and the merged KIN1 maps for fuel and attitude.
+- `flight.tracks` replaces the display subscription. `ids` is an array of up to 16 valid spacecraft IDs. An empty array clears optional selections. The server acknowledges each request with `command_ack`, deduplicates and sorts IDs, and requests a new forecast when the set or roles change. The pilot and a dynamic target take priority within the 16 slots. FT2 also includes the deployment pair and the Rail bodies. Godot prioritizes current roles, reference, selection and camera focus, then the most recently watched ships. These choices affect display columns only. The prediction still restores all particles, scheduled maneuvers and their references.
+- Formal previews retain all participants through propagation. The 262,144-point allowance covers the regular grid, both sides of exact maneuver boundaries and the pair difference. A 30 s preview with two impulses retains all 61 requested samples. Large requests reduce the regular sample count while preserving the horizon and exact events. Too many required boundaries can still fail the request. Before worker delivery, a conservative bound on each relative Hermite segment eliminates separated candidates. Isolated Jolt queries decide contact for the remaining candidates. `review.reviewed_bodies` counts scene participants including Rail bodies, excluding the internal pair column. An unselected craft can prevent confirmation.
+
+**Scripted rendezvous**
+
+1. Use the level's `pilot` and `target`. At the initial paused epoch, send `flight.benchmark_preview` with `basis_frame_sequence`, `basis_context_revision` and `origin_revision` from the current KIN1. The session must have no prior executions, flight events or lock authorizations. The server builds the [draft from the selected level](../src/cde2/game/flight_benchmark.py) and returns the ordinary `maneuver.preview` response sequence correlated by request ID. Wait for the reviewed result containing `preview_token`. A queued response grants no execution authority.
+2. After explicit player confirmation, send `flight.benchmark_start` with the token and both `confirmed=true` and `allow_lock=true`. The server checks the recorded preview request, frame, current fixed command, plan ID and predicted A1-to-A1 contact before committing. A stale token or an unrelated manual preview cannot start the trial.
+3. On success the server acknowledges the start and resumes at 1× with the configured forecast horizon. In the bundled stress run this is 120 s. SC-01 executes `approach` at T+3 s and `brake` at T+19 s. The session arms the approved lock only after the final burn completes. During the run the player can change the track subscription or exit. KIN1 acknowledgements continue normally. Jolt supplies the authoritative contact, and the local capture checks decide whether the ports lock.
+4. The trial pauses at `stop_s` (28 s in the bundled trial) or on failure. The KIN1 header carries `benchmark_result` with `ok`, `error`, the scene ID, resolved scene digest, event and executed nodes, predicted contact time, absolute contact-time error in milliseconds, fuel consumed and server measurements. Success requires all ordered impulses and a Jolt lock of the deployment pair through the endpoint. The client adds rendered intervals and device information to its `cde2.flight-benchmark.v1` report. The arrays `intervals_ms` and `server.step_samples_ms` hold individual draw intervals and physics step costs, respectively. Starting another trial requires a fresh session.
+
+#### Local flight observation and terminal protocol
+
+The local Rail session includes a [command dispatcher](../src/cde2/game/flight_commands.py) and a [same-frame observation service](../src/cde2/game/flight_observation.py). The Godot WebSocket carries a `console` command with a nested `request` and receives `type=console` replies. The local player can select a role or set the piloted ship's pointing. Explicit review in Godot is required before committing a terminal maneuver. This API is unavailable in the lunar tutorial and shared Dashboard viewer.
+
+External access starts disabled. Enabling access creates a session-scoped descriptor with owner-only permissions, containing the random loopback TCP port, session ID and secret. The WSL command copied from F2 passes only the path to the [attach-only client](../src/cde2/game/flight_cli.py). The client sends the authentication record on a separate line before any requests. Closing access drops clients, removes the descriptor, revokes grants and invalidates pending external proposals. Changing sessions creates a new authority. No listening port or credential is shared with the Operator, Dashboard or game WebSocket.
+
+Each UTF-8 JSONL request has `v=1`, `request_id`, `session_id`, `op` and `args`. The installed client fills in a missing session ID from its descriptor. Replies echo the operation and request ID with `ok`, `status` and either `data` or `error`. The `observe` and `watch` data follow [observation v1](godot-flight/observation.schema.json). Positions and velocities use the requested moving origin, while instantaneous elements and energies use the selected primary's gravitational parameter. Unknown fields are null with a reason. Each watch is a separate subscription with a 0.1–10 Hz wall-clock limit. It sends one initial frame and then only changed frame, context or pause states. The `skipped` count covers intervening frame sequence numbers.
+
+External connections share one read scope, with separate pointing-suggestion and maneuver-preview grants per ship. Suggestions must reference the current pilot, frame and context. The independent preview service reserves the execution token on the server. `result` retrieves the correlated outcome without resubmission. External clients have no role, clock, point, grant, approval or commit operations. See [terminal usage, constraints and examples](godot-flight/cli.md).
+
 ### Godot encounter snapshots
 
 The authenticated loopback game connection carries JSON control lines and binary position frames in TCP order. Client commands still use UTF-8 JSON followed by LF.
@@ -157,15 +209,26 @@ For each accepted step the game bulk-reads REBOUND positions and sends the Jolt 
 
 In Operator, choose **运行实时可视化 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the complete demo is running, use **停止演示组件** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
 
+Select **加载标准 Rail 星历（太阳系）** to use an adopted CDE2TRK1 or CDE2TRK2 file. Both Operator configuration pages accept the logical path `data/rails/solar_system_de440.trk`. With zero initial spacecraft the catalog contains the Rail bodies. Positive counts start on orbital shells around the moving Earth. The native Rail world uses DOP853, inherits the file epoch and ends at coverage expiry. With realtime pacing and at most 64 spacecraft the outer tick can cover up to 60 simulation seconds.
+
+Dashboard **Create body** accepts inertial, primary, focus and reference frames. A successful command returns the generation-qualified entity ID and publishes the new catalog and state immediately, including while paused. User-created spacecraft retain display slots and participate in future prediction and maneuver planning. The display limit counts both Rail bodies and spacecraft.
+
 The streamer owns one native world. It packs a bounded roster into FP64 `CDE2KIN1` and sends a `create_bodies` on a roster change or a new TCP connection. Body IDs include their generation. The selection prioritizes the focus and flagship, then spacecraft in the camera interest sphere, then formation representatives. The frame header includes `tick`, `frame_sequence`, `total_sim_entities`, `displayed_entities` and the last event sequence. The Dashboard negotiates `cde2.kinematics.v1` and acknowledges each complete snapshot with `kinematic_received`. One frame can be outstanding and one newer frame can await delivery. The owner keeps stepping while a client is stalled or disconnected.
 
 The catalog advertises `sim_core_protocol=cde2.sim-core.v1` and a per-run `stream_instance_id`. Dashboard commands use the reverse TCP channel. The independent loopback control socket accepts the same newline-delimited requests with a 1 MiB limit, 32 outstanding clients and a two-second deadline. Each command carries `type=command`, a `command_id` and the stream instance. Editor `request_id` is also accepted. Entity mutations carry a generation-qualified `entity_id` and `expected_revision`. The owner applies them at a boundary and replies with the command ID, entity ID, revision and success or error. A repeated mutation with identical contents returns its recorded reply. Reusing an ID with different contents fails. The WebSocket's immediate `command_ack` acknowledges dispatch. The owner sends `sim_core_ack`, `maneuver_result` or `runtime_timing` after processing.
 
 The editor uses `maneuver.preview` and an explicit `maneuver.commit` or `maneuver.update`. Reference and interactive queries preserve the confirmable preview. Pause, prediction, orbital coast, timed thrust and relative-velocity matching use the same owner. `sim_core.predict` accepts up to 32 entity IDs and 4,096 result rows. The Dashboard requests forecast tracks for its selected bodies. Ordered `sim_core_events` carry contact, impulse, completion and fuel-depletion records. The browser resumes with `sim_core.events` and its last applied sequence. The producer keeps receipts and events in a process-private temporary database for the duration of the run. Operator's complete REBOUND/Jolt demo continues to use its own contact authority.
 
+The sim_core owner stages a candidate while validating the observation references,
+sample budget and node projections. Dynamic observation tracks share one prediction
+batch. Only a successful final validation publishes the new credential. A failed
+candidate leaves the previous credential usable. Entity revisions and plan revisions
+are checked separately. An update requires the active plan ID and its next revision.
+The owner still handles these requests synchronously.
+
 The Dashboard's `future_settings` command selects `adaptive_turns` (default 1.25 revolutions), `adaptive_horizon`, or `uniform`. `future_horizon` caps each forecast at seven days. `future_min_horizon` sets the earliest turns-based stop, and `future_turns=0` uses the full horizon. `future_max_angle_deg` accepts 0.5 to 45 degrees. The owner budgets up to 16,384 nodes across the selected spacecraft and their reference body. Each track has its own times and ends at its own turn, time, or node limit. The selected gravity reference covers the latest actual spacecraft endpoint.
 
-Adaptive orbital tracks use `CDE2FT2\0` inside the existing binary envelope. The prefix is little-endian `<8sII` (magic, JSON byte count, aligned payload offset). Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Time is in simulation seconds. Position and velocity both include the stream's position scale. Equal times preserve the two tangents of an impulse in incoming/outgoing order. The Worker evaluates moving references at the same time and subdivides relative cubic curves using the camera's CSS pixel scale. Depth and vertex limits bound the work at extreme zoom. REBOUND, Rails and uniform forecasts use the four-double `CDE2FT1\0` format.
+Adaptive sim_core, Rail and REBOUND binary forecasts with velocity use `CDE2FT2\0`. The little-endian prefix `<8sII` contains the magic, JSON byte count and aligned payload offset. Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Position and velocity share the stream's position scale. Impulse limits arrive as equal-time knots or as separate `trajectory_events`. The Worker aligns moving references in FP64 and subdivides relative cubic curves using the camera's CSS pixel scale. History uses the same tolerance, splits discontinuities and falls back to a chord for missing tangents or undersampled turns. The four-double `CDE2FT1\0` layout supports position-only producers and the explicit sim_core uniform forecast.
 
 A legacy JSON subscriber to the compact kinematics stream uses a catalog prepared on first use and rebuilt after catalog or appearance changes. In the native backend the display library consumes the FP64 rows, computes orbit and gravity together, and writes the dynamic JSON fields. Modern subscribers receive the existing binary payload.
 
@@ -400,6 +463,11 @@ Plans contain stable segment/node IDs, impulses and finite burns, linear
 thrust curves, and spherical direction curves. Direction modes include RTN/VNB
 relative to a selected body, an inertial vector, and a fixed inertial target
 point. The native module owns event boundaries and physical dry/fuel mass.
+Each IAS15 world binds its own maneuver session. Simultaneous impulses read
+the same pre-impulse state across spacecraft and then apply the velocity changes
+in stable ID order. A burn immediately following an impulse on the same craft
+observes the post-impulse velocity. Fixed targets retain their original inertial
+frame across a change in the translating origin, including its velocity.
 
 A preview runs in an isolated, bounded process using an authoritative
 snapshot. Confirmation refers to its opaque token and exact plan revision.
@@ -418,10 +486,11 @@ are specified in [native-maneuvers.md](native-maneuvers.md).
 
 ## Adopted orbital policies (P6)
 
-The accepted default combination is native IAS15 with accepted-step display
-sampling, `linear-v1` Rail and `single-v1` grouping. Hermite and dependency
-grouping remain explicit experiments: P4/P5 passed correctness checks but failed
-their frozen performance exits. See [P6 adoption and rollback](orbital-mechanics-p6.md).
+Native IAS15 uses accepted-step display sampling and `single-v1` grouping.
+The [P6 adoption record](orbital-mechanics-p6.md) used linear Rail data.
+New candidates now default to Hermite for accuracy. Existing rails retain their
+file policy. The P4 and P5 performance results still stand. Dependency grouping
+and packed grouping remain opt-in diagnostics.
 
 Internal prediction requests may explicitly select `exact-output-stops` for
 compatibility; physical reference queries always use isolated exact propagation.
@@ -496,10 +565,10 @@ Unitless demonstration scenes retain ordinary copied-REBOUND future trails.
 Large planetary and satellite Rail bodies remain kinematic and are sampled
 from their validated rail instead of receiving maneuvers.
 
-Operator-managed streamers use `--future-wire-format auto`: TCP future trails
-use the existing `CDE2BIN1 <byte-count>\n` envelope and `CDE2FT1` payload; regular
-state/control messages remain JSONL. The payload stores Float64 relative seconds
-and positions. Dashboard forwards these bytes through grouping and WebSocket
+Operator-managed streamers use `--future-wire-format auto`. TCP future trails
+use the existing `CDE2BIN1 <byte-count>\n` envelope with the supported FT1 or FT2 payload.
+Both layouts store Float64 relative seconds and positions. FT2 adds velocity in the
+same distance units per second. Dashboard forwards these bytes through grouping and WebSocket
 without decoding/re-encoding the point tree. File/stdout output and explicitly
 selected `--future-wire-format json` retain JSON compatibility.
 
@@ -511,6 +580,44 @@ unchanged. `tools/benchmarks/rail_delivery.py` measures isolated Rail → Dashbo
 → WebSocket arrival gaps with real dynamic-body creation, while `rail_epoch.py`
 separates integration cost from elapsed simulation time. Run these diagnostics
 through the managed WSL execution path; they are not substitutes for release gates.
+
+#### Rolling Rail display forecasts
+
+The Dashboard advertises `future_format="cde2.rail-window.v1"` with its TCP
+`display_subscribe`. Browsers opt in independently on their WebSocket. The
+default Rail display path keeps the visible Horizon separate from coverage.
+For a fixed grid anchored at simulation second zero, the producer aims for
+one refresh interval of additional coverage plus the larger of two output
+steps or two wall seconds at the current rate. It clamps the final knot
+to the actual coverage limit. The grid spacing is at most Horizon divided
+by Samples minus one, snapping to the source spacing when one more knot
+suffices. Admission accounts for the whole window within the point limits.
+Insufficient room for a window falls back to the full prediction. Caps can
+shorten the margin. The display never extrapolates beyond the last knot.
+
+`CDE2FT3\0` uses the FT2 prefix and seven-double rows. The header adds
+`rail_window` with a generation ID, integer `first`, `append`, `stop`,
+`capacity` and the last legal time `limit`. Grid index i denotes
+`min(i * dt, limit)`. The receiver retains the half-open range
+`[first, append)` and appends `[append, stop)` for each `kind="rail"`
+track. The header's `t0` is the live prediction epoch. A baseline has
+`append == first`. The next delta requires the same generation, roster,
+spacing, limit and capacity, and the preceding stop must equal append.
+Moving spacecraft use complete, independently timed native tracks in each
+packet. Active plans and pending revisions use the full native FT2 path
+with exact event sides. The optimization does not change integration,
+physical contacts, preview or the sim_core turns-based stopping rule.
+
+The bounded TCP writer keeps dependent updates in order. New TCP sessions,
+seeks, topology changes and settings revisions reset the chain. The Dashboard
+keeps one FP64 circular buffer per fixed track and materializes an FT2
+baseline for late joins, legacy clients, explicit WebSocket
+`{"type":"rail_window_resync"}` requests, or when a pending update would be
+coalesced. A client missing a dependency discards that cut and requests
+the latest complete window. The viewer trims old vertices and tessellates
+newly visible intervals using the current pixel tolerance. A new reference
+or tolerance invalidates the affected relative geometry. Independently
+sampled reference frames still use the union of both grids.
 
 ### Replay fixtures
 
@@ -675,6 +782,23 @@ service reports it as a crash and replaces the worker. Rejected, duplicated,
 reordered, stale-generation or incomplete chunks never publish a complete
 result.
 
+The IAS15 service advertises `maneuver_capabilities.progress_protocol` as
+`cde2.prediction-chunks.v2`. A client requests this exact value in
+`progress_protocol` to receive new rows with placeholder arrays for nodes,
+events and craft records and an empty final-state map. The terminal manifest
+carries the applicable complete metadata once. The descriptor schema stays
+fixed for the request. A v1 request retains its previous progress metadata.
+Clients without a negotiated chunk protocol receive a single complete reply.
+The request stays cancellable until the last chunk and the final reply.
+Only successful terminal publication can expose a token or a successful
+receipt. Local Flight also requires an isolated Jolt review before publication.
+Its shared review queue admits up to four jobs and 128 MiB of charged packets.
+
+Single-group Rail FT2 and rolling FT3 predictions retain bounded read-only
+IAS15 windows for up to six refinement rounds. New timestamps query those
+windows. If coverage runs out, replay starts at a complete checkpoint or
+the original snapshot. Display refinement never changes exact reference stops.
+
 ### Accepted IAS15 trajectory sampling (P3)
 
 Native IAS15 JSONL display streams advance to deterministic simulation-time
@@ -734,9 +858,14 @@ foreign force callback qualify. Stable-ID dependency components include active
 and pending-plan dynamic references; shared kinematic Rail sources create no
 edge. Unknown dependencies and pairwise distance termination conservatively
 join the bodies. Ordinary coupled REBOUND sessions retain their shared solver.
-Each component owns its full integrator, force workspace and Rail query cache;
-only read-only file pages are shared. More than 256 components coalesce into
-one group, and the grouped numerical session rejects more than 4096 particles.
+Each group owns a full integrator, force workspace and Rail query cache.
+Only read-only file pages are shared. With `rail-dependencies-v1`, more than
+256 components coalesce into one group. The experimental
+`--rail-grouping rail-packed-v2` assigns whole components, largest first,
+to at most eight workspaces. Stable IDs break ties independently of worker
+count. This changes the shared IAS15 step choice and the snapshot identity.
+Both group policies reject more than 4096 particles, differential pairs
+and rigid member aliases. Local Flight keeps `single-v1`.
 
 All components checkpoint and commit at the same existing control/event boundary.
 Any failure restores every complete integrator; the parent accepted-state mirror,
@@ -758,7 +887,10 @@ fixed concurrency reservation, not OS scheduler priority or a global budget for
 multiple runtime instances. Prediction process supervision remains responsible
 for cancellation/crash isolation. Parallel correctness is tested, but parallel
 performance promotion requires a demonstrated sequential grouping benefit.
-See [P5 implementation and acceptance](orbital-mechanics-p5.md).
+The optional sealed-trajectory and single-world Rail force diagnostics use
+the same pool. Production leaves these lanes disabled. See the
+[migration results](maneuver-cpp-migration-results.md) and
+[P5 implementation and acceptance](orbital-mechanics-p5.md).
 
 ## Maintainer diagnostics
 
@@ -883,9 +1015,9 @@ identical bytes does not change the physics identity. Content or policy changes
 invalidate prefix/preview/future/trajectory generations; confirmation of a token
 from an old physical context fails.
 
-Generation defaults to `--rail-interpolation linear-v1`; the explicit alternative
-is `hermite-v1`. Operator persists the same choice as
-`ephemeris.railInterpolation`, filling missing old configuration with `linear-v1`.
+New candidates default to `--rail-interpolation hermite-v1`. Operator persists
+the choice as `ephemeris.railInterpolation`. Existing ephemeris settings
+without an interpolation field retain `linear-v1`.
 The choice applies only when generating a candidate in logical `temp/ephemeris/`.
 
 Adoption and managed starts share the command lock. An active streamer or Jolt

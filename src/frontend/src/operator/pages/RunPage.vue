@@ -15,9 +15,17 @@
       <strong>草稿有变更</strong><span>正在运行的进程继续使用其 active config；下次启动才会采用当前草稿。</span>
     </div>
 
-    <SectionCard title="地月交会 · Godot" description="驾驶「隼」在 10 艘飞船的地月系中完成一次月轨交会。碰撞后两艘船移出场景。">
+    <SectionCard title="轨道模拟器 · Godot" description="在菜单中选择百船自由模拟、月轨近距教学，或连接当前 Dashboard 共享实况。" accent>
       <template #footer>
-        <button type="button" class="op-button op-button--primary" :disabled="!config.canRun || !runtime.canExecute('workflow.startGame') || Boolean(runtime.acting)" :title="actionHint('workflow.startGame')" @click="run('workflow.startGame')">启动 Godot 游戏</button>
+        <button type="button" class="op-button op-button--primary" :disabled="!runtime.canExecute('workflow.startFlight') || Boolean(runtime.acting)" :title="actionHint('workflow.startFlight')" @click="run('workflow.startFlight')">启动 Godot</button>
+        <button type="button" class="op-button" :disabled="!['starting','running','ready'].includes(runtime.process('flight')?.state ?? '') || Boolean(runtime.safetyActing)" @click="run('process.stopFlight')">关闭飞行界面</button>
+        <span v-if="!runtime.canExecute('workflow.startFlight')">{{ runtime.actionReason('workflow.startFlight') }}</span>
+      </template>
+    </SectionCard>
+
+    <SectionCard title="地月交会 · 兼容模式" description="驾驶「隼」在 10 艘飞船的地月系中完成一次月轨交会。碰撞后两艘船移出场景。">
+      <template #footer>
+        <button type="button" class="op-button op-button--primary" :disabled="!config.canRun || !runtime.canExecute('workflow.startGame') || Boolean(runtime.acting)" :title="actionHint('workflow.startGame')" @click="run('workflow.startGame')">启动旧版十船交会</button>
         <button type="button" class="op-button" :disabled="!runtime.process('game')?.runId || Boolean(runtime.safetyActing)" @click="run('process.stopGame')">关闭游戏</button>
         <span v-if="!runtime.canExecute('workflow.startGame')">{{ runtime.actionReason('workflow.startGame') }}</span>
       </template>
@@ -41,8 +49,10 @@
         <PathField v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" :filters="[{ name: 'REBOUND input', patterns: ['*.bin'] }]" />
         <PathField v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
         <template v-else>
+          <label class="op-toggle"><input v-model="draft.streamer.simUseRails" type="checkbox"><span>加载标准 Rail 星历（太阳系）</span></label>
+          <PathField v-if="draft.streamer.simUseRails" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
           <TextField v-model="draft.streamer.simEntities" label="仿真航天器数量" path="streamer.simEntities" numeric />
-          <TextField v-model="draft.streamer.displayLimit" label="显示名册上限（含地球）" path="streamer.displayLimit" numeric />
+          <TextField v-model="draft.streamer.displayLimit" label="显示名册上限（含天体）" path="streamer.displayLimit" numeric />
         </template>
         <TextField v-model="draft.dashboard.listenHost" label="Dashboard 数据监听地址" path="dashboard.listenHost" />
         <TextField v-model="draft.dashboard.listenPort" label="Dashboard 数据端口" path="dashboard.listenPort" numeric />

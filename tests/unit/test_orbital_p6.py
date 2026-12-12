@@ -122,11 +122,14 @@ def test_future_shared_encoder_preserves_subset_order_events_and_float64():
             payload = packet_from_prediction(result, indices, factor, binary=True)
             assert payload == packet_from_prediction(preview.trajectory_lists(result), indices, factor, binary=True)
             magic, size, offset = HEADER_PREFIX.unpack_from(payload)
-            assert magic == b"CDE2FT1\0" and offset % 8 == 0
+            assert magic == b"CDE2FT2\0" and offset % 8 == 0
             header = json.loads(payload[HEADER_PREFIX.size:HEADER_PREFIX.size+size])
             assert [row["id"] for row in header["trails"]] == list(indices)
             assert all(set(event["left"]) == set(indices) for event in header["trajectory_events"])
-            points = np.frombuffer(payload, dtype="<f8", offset=offset).reshape(len(indices), 64, 4)
+            points = np.frombuffer(payload, dtype="<f8", offset=offset).reshape(len(indices), 64, 7)
+            ids, _, states = result["_trajectory"]
+            for track, bid in zip(points, indices):
+                np.testing.assert_array_equal(track[:, 1:], states[:, ids.index(bid)] * factor)
             assert np.array_equal(points[:, :, 0], np.broadcast_to(result["times_s"], (len(indices), 64)))
     assert not result["_trajectory"][2].flags.writeable
 

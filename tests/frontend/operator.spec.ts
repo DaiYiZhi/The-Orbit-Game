@@ -201,6 +201,17 @@ async function openOperator(page: Page): Promise<MockOperator> {
   return mock;
 }
 
+test("flight window uses the active Dashboard without saving a configuration draft", async ({ page }) => {
+  const mock = await openOperator(page);
+  await page.getByLabel("Time scale", { exact: true }).fill("4");
+  await page.getByRole("button", { name: "启动 Godot" }).click();
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toMatchObject({ action: "workflow.startFlight", previewHash: "preview-7" });
+  expect(mock.saveCalls).toBe(0);
+  await expect(page.getByRole("button", { name: "关闭飞行界面" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "启动旧版十船交会" })).toBeVisible();
+});
+
 test("hydrates WSL values, previews once per edit, accepts manual paths, and preserves stop runId", async ({ page }, testInfo) => {
   const mock = await openOperator(page);
   await expect(page.getByTestId("operator-platform")).toContainText("LINUX · WSL · POSIX");
@@ -270,8 +281,16 @@ test("stop-workload and close controls expose different ownership scopes", async
 
 test("component fields follow source, output, and future backend modes", async ({ page }) => {
   const mock = await openOperator(page);
+  await page.getByLabel("轨道来源", {exact:true}).selectOption("sim_core");
+  await page.getByLabel("加载标准 Rail 星历（太阳系）").check();
+  await page.getByLabel("仿真航天器数量").fill("0");
   await page.getByRole("button", { name: "组件", exact: true }).click();
   const source = page.getByLabel("Source", { exact: true });
+  await expect(page.getByLabel("加载标准 Rail 星历（太阳系）")).toBeChecked();
+  await expect(page.getByLabel("仿真航天器数量")).toHaveValue("0");
+  await expect(page.getByLabel("标准 Rail 输入（data/rails）", {exact:true})).toBeVisible();
+  await page.getByLabel("加载标准 Rail 星历（太阳系）").uncheck();
+  await expect(page.getByLabel("标准 Rail 输入（data/rails）", {exact:true})).toHaveCount(0);
   await source.selectOption("rails");
   await expect(page.getByLabel("标准 Rail 输入（data/rails）", { exact: true })).toHaveValue("data/rails/solar_system_de440.trk");
   await expect(page.getByLabel("Dynamic backend", { exact: true })).toBeVisible();

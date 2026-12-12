@@ -1,0 +1,161 @@
+"""Exercise the native flight window against a real Dashboard and a fixture producer."""
+import asyncio
+import dataclasses
+import json
+import os
+from pathlib import Path
+import shutil
+
+from aiohttp import web
+import numpy as np
+import pytest
+
+from cde2.dashboard.server import DashboardServer
+from cde2.dashboard.state_wire import FIELDS, ORBIT_KEYS
+from cde2.game import godot_binary
+from cde2.operator.commands import CommandFactory
+from cde2.operator.models import default_config
+from cde2.runtime.future_wire import RAIL_WINDOW_MAGIC, pack_future_rows
+from cde2.runtime.state_frame import KinematicFrame, encode
+
+
+def test_flight_port_and_process_slot(tmp_path):
+    config = default_config(tmp_path)
+    config = dataclasses.replace(config, dashboard=dataclasses.replace(config.dashboard, web_port=17331))
+    spec = CommandFactory(tmp_path).flight(config)
+    assert spec.kind == "flight"
+    assert spec.argv[-4:] == ("-m", "cde2.game.flight", "--port", "17331")
+
+
+def test_godot_flight(tmp_path):
+    binary = godot_binary()
+    if not binary:
+        pytest.skip("optional Godot 4.6 client is not installed")
+    root = Path(__file__).resolve().parents[2]
+    stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
+                            ignore=shutil.ignore_patterns(".godot"))
+    shutil.copyfile(root / "tests/godot/flight_client.gd", stage / "verify.gd")
+    asyncio.run(_play(binary, stage))
+
+
+async def _play(binary, stage):
+    ids = ["earth", "a", "b"]
+    x = 149597870700.
+    rows = [[x, 0., 0., 29000., 0., 0.],
+            [x+7e6, 0., 0., 29000., 7500., 0.],
+            [x+7e6+11.125, 0., 0., 28999.9998, 7500., 0.]]
+    calls = []
+    bodies = [dict(idx=i, body_id=k, id=k, m=0 if i else 5.97e24, r=5.5 if i else 6371000,
+                   tags={"group": "ship" if i else "planet"}) for i, k in enumerate(ids)]
+
+    def command(cmd):
+        calls.append(cmd)
+        packet = {**{k: cmd[k] for k in ("request_id", "command", "body_id", "stream_instance_id")},
+                  "type": "maneuver_result", "ok": True, "context_revision": 0}
+        if cmd["command"] == "maneuver.preview":
+            packet.update(preview={"complete": True, "nodes": [{"position_m": rows[1][:3]}],
+                                   "tracks_m": {key: [row[:3], row[:3]] for key, row in zip(ids, rows)}},
+                          preview_token=f"token-{len(calls)}")
+        server.broadcast(packet)
+        if cmd["command"] == "maneuver.commit":
+            state = []
+            for i, meta in enumerate(bodies):
+                row = {**meta, **dict.fromkeys(FIELDS, 0.), **dict(zip(FIELDS, rows[i])),
+                       "orbit": dict.fromkeys(ORBIT_KEYS, None)}
+                if i == 2:
+                    row["x"] += .125
+                state.append(row)
+            server.broadcast({"type": "state", "t": 30., "bodies": state})
+        return True
+
+    def rail(first, append, stop):
+        trails, data = [], []
+        for i, key in enumerate(ids):
+            trails.append(dict(idx=i, id=key, kind="rail", offset=len(data), count=stop-append))
+            data.extend([[t*10., *rows[i]] for t in range(append, stop)])
+        header = dict(type="future_trails", dt=10, horizon=20, t0=first*10,
+                      rail_window=dict(first=first, append=append, stop=stop, capacity=4,
+                                       generation="test", limit=100), trails=trails)
+        return pack_future_rows(header, np.asarray(data, dtype="<f8").tobytes(), RAIL_WINDOW_MAGIC)
+
+    server = DashboardServer(command_handler=command)
+    server._loop = asyncio.get_running_loop()
+    app = web.Application()
+    app.router.add_get("/ws", server._ws_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    server.broadcast(dict(type="init", bodies=bodies, position_scale=1., metadata_revision=1,
+                          sim_core_protocol="cde2.sim-core.v1", stream_instance_id="lab",
+                          maneuver_capabilities=dict(target_ids=ids[1:], meters_per_unit=1,
+                                                     scene_frame="simulation_inertial", enabled=True)))
+    server.broadcast({"type": "runtime_timing", "paused": True})
+    server.broadcast(rail(1, 1, 4))
+    child = await asyncio.create_subprocess_exec(
+        binary, "--headless", "--path", str(stage), "--script", "res://verify.gd",
+        "--", str(runner.addresses[0][1]), env={**os.environ, "XDG_DATA_HOME": str(stage.parent / "data"),
+                                              "CDE2_EXAMPLES_ROOT": str(Path(__file__).resolve().parents[2] / "examples")},
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        for _ in range(500):
+            if any(client.rail_windows for client in server._client_state.values()) or child.returncode is not None:
+                break
+            await asyncio.sleep(.01)
+        raw = encode(rows, 1, 1, {"type": "state", "t": 20., "frame_sequence": 1})
+        server.broadcast(KinematicFrame.read(raw, 1, 3))
+        server.broadcast(rail(2, 4, 5))
+        out, _ = await asyncio.wait_for(child.communicate(), 25)
+        assert child.returncode == 0 and b"FLIGHT_CHECK true" in out and b"ERROR:" not in out, out.decode()
+        assert [cmd["command"] for cmd in calls] == ["maneuver.preview", "maneuver.preview", "maneuver.commit"]
+        assert calls[-1]["preview_token"] == "token-2"
+        assert calls[1]["plan"]["segments"][0]["delta_v_m_s"] == 21
+    finally:
+        if child.returncode is None:
+            child.terminate()
+            await child.wait()
+        await runner.cleanup()
+
+
+def test_godot_scene(tmp_path):
+    """The launcher, Godot, Rail, native predictions and Jolt run together."""
+    from cde2.game.flight_session import LocalFlight
+
+    binary = godot_binary()
+    if not binary:
+        pytest.skip("optional Godot 4.6 client is not installed")
+    root = Path(__file__).resolve().parents[2]
+    stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
+                            ignore=shutil.ignore_patterns(".godot"))
+    shutil.copyfile(root / "tests/godot/flight_scene.gd", stage / "scene.gd")
+    personal = tmp_path / "levels"
+    personal.mkdir()
+    (personal/"index.json").write_text(json.dumps(dict(schema="cde2.flight-levels.v1",
+        scenes=["local.json", "练习.json", "large.json"])), encoding="utf-8")
+    (personal/"local.json").write_text(json.dumps(dict(extends="stress.json", id="local",
+        prefix="LAB-", pilot="LAB-01", target="LAB-02")), encoding="utf-8")
+    (personal/"练习.json").write_text(json.dumps(dict(extends="tutorial.json", id="practice2")), encoding="utf-8")
+    (personal/"large.json").write_text(json.dumps(dict(extends="solar.json", id="many",
+        count=10000)), encoding="utf-8")
+
+    async def play():
+        host = LocalFlight(tmp_path, data_root=tmp_path)
+        assert not host.level_errors
+        env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(tmp_path / "data"),
+               "CDE2_EXAMPLES_ROOT": str(root / "examples")}
+        assert env["CDE2_FLIGHT_CATALOG_FILE"] and not env["CDE2_FLIGHT_SCENES"]
+        child = await asyncio.create_subprocess_exec(
+            binary, "--headless", "--path", str(stage), "--script", "res://scene.gd", env=env,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            out, _ = await asyncio.wait_for(child.communicate(), 75)
+            assert child.returncode == 0 and b"SCENE_CHECK true" in out and b"ERROR:" not in out, out.decode()
+        finally:
+            if child.returncode is None:
+                child.terminate()
+                await child.wait()
+            await host.close()
+        assert not host.sockets and not host.lock.locked()
+
+    asyncio.run(play())

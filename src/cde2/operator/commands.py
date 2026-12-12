@@ -77,6 +77,10 @@ class CommandFactory:
     def game(self, config: OperatorConfig) -> CommandSpec:
         return self._spec("game", [str(self.python), "-m", "cde2.game"])
 
+    def flight(self, config: OperatorConfig) -> CommandSpec:
+        return self._spec("flight", [str(self.python), "-m", "cde2.game.flight",
+                                     "--port", str(config.dashboard.web_port)])
+
     def dashboard(self, config: OperatorConfig) -> CommandSpec:
         c = config.dashboard
         argv = [str(self.python), "-m", "cde2.dashboard"]
@@ -103,6 +107,8 @@ class CommandFactory:
                     "--output-fps", _number(config.runtime.output_fps),
                     "--host", c.host, "--port", str(c.port), "--control-host", c.control_host,
                     "--control-port", str(c.control_port)]
+            if c.sim_use_rails:
+                argv += ["--rails", self.path(c.rails_path)]
             if c.realtime:
                 argv.append("--realtime")
             if c.epoch_utcgregorian:
@@ -317,6 +323,7 @@ class CommandFactory:
         builders: tuple[tuple[str, Callable[[OperatorConfig], CommandSpec]], ...] = (
             ("dashboard", self.dashboard),
             ("game", self.game),
+            ("flight", self.flight),
             ("streamer", self.streamer),
             ("jolt", self.jolt),
             ("joltBuild", self.jolt_build),

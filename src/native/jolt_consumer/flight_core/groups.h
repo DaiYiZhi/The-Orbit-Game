@@ -1,57 +1,39 @@
 #pragma once
-#include <condition_variable>
-#include <functional>
-#include <thread>
 
-namespace {
-// A process owns one bounded pool; no per-craft threads or writable shared
-// simulations. The caller is lane zero. Concurrent callers serialize here.
-class GroupPool {
-    std::mutex invocation_, mutex_;
-    std::condition_variable work_, done_;
-    std::vector<std::thread> threads_;
-    std::function<void(size_t)> task_;
-    size_t generation_=0, lanes_=1, count_=0, pending_=0;
-    bool stopping_=false;
-public:
-    GroupPool() {
-        try {
-            for (size_t lane=1;lane<4;++lane) threads_.emplace_back([this,lane] {
-                size_t seen=0;
-                std::unique_lock<std::mutex> lock(mutex_);
-                while (true) {
-                    work_.wait(lock,[&]{return stopping_ || generation_!=seen;});
-                    if (stopping_) return;
-                    seen=generation_;
-                    if (lane>=lanes_) continue;
-                    const size_t stride=lanes_, count=count_;
-                    lock.unlock();
-                    for (size_t i=lane;i<count;i+=stride) task_(i);
-                    lock.lock();
-                    if (!--pending_) done_.notify_one();
-                }
-            });
-        } catch (...) { stop(); throw; }
+int cde2_fc_group_mirror(reb_simulation* parent,reb_simulation* const* groups,size_t count,
+                         const int32_t* indices,size_t n,int commit,uint8_t* changed) {
+    if (!context(parent) || !groups || !count || count>256 || !indices || n!=parent->N || n>4096 ||
+        !changed || (commit!=0 && commit!=1)) return 1;
+    bool seen[4096]{};
+    size_t total=0;
+    for (size_t g=0;g<count;++g) {
+        if (!context(groups[g]) || parent==groups[g] || groups[g]->t!=(commit ? groups[0]->t : parent->t))
+            return 2;
+        total+=groups[g]->N;
     }
-    void stop() {
-        { std::lock_guard<std::mutex> lock(mutex_); stopping_=true; }
-        work_.notify_all();
-        for (auto& thread:threads_) if (thread.joinable()) thread.join();
+    if (total!=n) return 2;
+    for (size_t i=0;i<n;++i) {
+        if (indices[i]<0 || size_t(indices[i])>=n || seen[indices[i]]) return 2;
+        seen[indices[i]]=true;
     }
-    ~GroupPool() { stop(); }
-    void run(size_t count,size_t lanes,std::function<void(size_t)> task) {
-        std::lock_guard<std::mutex> invocation(invocation_);
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            task_=std::move(task); count_=count; lanes_=lanes; pending_=lanes-1; ++generation_;
+    size_t offset=0;
+    for (size_t g=0;g<count;++g) {
+        changed[g]=0;
+        for (size_t j=0;j<groups[g]->N;++j) {
+            auto& p=parent->particles[indices[offset++]];
+            auto& q=groups[g]->particles[j];
+            auto& dst=commit ? p : q;
+            const auto& src=commit ? q : p;
+            if (commit) { dst.ax=src.ax; dst.ay=src.ay; dst.az=src.az; }
+            if (commit || dst.x!=src.x || dst.y!=src.y || dst.z!=src.z ||
+                dst.vx!=src.vx || dst.vy!=src.vy || dst.vz!=src.vz) {
+                changed[g]=1;
+                dst.x=src.x; dst.y=src.y; dst.z=src.z;
+                dst.vx=src.vx; dst.vy=src.vy; dst.vz=src.vz;
+            }
         }
-        work_.notify_all();
-        for (size_t i=0;i<count;i+=lanes) task_(i);
-        std::unique_lock<std::mutex> lock(mutex_);
-        done_.wait(lock,[&]{return pending_==0;});
-        task_=nullptr;
     }
-};
+    return 0;
 }
 
 int cde2_fc_group_api(void* symbol) {
@@ -74,7 +56,7 @@ int cde2_fc_group_advance(reb_simulation* const* sims,size_t count,double target
     size_t particles=0;
     for (size_t i=0;i<count;++i) {
         auto* sim=sims[i]; auto* ctx=context(sim);
-        if (!ctx || !ctx->rail || ctx->after || !sim->N || sim->t!=sims[0]->t || target<sim->t ||
+        if (!ctx || !ctx->rail || ctx->force_lanes>1 || ctx->after || !sim->N || sim->t!=sims[0]->t || target<sim->t ||
             sim->integrator!=reb_simulation::REB_INTEGRATOR_IAS15 || sim->G!=0 ||
             sim->collision!=reb_simulation::REB_COLLISION_NONE || sim->N_var || sim->N_odes ||
             sim->heartbeat || sim->pre_timestep_modifications || sim->post_timestep_modifications ||
@@ -88,7 +70,7 @@ int cde2_fc_group_advance(reb_simulation* const* sims,size_t count,double target
     try {
         // Allocate the pool and every checkpoint/staging object before work.
         GroupPool* pool=nullptr;
-        if (workers>1) { static GroupPool shared_pool; pool=&shared_pool; }
+        if (workers>1) pool=&shared_pool();
         std::vector<std::unique_ptr<Transaction>> transactions;
         std::vector<std::shared_ptr<Trajectory>> staged(count);
         std::vector<int> errors(count,0);

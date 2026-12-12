@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-from .future_wire import binary_envelope, maybe_encode_future_packet
+from .future_wire import RAIL_WINDOW_FORMAT, RAIL_WINDOW_MAGIC, binary_envelope, maybe_encode_future_packet
 from . import state_frame
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -79,6 +79,7 @@ class TCPSink(AbstractContextManager):
         self.needs_baseline = False
         self.epoch = 0
         self.kinematics = False
+        self.rail_window_epoch = None
         self.frame_credit = frame_credit
         self.latest_frame = self.awaiting_frame = None
         self.activity = None
@@ -118,6 +119,7 @@ class TCPSink(AbstractContextManager):
             self.command_bytes = 0
             self.needs_baseline = self.display
             self.kinematics = False
+            self.rail_window_epoch = None
             self.broken = True
         print(f"[delivery] consumer disconnected: {reason}; command delivery may be unknown", file=sys.stderr)
         self._signal()
@@ -202,6 +204,11 @@ class TCPSink(AbstractContextManager):
         self._enqueue(state_frame.encode(rows, scale, revision, header), binary_kind="snapshot")
 
     def write_future(self, packet, args):
+        if isinstance(packet, bytes) and packet.startswith(RAIL_WINDOW_MAGIC):
+            # A tail depends on its predecessor. Keep this bounded TCP chain in
+            # order; a disconnected peer negotiates a new, independent baseline.
+            self._enqueue(packet, binary_kind="rail_window")
+            return
         self._enqueue(packet, {"mode": getattr(args, "mode", "tcp"),
                                "future_wire_format": getattr(args, "future_wire_format", "auto")})
 
@@ -241,6 +248,10 @@ class TCPSink(AbstractContextManager):
             with self.lock:
                 if value.get("type") == "display_subscribe" and value.get("kinematic_format") == state_frame.FORMAT:
                     self.kinematics = self.display
+                    if self.display and value.get("future_format") == RAIL_WINDOW_FORMAT:
+                        self.rail_window_epoch = self.epoch
+                        if self.activity is not None:
+                            self.activity.set()
                     continue
                 if self.frame_credit and value.get("type") == "kinematic_received":
                     if value.get("frame_sequence") == self.awaiting_frame:
