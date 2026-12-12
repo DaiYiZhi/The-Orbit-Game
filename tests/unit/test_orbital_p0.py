@@ -69,7 +69,8 @@ def test_benchmark_rail_policy_matches_production(tmp_path, monkeypatch):
     from pathlib import Path
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]/"tools/benchmarks"))
     from orbital_p0 import fixture
-    from cde2.streams.rails import RailDrivenReboundRuntime, RailTable, parse_args
+    from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
+    from cde2.streams.rails import RailTable, parse_args
     initial, snapshot = fixture(tmp_path, {"sources": 1})
     table = RailTable(Path(snapshot["rail"]["path"]))
     try:

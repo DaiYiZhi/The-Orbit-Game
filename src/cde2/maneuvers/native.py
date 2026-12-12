@@ -158,8 +158,6 @@ def library():
                                     ct.c_double, ct.POINTER(DisplayThrust), ct.c_char_p,
                                     ct.POINTER(DisplayJson)]),
         "display_json_free": (None, [ct.c_void_p]),
-        "send_godot_positions": (ct.c_int, [ct.c_int, ct.POINTER(ct.c_double), ct.c_size_t,
-                                            ct.c_char_p, ct.c_size_t, ct.c_int64]),
     }
     sim = ct.POINTER(rebound.Simulation)
     signatures.update(

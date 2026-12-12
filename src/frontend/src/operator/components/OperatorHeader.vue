@@ -11,9 +11,9 @@
       <div class="op-header__actions">
         <AppearanceControls />
         <span class="op-connection" :data-state="runtime.socketState"><i></i>{{ connectionLabel }}</span>
-        <button type="button" class="op-button op-button--quiet" :disabled="!config.dirty || config.saving" @click="runtime.saveConfig()">{{ config.saving ? "保存中…" : config.dirty ? "保存草稿" : "配置已保存" }}</button>
+        <button v-if="ui.route !== 'run' || config.dirty" type="button" class="op-button op-button--quiet" :disabled="!config.dirty || config.saving" @click="runtime.saveConfig()">{{ config.saving ? "保存中…" : config.dirty ? "保存草稿" : "配置已保存" }}</button>
         <button type="button" class="op-button op-button--quiet" @click="ui.toggleLogs()">日志 <span v-if="logs.entries.length" class="op-count">{{ logs.entries.length }}</span></button>
-        <button type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing)" title="停止 Dashboard、Streamer 与 Jolt 等运行组件；保留 Operator" @click="runtime.execute('system.stopAll')">停止运行组件</button>
+        <button type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing)" title="停止 Godot、实况与所有受管任务，保留 Operator" @click="runtime.execute('system.stopAll')">停止运行组件</button>
         <button type="button" class="op-button op-button--quiet" :disabled="Boolean(runtime.safetyActing)" title="停止受管进程并关闭本地 Operator" @click="runtime.execute('system.shutdown')">关闭</button>
       </div>
     </div>
@@ -38,8 +38,8 @@ import { useOperatorRuntimeStore } from "../stores/runtime";
 import { useOperatorUiStore } from "../stores/ui";
 import type { OperatorRoute, ProcessState } from "../types";
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const ui = useOperatorUiStore(); const logs = useOperatorLogsStore();
-const routes: Array<{ id: OperatorRoute; label: string }> = [{ id: "run", label: "运行" }, { id: "jolt", label: "Jolt" }, { id: "ephemeris", label: "星历" }, { id: "components", label: "组件" }];
-const statusItems = [{ key: "dashboard", label: "DB" }, { key: "streamer", label: "SIM" }, { key: "jolt", label: "JOLT" }];
+const routes: Array<{ id: OperatorRoute; label: string }> = [{ id: "run", label: "启动" }, { id: "simulation", label: "共享实况" }, { id: "jolt", label: "Jolt" }, { id: "ephemeris", label: "星历" }, { id: "components", label: "组件" }];
+const statusItems = [{ key: "flight", label: "GODOT" }, { key: "dashboard", label: "LIVE" }, { key: "streamer", label: "SIM" }, { key: "jolt", label: "JOLT" }];
 const stateLabels: Record<string, string> = { stopped: "停止", starting: "启动中", ready: "就绪", running: "运行", stopping: "停止中", succeeded: "完成", failed: "失败" };
 const stateLabel = (state?: ProcessState) => stateLabels[state || "stopped"] || state || "停止";
 const connectionLabel = computed(() => ({ connected: "事件在线", connecting: "连接中", disconnected: "事件离线" }[runtime.socketState]));

@@ -7,7 +7,7 @@ import struct
 from dataclasses import dataclass
 from operator import itemgetter
 
-from .orbital import ORBIT_KEYS
+from cde2.runtime.orbital import ORBIT_KEYS
 
 STATE_FORMAT = "cde2.live-state.v1"
 MAGIC = b"CDE2POS1"
@@ -37,7 +37,7 @@ def legacy_kinematics(frame, metadata, gravity_constant):
 
 def _python_legacy_kinematics(frame, metadata, gravity_constant):
     from .__main__ import _compute_gravity_acceleration
-    from .orbital import compute_orbital_elements
+    from cde2.runtime.orbital import compute_orbital_elements
     bodies = [{**meta, **dict(zip(FIELDS[:6], row))}
               for meta, row in zip(metadata, frame.rows.tolist(), strict=True)]
     ordered = sorted(bodies, key=lambda b: b["idx"])

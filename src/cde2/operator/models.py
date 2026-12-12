@@ -90,7 +90,6 @@ class FutureConfig:
     every: float = 60.0
     max_points: int = 24000
     workers: int = 1
-    backend: str = "native"
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +213,6 @@ class OperatorConfig:
                     "every": _json_number(self.streamer.future.every),
                     "maxPoints": str(self.streamer.future.max_points),
                     "workers": str(self.streamer.future.workers),
-                    "backend": self.streamer.future.backend,
                 },
                 "dynamicBackend": self.streamer.dynamic_backend,
                 "positionScale": _json_number(self.streamer.position_scale),
@@ -470,7 +468,6 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
                 every=r.number(future, "every", defaults.streamer.future.every, "streamer.future.every", positive=True),
                 max_points=r.integer(future, "maxPoints", defaults.streamer.future.max_points, "streamer.future.maxPoints", minimum=0),
                 workers=r.integer(future, "workers", defaults.streamer.future.workers, "streamer.future.workers", minimum=1),
-                backend=r.choice(future, "backend", defaults.streamer.future.backend, "streamer.future.backend", ("native",)),
             ),
             dynamic_backend=r.choice(streamer, "dynamicBackend", defaults.streamer.dynamic_backend, "streamer.dynamicBackend", ("rebound", "rk4", "constant")),
             position_scale=r.number(streamer, "positionScale", defaults.streamer.position_scale, "streamer.positionScale"),

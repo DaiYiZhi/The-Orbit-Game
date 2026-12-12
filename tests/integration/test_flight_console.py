@@ -15,8 +15,7 @@ from cde2.game.flight_commands import FlightCommands
 
 def test_godot_console(tmp_path):
     binary = godot_binary()
-    if not binary:
-        pytest.skip("optional Godot 4.6 client is not installed")
+    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = tmp_path / "client"
     (stage / "flight").mkdir(parents=True)

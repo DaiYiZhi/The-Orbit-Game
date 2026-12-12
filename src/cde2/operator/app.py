@@ -12,12 +12,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import webbrowser
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from weakref import WeakSet
 
-from aiohttp import WSCloseCode, WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSCloseCode, WSMsgType, web
 
 from cde2.runtime.paths import runtime_paths
 from cde2.maneuvers.model import ManeuverError, parse_plan
@@ -27,7 +26,6 @@ from cde2.operator.controller import OperatorController, OperatorError
 from cde2.operator.events import EventHub
 from cde2.operator.file_picker import NativeFilePicker
 from cde2.operator.persistence import ConfigStore
-from cde2.operator.supervisor import FINAL_STATES
 
 
 AUTH_HEADER = "X-CDE2-Operator-Token"
@@ -84,6 +82,7 @@ def create_operator_app(
     )
 
     app.router.add_get("/", _operator_page)
+    app.router.add_get("/flight/live", _flight_live)
     app.router.add_get("/operator.html", _operator_page)
     app.router.add_get(f"{API_ROOT}/bootstrap", _bootstrap)
     app.router.add_post(f"{API_ROOT}/preview", _preview)
@@ -180,6 +179,12 @@ async def _operator_page(request: web.Request) -> web.Response:
     else:
         content = injection + content
     return web.Response(text=content, content_type="text/html", headers=_no_store_headers())
+
+
+async def _flight_live(request: web.Request) -> web.Response:
+    """Loopback discovery exposes only the currently ready WebSocket port."""
+    controller = request.app[CONTROLLER_KEY]
+    return _json({"port": controller.live_port()})
 
 
 async def _bootstrap(request: web.Request) -> web.Response:
@@ -393,104 +398,59 @@ def _local_request(request: web.Request) -> bool:
 def run_operator(
     root: Path,
     port: int = 8787,
-    open_browser: bool = True,
     config_path: Path | None = None,
     *,
-    start_demo: bool = False,
     run_id: str = "",
     source_digest: str = "",
     build_config: str = "Release",
 ) -> int:
     """Run the local operator until Ctrl+C or the shutdown API is invoked."""
-    if start_demo:
-        try:
-            existing = _existing_operator_status(
-                root,
-                expected_port=port,
-                config_path=config_path,
-                expected_source_digest=source_digest,
-                expected_build_config=build_config,
-            )
-        except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
-            print(f"[operator] refusing to reuse an unverified Operator: {exc}", file=sys.stderr)
+    try:
+        existing = _existing_operator_status(
+            root,
+            expected_port=port,
+            config_path=config_path,
+            expected_source_digest=source_digest,
+            expected_build_config=build_config,
+        )
+    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
+        print(f"[operator] refusing to reuse an unverified Operator: {exc}", file=sys.stderr)
+        return 1
+    if existing is not None and existing.get("compatible") is False:
+        print("[operator] upgrading the authenticated Operator for this state directory")
+        if stop_operator(
+            root, expected_port=port, config_path=config_path, timeout=30.0,
+            expected_run_id=existing.get("runId") or "",
+            expected_instance_id=existing["instanceId"],
+        ) != 0:
             return 1
-        if existing is not None and existing.get("compatible") is False:
-            print("[operator] upgrading the authenticated Operator for this state directory")
-            if stop_operator(
-                root, expected_port=port, config_path=config_path, timeout=30.0,
-                expected_run_id=existing.get("runId") or "",
-                expected_instance_id=existing["instanceId"],
-            ) != 0:
-                return 1
-            existing = None
-        if existing is not None:
-            resumed = False
-            if not existing["completeReady"]:
-                if not existing["demoIdle"]:
-                    states = ", ".join(
-                        f"{slot}={state}"
-                        for slot, state in existing["processStates"].items()
-                    )
-                    print(
-                        "[operator] an authenticated Operator already exists but its "
-                        f"complete demo is neither ready nor idle ({states})",
-                        file=sys.stderr,
-                    )
-                    return 1
-                try:
-                    existing = _resume_existing_operator_demo(
-                        root,
-                        expected_port=port,
-                        config_path=config_path,
-                        expected_source_digest=source_digest,
-                        expected_build_config=build_config,
-                        existing=existing,
-                    )
-                except (
-                    OSError,
-                    ValueError,
-                    json.JSONDecodeError,
-                    urllib.error.URLError,
-                ) as exc:
-                    print(
-                        f"[operator] could not resume the existing idle Operator: {exc}",
-                        file=sys.stderr,
-                    )
-                    return 1
-                resumed = True
-            print(f"[operator] {existing['url']}")
-            if resumed:
-                print(
-                    "[operator] resumed the complete demo in the existing authenticated Operator"
-                )
-            print(
-                "[operator] attached read-only to an existing complete demo; "
-                "complete demo is ready"
+        existing = None
+    if existing is not None:
+        print(f"[operator] {existing['url']}")
+        print("[operator] attached read-only to an existing Operator")
+        print("[operator] launcher ready", flush=True)
+        print(
+            "[operator] attachment remains in the foreground; Ctrl+C detaches "
+            "without stopping the existing run"
+        )
+        try:
+            _wait_for_existing_operator(
+                root,
+                config_path=config_path,
+                existing=existing,
             )
+        except KeyboardInterrupt:
             print(
-                "[operator] attachment remains in the foreground; Ctrl+C detaches "
-                "without stopping the existing run"
+                "[operator] detached from the existing Operator; "
+                "the existing run was not stopped"
             )
-            try:
-                _wait_for_existing_operator(
-                    root,
-                    config_path=config_path,
-                    existing=existing,
-                )
-            except KeyboardInterrupt:
-                print(
-                    "[operator] detached from the existing complete demo; "
-                    "the existing run was not stopped"
-                )
-            return 0
+        return 0
     try:
         return asyncio.run(
             _serve_operator(
                 root,
                 port,
-                open_browser,
                 config_path,
-                start_demo=start_demo,
                 run_id=run_id,
                 source_digest=source_digest,
                 build_config=build_config,
@@ -506,10 +466,8 @@ def run_operator(
 async def _serve_operator(
     root: Path,
     port: int,
-    open_browser: bool,
     config_path: Path | None,
     *,
-    start_demo: bool = False,
     run_id: str = "",
     source_digest: str = "",
     build_config: str = "Release",
@@ -534,6 +492,7 @@ async def _serve_operator(
         await site.start()
         sockets = list(site._server.sockets) if site._server is not None else []  # type: ignore[union-attr]
         actual_port = int(sockets[0].getsockname()[1]) if sockets else port
+        app[CONTROLLER_KEY].factory.operator_port = actual_port
         state_path = _instance_state_path(app[CONTROLLER_KEY].store)
         _write_instance_state(
             state_path,
@@ -561,46 +520,16 @@ async def _serve_operator(
                 installed.append(signum)
             except (NotImplementedError, RuntimeError):
                 pass
-        if start_demo:
-            controller = app[CONTROLLER_KEY]
-            preview = controller.current_preview()
-            demo_task = asyncio.create_task(
-                controller.action({
-                    "action": "workflow.startDemo",
-                    "configRevision": controller.revision,
-                    "previewHash": preview.preview_hash,
-                }),
-                name="operator-start-demo",
-            )
-            shutdown_wait = asyncio.create_task(
-                shutdown_event.wait(), name="operator-start-demo-shutdown"
-            )
-            try:
-                done, _ = await asyncio.wait(
-                    (demo_task, shutdown_wait), return_when=asyncio.FIRST_COMPLETED
-                )
-                if shutdown_wait in done and demo_task not in done:
-                    await controller.shutdown()
-                    try:
-                        await demo_task
-                    except (OperatorError, asyncio.CancelledError):
-                        pass
-                    return 0
-                shutdown_wait.cancel()
-                try:
-                    await shutdown_wait
-                except asyncio.CancelledError:
-                    pass
-                result = await demo_task
-            except OperatorError as exc:
-                print(
-                    f"[operator] complete demo failed ({exc.code}): {exc.message}",
-                    file=sys.stderr,
-                )
-                return 1
-            print(f"[operator] {result.get('message', 'complete demo is ready')}")
-        if open_browser and os.name == "nt":
-            await asyncio.to_thread(webbrowser.open, url)
+        async with ClientSession(timeout=ClientTimeout(total=5)) as client:
+            base = f"http://127.0.0.1:{actual_port}"
+            async with client.get(base + "/", raise_for_status=True) as response:
+                await response.read()
+            async with client.get(
+                base + API_ROOT + "/bootstrap", headers={AUTH_HEADER: token}, raise_for_status=True
+            ) as response:
+                if (await response.json())["operatorInstance"]["id"] != app[INSTANCE_KEY]["id"]:
+                    raise RuntimeError("Operator identity changed before startup")
+        print("[operator] launcher ready", flush=True)
         await shutdown_event.wait()
         return 0
     finally:
@@ -747,7 +676,7 @@ def _existing_operator_status(
     expected_build_config: str,
     timeout: float = 5.0,
 ) -> dict[str, Any] | None:
-    """Return an authenticated compatible demo, or ``None`` after safe stale cleanup."""
+    """Return an authenticated compatible Operator, or ``None`` after safe stale cleanup."""
 
     root = root.resolve()
     store = ConfigStore(root, config_path)
@@ -781,27 +710,8 @@ def _existing_operator_status(
         compatible = (fingerprint == _root_fingerprint(root)
                       and state.get("sourceDigest") == expected_source_digest
                       and state.get("buildConfig") == expected_build_config)
-        processes = bootstrap.get("processes")
-        ready_slots = ("jolt", "dashboard", "streamer")
-        process_states = {
-            slot: (
-                processes[slot].get("state")
-                if isinstance(processes, dict) and isinstance(processes.get(slot), dict)
-                else None
-            )
-            for slot in ready_slots
-        }
-        process_ready = all(state == "ready" for state in process_states.values())
-        process_idle = all(state in FINAL_STATES for state in process_states.values())
-        complete_ready = process_ready and all(processes[slot].get("kind") == f"workflow.demo.{slot}" for slot in ready_slots)
-        previews = bootstrap.get("previews")
         return {
             "compatible": compatible,
-            "completeReady": complete_ready,
-            "demoIdle": process_idle,
-            "processStates": process_states,
-            "revision": bootstrap.get("revision"),
-            "previewHash": previews.get("previewHash") if isinstance(previews, dict) else None,
             "url": f"http://127.0.0.1:{port}/#token={token}",
             "runId": state.get("runId"),
             "instanceId": instance_id,
@@ -818,69 +728,6 @@ def _existing_operator_status(
         raise
 
 
-def _resume_existing_operator_demo(
-    root: Path,
-    *,
-    expected_port: int,
-    config_path: Path | None,
-    expected_source_digest: str,
-    expected_build_config: str,
-    existing: dict[str, Any],
-    timeout: float = 30.0,
-) -> dict[str, Any]:
-    """Start the complete demo inside one verified, fully idle Operator."""
-
-    if existing.get("completeReady") is True:
-        return existing
-    if existing.get("demoIdle") is not True:
-        raise ValueError("the existing Operator demo is not fully idle")
-    revision = existing.get("revision")
-    preview_hash = existing.get("previewHash")
-    token = existing.get("token")
-    instance_id = existing.get("instanceId")
-    port = existing.get("port")
-    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
-        raise ValueError("the existing Operator returned an invalid config revision")
-    if not isinstance(preview_hash, str) or not preview_hash:
-        raise ValueError("the existing Operator returned no command preview hash")
-    if not isinstance(token, str) or not token:
-        raise ValueError("the existing Operator has no authentication token")
-    if port != expected_port:
-        raise ValueError("the existing Operator port changed before resume")
-
-    response = _operator_request(
-        f"http://127.0.0.1:{port}{API_ROOT}/actions",
-        token=token,
-        timeout=timeout,
-        payload={
-            "action": "workflow.startDemo",
-            "configRevision": revision,
-            "previewHash": preview_hash,
-        },
-    )
-    if response.get("ok") is not True or response.get("action") != "workflow.startDemo":
-        raise ValueError("the existing Operator did not acknowledge complete-demo startup")
-
-    deadline = time.monotonic() + min(max(timeout, 0.1), 30.0)
-    while True:
-        refreshed = _existing_operator_status(
-            root,
-            expected_port=expected_port,
-            config_path=config_path,
-            expected_source_digest=expected_source_digest,
-            expected_build_config=expected_build_config,
-            timeout=min(5.0, max(0.1, timeout)),
-        )
-        if refreshed is None or refreshed.get("instanceId") != instance_id:
-            raise ValueError("the verified Operator changed while resuming the demo")
-        if refreshed.get("completeReady") is True:
-            return refreshed
-        if time.monotonic() >= deadline:
-            states = refreshed.get("processStates")
-            raise ValueError(f"the existing Operator did not become ready: {states}")
-        time.sleep(0.1)
-
-
 def _wait_for_existing_operator(
     root: Path,
     *,
@@ -892,7 +739,7 @@ def _wait_for_existing_operator(
 
     The attachment never calls the shutdown API and never removes ownership
     state.  Its only purpose is to preserve the public foreground ``start``
-    contract when a compatible complete demo was already running.  A caller's
+    contract when a compatible Operator was already running.  A caller's
     ``KeyboardInterrupt`` therefore detaches only this process.
     """
 
@@ -929,11 +776,11 @@ def _wait_for_existing_operator(
             ):
                 time.sleep(poll_interval)
                 continue
-            print("[operator] existing complete demo stopped; attachment closed")
+            print("[operator] existing Operator stopped; attachment closed")
             return
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(
-                f"[operator] existing complete demo is no longer verifiable; "
+                f"[operator] existing Operator is no longer verifiable; "
                 f"attachment closed ({exc})"
             )
             return
@@ -945,12 +792,12 @@ def _wait_for_existing_operator(
             or state.get("token") != token
         ):
             print(
-                "[operator] the attached complete demo was replaced; "
+                "[operator] the attached Operator was replaced; "
                 "attachment closed without stopping either run"
             )
             return
         if _state_process_definitely_dead(state):
-            print("[operator] existing complete demo stopped; attachment closed")
+            print("[operator] existing Operator stopped; attachment closed")
             return
         time.sleep(poll_interval)
 
@@ -1084,16 +931,8 @@ def _resolve_static_root(root: Path) -> Path:
     if not candidate.is_absolute():
         candidate = root / candidate
     candidate = candidate.resolve()
-    missing = [
-        name for name in ("index.html", "operator.html")
-        if not (candidate / name).is_file()
-    ]
-    if missing:
-        names = ", ".join(missing)
-        raise ValueError(
-            f"{STATIC_ROOT_ENV} must name a built frontend directory containing "
-            f"index.html and operator.html; missing {names} under {candidate}"
-        )
+    if not (candidate / "operator.html").is_file():
+        raise ValueError(f"{STATIC_ROOT_ENV} must contain operator.html under {candidate}")
     return candidate
 
 

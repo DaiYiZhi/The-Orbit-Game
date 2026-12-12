@@ -195,7 +195,8 @@ def observed_child(connection, snapshot=None, request=None):
 
 
 def freeze(config):
-    from cde2.streams.rails import RailTable, RailDrivenReboundRuntime, parse_args, rail_snapshot, source_gravity_constant
+    from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
+    from cde2.streams.rails import RailTable, parse_args, rail_snapshot, source_gravity_constant
     from cde2.maneuvers.service import ManeuverService
     from cde2.maneuvers.model import Units
     from cde2.maneuvers.preview import FrozenSnapshot

@@ -362,11 +362,26 @@ func test():
 	model.advance(6.0)
 	check(not model.playing and absf(model.tip().z)<1e-6,"plane overshoot")
 	win.return_menu()
-	win.enter("live")
+	await win.ask_live()
+	var prompt = win.get_children().filter(func(c): return c is ConfirmationDialog and c.title=="连接共享实况")
+	check(prompt.size()==1,"live service discovery failed")
+	prompt[0].confirmed.emit()
+	await process_frame
+	check(not is_instance_valid(prompt[0]),"confirmation leaked")
 	check(model.offset==0. and model.delta==20. and model.burn==Vector3.UP,"live draft inherited tutorial settings")
 	if not await until(func(): return feed.ready and feed.tracks.size()==3 and feed.clock==20.0,"waiting for real Dashboard socket"):
 		return
 	check_timeline()
+	var form := preload("res://flight/spawn_dialog.gd").new()
+	win.add_child(form)
+	form.setup(win,"earth",3.986e14)
+	form.custom.button_pressed = true
+	form.fields.x.value = -7000.
+	form.fields.vy.value = 7123.75
+	form.fields.fuel_mass_kg.value = 50.
+	var packet := form.packet()
+	check(packet.x==-7000000. and packet.vy==7123.75 and packet.fuel_mass_kg==50. and packet.frame_body_id=="earth","relative SI conversion")
+	form.queue_free()
 	check(model.selected=="" and model.partner=="" and model.pilot=="","implicit live command roles")
 	win.action("select","a")
 	check(not model.review.groups.any(func(g): return g.id=="a"),"shared selection implicitly showed a track")

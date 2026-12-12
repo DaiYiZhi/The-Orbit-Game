@@ -363,7 +363,7 @@ def test_internal_driver_exposes_only_current_low_level_commands() -> None:
         ["doctor"], ["source-digest"], ["bootstrap-python"],
         ["bootstrap-frontend"], ["build"], ["build-jolt"], ["check"],
         ["test", "--quick"], ["test", "--full"], ["verify-build"],
-        ["release-gate"], ["start", "--no-browser"], ["run-jolt"],
+        ["release-gate"], ["start"], ["run-jolt"],
         ["exec", "--", "python", "-m", "cde2.dashboard"],
     )
     for arguments in commands:
@@ -978,12 +978,12 @@ def test_start_requires_live_wsl_build_verification() -> None:
           "live verification binds both WSL digests to the selected Windows installation")
 
 
-def test_dashboard_browser_failure_is_nonfatal_after_readiness() -> None:
+def test_operator_browser_failure_is_nonfatal_after_readiness() -> None:
     launcher = _read(ROOT / "tools/runtime/run.ps1")
-    browser, start = launcher.split("function Open-Cde2Dashboard", 1)[1].split("function Invoke-Cde2InstalledStart", 1)
+    browser, start = launcher.split("function Open-Cde2Operator", 1)[1].split("function Invoke-Cde2InstalledStart", 1)
     check(
-        start.index("$ready = $true") < start.index("if (-not $NoBrowser)") < start.index("Open-Cde2Dashboard -Url $dashboardUrl"),
-        "only a ready interactive start requests the Dashboard URL",
+        start.index("$ready = $true") < start.index("if (-not $NoBrowser)") < start.index("Open-Cde2Operator -Url $operatorUrl"),
+        "only a ready interactive start requests the Operator URL",
     )
     check("Start-Process -FilePath $Url -Verb Open" in browser and "Write-Warning" in browser,
           "the launcher delegates the URL to the Windows shell and reports browser failures")
@@ -991,9 +991,9 @@ def test_dashboard_browser_failure_is_nonfatal_after_readiness() -> None:
         return
     with tempfile.TemporaryDirectory(prefix="cde2-browser-") as temporary:
         probe = Path(temporary) / "browser-probe.ps1"
-        probe.write_text("function Open-Cde2Dashboard" + browser + r'''
+        probe.write_text("function Open-Cde2Operator" + browser + r'''
 $ErrorActionPreference = "Stop"
-$url = "http://127.0.0.1:8788"
+$url = "http://127.0.0.1:8787/#token=private"
 $log = Join-Path $PSScriptRoot "$PID.browser.log"
 function Start-Process {
     [CmdletBinding()]
@@ -1002,13 +1002,13 @@ function Start-Process {
     if ($script:rejectUrl) { throw "No HTTP association" }
 }
 $script:rejectUrl = $false
-Open-Cde2Dashboard -Url $url -DiagnosticPath $log
+Open-Cde2Operator -Url $url -DiagnosticPath $log
 if (Test-Path -LiteralPath $log) { throw "Successful launch produced an error log" }
 $script:rejectUrl = $true
-Open-Cde2Dashboard -Url $url -DiagnosticPath $log
+Open-Cde2Operator -Url $url -DiagnosticPath $log
 $message = [IO.File]::ReadAllText($log)
-if (-not ($message.Contains($url) -and $message.Contains("No HTTP association"))) { throw $message }
-Open-Cde2Dashboard -Url $url -DiagnosticPath (Join-Path $PSScriptRoot "missing/browser.log")
+if ($message.Contains($url) -or -not $message.Contains("launcher is running")) { throw $message }
+Open-Cde2Operator -Url $url -DiagnosticPath (Join-Path $PSScriptRoot "missing/browser.log")
 Write-Output "BROWSER_FAILURE_RETURNED"
 ''', encoding="utf-8")
         for executable in _powershell_executables():
@@ -1276,7 +1276,7 @@ def main() -> None:
         test_atomic_windows_replacement_updates_existing_targets_without_null_backups,
         test_windows_installation_is_double_addressed_and_integrity_checked,
         test_start_requires_live_wsl_build_verification,
-        test_dashboard_browser_failure_is_nonfatal_after_readiness,
+        test_operator_browser_failure_is_nonfatal_after_readiness,
         test_state_root_reaches_installed_runtime_and_rejects_mounted_windows_state,
         test_temp_and_ephemeris_roots_reach_the_installed_runtime,
         test_jolt_build_uses_first_party_consumer_and_third_party_engine,

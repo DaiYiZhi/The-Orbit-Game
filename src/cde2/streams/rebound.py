@@ -614,8 +614,7 @@ def future_trails_packet(sim: Any, args: argparse.Namespace, copy_sim: bool = Tr
 
 
 def future_trails_payload(sim: Any, args: argparse.Namespace, copy_sim: bool = True, *, cancelled=None) -> dict[str, Any] | bytes | None:
-    binary = (should_write_binary_future(getattr(args, "mode", "stdout"), getattr(args, "future_wire_format", "auto"))
-              and str(getattr(args, "future_backend", "native") or "native").lower() == "native")
+    binary = should_write_binary_future(getattr(args, "mode", "stdout"), getattr(args, "future_wire_format", "auto"))
     return _future_trails(sim, args, copy_sim, binary=binary, cancelled=cancelled)
 
 
@@ -863,6 +862,8 @@ def apply_add_body_command(sim: Any, args: argparse.Namespace, command: dict[str
                 "source": "web",
                 "dynamic": True,
                 "restricted_nbody": True,
+                "maneuver_dry_mass_kg": max(1.0, _command_float(command, "dry_mass_kg", 850.0)),
+                "maneuver_fuel_mass_kg": max(0.0, _command_float(command, "fuel_mass_kg", 100.0)),
                 "frame_mode": frame_mode or "inertial",
                 "frame_idx": frame_idx if frame is not None else None,
                 "frame_body_id": command.get("frame_body_id"),
@@ -1244,7 +1245,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--future-workers", type=int, default=1, help="Accepted for launcher parity; native REBOUND future prediction uses one simulation copy.")
     parser.add_argument("--future-wire-format", choices=("auto", "json", "binary"), default="json", help="Wire format for future_trails on TCP.")
     parser.add_argument("--tcp-delivery", choices=("reliable", "display"), default="reliable", help="Display permits bounded telemetry coalescing and reconnect; reliable never drops physical samples.")
-    parser.add_argument("--future-backend", choices=("native",), default="native")
     parser.add_argument("--input-units", choices=("auto", "cm", "m", "km"), default="auto", help="Physical source units; metadata wins and conflicts are rejected.")
     # --- 输出模式 ---
     parser.add_argument("--mode", choices=("stdout", "file", "tcp", "udp"), default="stdout",

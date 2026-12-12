@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 
-from cde2.dashboard.orbital import compute_orbital_elements
+from cde2.runtime.orbital import compute_orbital_elements
 from cde2.maneuvers.model import cross, dot, norm, orbital_basis, unit, vec
 from cde2.runtime.time_basis import time_basis_from_epoch
 

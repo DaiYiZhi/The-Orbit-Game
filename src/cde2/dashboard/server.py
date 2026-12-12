@@ -139,7 +139,7 @@ def _json_text(value: Any) -> str:
         return json.dumps(_json_safe(value), ensure_ascii=False, allow_nan=False)
 
 
-class DashboardServer:
+class LiveServer:
     def __init__(
         self,
         port: int = 8765,
@@ -147,7 +147,6 @@ class DashboardServer:
     ):
         self.port = port
         self.command_handler = command_handler
-        self._static_dir: Path | None = None
         self.clients: set[web.WebSocketResponse] = set()
         self._client_state: dict[web.WebSocketResponse, _Client] = {}
         self._lock = threading.Lock()
@@ -477,12 +476,7 @@ class DashboardServer:
     def _run(self) -> None:
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        self._static_dir = _static_directory()
-
-        self._app = web.Application()
-        self._app.router.add_get("/", self._index)
-        self._app.router.add_static("/static", self._static_dir)
-        self._app.router.add_get("/ws", self._ws_handler)
+        self._app = self.application()
 
         self._runner = web.AppRunner(self._app)
         self._loop.run_until_complete(self._runner.setup())
@@ -491,12 +485,30 @@ class DashboardServer:
         # exposure merely to make Windows localhost forwarding work.
         site = web.TCPSite(self._runner, "127.0.0.1", self.port)
         self._loop.run_until_complete(site.start())
-        print(f"[dashboard] http://localhost:{self.port}")
+        print(f"[dashboard] ws://127.0.0.1:{self.port}/ws", flush=True)
         self._loop.run_forever()
 
+    def application(self) -> web.Application:
+        app = web.Application()
+        app.router.add_get("/ws", self._ws_handler)
+        app.router.add_get("/health", self._health)
+        return app
+
+    async def _health(self, request: web.Request) -> web.Response:
+        return web.Response(text="CDE2 live")
+
+
+class DashboardServer(LiveServer):
+    """The optional web client adds static files to the live data service."""
+
+    def application(self) -> web.Application:
+        app = super().application()
+        self._static_dir = _static_directory()
+        app.router.add_get("/", self._index)
+        app.router.add_static("/static", self._static_dir)
+        return app
+
     async def _index(self, request: web.Request) -> web.StreamResponse:
-        if self._static_dir is None:
-            raise RuntimeError("dashboard server has not been started")
         if "v" not in request.query:
             stamp = int((self._static_dir / "index.html").stat().st_mtime)
             target = request.rel_url.with_query({**request.query, "v": str(stamp)})

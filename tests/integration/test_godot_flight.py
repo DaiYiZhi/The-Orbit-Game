@@ -1,4 +1,4 @@
-"""Exercise the native flight window against a real Dashboard and a fixture producer."""
+"""Exercise the native flight window against the stream-only gateway and a fixture producer."""
 import asyncio
 import dataclasses
 import json
@@ -10,7 +10,7 @@ from aiohttp import web
 import numpy as np
 import pytest
 
-from cde2.dashboard.server import DashboardServer
+from cde2.dashboard.server import LiveServer
 from cde2.dashboard.state_wire import FIELDS, ORBIT_KEYS
 from cde2.game import godot_binary
 from cde2.operator.commands import CommandFactory
@@ -19,18 +19,17 @@ from cde2.runtime.future_wire import RAIL_WINDOW_MAGIC, pack_future_rows
 from cde2.runtime.state_frame import KinematicFrame, encode
 
 
-def test_flight_port_and_process_slot(tmp_path):
+def test_flight_launcher_is_independent_of_dashboard_port(tmp_path):
     config = default_config(tmp_path)
     config = dataclasses.replace(config, dashboard=dataclasses.replace(config.dashboard, web_port=17331))
     spec = CommandFactory(tmp_path).flight(config)
     assert spec.kind == "flight"
-    assert spec.argv[-4:] == ("-m", "cde2.game.flight", "--port", "17331")
+    assert spec.argv[-4:] == ("-m", "cde2.game.flight", "--operator-port", "8787")
 
 
 def test_godot_flight(tmp_path):
     binary = godot_binary()
-    if not binary:
-        pytest.skip("optional Godot 4.6 client is not installed")
+    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))
@@ -78,10 +77,14 @@ async def _play(binary, stage):
                                        generation="test", limit=100), trails=trails)
         return pack_future_rows(header, np.asarray(data, dtype="<f8").tobytes(), RAIL_WINDOW_MAGIC)
 
-    server = DashboardServer(command_handler=command)
+    server = LiveServer(command_handler=command)
     server._loop = asyncio.get_running_loop()
-    app = web.Application()
-    app.router.add_get("/ws", server._ws_handler)
+    app = server.application()
+
+    async def discover(request):
+        return web.json_response({"port": runner.addresses[0][1]})
+
+    app.router.add_get("/flight/live", discover)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -94,8 +97,9 @@ async def _play(binary, stage):
     server.broadcast(rail(1, 1, 4))
     child = await asyncio.create_subprocess_exec(
         binary, "--headless", "--path", str(stage), "--script", "res://verify.gd",
-        "--", str(runner.addresses[0][1]), env={**os.environ, "XDG_DATA_HOME": str(stage.parent / "data"),
-                                              "CDE2_EXAMPLES_ROOT": str(Path(__file__).resolve().parents[2] / "examples")},
+        env={**os.environ, "XDG_DATA_HOME": str(stage.parent / "data"),
+             "CDE2_OPERATOR_PORT": str(runner.addresses[0][1]),
+             "CDE2_EXAMPLES_ROOT": str(Path(__file__).resolve().parents[2] / "examples")},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     try:
@@ -123,8 +127,7 @@ def test_godot_scene(tmp_path):
     from cde2.game.flight_session import LocalFlight
 
     binary = godot_binary()
-    if not binary:
-        pytest.skip("optional Godot 4.6 client is not installed")
+    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))

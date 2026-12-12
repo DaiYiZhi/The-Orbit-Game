@@ -1,6 +1,5 @@
-export type OperatorRoute = "run" | "jolt" | "ephemeris" | "components";
+export type OperatorRoute = "run" | "simulation" | "jolt" | "ephemeris" | "components";
 export type ProcessState = "stopped" | "starting" | "ready" | "running" | "stopping" | "succeeded" | "failed";
-export type ServiceState = "unknown" | "checking" | "online" | "degraded" | "offline";
 
 export interface Availability {
   available: boolean;
@@ -38,7 +37,6 @@ export interface StreamFutureConfig {
   every: string;
   maxPoints: string;
   workers: string;
-  backend: "native";
 }
 
 export interface StreamerConfig {
@@ -141,6 +139,7 @@ export interface PreviewBundle {
 
 export interface ProcessSnapshot {
   key: string;
+  kind?: string;
   label?: string;
   state: ProcessState;
   runId?: string;
@@ -172,7 +171,6 @@ export interface BootstrapResponse {
   authHeader?: string;
   platform?: OperatorPlatform;
   capabilities?: OperatorCapabilities;
-  services?: OperatorServices;
   operatorInstance?: { id: string; rootFingerprint: string };
 }
 
@@ -194,7 +192,7 @@ export interface FilePickResponse {
 }
 
 export type OperatorAction =
-  | "workflow.startRealtime" | "workflow.startDemo" | "workflow.startGame" | "process.stopGame"
+  | "workflow.startRealtime" | "workflow.startDemo" | "workflow.stopRealtime" | "workflow.stopDemo"
   | "workflow.startFlight" | "process.stopFlight"
   | "process.startDashboard" | "process.stopDashboard"
   | "process.startStreamer" | "process.stopStreamer"
@@ -207,15 +205,6 @@ export interface OperatorCapabilities {
   filePicker: Availability;
   openExternal: Availability;
   actions: Partial<Record<OperatorAction, Availability>>;
-}
-
-export interface OperatorServices {
-  maneuvers: { backend: "native" };
-}
-
-export interface ServiceRefreshResponse {
-  capabilities?: OperatorCapabilities;
-  services: Partial<OperatorServices>;
 }
 
 export interface ActionRequest {
@@ -235,7 +224,6 @@ export interface ActionResponse {
   config?: OperatorConfig;
   revision?: number;
   previews?: PreviewBundle;
-  services?: Partial<OperatorServices>;
   [key: string]: unknown;
 }
 
@@ -258,10 +246,6 @@ export const DEFAULT_OPERATOR_CAPABILITIES: OperatorCapabilities = {
   actions: {},
 };
 
-export const UNKNOWN_OPERATOR_SERVICES: OperatorServices = {
-  maneuvers: { backend: "native" },
-};
-
 export const EMPTY_CONFIG: OperatorConfig = {
   runtimeProfile: "wsl",
   runtime: { timeScale: "1.0", outputFps: "30", paused: false },
@@ -274,7 +258,7 @@ export const EMPTY_CONFIG: OperatorConfig = {
     source: "rebound", inputUnits: "auto", inputPath: "examples/inputs/many_body_100.bin", railsPath: "data/rails/solar_system_de440.trk",
     simEntities: "10000", simUseRails: false, displayLimit: "512",
     snapshot: "-1", integrator: "", dt: "", epochUtcGregorian: "", tEnd: "3600", dtOut: "0.1",
-    future: { horizon: "3600", samples: "720", every: "60", maxPoints: "24000", workers: "1", backend: "native" },
+    future: { horizon: "3600", samples: "720", every: "60", maxPoints: "24000", workers: "1" },
     dynamicBackend: "rebound", positionScale: "1.0", radiusScale: "1.0", defaultRadius: "0.02",
     objectLayer: "MOVING", includeStatic: true, realtime: true, timeScale: "1.0", mode: "tcp",
     outputPath: "temp/ephemeris/outputs/rebound_jolt.jsonl", host: "127.0.0.1", port: "7777", controlHost: "127.0.0.1", controlPort: "7778",

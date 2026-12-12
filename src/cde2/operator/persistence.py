@@ -196,7 +196,6 @@ class ConfigStore:
             old_future = legacy.get("streamer", {}).get("future", {})
             if isinstance(old_future, dict) and old_future.get("gmatUnits") in {"cm", "m", "km"}:
                 migrated["streamer"]["inputUnits"] = old_future["gmatUnits"]
-            migrated["streamer"]["future"]["backend"] = "native"
             config, issues = parse_config(migrated, self.root)
             if issues:
                 joined = "; ".join(f"{issue.path}: {issue.message}" for issue in issues[:5])

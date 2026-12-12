@@ -24,7 +24,7 @@ IDEMPOTENT_STATES = frozenset(("starting", "ready", "running"))
 FINAL_STATES = frozenset(("stopped", "succeeded", "failed"))
 SLOTS = (
     "dashboard", "streamer", "jolt", "jolt_build",
-    "spice_download", "spice_list", "ephemeris_convert", "game", "flight",
+    "spice_download", "spice_list", "ephemeris_convert", "flight",
 )
 CONFLICTS = {
     "jolt": frozenset(("jolt_build",)),
@@ -346,7 +346,7 @@ class ProcessSupervisor:
             if current and current.state == "stopping":
                 raise ProcessStopping(f"{slot} is stopping; wait for its run to finish")
             if current and current.state in IDEMPOTENT_STATES:
-                if _same_command(current.command, command):
+                if current.command == command:
                     current.start_claims.add(claim_id)
                     return current, False
                 raise RestartRequired(current.snapshot())
@@ -643,10 +643,6 @@ class ProcessSupervisor:
         snapshot["key"] = key
         snapshot["slot"] = selected.slot
         return snapshot
-
-
-def _same_command(left: CommandSpec, right: CommandSpec) -> bool:
-    return left.argv == right.argv and left.cwd == right.cwd and left.visible == right.visible
 
 
 def _utc_now() -> str:

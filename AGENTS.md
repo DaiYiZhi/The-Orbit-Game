@@ -78,7 +78,7 @@ documented gate from Windows:
 ```
 
 `test` needs a current matching build; it does not rebuild. `test -Quick` is
-for the edit loop and never replaces the full gate. Missing/skipped Playwright,
+for the edit loop and never replaces the full gate. Missing/skipped Godot headless tests, Playwright,
 real Jolt TCP e2e, or native maneuver acceptance is failure. Maneuver acceptance
 includes REBOUND/Rail TCP execution, preview/live agreement, revision boundaries,
 fuel accounting, prediction crash isolation, and 100 preview/commit/execution
@@ -149,9 +149,12 @@ intentional action.
 `start` runs a verified immutable installation. All listeners stay on
 `127.0.0.1`. Unknown port owners cause failure; port numbers alone never
 authorize termination. Keep run ID/PID ownership evidence; `Ctrl+C` and `stop`
-may stop only components proven to belong to the current run. Readiness requires
-installation identity, Operator, Dashboard, JSONL stream, Jolt listener/client,
-and binary producer checks before opening the Dashboard or reporting success.
+may stop only components proven to belong to the current run. Default startup verifies
+installation identity, the Operator launcher page and authenticated bootstrap.
+Flight waits for Godot readiness. Shared live data requires a healthy stream
+gateway, configured control listener and producer catalog. The optional full
+demo also requires Dashboard, JSONL, Jolt listener/client and binary producer
+checks through the first physics update.
 On partial failure, roll back only this invocation's processes in reverse order.
 
 REBOUND is the orbital integrator; native maneuvers use vendored IAS15 without

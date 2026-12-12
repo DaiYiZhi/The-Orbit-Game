@@ -16,7 +16,7 @@
 .\cde2.ps1 start
 ```
 
-默认完整演示继续使用无量纲 `many_body_100.bin`。进行物理机动时，在
+按需启动的完整演示使用无量纲 `many_body_100.bin`。进行物理机动时，在
 Operator 中停止当前工作负载，打开组件配置，选择：
 
 | 设置 | 值 |
@@ -26,10 +26,9 @@ Operator 中停止当前工作负载，打开组件配置，选择：
 | Integrator | `ias15` |
 | Input units | `auto` |
 | t end | 至少 `3600` 秒 |
-| Future backend | `native` |
 | Time scale | 首次试用建议 `1` |
 
-保存配置，启动使用当前配置的用户工作流，然后打开 Dashboard。
+保存配置，在「组件」里依次启动 Dashboard 和 Streamer，然后打开 Dashboard。
 “完整演示”动作使用固定示例，不采用这里的用户输入。
 
 1. 在机动面板选择 `ship`，点击“暂停并规划”，等待运行时确认暂停。
@@ -475,10 +474,14 @@ R/T/N 或 X/Y/Z 对应，中心时钟沿轨道切线改变点火时刻。侧栏�
 需要完整预览。被天体遮挡时可点击「定位节点」改变视角。手动草稿可选松手后
 自动重新预览，选窗候选需手动预览。
 
-本机 Godot 的 `flight.window` 和 `maneuver.preview` 需要当前暂停帧的整数
+手动计划支持惯性或 RTN 脉冲，以及给定时长、起始和结束推力的线性燃烧。编辑器遇到多段推力曲线、方向曲线、目标点或 VNB 等未支持的输入时保留原草稿。`maneuver.save/list/load` 使用同一个 DataRoot 计划库，保存副本分配新 ID，载入不会调度执行。
+
+修订预览显式发送 `replace_active=true`，沿用执行中的计划 ID，版本加一，`effective_time_s` 必须在未来。节点时间相对该边界。完整预览和隔离 Jolt 复核通过后，确认发送 `maneuver.update`。中止需要当前计划 ID、版本和 `confirmed=true`。执行历史和燃料消耗不可撤销。
+
+本机 Godot 的 `flight.window`、`maneuver.preview` 和 `maneuver.abort` 需要当前暂停帧的整数
 `basis_frame_sequence`、`basis_context_revision` 和 `origin_revision`。
 从候选格点生成计划时，`constraint` 也保留选窗时的三项值。服务端先核对会话和帧，
-再将与当前时刻相差不超过 8 个浮点间隔的 `effective_time_s`、候选 `epoch_s`
+对于普通草稿，再将与当前时刻相差不超过 8 个浮点间隔的 `effective_time_s`、候选 `epoch_s`
 还原为服务端时刻。节点的 `start_s` 仍相对该时刻。实际换帧、换原点或计划变更后须重新预览。
 时间滑块在拖动期间只处理相对窗口起点的秒数。点火边界可通过节点 ID 和事件侧精确查询。
 

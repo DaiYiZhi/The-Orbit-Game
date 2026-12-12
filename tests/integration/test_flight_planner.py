@@ -14,18 +14,18 @@ def command(planner, key, name, **fields):
                                body_id="SC-37", **fields))
 
 
-def preview(planner, nodes, **fields):
+def preview(planner, nodes, *, key="verify", revision=1, delay=0., **fields):
     w = planner.world
-    plan = dict(schema="cde2.maneuver-plan.v1", id="manual", revision=1, body_id="SC-37",
+    plan = dict(schema="cde2.maneuver-plan.v1", id="manual", revision=revision, body_id="SC-37",
                 scene_frame=w.flight.units.frame, segments=nodes)
-    first = command(planner, "verify", "maneuver.preview", plan=plan, effective_time_s=w.time_s,
+    first = command(planner, key, "maneuver.preview", plan=plan, effective_time_s=w.time_s+delay,
                     samples=121, reference_body_id="earth", view_reference_body_id="SC-64",
                     watch_ids=["SC-24", "SC-58"], **fields)
     assert first.get("queued"), first
     deadline = time.monotonic()+30
     while time.monotonic() < deadline:
         for result in planner.poll():
-            if result.get("request_id") == "verify" and not result.get("progress"):
+            if result.get("request_id") == key and not result.get("progress"):
                 assert result["ok"], result.get("error")
                 return result
         time.sleep(.01)
@@ -140,3 +140,69 @@ def test_transfer_review(velocity, distance):
             assert report["contact"]["shapes"] == ["hull","hull"]
             assert result["preview"]["times_s"][-1] == report["contact"]["time_s"]
             assert not world.events and not world.locked
+
+
+def test_local_draft_finite_burn_revision_boundary_and_abort(tmp_path):
+    from cde2.maneuvers.storage import PlanStore
+    from cde2.game.flight_session import FlightSession
+    import asyncio
+
+    world = FlightWorld()
+    world.service.store = PlanStore(tmp_path)
+    session = FlightSession(world, tmp_path / "flight")
+    planner = session.planner
+    pilot = "SC-37"
+    try:
+        session.handle(dict(type="command", command="flight.roles", request_id="pilot",
+                            stream_instance_id=world.session_id, pilot=pilot, target_id="SC-64"))
+        def request(key, name, **fields):
+            return dict(type="command", command="maneuver."+name, request_id=key, body_id=pilot,
+                        stream_instance_id=world.session_id, basis_frame_sequence=world.frame,
+                        basis_context_revision=world.service.context_revision,
+                        origin_revision=world.origin_revision, **fields)
+
+        burn = dict(id="burn", kind="burn", start_s=0., duration_s=12., isp_s=1200.,
+                    direction=dict(mode="vector", vector=[0., 1., 0.]),
+                    thrust_curve=[dict(t_s=0., thrust_n=100.), dict(t_s=12., thrust_n=150.)])
+        plan = dict(schema="cde2.maneuver-plan.v1", id="manual", revision=1, body_id=pilot,
+                    scene_frame=world.flight.units.frame, segments=[burn])
+        assert session.handle(request("save", "save", plan=plan))["saved"]["id"] == "manual"
+        assert session.handle(request("list", "list"))["plans"][0]["id"] == "manual"
+        template = session.handle(request("load", "load", plan_id="manual"))["plan"]
+        assert template["segments"][0]["kind"] == "burn"
+        assert not world.flight.executions
+        assert not command(planner, "cli", "maneuver.save", plan=plan, source="cli")["ok"]
+        initial = world.flight.crafts[pilot].fuel_mass_kg
+        first = preview(planner, template["segments"], horizon_s=16.)
+        assert first["review"]["fuel_kg"] > 0 and world.flight.crafts[pilot].fuel_mass_kg == initial
+        assert session.handle(request("put", "commit", preview_token=first["preview_token"]))["ok"]
+        world.step(1.)
+        spent = world.flight.crafts[pilot].fuel_mass_kg
+        assert spent < initial
+        replacement = request("change", "preview", plan=dict(plan, revision=2), replace_active=True,
+                              effective_time_s=world.time_s+2., horizon_s=17., samples=121)
+        assert session._bound_request(replacement)
+        assert not session.handle(dict(replacement, effective_time_s=world.time_s))["ok"]
+        assert not session.handle(dict(replacement, basis_frame_sequence=0))["ok"]
+        second = preview(planner, [burn], key="second", revision=2, delay=2., replace_active=True, horizon_s=17.)
+        token = second["preview_token"]
+        assert not session.handle(request("wrong", "commit", preview_token=token))["ok"]
+        assert session.handle(request("apply", "update", preview_token=token))["accepted_nodes"] == ["burn"]
+        assert world.flight.executions[pilot].plan.revision == 1
+        assert world.flight.replacements[pilot][0] == pytest.approx(3.)
+        old = request("old", "abort", confirmed=True, plan_id="manual", revision=1)
+        world.step(3.)
+        assert world.flight.executions[pilot].plan.revision == 2
+        assert world.flight.history[-1]["replaced_at_s"] == pytest.approx(3.)
+        assert not session.handle(old)["ok"]
+        abort = request("stop", "abort", plan_id="manual", revision=2)
+        assert not session.handle(abort)["ok"]
+        remaining = world.flight.crafts[pilot].fuel_mass_kg
+        assert remaining < spent
+        assert session.handle(dict(abort, request_id="confirmed", confirmed=True))["ok"]
+        assert world.flight.executions[pilot].status == "aborted"
+        world.step(1.)
+        assert world.flight.crafts[pilot].fuel_mass_kg == pytest.approx(remaining)
+        assert not session.handle(request("replay", "update", preview_token=token))["ok"]
+    finally:
+        asyncio.run(session.close())

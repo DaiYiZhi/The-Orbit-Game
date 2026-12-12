@@ -16,10 +16,10 @@ from .flight_session import LocalFlight
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, required=True)
-    port = parser.parse_args().port
+    parser.add_argument("--operator-port", type=int, required=True)
+    port = parser.parse_args().operator_port
     if not 1 <= port <= 65535:
-        parser.error("invalid Dashboard port")
+        parser.error("invalid Operator port")
     binary = godot_binary()
     if not binary:
         raise RuntimeError("Install Godot 4.6 in WSL or set CDE2_GODOT")
@@ -42,17 +42,17 @@ def main() -> None:
         pass
 
 
-async def run_client(binary, staged, port, examples):
+async def run_client(binary, staged, operator_port, examples):
     host = LocalFlight(staged.parent, data_root=runtime_paths().data_root)
     try:
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(staged.parent / "data"),
                "CDE2_FLIGHT_REPORTS": str(runtime_paths().temp_root / "reports" / "godot-flight"),
-               "CDE2_EXAMPLES_ROOT": str(examples)}
+               "CDE2_OPERATOR_PORT": str(operator_port), "CDE2_EXAMPLES_ROOT": str(examples)}
         child = await asyncio.create_subprocess_exec(
-            binary, "--path", str(staged), "res://flight/main.tscn", "--", str(port), env=env)
+            binary, "--path", str(staged), "res://flight/main.tscn", env=env)
         try:
             status = await child.wait()
-            if status > 0:
+            if status != 0:
                 raise SystemExit(status)
         finally:
             if child.returncode is None:

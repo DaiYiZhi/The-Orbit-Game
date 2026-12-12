@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from aiohttp import web, WSMsgType
 
 from cde2.maneuvers.future import ManeuverFuture
+from cde2.maneuvers.storage import PlanStore
 from cde2.runtime.state_frame import encode
 from .flight_benchmark import BenchmarkRun, preview_command
 from .flight_commands import FlightCommands
@@ -282,6 +283,14 @@ class FlightSession:
                 if isinstance(packet.get(name), list):
                     packet[name] = [w.time_s if current(t) else t for t in packet[name]]
             return packet
+        if packet["command"] == "maneuver.abort":
+            return packet
+        if packet.get("replace_active") is True:
+            boundary = packet.get("effective_time_s")
+            if (type(boundary) not in (float, int) or not math.isfinite(boundary)
+                    or not w.time_s < boundary <= w.end_s or "constraint" in packet or "port_mm_s" in packet):
+                return None
+            return packet
         if not current(packet.get("effective_time_s")):
             return None
         packet = dict(packet, effective_time_s=w.time_s)
@@ -321,7 +330,7 @@ class FlightSession:
         if name == "flight.step":
             self._start_step(packet)
             return ack
-        if name in ("flight.window", "maneuver.preview"):
+        if name in ("flight.window", "maneuver.preview", "maneuver.abort"):
             bound = self._bound_request(packet)
             if bound is None:
                 return w.service._packet(packet, ok=False, code="stale_preview",
@@ -550,6 +559,7 @@ class LocalFlight:
         self.directory = directory
         self.secret = secrets.token_urlsafe(32)
         self.level_errors = []
+        self.data_root = data_root
         self.scenes = scene_index(data_root=data_root, on_error=self.level_errors.append)
         self.lock = asyncio.Lock()
         self.sockets = set()
@@ -594,6 +604,8 @@ class LocalFlight:
                     raise ValueError("场景不可用")
                 world = FlightWorld(scene, scenes=self.scenes)
                 try:
+                    if self.data_root is not None:
+                        world.service.store = PlanStore(self.data_root)
                     session = FlightSession(world, self.directory / world.session_id)
                 except Exception:
                     world.close()

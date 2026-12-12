@@ -228,15 +228,6 @@ CDE2_API int cde2_fc_display_json(const Cde2DisplayBody* catalog, const double* 
                                  Cde2DisplayJson* result);
 CDE2_API void cde2_fc_display_json_free(void* owner);
 
-/* Send one Godot position frame followed by its JSONL state on the caller's
- * connected stream socket. xyz points to count contiguous native FP64 triples
- * in catalog order; state_line is state_size UTF-8 bytes including its LF.
- * timeout_ms is a whole-frame deadline (-1 blocking, 0 nonblocking).
- * Returns 0 or a positive errno; a transport failure may leave a partial
- * frame on the stream. The caller retains ownership of the fd and array. */
-CDE2_API int cde2_fc_send_godot_positions(int fd, const double* xyz, size_t count,
-                                         const char* state_line, size_t state_size, int64_t timeout_ms);
-
 #ifdef __cplusplus
 }
 #endif

@@ -8,7 +8,7 @@ an alternative startup workflow.
 For installation, use [windows-wsl-install.md](windows-wsl-install.md). For
 build/test policy, use [build-test.md](build-test.md).
 
-## Running the complete demo
+## Running the launcher
 
 Build first, then start from the Windows source root:
 
@@ -80,9 +80,11 @@ data, including formally adopted Rail inputs under logical `data/rails/`.
 
 ## Startup sequence and readiness
 
-The Windows launcher starts the installed WSL runtime, which starts the loopback Operator and invokes
-`workflow.startDemo`. The Operator performs fixed-port admission before
-starting anything, then starts and verifies components in this order:
+The installed Operator binds only 127.0.0.1:8787 on startup. It checks the launcher page and authenticated bootstrap identity before printing its readiness marker. Windows opens the authenticated Operator URL unless `-NoBrowser` is set. A browser launch failure leaves the service running. Repeated starts attach read-only to the same instance and preserve idle, partial and running workloads.
+
+`workflow.startRealtime` starts the stream-only gateway and producer on demand. It requires the JSONL listener, a successful CDE2 response from `/health`, the configured control listener and a fresh producer catalog. The gateway exposes `/ws` without serving HTML or loading web assets. The Operator returns only the ready gateway port or null at loopback `GET /flight/live`. Closing a client leaves the producer running. `workflow.stopRealtime` and `workflow.stopDemo` accept `params.runs` keyed by slot and verify the observed workflow run IDs. Independent flight and processing tasks keep running.
+
+The optional browser diagnostic `workflow.startDemo` checks fixed ports and starts the following components in order.
 
 1. Start the `JoltConsumer` binary listener on `127.0.0.1:7780`.
 2. Wait for the Dashboard JSONL listener on `127.0.0.1:7777` and its HTTP server.
@@ -91,10 +93,7 @@ starting anything, then starts and verifies components in this order:
 
 Readiness requires the control listener's bind confirmation, a fresh body catalog
 received by the Dashboard, and Jolt's first successful physics update on a full live snapshot.
-The Windows launcher then prints both URLs and asks the Windows default browser
-to open the Dashboard unless `-NoBrowser` was requested. If Windows rejects
-the URL, the foreground runtime stays ready. The launcher prints the address
-and saves the Windows error under `%LOCALAPPDATA%\CDE2\logs\runtime\*.browser.log`.
+Use the Dashboard button in the diagnostics section to open the demo.
 The Operator response fields `runId` and
 `joltStreamerRunId` identify the same producer run.
 
@@ -111,7 +110,7 @@ checks.
 | `127.0.0.1:7778` | live REBOUND runtime control | request/response JSON |
 | `127.0.0.1:7780` | JoltConsumer stream listener | CDE2 binary frames |
 | `http://127.0.0.1:8787` | Operator UI/API | HTTP/WebSocket |
-| `http://127.0.0.1:8788` | Dashboard UI/stream | HTTP/WebSocket |
+| `http://127.0.0.1:8788` | On-demand stream or optional Dashboard | HTTP/WebSocket |
 
 Every endpoint is loopback-only.
 
@@ -138,7 +137,7 @@ or boundary settings retain their original behavior.
 
 ### Godot flight viewer
 
-Operator action `workflow.startFlight` launches the independent `flight` process slot using the active Dashboard port, with the saved port as fallback. The launcher stages the installed Godot project in disposable storage. `process.stopFlight` requires the slot's run ID. The legacy ten-ship launcher explicitly loads `res://encounter.tscn` and retains G3P1.
+Operator action `workflow.startFlight` stages the installed Godot project in disposable storage and waits for the window's readiness message. `process.stopFlight` requires its run ID. Choosing shared live mode discovers the current WebSocket port from the Operator. The private local flight listener remains separate.
 
 The menu reads [scene summaries](../examples/levels/README.md) before world creation. The launcher supplies a random loopback port and per-launch key to its child. The first message on `/flight` authenticates and selects a local scene. Each new connection owns a fresh Rail/IAS15 world, Jolt session, command permissions and prediction workers. Ending the connection releases them. A scene restart keeps the seed and changes the session ID. Local connection loss returns to the menu without automatic command replay.
 
@@ -162,7 +161,7 @@ Intermediate KIN1 samples have `step_id`, full FP64 state rows and metadata delt
 
 Commands carry a request ID and stream instance ID. The routing field `target` remains `streamer`. `flight.roles` uses `pilot` and `target_id`. `flight.point` carries the piloted `body_id`, a monotone sequence and either an inertial direction or `align_to`. `flight.lock` requires the current pair and a Boolean `allowed`. Authority validates the pilot and session for each physical action. See [window and preview semantics](native-maneuvers.md).
 
-The shared live source subscribes directly to the Dashboard loopback WebSocket, including JSON, POS1, KIN1 and FT1/FT2/FT3. Conversion to meters requires metadata. A single RTN impulse requires a paused capable stream, fresh preview and explicit confirmation. Center distance cannot produce contact events. Missing attitude is unknown. The separate lunar tutorial uses a static DE440 background and an analytic local exercise. It does not send physical commands.
+The shared live source subscribes directly to the gateway loopback WebSocket, including JSON, POS1, KIN1 and FT1/FT2/FT3. Conversion to meters requires metadata. The shared Godot creation dialog accepts a circular orbit or a relative Cartesian state (km and m/s). It serializes position, velocity and radius in stream units. Dry mass and fuel stay in kg, independent of the REBOUND particle mass. A single RTN impulse requires a paused capable stream, fresh preview and explicit confirmation. Center distance cannot produce contact events. Missing attitude is unknown. The separate lunar tutorial uses a static DE440 background and an analytic local exercise. It does not send physical commands.
 
 #### Local stress scene
 
@@ -196,26 +195,11 @@ Each UTF-8 JSONL request has `v=1`, `request_id`, `session_id`, `op` and `args`.
 
 External connections share one read scope, with separate pointing-suggestion and maneuver-preview grants per ship. Suggestions must reference the current pilot, frame and context. The independent preview service reserves the execution token on the server. `result` retrieves the correlated outcome without resubmission. External clients have no role, clock, point, grant, approval or commit operations. See [terminal usage, constraints and examples](godot-flight/cli.md).
 
-### Godot encounter snapshots
-
-The authenticated loopback game connection carries JSON control lines and binary position frames in TCP order. Client commands still use UTF-8 JSON followed by LF.
-
-| Server record | Contents and ordering |
-|---|---|
-| `op=catalog` (JSONL) | Starts a session, follows a reset, or replaces the roster after removal. `session` identifies the encounter. The ordered `bodies` array gives each row's `id`, `name`, `radius` and `primary`. The first catalog of each session also gives `ship_visuals` (stable ID bindings, type definitions and the default ship type). |
-| `G3P1` (binary) | Four ASCII magic bytes, a little-endian uint32 body count, then that many catalog-ordered XYZ triples of little-endian IEEE 754 binary64 metres. Payload length is exactly `24 * count`; the count includes planets. The C++ sender writes directly from the accepted position buffer. |
-| `op=state` (JSONL) | Commits the preceding position frame together with time, controls, fuel, encounter outcome, preview and events. After a catalog, its first position frame and state arrive before the client presents the new roster. HUD-only changes such as speed or preview readiness send just this line. |
-| Error (JSONL) | A command error is delivered at its place in stream order. |
-
-Read records at their boundaries: a binary XYZ component may contain the LF byte. Position updates follow accepted simulation time; between updates the receiver retains the last committed positions. A paused simulation with unchanged controls and preview produces no new state messages. The client also accepts the earlier full JSONL snapshots for replay. `remaining_delta_v_m_s` remains the player's ideal impulse budget, or null after removal. Maneuver execution requires a fresh preview and explicit confirmation. [Ship type catalog](../resources/ships/catalog.json) · [C++ position sender](../src/native/jolt_consumer/flight_core/godot_stream.cpp)
-
-For each accepted step the game bulk-reads REBOUND positions and sends the Jolt process one binary frame with one little-endian FP64 row per spacecraft (radius, start XYZ, end XYZ). The native consumer chooses the sweep axis with the fewest overlapping intervals and also considers a frame translating with the fleet's median displacement when the best axis retains more than half the pairs. It checks touching bounds inclusively and performs the final relative sphere casts in the same process. Hits carry roster indices, a contact fraction and an end-overlap flag. A frame terminator and candidate count complete the reply. The game maps indices back to stable IDs and applies hits in simulation-time and ID order before advancing. [Frame bridge](../src/cde2/game/contacts.py) · [Native broad phase](../src/native/jolt_consumer/encounter_sweep.h) · [Performance review](parallel-performance.md)
-
 ### Dashboard delivery under load
 
 #### sim_core orbital constellation
 
-In Operator, choose **运行实时可视化 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the complete demo is running, use **停止演示组件** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
+In Operator, choose **共享实况 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the complete demo is running, use **停止演示组件** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
 
 Select **加载标准 Rail 星历（太阳系）** to use an adopted CDE2TRK1 or CDE2TRK2 file. Both Operator configuration pages accept the logical path `data/rails/solar_system_de440.trk`. With zero initial spacecraft the catalog contains the Rail bodies. Positive counts start on orbital shells around the moving Earth. The native Rail world uses DOP853, inherits the file epoch and ends at coverage expiry. With realtime pacing and at most 64 spacecraft the outer tick can cover up to 60 simulation seconds.
 

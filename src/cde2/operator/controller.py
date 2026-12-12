@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import datetime, timezone
 import json
 import math
 import os
@@ -16,9 +15,8 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Callable, Mapping
 
-from cde2.runtime.source_revision import git_source_revision, source_revision_state
 from cde2.runtime.timing import send_control_command
 from cde2.game import godot_binary
 
@@ -61,13 +59,13 @@ from cde2.operator.supervisor import (
 
 SAFE_ACTIONS = frozenset((
     "process.stopDashboard", "process.stopStreamer", "process.stopJolt",
-    "process.stopJoltBuild", "process.stopGame", "process.stopFlight",
+    "process.stopJoltBuild", "process.stopFlight", "workflow.stopRealtime", "workflow.stopDemo",
     "ephemeris.stop",
     "system.stopAll", "system.shutdown", "system.openDashboard",
 ))
 
 ALL_ACTIONS = SAFE_ACTIONS | frozenset((
-    "workflow.startRealtime", "workflow.startDemo", "workflow.startGame", "workflow.startFlight",
+    "workflow.startRealtime", "workflow.startDemo", "workflow.startFlight",
     "process.startDashboard", "process.startStreamer", "process.startJolt", "process.buildJolt",
     "ephemeris.downloadKernels", "ephemeris.listKernels", "ephemeris.convert",
     "ephemeris.useDownloadKeys", "ephemeris.useReboundOutput", "ephemeris.useRailsOutput",
@@ -135,16 +133,27 @@ class OperatorController:
         self._workflow_lock = asyncio.Lock()
         self._workflow_cancel = asyncio.Event()
         self._last_positive_scale = max(1e-12, self.config.runtime.time_scale)
+
     async def initialize(self) -> None:
         if self.supervisor.child_runs:
             await asyncio.to_thread(self.supervisor.child_runs.recover)
         if self.load_diagnostic:
             await self.supervisor.log("operator", None, f"config recovery: {self.load_diagnostic}")
+
     def current_preview(self) -> CommandPreview:
         return self.factory.preview(self.config)
 
+    def live_port(self) -> int | None:
+        gateway = self.supervisor.record("dashboard")
+        producer = self.supervisor.record("streamer")
+        if not gateway or gateway.state != "ready" or not producer or producer.state != "ready":
+            return None
+        return gateway.active_config.dashboard.web_port
+
     def dashboard_url(self) -> str:
         record = self.supervisor.record("dashboard")
+        if record and record.state in ACTIVE_STATES and "--stream-only" in record.command.argv:
+            return ""
         config = record.active_config if record and record.state in ACTIVE_STATES else self.config
         return f"http://127.0.0.1:{config.dashboard.web_port}"
 
@@ -161,7 +170,6 @@ class OperatorController:
             "authHeader": "X-CDE2-Operator-Token",
             "platform": self.platform_info(),
             "capabilities": self.capabilities(),
-            "services": {"maneuvers": {"backend": "native"}},
         }
 
     def platform_info(self) -> dict[str, str]:
@@ -189,7 +197,7 @@ class OperatorController:
             action: {"available": True} for action in sorted(ALL_ACTIONS)
         }
         if not godot_binary():
-            actions["workflow.startGame"] = actions["workflow.startFlight"] = {
+            actions["workflow.startFlight"] = {
                 "available": False, "reason": "请在 WSL 安装 Godot 4.6，或通过 CDE2_GODOT 指定可执行文件。",
             }
         if not (self.root / "tools" / "build" / "dev.py").is_file():
@@ -275,7 +283,6 @@ class OperatorController:
             "action": action,
             "processes": self.supervisor.snapshots(),
             "dashboardUrl": self.dashboard_url(),
-            "services": {"maneuvers": {"backend": "native"}},
         }
         if result:
             payload.update(result)
@@ -319,18 +326,22 @@ class OperatorController:
             return await self._start_realtime(params)
         if action == "workflow.startDemo":
             return await self._start_demo(params)
+        if action in ("workflow.stopRealtime", "workflow.stopDemo"):
+            return await self._stop_workflow(action == "workflow.stopDemo", params)
         if action == "workflow.startFlight":
-            dashboard = self.supervisor.record("dashboard")
-            config = dashboard.active_config if dashboard and dashboard.state in ACTIVE_STATES else self.config
-            record, created = await self._start("flight", self.factory.flight(config), config, params)
-            return {"runId": record.run_id, "created": created}
+            record, created = await self._start("flight", self.factory.flight(self.config), self.config, params)
+            try:
+                if record.state != "ready":
+                    await self._wait_for_process_log(record, "CDE2 flight ready", "Godot")
+                    if not await self.supervisor.mark_ready("flight", record.run_id):
+                        raise OperatorError(409, "flight_stopped", "Godot exited during startup")
+            except (Exception, asyncio.CancelledError):
+                if created:
+                    await self._rollback([("flight", record.run_id)])
+                raise
+            return {"runId": record.run_id, "created": created, "message": "Godot 飞行窗口已就绪"}
         if action == "process.stopFlight":
             return await self._stop("flight", run_id)
-        if action == "workflow.startGame":
-            record, created = await self._start("game", self.factory.game(self.config), self.config, params)
-            return {"runId": record.run_id, "created": created}
-        if action == "process.stopGame":
-            return await self._stop("game", run_id)
         if action == "process.startDashboard":
             spec = self.factory.dashboard(self.config)
             if self._should_preflight("dashboard", spec, params):
@@ -439,12 +450,7 @@ class OperatorController:
             return True
         if current.state == "stopping":
             raise ProcessStopping(f"{slot} is stopping; wait for its run to finish")
-        same = (
-            current.command.argv == spec.argv
-            and current.command.cwd == spec.cwd
-            and current.command.visible == spec.visible
-        )
-        if same:
+        if current.command == spec:
             return False
         if params.get("forceRestart") is not True:
             raise RestartRequired(current.snapshot())
@@ -477,6 +483,24 @@ class OperatorController:
         if slot is None:
             raise OperatorError(409, "run_conflict", "runId does not match an active job")
         return await self._stop(slot, run_id)
+
+    async def _stop_workflow(self, demo: bool, params: Mapping[str, Any]) -> dict[str, Any]:
+        prefix = "workflow.demo." if demo else "workflow."
+        slots = ("jolt", "dashboard", "streamer") if demo else ("dashboard", "streamer")
+        targets = [
+            (slot, record.run_id) for slot in slots
+            if (record := self.supervisor.record(slot)) and record.state in ACTIVE_STATES
+            and record.kind == prefix + slot
+        ]
+        if not targets or params.get("runs") != dict(targets):
+            raise RunConflict("workflow runs have changed")
+        if self._workflow_lock.locked():
+            self._workflow_cancel.set()
+        async with self._command_lock:
+            failures = await self._rollback(targets)
+        if failures:
+            raise OperatorError(500, "stop_failed", "workflow stop failed", details={"failures": failures})
+        return {"message": "演示已停止" if demo else "共享实况已停止"}
 
     async def _start_realtime(self, params: Mapping[str, Any]) -> dict[str, Any]:
         if self._workflow_lock.locked():
@@ -527,7 +551,6 @@ class OperatorController:
                     raise OperatorError(409, "streamer_stopped", "streamer was stopped during startup")
                 if self._workflow_cancel.is_set():
                     raise asyncio.CancelledError
-                url = self.dashboard_url()
                 dashboard_current = self.supervisor.record("dashboard")
                 streamer_current = self.supervisor.record("streamer")
                 if (
@@ -543,8 +566,7 @@ class OperatorController:
                 return {
                     "runId": streamer.run_id,
                     "dashboardRunId": dashboard.run_id,
-                    "dashboardUrl": url,
-                    "message": "realtime visualization is ready",
+                    "message": "共享实况已就绪，可从 Godot 菜单连接",
                 }
             except asyncio.CancelledError as exc:
                 failures = await self._rollback(created)
@@ -849,7 +871,7 @@ class OperatorController:
                 raise asyncio.CancelledError
             if record.state in FINAL_STATES:
                 raise OperatorError(409, "dashboard_failed", record.error or "dashboard exited during startup")
-            url = f"http://127.0.0.1:{config.web_port}/"
+            url = f"http://127.0.0.1:{config.web_port}/health"
             if await _http_reachable(url):
                 return
             if asyncio.get_running_loop().time() >= deadline:
@@ -932,6 +954,8 @@ class OperatorController:
 
     async def _open_dashboard(self, params: Mapping[str, Any]) -> dict[str, Any]:
         record = self.supervisor.record("dashboard")
+        if record and record.state in ACTIVE_STATES and "--stream-only" in record.command.argv:
+            raise OperatorError(409, "stream_only", "共享实况未提供网页，请从 Godot 菜单连接。")
         created = False
         if record is None or record.state not in ACTIVE_STATES:
             async with self._command_lock:
@@ -1356,9 +1380,7 @@ async def _http_reachable(url: str) -> bool:
     def check() -> bool:
         try:
             with urllib.request.urlopen(url, timeout=0.25) as response:
-                return 200 <= int(response.status) < 500
-        except urllib.error.HTTPError as exc:
-            return 200 <= int(exc.code) < 500
+                return response.status == 200 and response.read(32) == b"CDE2 live"
         except Exception:
             return False
 
@@ -1489,43 +1511,6 @@ def _next_available(preferred: int, host: str, attempts: int = 100) -> int | Non
         if _port_available(host, port):
             return port
     return None
-
-
-def _connect_host(host: str) -> str:
-    return "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-
-
-def _open_path(path: Path) -> None:
-    if os.name == "nt":
-        os.startfile(path)  # type: ignore[attr-defined]
-    else:
-        raise RuntimeError("opening host folders is unavailable outside native Windows")
-
-
-def _git_revision(root: Path) -> str:
-    return git_source_revision(root)
-
-
-def _service_signature(status: Mapping[str, Any]) -> tuple[Any, ...]:
-    return (
-        status.get("state"),
-        status.get("ready"),
-        status.get("code"),
-        status.get("message"),
-        status.get("checkedAt"),
-        status.get("endpoint"),
-        status.get("bridgeVersion"),
-        status.get("runtimeVersion"),
-        status.get("sourceCommit"),
-        status.get("sourceDigest"),
-        status.get("localSourceCommit"),
-        status.get("localSourceDigest"),
-        status.get("sourceDirty"),
-        status.get("localSourceDirty"),
-        tuple(status.get("capabilities") or ()),
-        status.get("queueDepth"),
-        status.get("generation"),
-    )
 
 
 def _bsp_load_sort_key(value: str) -> tuple[int, str]:

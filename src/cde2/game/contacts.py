@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
@@ -16,45 +15,36 @@ import numpy as np
 from cde2.runtime.paths import runtime_paths
 
 
-_MAGIC = b"CDE2ENC1"
-_FLIGHT_MAGIC = b"CDE2FLT1"
+_MAGIC = b"CDE2FLT1"
 _INTERVAL = struct.Struct("<dd")
 _COUNT = struct.Struct("<I")
-_PAIR = struct.Struct("<8d")
 _HIT = struct.Struct("<IIdI")
 _TOTAL = struct.Struct("<Q")
 _MARKER = 0xffffffff
 _MAX_BODIES = 65536
 
 
-@dataclass(frozen=True)
-class Contact:
-    time_s: float
-    bodies: tuple[str, str]
-
-
 class JoltContacts:
-    def __init__(self, executable: Path | None = None, *, flight=False):
+    def __init__(self, executable: Path | None = None):
         program = executable or os.environ.get("CDE2_JOLT_EXECUTABLE") or runtime_paths().app_root / "bin/JoltConsumer"
-        self.flight = flight
         self._lock = Lock()
-        self.process = subprocess.Popen([str(program), "--flight-frames" if flight else "--encounter-frames"], bufsize=0,
+        self.process = subprocess.Popen([str(program), "--flight-frames"], bufsize=0,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.last_candidate_count = 0
         try:
             os.set_blocking(self.process.stdin.fileno(), False)
-            if self._read_exact(len(_MAGIC)) != (_FLIGHT_MAGIC if flight else _MAGIC):
-                raise RuntimeError("Unexpected Jolt encounter protocol")
+            if self._read_exact(len(_MAGIC)) != _MAGIC:
+                raise RuntimeError("Unexpected Jolt Flight protocol")
         except BaseException:
             self.close()
             raise
 
     def _read(self, size):
         if not select.select([self.process.stdout], [], [], 5)[0]:
-            raise RuntimeError("Jolt encounter query timed out")
+            raise RuntimeError("Jolt Flight query timed out")
         data = os.read(self.process.stdout.fileno(), size)
         if not data:
-            raise RuntimeError("Jolt encounter process exited before completing a frame")
+            raise RuntimeError("Jolt Flight process exited before completing a frame")
         return data
 
     def _read_exact(self, size):
@@ -68,22 +58,18 @@ class JoltContacts:
         remaining = memoryview(data).cast("B")
         while remaining:
             if not select.select([], [fd], [], 5)[1]:
-                raise RuntimeError("Jolt encounter input timed out")
+                raise RuntimeError("Jolt Flight input timed out")
             sent = os.write(fd, remaining)
             remaining = remaining[sent:]
 
-    def _hits(self, request, payload, *, interval=None, owners=None):
+    def _hits(self, body_count, payload, *, interval, owners):
         """Drain one reply completely before allowing another frame onto the pipe."""
-        if (interval is not None) != self.flight:
-            raise ValueError("Wrong Jolt query mode")
-        body_count = 2 if request == _MARKER else request
         try:
-            self._write(_COUNT.pack(request))
-            if self.flight:
-                self._write(interval)
-                self._write(owners)
+            self._write(_COUNT.pack(body_count))
+            self._write(interval)
+            self._write(owners)
             self._write(payload)
-            if self.flight and self._read_exact(_INTERVAL.size) != interval:
+            if self._read_exact(_INTERVAL.size) != interval:
                 raise RuntimeError("Jolt reply belongs to a different interval")
             tail = b""
             while True:
@@ -96,45 +82,21 @@ class JoltContacts:
                         if b == 0:  # Progress during a long search without hits.
                             continue
                         if b != _MARKER:
-                            raise RuntimeError("Invalid Jolt encounter control record")
+                            raise RuntimeError("Invalid Jolt Flight control record")
                         footer = data[offset:]
                         if len(footer) > _TOTAL.size:
-                            raise RuntimeError("Trailing bytes in Jolt encounter reply")
+                            raise RuntimeError("Trailing bytes in Jolt Flight reply")
                         footer += self._read_exact(_TOTAL.size - len(footer))
                         self.last_candidate_count, = _TOTAL.unpack(footer)
                         return
                     if not (a < b < body_count and 0.0 <= fraction <= 1.0 and touching in (0, 1)):
-                        raise RuntimeError("Invalid Jolt encounter contact")
+                        raise RuntimeError("Invalid Jolt Flight contact")
                     yield a, b, fraction, bool(touching)
                 tail = data[offset:]
         except BaseException:
             # A partially written request or partially consumed reply cannot be retried.
             self.close()
             raise
-
-    def cast(self, radius_a, radius_b, start, end):
-        """Query an individual relative trajectory directly (no world-space broad phase)."""
-        values = (radius_a, radius_b, *start, *end)
-        if not all(map(math.isfinite, values)):
-            raise ValueError("Non-finite encounter geometry")
-        result = (-1.0, False)
-        for _, _, fraction, touching in self._hits(_MARKER, _PAIR.pack(*values)):
-            result = (fraction, touching)
-        return result
-
-    def between_frame(self, ids, rows, start_s, step_s):
-        """Send one contiguous little-endian FP64 (radius, start.xyz, end.xyz) frame."""
-        if len(ids) > _MAX_BODIES:
-            raise ValueError("Encounter frame exceeds the Jolt body limit")
-        if rows.shape != (len(ids), 7) or rows.dtype != np.dtype("<f8") or not rows.flags.c_contiguous:
-            raise ValueError("Invalid encounter frame buffer")
-        if len(ids) < 2:
-            self.last_candidate_count = 0
-            return []
-        contacts = [Contact(start_s + fraction * step_s, (ids[a], ids[b]))
-                    for a, b, fraction, _ in self._hits(len(ids), rows)]
-        contacts.sort(key=lambda event: (event.time_s, event.bodies))
-        return contacts
 
     def shapes(self, keys, owners, rows, start_s, end_s):
         """Run a stateless Jolt sweep. Keys are (stable body ID, shape ID)."""
@@ -155,19 +117,6 @@ class JoltContacts:
         # Never prefer capture over a simultaneous hull strike.
         results.sort(key=lambda hit: (hit["time_s"], "hull" not in hit["shapes"], hit["bodies"]))
         return results
-
-    def between(self, radii, before, after, start_s, step_s):
-        """Mapping-based entry point for callers without a packed encounter frame."""
-        ids = tuple(radii)
-        if len(ids) < 2:
-            self.last_candidate_count = 0
-            return []
-        rows = np.empty((len(ids), 7), dtype="<f8")
-        for i, key in enumerate(ids):
-            rows[i] = (radii[key], *before[key], *after[key])
-        if not np.isfinite(rows).all() or np.any(rows[:, 0] < 0):
-            raise ValueError("Invalid encounter geometry")
-        return self.between_frame(ids, rows, start_s, step_s)
 
     def close(self):
         self.process.stdin.close()

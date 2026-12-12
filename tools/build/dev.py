@@ -1775,7 +1775,6 @@ def command_start(
     source_root: Path,
     config: str,
     *,
-    no_browser: bool = False,
     run_id: str = "",
     source_identity: dict[str, object] | None = None,
     shadow_verified: bool = False,
@@ -1814,9 +1813,7 @@ def command_start(
     start_env["CDE2_DATA_ROOT"] = str(root / "temp" / "runtime-data")
     start_env["CDE2_STATE_ROOT"] = str(root / "temp" / "operator")
     start_env["CDE2_JOLT_EXECUTABLE"] = str(_manifest_jolt_artifact(root, manifest_path))
-    arguments = [sys.executable, "-m", "cde2.operator", "--start-demo"]
-    if no_browser:
-        arguments.append("--no-browser")
+    arguments = [sys.executable, "-m", "cde2.operator"]
     if run_id:
         arguments.extend(("--run-id", run_id))
     run_checked(arguments, root=root, label="start CDE2 Operator", env=start_env)
@@ -2307,11 +2304,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     start.add_argument("--config", choices=BUILD_CONFIGS, default=default_build_config())
     start.add_argument(
-        "--no-browser",
-        action="store_true",
-        help="Do not ask the launcher to open the Operator URL in a browser.",
-    )
-    start.add_argument(
         "--run-id",
         default="",
         help=argparse.SUPPRESS,
@@ -2412,7 +2404,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root,
                 source_root,
                 args.config,
-                no_browser=args.no_browser,
                 run_id=args.run_id,
                 source_identity=source_identity,
                 shadow_verified=prepared.shadow_verified,

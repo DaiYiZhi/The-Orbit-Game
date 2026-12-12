@@ -1,4 +1,4 @@
-"""Earth–Moon encounter for the native Godot client."""
+"""Godot Flight launcher and local simulation sessions."""
 
 import os
 from pathlib import Path

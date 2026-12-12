@@ -248,7 +248,7 @@ function Invoke-Cde2InstalledDoctor {
     Write-Host "[doctor] installed runtime is ready" -ForegroundColor Green
 }
 
-function Open-Cde2Dashboard {
+function Open-Cde2Operator {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [Parameter(Mandatory = $true)][string]$DiagnosticPath
@@ -257,7 +257,7 @@ function Open-Cde2Dashboard {
         Start-Process -FilePath $Url -Verb Open -ErrorAction Stop
     }
     catch {
-        $message = "[start] The demo is running. Open $Url in your browser. Windows could not open the default browser: $($_.Exception.Message)"
+        $message = "[start] The launcher is running. Open the Operator URL printed above. Windows could not open the default browser."
         Write-Warning $message
         try { [IO.File]::WriteAllText($DiagnosticPath, $message) }
         catch { Write-Warning "[start] Could not write the browser diagnostic to $DiagnosticPath." }
@@ -288,25 +288,23 @@ function Invoke-Cde2InstalledStart {
         $ready = $false
         while ($true) {
             $stdout = Read-Cde2Log -Path $stdoutPath
-            if (-not $ready -and $stdout.Contains("complete demo is ready")) {
+            if (-not $ready -and $stdout.Contains("[operator] launcher ready")) {
                 $ready = $true
                 $operatorMatch = [Regex]::Match($stdout, 'http://127\.0\.0\.1:8787/#token=[A-Za-z0-9_-]+')
-                $operatorUrl = if ($operatorMatch.Success) { $operatorMatch.Value } else { "http://127.0.0.1:8787" }
-                $dashboardUrl = "http://127.0.0.1:8788"
-                Write-Host "[start] Dashboard: $dashboardUrl" -ForegroundColor Green
-                Write-Host "[start] Operator:  $operatorUrl" -ForegroundColor Green
-                Write-Host "[start] Runtime:   $runtimeDigest"
-                Write-Host "[start] Jolt events remain in Jolt/Operator logs; they are not forwarded to the Dashboard yet."
+                if (-not $operatorMatch.Success) { throw "The Operator did not return an authenticated launcher URL." }
+                $operatorUrl = $operatorMatch.Value
+                Write-Host "[start] Operator: $operatorUrl" -ForegroundColor Green
+                Write-Host "[start] Runtime:  $runtimeDigest"
                 if (-not $NoBrowser) {
                     $browserLog = Join-Path $logRoot "$runtimeDigest-$runId.browser.log"
-                    Open-Cde2Dashboard -Url $dashboardUrl -DiagnosticPath $browserLog
+                    Open-Cde2Operator -Url $operatorUrl -DiagnosticPath $browserLog
                 }
                 Write-Host "[start] Press Ctrl+C to stop components owned by this run."
             }
             $process.Refresh()
             if ($process.HasExited) { break }
             if (-not $ready -and [DateTime]::UtcNow -ge $deadline) {
-                throw "The installed CDE2 demo did not become ready within 180 seconds."
+                throw "The installed CDE2 launcher did not become ready within 180 seconds."
             }
             Start-Sleep -Milliseconds 250
         }

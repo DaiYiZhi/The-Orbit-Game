@@ -65,8 +65,8 @@ class CommandPreview:
 class CommandFactory:
     def __init__(self, root: Path, python: Path | None = None) -> None:
         self.root = root.resolve()
+        self.operator_port = 8787
         self.python = (python or Path(sys.executable)).resolve()
-        self.powershell = "powershell.exe" if os.name == "nt" else "pwsh"
         paths = runtime_paths()
         self.data_root = paths.data_root
         self.ephemeris_root = paths.ephemeris_root
@@ -74,12 +74,9 @@ class CommandFactory:
         self.artifact_root = paths.artifact_root
         self.temp_root = paths.temp_root
 
-    def game(self, config: OperatorConfig) -> CommandSpec:
-        return self._spec("game", [str(self.python), "-m", "cde2.game"])
-
     def flight(self, config: OperatorConfig) -> CommandSpec:
         return self._spec("flight", [str(self.python), "-m", "cde2.game.flight",
-                                     "--port", str(config.dashboard.web_port)])
+                                     "--operator-port", str(self.operator_port)])
 
     def dashboard(self, config: OperatorConfig) -> CommandSpec:
         c = config.dashboard
@@ -131,7 +128,7 @@ class CommandFactory:
                 "--control-port", str(c.control_port),
                 "--mode", c.mode,
             ]
-            self._future_args(argv, config, include_backend=False)
+            self._future_args(argv, config)
         else:
             argv = [str(self.python), "-m", "cde2.streams.rebound"]
             if c.input_path:
@@ -153,7 +150,7 @@ class CommandFactory:
                 "--control-port", str(c.control_port),
                 "--mode", c.mode,
             ]
-            self._future_args(argv, config, include_backend=True)
+            self._future_args(argv, config)
             if c.include_static:
                 argv.append("--include-static-source")
         if c.realtime:
@@ -169,7 +166,7 @@ class CommandFactory:
             argv += ["--epoch-utcgregorian", c.epoch_utcgregorian]
         return self._spec("streamer", argv)
 
-    def _future_args(self, argv: list[str], config: OperatorConfig, *, include_backend: bool) -> None:
+    def _future_args(self, argv: list[str], config: OperatorConfig) -> None:
         argv += ["--input-units", config.streamer.input_units]
         f = config.streamer.future
         argv += [
@@ -180,10 +177,6 @@ class CommandFactory:
             "--future-workers", str(max(1, f.workers)),
             "--future-wire-format", "auto",
         ]
-        if include_backend:
-            argv += [
-                "--future-backend", f.backend,
-            ]
 
     def jolt(self, config: OperatorConfig) -> CommandSpec:
         c = config.jolt
@@ -322,7 +315,6 @@ class CommandFactory:
     def all(self, config: OperatorConfig) -> dict[str, CommandSpec]:
         builders: tuple[tuple[str, Callable[[OperatorConfig], CommandSpec]], ...] = (
             ("dashboard", self.dashboard),
-            ("game", self.game),
             ("flight", self.flight),
             ("streamer", self.streamer),
             ("jolt", self.jolt),
@@ -332,13 +324,8 @@ class CommandFactory:
             ("ephemeris", self.ephemeris),
         )
         commands = {name: builder(config) for name, builder in builders}
-        workflow_config = self.realtime_config(config)
-        commands["workflow.dashboard"] = dataclasses.replace(
-            self.dashboard(workflow_config), kind="workflow.dashboard"
-        )
-        commands["workflow.streamer"] = dataclasses.replace(
-            self.streamer(workflow_config), kind="workflow.streamer"
-        )
+        commands["workflow.dashboard"] = self.workflow_dashboard(config)
+        commands["workflow.streamer"] = self.workflow_streamer(config)
         commands["workflow.demo.jolt"] = self.demo_jolt(config)
         commands["workflow.demo.dashboard"] = self.demo_dashboard(config)
         commands["workflow.demo.streamer"] = self.demo_streamer(config)
@@ -371,9 +358,8 @@ class CommandFactory:
         )
 
     def workflow_dashboard(self, config: OperatorConfig) -> CommandSpec:
-        return dataclasses.replace(
-            self.dashboard(self.realtime_config(config)), kind="workflow.dashboard"
-        )
+        base = self.dashboard(self.realtime_config(config))
+        return dataclasses.replace(base, kind="workflow.dashboard", argv=(*base.argv, "--stream-only"))
 
     def workflow_streamer(self, config: OperatorConfig) -> CommandSpec:
         return dataclasses.replace(

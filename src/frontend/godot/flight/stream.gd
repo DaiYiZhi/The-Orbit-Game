@@ -11,6 +11,7 @@ const Sampling = preload("res://flight/sampling.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
 var scene := ""
 var frame := {}
+var craft_status := {}
 var url := ""
 var socket: WebSocketPeer
 var reconnect_at := 0
@@ -59,6 +60,7 @@ var sequence := 0
 
 
 func clear_state() -> void:
+	craft_status.clear()
 	replay = {}
 	ready = false
 	frame = {}
@@ -154,7 +156,7 @@ func command(name: String, fields := {}) -> String:
 			"request_id":id, "stream_instance_id":info.get("stream_instance_id", "")}
 	if info.has("sim_core_protocol"):
 		request.command_id = id
-	if name in ["maneuver.preview","flight.window"]:
+	if name in ["maneuver.preview","maneuver.abort","flight.window"]:
 		request.merge(request_basis())
 	request.merge(fields)
 	return id if send(request) else ""
@@ -229,6 +231,9 @@ func control(p: Dictionary) -> void:
 					pending_cut = true
 		"maneuver_state":
 			if not scene.is_empty() and p.get("stream_instance_id") == info.get("stream_instance_id"):
+				craft_status.clear()
+				for craft in p.get("crafts",[]):
+					craft_status[craft.body_id] = craft
 				# A new forecast can arrive before its first KIN1 if the
 				# preceding frame still occupies the client's frame credit.
 				prediction_context = int(p.get("context_revision",-1))

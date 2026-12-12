@@ -18,12 +18,14 @@ from typing import Any, Sequence
 from cde2.maneuvers.state_stream import ManeuverStateStream
 from cde2.maneuvers.service import ManeuverService
 from cde2.maneuvers.future import ManeuverFuture, refresh_future_worker
-from cde2.streams.native_maneuvers import attach_rail_flight, rail_snapshot
+from cde2.streams.native_maneuvers import rail_snapshot
+from cde2.streams.rail_table import RailTable
+from cde2.streams.rail_dynamics import RailDrivenReboundRuntime, dynamic_state_at
 from cde2.streams.rail_contacts import RailFlightContacts
 from cde2.streams.rail_future_sampling import reference_indices, refined_times
 from cde2.streams.rail_window import RailWindow
 from cde2.streams.rail_gravity import (
-    G_BY_DISTANCE_UNIT, RailForces, source_gravity_constant, gravity_sources, dynamic_acceleration,
+    source_gravity_constant, gravity_sources, dynamic_acceleration,
 )
 from cde2.runtime.future_wire import (
     binary_envelope,
@@ -49,8 +51,6 @@ from cde2.streams.identity import normalize_id as _normalize_id, sanitize_body_i
 
 
 PATHS = runtime_paths()
-ROOT = PATHS.app_root
-LOCAL_REBOUND = ROOT / "third_party" / "rebound"
 DEFAULT_INPUT = PATHS.data_root / "rails" / "solar_system_de440.trk"
 DEFAULT_OUTPUT = PATHS.temp_root / "streams" / "rails_jolt_stream.jsonl"
 MAGIC = b"CDE2TRK1"
@@ -58,37 +58,6 @@ SCHEMA = "rebound.jolt.kinematic.v1"
 MIN_FUTURE_EVERY = 60.0
 MAX_FUTURE_WORKERS = 128
 RAIL_FRAME_CACHE_SIZE = 8
-rebound = None
-class ReboundUnavailableError(RuntimeError):
-    pass
-
-
-def load_rebound_module() -> Any:
-    global rebound
-    if rebound is not None:
-        return rebound
-
-    try:
-        import rebound as rebound_module
-    except Exception as first_exc:  # pragma: no cover - depends on local environment
-        if LOCAL_REBOUND.exists():
-            sys.path.insert(0, str(LOCAL_REBOUND))
-            try:
-                import rebound as rebound_module
-            except Exception as second_exc:
-                raise ReboundUnavailableError(
-                    "Could not import rebound. Install it with `pip install rebound` or build "
-                    "the vendored third_party/rebound Python package first. The local source tree exists "
-                    "but its compiled library was not loadable."
-                ) from second_exc
-        else:
-            raise ReboundUnavailableError("Could not import rebound. Install it with `pip install rebound`.") from first_exc
-
-    rebound = rebound_module
-    return rebound_module
-
-
-from cde2.streams.rail_table import RailTable
 
 
 def stream_time_basis(table: RailTable, args: argparse.Namespace) -> dict[str, Any] | None:
@@ -175,45 +144,6 @@ def _command_int(command: dict[str, Any], key: str, fallback: int = -1) -> int:
         return fallback
 
 
-def _command_vector3(command: dict[str, Any], key: str, fallback: tuple[float, float, float]) -> tuple[float, float, float]:
-    value = command.get(key)
-    if isinstance(value, (list, tuple)) and len(value) >= 3:
-        try:
-            return (float(value[0]), float(value[1]), float(value[2]))
-        except (TypeError, ValueError):
-            return fallback
-    if isinstance(value, dict):
-        try:
-            return (float(value.get("x", fallback[0])), float(value.get("y", fallback[1])), float(value.get("z", fallback[2])))
-        except (TypeError, ValueError):
-            return fallback
-    return fallback
-
-
-def _body_tag_float(body: dict[str, Any], key: str, fallback: float) -> float:
-    tags = body.get("tags")
-    if isinstance(tags, dict):
-        try:
-            value = float(tags.get(key, fallback))
-            if value == value:
-                return value
-        except (TypeError, ValueError):
-            pass
-    return fallback
-
-
-def _body_tag_optional_float(body: dict[str, Any], key: str) -> float | None:
-    tags = body.get("tags")
-    if isinstance(tags, dict) and key in tags:
-        try:
-            value = float(tags.get(key))
-            if value == value:
-                return value
-        except (TypeError, ValueError):
-            pass
-    return None
-
-
 def _unique_dynamic_body_id(table: RailTable, dynamic_bodies: list[dict[str, Any]], requested: str, fallback: str) -> str:
     existing = {_normalize_id(body.get("body_id")) for body in table.bodies}
     existing.update(_normalize_id(body.get("body_id")) for body in dynamic_bodies)
@@ -224,12 +154,6 @@ def _unique_dynamic_body_id(table: RailTable, dynamic_bodies: list[dict[str, Any
         suffix += 1
         candidate = f"{base}_{suffix}"
     return candidate
-
-
-def dynamic_state_at(body: dict[str, Any], t: float) -> tuple[float, float, float, float, float, float]:
-    x, y, z, vx, vy, vz = body["state"]
-    dt = float(t) - float(body.get("t0", 0.0))
-    return (x + vx * dt, y + vy * dt, z + vz * dt, vx, vy, vz)
 
 
 def dynamic_backend(args: argparse.Namespace) -> str:
@@ -303,67 +227,6 @@ def rk4_dynamic_step(
     for i, value in enumerate(state):
         values.append(value + dt * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0)
     return tuple(values)  # type: ignore[return-value]
-
-
-class RailDrivenReboundRuntime:
-    def __init__(self, table: RailTable, args: argparse.Namespace, dynamic_bodies: list[dict[str, Any]], t: float,
-                 *, inertial_origin: str | dict | None = None) -> None:
-        rb = load_rebound_module()
-        self.table = table
-        self.args = args
-        self.sources = gravity_sources(table)
-        self.G = source_gravity_constant(table)
-        self.softening = float(getattr(args, "dynamic_softening", 0.0) or 0.0)
-        self.body_ids = [int(body["source_index"]) for body in dynamic_bodies]
-        self.sim = rb.Simulation()
-        self.sim.G = 0.0
-        self.sim.integrator = "ias15"
-        self.sim.t = float(t)
-        for body in dynamic_bodies:
-            x, y, z, vx, vy, vz = dynamic_state_at(body, t)
-            self.sim.add(m=0.0, x=x, y=y, z=z, vx=vx, vy=vy, vz=vz)
-        from cde2.maneuvers.native import NativeContext, enabled
-        self.native = NativeContext(self.sim) if enabled() else None
-        if self.native is not None:
-            self.native.configure_rail(table, self.G, self.sources, self.softening, inertial_origin)
-        else:
-            if inertial_origin is not None:
-                raise RuntimeError("Inertial Rail origins require native IAS15")
-            self.sim.gravity = "none"
-            self._additional_forces = RailForces(table, self.G, self.sources, self.softening)
-            self.sim.additional_forces = self._additional_forces
-        self.flight = None
-        attach_rail_flight(self, dynamic_bodies)
-
-    def matches(self, dynamic_bodies: list[dict[str, Any]]) -> bool:
-        return self.body_ids == [int(body["source_index"]) for body in dynamic_bodies]
-
-    def integrate(self, t: float) -> None:
-        target = float(t)
-        if self.sim.N <= 0:
-            self.sim.t = target
-            return
-        if self.flight is not None:
-            self.flight.advance(target)
-        elif target != float(self.sim.t):
-            if self.native is not None:
-                self.native.bind()
-                self.native.error(clear=True)
-            self.sim.integrate(target)
-            if self.native is not None and self.native.error():
-                raise ValueError("Non-finite Rail state or acceleration")
-
-    def write_back(self, dynamic_bodies: list[dict[str, Any]], t: float) -> None:
-        for body, p in zip(dynamic_bodies, self.sim.particles):
-            body["state"] = (float(p.x), float(p.y), float(p.z), float(p.vx), float(p.vy), float(p.vz))
-            body["t0"] = float(t)
-            if self.flight is not None:
-                craft = self.flight.crafts[str(body["body_id"])]
-                body.setdefault("tags", {})["maneuver_fuel_mass_kg"] = craft.fuel_mass_kg
-
-    def advance(self, dynamic_bodies: list[dict[str, Any]], t: float) -> None:
-        self.integrate(t)
-        self.write_back(dynamic_bodies, t)
 
 
 def advance_dynamic_bodies_constant(
@@ -953,21 +816,6 @@ def future_trails_binary_packet(
     )
 
 
-def future_trails_packet_from_path(
-    path: str,
-    t: float,
-    args: argparse.Namespace,
-    dynamic_bodies: list[dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
-    table = RailTable(Path(path))
-    try:
-        if should_write_binary_future(getattr(args, "mode", "stdout"), getattr(args, "future_wire_format", "auto")):
-            return future_trails_binary_packet(table, t, args, dynamic_bodies)
-        return future_trails_packet(table, t, args, dynamic_bodies)
-    finally:
-        table.close()
-
-
 class FutureTrailWorker:
     def __init__(self, rail_path: str) -> None:
         self._native = ManeuverFuture()
@@ -1134,29 +982,6 @@ def _frame_state(
     return None
 
 
-def _central_body_frame_idx(table: RailTable, dynamic_bodies: list[dict[str, Any]], central_body: str) -> int:
-    aliases = {
-        "luna": "moon",
-        "jupiter": "jupiter_barycenter",
-        "saturn": "saturn_barycenter",
-        "uranus": "uranus_barycenter",
-        "neptune": "neptune_barycenter",
-    }
-    candidates = [central_body, aliases.get(_normalize_id(central_body), "")]
-    for candidate in candidates:
-        idx = _frame_idx_by_id(table, dynamic_bodies, candidate)
-        if idx >= 0:
-            return idx
-    return -1
-
-
-def _relative_to_frame_state(
-    state: tuple[float, float, float, float, float, float],
-    frame: tuple[float, float, float, float, float, float],
-) -> tuple[float, float, float, float, float, float]:
-    return tuple(value - origin for value, origin in zip(state, frame))  # type: ignore[return-value]
-
-
 def apply_add_body_command(
     table: RailTable,
     args: argparse.Namespace,
@@ -1311,22 +1136,10 @@ def effective_future_every(args: argparse.Namespace, dt_out: float) -> float:
     return max(MIN_FUTURE_EVERY, cadence, float(dt_out or 0.0))
 
 
-def iter_times(t_end: float, dt_out: float):
-    steps = int(t_end / dt_out)
-    yield 0.0
-    for i in range(1, steps + 1):
-        yield i * dt_out
-
-
 def run(args: argparse.Namespace) -> None:
     table = RailTable(Path(args.input))
     args._time_basis = stream_time_basis(table, args)
     try:
-        if dynamic_backend(args) == "rebound":
-            try:
-                load_rebound_module()
-            except ReboundUnavailableError as exc:
-                raise SystemExit(str(exc))
         t_end = args.t_end if args.t_end is not None else float(table.header["duration_seconds"])
         table.require_coverage(0.0, float(t_end))
         dt_out = args.dt_out if args.dt_out is not None else table.sample_dt

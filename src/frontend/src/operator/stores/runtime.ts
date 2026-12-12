@@ -3,14 +3,12 @@ import { getBootstrap, normalizeProcess, normalizeProcesses, OperatorApiError, s
 import {
   DEFAULT_OPERATOR_CAPABILITIES,
   DEFAULT_OPERATOR_PLATFORM,
-  UNKNOWN_OPERATOR_SERVICES,
   type ActionResponse,
   type Availability,
   type EventEnvelope,
   type OperatorAction,
   type OperatorCapabilities,
   type OperatorPlatform,
-  type OperatorServices,
   type ProcessSnapshot,
 } from "../types";
 import { useOperatorConfigStore } from "./config";
@@ -37,9 +35,6 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       actions: {},
     } as OperatorCapabilities,
     capabilitiesAdvertised: false,
-    services: structuredClone(UNKNOWN_OPERATOR_SERVICES) as OperatorServices,
-    servicesAdvertised: false,
-    serviceRefreshing: false,
   }),
   getters: {
     process: (state) => (key: string) => state.processes.find((item) => item.key === key),
@@ -47,9 +42,15 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       const process = state.processes.find((item) => item.key === key);
       return Boolean(process?.runId && ["starting", "ready", "running"].includes(process.state));
     },
+    workflowRuns: (state) => (demo: boolean) => Object.fromEntries(state.processes
+      .filter(p => p.runId && ["starting", "running", "ready", "stopping"].includes(p.state)
+        && p.kind === (demo ? "workflow.demo." : "workflow.") + p.key)
+      .map(p => [p.key, p.runId])),
+    workflowRunning(): (demo: boolean) => boolean {
+      return demo => Object.keys(this.workflowRuns(demo)).length > 0;
+    },
     anyRunning: (state) => state.processes.some((item) => ["starting", "ready", "running", "stopping"].includes(item.state)),
     platformLabel: (state) => state.platform.environment === "wsl" ? `${state.platform.os.toUpperCase()} · WSL · ${state.platform.pathStyle.toUpperCase()}` : `${state.platform.os.toUpperCase()} · ${state.platform.pathStyle.toUpperCase()}`,
-    actionAvailability: (state) => (action: OperatorAction): Availability => capabilityFor(state.capabilities, action),
     actionAvailable: (state) => (action: OperatorAction): boolean => capabilityFor(state.capabilities, action).available,
     actionReason: (state) => (action: OperatorAction): string => capabilityFor(state.capabilities, action).reason || "此操作在当前运行环境中不可用。",
     canExecute: (state) => (action: OperatorAction): boolean => capabilityFor(state.capabilities, action).available,
@@ -58,7 +59,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
     setProcesses(source: ProcessSnapshot[] | Record<string, ProcessSnapshot> | undefined) {
       this.processes = normalizeProcesses(source);
     },
-    applyEnvironment(data: { platform?: OperatorPlatform; capabilities?: OperatorCapabilities; services?: Partial<OperatorServices> }) {
+    applyEnvironment(data: { platform?: OperatorPlatform; capabilities?: OperatorCapabilities }) {
       if (data.platform) {
         this.platform = { ...DEFAULT_OPERATOR_PLATFORM, ...data.platform };
         this.platformAdvertised = true;
@@ -71,13 +72,6 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         };
         this.capabilitiesAdvertised = true;
       }
-      if (data.services) {
-        this.applyServices(data.services);
-        this.servicesAdvertised = true;
-      }
-    },
-    applyServices(source: Partial<OperatorServices>) {
-      if (source.maneuvers) this.services.maneuvers = source.maneuvers;
     },
     async saveConfig() {
       const config = useOperatorConfigStore();
@@ -114,9 +108,12 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         this.loading = false;
       }
     },
+    stopWorkflow(demo: boolean) {
+      return this.execute(demo ? "workflow.stopDemo" : "workflow.stopRealtime", { params: { runs: this.workflowRuns(demo) } });
+    },
     async execute(action: OperatorAction, options: { runId?: string; params?: Record<string, unknown> } = {}): Promise<ActionResponse | null> {
       const safetyActions = new Set<OperatorAction>([
-        "process.stopGame", "process.stopFlight",
+        "workflow.stopRealtime", "workflow.stopDemo", "process.stopFlight",
         "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
         "system.stopAll", "system.shutdown",
       ]);
@@ -129,7 +126,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       }
       const config = useOperatorConfigStore();
       const safeAgainstInvalidDraft = new Set<OperatorAction>([
-        "process.stopGame", "process.stopFlight", "workflow.startFlight",
+        "workflow.stopRealtime", "workflow.stopDemo", "process.stopFlight", "workflow.startFlight",
         "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
         "system.stopAll", "system.shutdown", "system.openDashboard",
       ]);
@@ -143,7 +140,6 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       this.message = "";
       try {
         const stopSlots: Partial<Record<OperatorAction, string>> = {
-          "process.stopGame": "game",
           "process.stopFlight": "flight",
           "process.stopDashboard": "dashboard", "process.stopStreamer": "streamer", "process.stopJolt": "jolt",
           "process.stopJoltBuild": "jolt_build",
@@ -154,13 +150,12 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
           this.error = `${stopSlots[action]} 没有可停止的 active run`;
           return null;
         }
-        // The flight viewer attaches to the running Dashboard. Keep unsaved edits local.
+        // Flight starts independently of the simulation configuration. Keep unsaved edits local.
         const active = action === "workflow.startFlight" && config.dirty ? await getBootstrap() : null;
         const response = await sendAction({ action, configRevision: active?.revision ?? config.revision,
           previewHash: active?.previews.previewHash ?? config.preview.previewHash, runId, params: options.params });
         if (response.processes) this.setProcesses(response.processes);
-        if (response.services) this.applyServices(response.services);
-        if (response.dashboardUrl) config.dashboardUrl = response.dashboardUrl;
+        if (response.dashboardUrl !== undefined) config.dashboardUrl = response.dashboardUrl;
         if (response.config && typeof response.revision === "number") config.applyServerUpdate({ revision: response.revision, config: response.config, previews: response.previews, dashboardUrl: response.dashboardUrl });
         this.message = response.message || `${action} 已提交`;
         return response;

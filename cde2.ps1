@@ -949,7 +949,7 @@ function Invoke-Cde2Doctor {
         Add-DoctorCheck "current immutable build" $false $_.Exception.Message "Run .\cde2.ps1 build -Config $Config"
     }
 
-    foreach ($port in @(7777, 7778, 7780, 8787, 8788)) {
+    foreach ($port in @(8787)) {
         $owner = Get-LoopbackPortOwnerDetail -Port $port
         $occupied = -not [string]::IsNullOrWhiteSpace($owner)
         if (-not $occupied) { $owner = "available" }
@@ -1257,9 +1257,8 @@ function Invoke-ExtractedReleaseVerification {
         while (-not $startProcess.HasExited -and [DateTime]::UtcNow -lt $deadline) {
             $startOutput = Read-Cde2SharedLog -Path $startStdout
             if (
-                $startOutput.Contains("[start] Dashboard: http://127.0.0.1:8788") `
-                -and (Test-LocalTcpPort -Port 8787) `
-                -and (Test-LocalTcpPort -Port 8788)
+                $startOutput.Contains("[start] Operator: http://127.0.0.1:8787/#token=") `
+                -and (Test-LocalTcpPort -Port 8787)
             ) {
                 $startReady = $true
                 break

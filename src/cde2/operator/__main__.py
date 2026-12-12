@@ -59,23 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--no-browser",
-        action="store_true",
-        help="Start the Operator without opening the default browser.",
-    )
-    parser.add_argument(
         "--run-id",
         type=_run_id,
         default="",
         help=argparse.SUPPRESS,
     )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--start-demo",
-        action="store_true",
-        help="Start the Operator in the foreground and internally orchestrate the complete demo.",
-    )
-    mode.add_argument(
+    parser.add_argument(
         "--stop",
         action="store_true",
         help="Authenticate the persisted instance for this project and request a clean shutdown.",
@@ -97,8 +86,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         ROOT,
         port=port,
         config_path=_operator_config_path(),
-        open_browser=not args.no_browser,
-        start_demo=args.start_demo,
         run_id=args.run_id,
         source_digest=os.environ.get("CDE2_SOURCE_DIGEST", "").strip().lower(),
         build_config=os.environ.get("CDE2_BUILD_CONFIG", "Release").strip(),

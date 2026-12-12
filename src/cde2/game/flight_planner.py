@@ -244,12 +244,33 @@ class FlightPlanner:
                 if not packet["result"]:
                     packet["delivery_status"] = "resync_required"
             return packet
-        if name not in ("maneuver.preview", "maneuver.commit", "maneuver.update"):
+        if name in ("maneuver.save", "maneuver.list", "maneuver.load"):
+            if service is self.cli:
+                raise ValueError("计划库仅供本机飞行编辑器使用")
+            if name == "maneuver.save" and command["plan"]["body_id"] != command["body_id"]:
+                raise ManeuverError("target_mismatch", "计划与操控船不一致")
+            return service.handle(command, self.world.time_s)
+        if name not in ("maneuver.preview", "maneuver.commit", "maneuver.update", "maneuver.abort"):
             raise ValueError("不支持的机动命令")
         body = command["body_id"]
         if not self.world.paused or not self.world.can_maneuver(body):
             raise ValueError("请暂停仿真，检查航天器是否可机动")
+        if name == "maneuver.abort":
+            execution = self.world.flight.executions.get(body)
+            if (service is self.cli or command.get("confirmed") is not True or not execution
+                    or execution.status not in {"scheduled", "running"}
+                    or execution.plan.id != command.get("plan_id")
+                    or type(command.get("revision")) is not int or execution.plan.revision != command["revision"]):
+                raise ManeuverError("revision_conflict", "请核对当前机动后再确认中止")
+            packet = service.handle(command, self.world.time_s)
+            if packet["ok"]:
+                self._changed(service)
+            return packet
         if name == "maneuver.preview":
+            if command.get("replace_active") and (
+                    command.get("port_mm_s") is not None or command.get("constraint")
+                    or number(command.get("effective_time_s"), "effective_time_s") <= self.world.time_s):
+                raise ManeuverError("invalid_request", "修订必须明确指定未来生效时刻")
             if command.get("purpose", "confirm") != "confirm" or command.get("progress_protocol"):
                 raise ValueError("本机需要完整确认预览")
             command = deepcopy(command)
@@ -284,17 +305,19 @@ class FlightPlanner:
         owner = self.ready[token][0]
         packet = owner.handle(command, self.world.time_s)
         if packet["ok"]:
-            self.world.frame += 1
-            self.world.motion_revision += 1
-            if owner is self.cli:
-                self.service.invalidate()
-            else:
-                self.cli.invalidate()
-            self.ready.clear()
-            self.cached = None
+            self._changed(owner)
             packet["accepted_nodes"] = [n["node_id"] for n in preview["preview"]["nodes"]
-                                         if n["body_id"] == body and n["plan_id"] == preview["plan_id"]]
+                                         if n["body_id"] == body and n["plan_id"] == preview["plan_id"]
+                                         and n["revision"] == preview["revision"]]
         return packet
+
+    def _changed(self, owner):
+        self.world.frame += 1
+        self.world.motion_revision += 1
+        (self.service if owner is self.cli else self.cli).invalidate()
+        self.cancel_window()
+        self.ready.clear()
+        self.cached = None
 
     def _release(self, key, item):
         del self.reviews[key]

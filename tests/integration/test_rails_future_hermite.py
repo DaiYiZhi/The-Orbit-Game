@@ -5,6 +5,7 @@ import struct
 import numpy as np
 import pytest
 
+from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from cde2.streams import rails
 from cde2.maneuvers.service import ManeuverService
 from cde2.streams.rail_table import RailTable, hermite
@@ -68,7 +69,7 @@ def test_negotiated_rail_worker_refreshes_only_craft_and_ephemeris_suffix(tmp_pa
     worker = rails.FutureTrailWorker(str(table.path))
     cache = RailWindowCache()
     try:
-        runtime = rails.RailDrivenReboundRuntime(table, args, bodies, 0.)
+        runtime = RailDrivenReboundRuntime(table, args, bodies, 0.)
         for i in range(4):
             at = 300.*i
             runtime.advance(bodies, at)
@@ -110,7 +111,7 @@ def test_earth_relative_periapsis_refines_real_rail_prediction(tmp_path, maneuve
             args._maneuver_service = service
             worker = rails.FutureTrailWorker(str(table.path))
             try:
-                runtime = rails.RailDrivenReboundRuntime(table, args, bodies, 0.)
+                runtime = RailDrivenReboundRuntime(table, args, bodies, 0.)
                 assert worker.request(0, args, bodies)
                 header, tracks = decode_ft2(worker.pop_ready(wait=True))
                 assert runtime.sim.t == 0 and header["trajectory_id"]

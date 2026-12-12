@@ -13,7 +13,7 @@ import numpy as np
 from cde2.maneuvers.native import NativeSampler
 from cde2.maneuvers.preview import restore
 from cde2.streams.rail_table import RailTable
-from cde2.streams.rails import RailDrivenReboundRuntime
+from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts
 from .flight_attitude import axes, pointing
 from .flight_levels import deploy, level_file, scene_index
@@ -74,7 +74,7 @@ class FlightWorld:
             self._pair = self.flight.relative_pair
             self._anchor_id = self._pair[1] if self._pair else ships[0]["body_id"]
             self.reader = NativeSampler(self.flight, self.bodies)
-            self.jolt = JoltContacts(flight=True)
+            self.jolt = JoltContacts()
             self._shapes = self._layout(self.bodies)
             initial = self.state_rows()[:, :3]
             if self._contacts(self._shapes, 0., 0., initial, initial):
@@ -365,7 +365,7 @@ class FlightWorld:
                 raise ValueError("Invalid prediction interval")
             with self._prediction_lock:
                 if self._prediction_jolt is None or self._prediction_jolt.process.poll() is not None:
-                    self._prediction_jolt = JoltContacts(flight=True)
+                    self._prediction_jolt = JoltContacts()
                 engine = self._prediction_jolt
             first = np.array(list(before.values()))
             last = np.array([after[k] for k in before])

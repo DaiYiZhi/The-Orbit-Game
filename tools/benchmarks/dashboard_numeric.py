@@ -18,8 +18,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
-    from cde2.dashboard.native import compute_frame
-    from cde2.dashboard.orbital import compute_orbital_elements
+    from cde2.runtime.orbital import compute_frame, compute_orbital_elements
     from cde2.dashboard.__main__ import _compute_gravity_acceleration
     from cde2.dashboard.server import _json_safe
     rows = []

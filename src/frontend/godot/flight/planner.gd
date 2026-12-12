@@ -17,6 +17,7 @@ signal handles_changed
 signal locate_node
 signal closed
 var feed
+var library = preload("res://flight/plan_library.gd").new()
 var watch_ids := []
 var preview_id := ""
 var token := ""
@@ -139,6 +140,7 @@ func _note(text: String) -> void:
 
 func setup(stream) -> void:
 	feed = stream
+	library.setup(self)
 	hide()
 	set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	offset_left = -555
@@ -429,6 +431,7 @@ func _invalidate(clear_display := true) -> void:
 
 
 func reset() -> void:
+	library.reset()
 	_cancel_window()
 	_invalidate()
 	hide()
@@ -450,6 +453,8 @@ func reset() -> void:
 
 
 func close() -> void:
+	library.abort_prompt.hide()
+	library.request_id = ""
 	_cancel_window()
 	waiting_for_pilot = false
 	hide()
@@ -508,6 +513,7 @@ func open_quick(body_id: String, target_id: String, view: String, pinned := NAN)
 
 func open(body_id: String, target_id: String, primary_id: String, view: String, pinned := NAN) -> void:
 	if not quick:
+		library.reset()
 		saved = {"pilot":pilot,"nodes":nodes.duplicate(true),"constraint":constraint.duplicate(true),
 				"target":target,"port":port_mm_s.duplicate(),"primary":primary,"horizon":horizon}
 	_invalidate()
@@ -716,6 +722,8 @@ func _restore() -> void:
 
 func _new_node(offset: float) -> Dictionary:
 	serial += 1
+	while nodes.any(func(n): return n.id == "N%02d" % serial):
+		serial += 1
 	return {"id":"N%02d" % serial,"kind":"impulse","start_s":offset,"duration_s":0.,
 			"isp_s":float(feed.bodies[pilot].tags.get("isp_s",1200.)),"delta_v_m_s":1.,
 			"direction":{"mode":"frame","frame":"RTN","reference_body_id":primary,"vector":[0.,1.,0.]}}
@@ -740,6 +748,7 @@ func open_translation(body_id: String, target_id: String, primary_id: String, vi
 	_cancel_window()
 	_bind(body_id,primary_id,view)
 	_invalidate()
+	library.reset()
 	port_mm_s = mm_s.duplicate()
 	target = target_id
 	saved = {}
@@ -779,6 +788,8 @@ func _show_draft() -> void:
 		_write(draft,"单位 mm/s · 在本帧接口坐标换算，若姿态改变请重新预览",GRAY)
 		_note("平移修正只修改草稿")
 		return
+	if constraint.is_empty():
+		library.render(draft)
 	var bar := _row(draft)
 	node_selector = OptionButton.new()
 	node_selector.fit_to_longest_item = false
@@ -791,6 +802,13 @@ func _show_draft() -> void:
 	_button(bar,"新增节点",_append_node)
 	_button(bar,"删除",_remove_node).disabled = nodes.size() < 2
 	var active: Dictionary = nodes[focus_index]
+	if constraint.is_empty():
+		var kind := OptionButton.new()
+		kind.add_item("脉冲")
+		kind.add_item("持续推力")
+		kind.select(1 if active.kind == "burn" else 0)
+		kind.item_selected.connect(_change_kind)
+		bar.add_child(kind)
 	var timing := _row(draft)
 	_write(timing,"偏移 s",GRAY)
 	_numeric_input(timing,"offset",active.start_s,_edit_node)
@@ -805,22 +823,33 @@ func _show_draft() -> void:
 	frame.select(maxi(0,refs.find(active.direction.get("reference_body_id",""))))
 	frame.item_selected.connect(func(i): _change_frame(refs[i]))
 	timing.add_child(_fill(frame))
+	var burn: bool = active.kind == "burn"
+	if burn:
+		var thrust := _row(draft)
+		_write(thrust,"持续 s",GRAY)
+		_numeric_input(thrust,"duration",active.duration_s,_edit_node)
+		_write(thrust,"起始 N",GRAY)
+		_numeric_input(thrust,"thrust0",active.thrust_curve[0].thrust_n,_edit_node)
+		_write(thrust,"结束 N",GRAY)
+		_numeric_input(thrust,"thrust1",active.thrust_curve[1].thrust_n,_edit_node)
 	var components := _row(draft)
 	var axes := ["R","T","N"] if active.direction.mode == "frame" else ["X","Y","Z"]
 	var v: Array = active.direction.vector
 	var norm := sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])
 	for i in 3:
 		_write(components,axes[i],BLUE)
-		_numeric_input(components,"dv%d"%i,v[i]*active.delta_v_m_s/norm,_edit_node)
-	_write(components,"m/s",GRAY)
-	handles = preload("res://flight/node_handles.gd").new()
-	draft.add_child(handles)
-	handles.setup(self,axes)
+		var value: float = v[i] if burn else (v[i]*active.delta_v_m_s/norm if norm > 0 else 0.)
+		_numeric_input(components,"dv%d"%i,value,_edit_node)
+	_write(components,"方向" if burn else "m/s",GRAY)
+	if not burn:
+		handles = preload("res://flight/node_handles.gd").new()
+		draft.add_child(handles)
+		handles.setup(self,axes)
 	handles_changed.emit()
 	var jump := _row(draft)
 	_fill(_button(jump,"定位节点",func(): locate_node.emit()))
-	_fill(_button(jump,"点火前",func(): scrub.emit(node_times.get(active.id,feed.clock+active.start_s),"left")))
-	_fill(_button(jump,"点火后",func(): scrub.emit(node_times.get(active.id,feed.clock+active.start_s),"right")))
+	_fill(_button(jump,"点火前",func(): scrub.emit(node_times.get(active.id,feed.clock+library.delay+active.start_s),"left")))
+	_fill(_button(jump,"点火后",func(): scrub.emit(node_times.get(active.id,feed.clock+library.delay+active.start_s),"right")))
 	if not constraint.is_empty():
 		_button(jump,"到达",func(): scrub.emit(constraint.arrival_s,"right"))
 		_button(jump,"最近点",func():
@@ -842,8 +871,25 @@ func _show_draft() -> void:
 func _update_summary(index: int) -> void:
 	var node: Dictionary = nodes[index]
 	node_selector.set_item_text(index,"%s   +%.3f s" % [node.id,node.start_s])
-	node_labels[index].text = "%s    T+ %.3f s    Δv %.5f m/s    %s" % [
-			node.id,feed.clock+node.start_s,node.delta_v_m_s,node.direction.get("reference_body_id","XYZ")]
+	node_labels[index].text = describe(node,feed.clock+library.delay)
+
+
+func describe(node: Dictionary, base: float) -> String:
+	var effect := "Δv %.5f m/s" % node.delta_v_m_s
+	if node.kind == "burn":
+		effect = "%.3f s · %.3f → %.3f N" % [node.duration_s,node.thrust_curve[0].thrust_n,node.thrust_curve[1].thrust_n]
+	var ref: String = node.direction.get("reference_body_id","") if node.direction.mode=="frame" else "XYZ"
+	return "%s    T+ %.3f s    %s    %s" % [node.id,base+node.start_s,effect,ref]
+
+
+func _change_kind(index: int) -> void:
+	_invalidate()
+	var node: Dictionary = nodes[focus_index]
+	node.kind = "burn" if index else "impulse"
+	node.duration_s = 10. if index else 0.
+	node.delta_v_m_s = 0. if index else 1.
+	node.thrust_curve = [{"t_s":0.,"thrust_n":100.},{"t_s":10.,"thrust_n":100.}] if index else []
+	_show_draft()
 
 
 func _reopen_window() -> void:
@@ -896,16 +942,43 @@ func _edit_node() -> void:
 	var x := _num("dv0")
 	var y := _num("dv1")
 	var z := _num("dv2")
-	active.delta_v_m_s = sqrt(x*x+y*y+z*z)
-	active.direction.vector = [x,y,z] if active.delta_v_m_s > 0. else [1.,0.,0.]
+	var norm := sqrt(x*x+y*y+z*z)
+	if active.kind == "burn":
+		active.duration_s = _num("duration")
+		active.thrust_curve = [{"t_s":0.,"thrust_n":_num("thrust0")},{"t_s":active.duration_s,"thrust_n":_num("thrust1")}]
+		active.direction.vector = [x,y,z]
+	else:
+		active.delta_v_m_s = norm
+		active.direction.vector = [x,y,z] if norm > 0. else [1.,0.,0.]
 	_update_summary(focus_index)
 	handles_changed.emit()
-	_note("%s   Δv %.6f m/s · 编辑后需重新预览" % [active.id,active.delta_v_m_s])
+	_note("编辑后需重新预览")
+
+
+func valid_nodes() -> bool:
+	var previous := -1.
+	for node in nodes:
+		if (not is_finite(node.start_s) or node.start_s < 0. or node.start_s < previous
+				or not is_finite(node.delta_v_m_s) or not is_finite(node.duration_s)):
+			_note("请按顺序输入不重叠的节点和有效数值")
+			return false
+		if node.kind == "burn":
+			var v: Array = node.direction.vector
+			var norm := sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])
+			if node.duration_s <= 0. or not is_finite(norm) or norm <= 0.:
+				_note("燃烧时长必须为正，方向向量不能为零")
+				return false
+			for key in node.thrust_curve:
+				if not is_finite(key.thrust_n) or key.thrust_n < 0.:
+					_note("请输入非负推力")
+					return false
+		previous = node.start_s+node.duration_s
+	return not nodes.is_empty()
 
 
 func _append_node() -> void:
 	_invalidate()
-	nodes.append(_new_node(nodes.back().start_s+600.))
+	nodes.append(_new_node(nodes.back().start_s+nodes.back().duration_s+600.))
 	focus_index = nodes.size()-1
 	_show_draft()
 
@@ -933,27 +1006,24 @@ func request_preview() -> void:
 	if not is_finite(horizon) or horizon <= 0.:
 		_note("请输入正的预测时长")
 		return
-	var previous := -1.
-	for node in nodes:
-		if not is_finite(node.start_s) or node.start_s <= previous or node.start_s < 0. or not is_finite(node.delta_v_m_s):
-			_note("请按顺序输入节点时刻和有效 Δv")
-			return
-		previous = node.start_s
+	if not valid_nodes() or not library.ready():
+		return
+	var previous: float = library.delay+nodes.back().start_s+nodes.back().duration_s
 	for v in port_mm_s:
 		if not is_finite(v):
 			_note("请核对平移速度")
 			return
-	var plan := {"schema":"cde2.maneuver-plan.v1","id":"flight-%d" % Time.get_ticks_usec(),
-			"body_id":pilot,"scene_frame":feed.info.maneuver_capabilities.scene_frame,"revision":1,
-			"name":"Godot · "+pilot,"segments":nodes.duplicate(true)}
+	var plan: Dictionary = library.make_plan()
 	epoch = feed.clock
 	var duration := maxf(horizon,previous+60.) if port_mm_s.is_empty() else 600.
 	if not constraint.is_empty():
 		var remaining: float = float(feed.info.get("scene",{}).get("coverage_s",INF))-feed.clock
 		duration = maxf(horizon,minf(remaining,previous+60.))
 	var request := {"body_id":pilot,"plan":plan,"reference_body_id":primary,"view_reference_body_id":view_ref,
-			"effective_time_s":epoch,"samples":clampi(ceili(duration/12.)+1,121,1025),"horizon_s":duration,
+			"effective_time_s":epoch+library.delay,"samples":clampi(ceili(duration/12.)+1,121,1025),"horizon_s":duration,
 			"edit_revision":revision,"watch_ids":watch_ids}
+	if not library.revision_of.is_empty():
+		request.replace_active = true
 	if not target.is_empty():
 		request.target_body_id = target
 	if not port_mm_s.is_empty():
@@ -986,10 +1056,17 @@ func _message(packet: Dictionary) -> void:
 			if quick:
 				_refresh_pair()
 		generation = updated
+		if visible and not quick and port_mm_s.is_empty() and constraint.is_empty() and not nodes.is_empty():
+			if library.revision_of != library.identity() or library.active().get("pending_revision") != null:
+				library.revision_of = {}
+				library.delay = 0.
+			_show_draft()
 	var id: String = str(packet.get("request_id",""))
 	if id.is_empty() or packet.get("queued",false):
 		return
-	if id == window_id:
+	if id == library.request_id:
+		library.receive(packet)
+	elif id == window_id:
 		if not packet.get("ok",true):
 			window_id = ""
 			_note(str(packet.get("error","选窗失败")))
@@ -1014,12 +1091,12 @@ func _message(packet: Dictionary) -> void:
 			_note("缺少所需参考体轨迹，请重新预览")
 			return
 		for node in result.nodes:
-			if node.get("body_id",pilot)==pilot and node.has("time_s") and node.has("node_id") and node.get("plan_id",packet.get("plan_id"))==packet.get("plan_id"):
+			if node.get("body_id",pilot)==pilot and node.has("time_s") and node.has("node_id") and node.get("plan_id",packet.get("plan_id"))==packet.get("plan_id") and node.get("revision",packet.get("revision"))==packet.get("revision"):
 				node_times[node.node_id] = node.time_s
 		preview_changed.emit(draft_tracks,result.nodes)
 		var report: Dictionary = packet.get("review",{})
 		last_review = report
-		details = "%s   Δv %.4f m/s   燃料 %.4f kg" % [pilot,report.get("delta_v_m_s",0.),report.get("fuel_kg",0.)]
+		details = "%s   脉冲 Δv %.4f m/s   预计耗油 %.4f kg" % [pilot,report.get("delta_v_m_s",0.),report.get("fuel_kg",0.)]
 		if report.has("clearance_m"):
 			details += "\n位置误差 %.3f m   到达相对速度 %.5f m/s   最小净距 %.3f m" % [report.position_error_m,report.arrival_speed_m_s,report.clearance_m]
 			details += "\n最近点 T+ %.3f s" % report.closest_s
@@ -1037,7 +1114,7 @@ func _message(packet: Dictionary) -> void:
 	elif id == commit_id:
 		commit_id = ""
 		if packet.get("ok",false):
-			_note("已接受节点    "+"  ".join(packet.get("accepted_nodes",[])))
+			_note("已中止剩余机动" if packet.get("command")=="maneuver.abort" else "已接受节点    "+"  ".join(packet.get("accepted_nodes",[])))
 		else:
 			_note(str(packet.get("error","提交失败")))
 
@@ -1052,16 +1129,17 @@ func ask_confirm() -> void:
 	if not port_mm_s.is_empty():
 		lines.append("接口平移 %s    %s mm/s" % [target,str(port_mm_s)])
 	else:
+		if not library.revision_of.is_empty():
+			lines.append("修订 r%d · T+ %.6f s 起替换剩余计划" % [library.revision_of.revision+1,epoch+library.delay])
 		for node in nodes:
-			lines.append("%s   T+ %.3f s   %.6f m/s    %s %s" % [node.id,epoch+node.start_s,
-					node.delta_v_m_s,node.direction.get("reference_body_id","XYZ"),str(node.direction.vector)])
+			lines.append(describe(node,epoch+library.delay)+"  "+str(node.direction.vector))
 	dialog.dialog_text = "\n".join(lines)
 	dialog.popup_centered()
 
 
 func confirm() -> void:
 	if not token.is_empty() and expected == token and feed.clock == epoch and feed.timing.get("paused",false) and feed.frame.get("pilot","") == pilot:
-		commit_id = feed.command("maneuver.commit",{"body_id":pilot,"preview_token":token})
+		commit_id = feed.command("maneuver.commit" if library.revision_of.is_empty() else "maneuver.update",{"body_id":pilot,"preview_token":token})
 		_invalidate()
 		_note("等待运行时回执" if not commit_id.is_empty() else "连接不可用")
 	else:

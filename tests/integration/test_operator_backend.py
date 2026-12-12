@@ -38,7 +38,6 @@ from cde2.operator.controller import (
     OperatorController,
     OperatorError,
     _port_available,
-    _service_signature,
 )
 from cde2.operator.events import EventHub
 from cde2.operator.models import default_config, parse_config
@@ -623,7 +622,7 @@ def test_authenticated_api_shapes_revision_conflict_and_safe_stop(tmp_path: Path
             assert "jolt_streamer" not in bootstrap["processes"]
             assert bootstrap["operatorInstance"]["id"]
 
-            assert bootstrap["services"] == {"maneuvers": {"backend": "native"}}
+            assert "services" not in bootstrap
             assert "gmat" not in bootstrap["config"]
             assert bootstrap["schemaVersion"] == 4
             root_page = await client.get("/")
@@ -865,6 +864,7 @@ def test_complete_demo_uses_listener_first_order_and_fixed_control_readiness(
             steps.append(f"start:{slot}")
             record = SimpleNamespace(
                 slot=slot,
+                command=spec,
                 run_id=f"{slot}-run",
                 state="running",
                 error=None,
@@ -1034,7 +1034,7 @@ def test_complete_demo_force_restart_accepts_port_owned_by_same_managed_slot(
     assert checked == []
 
 
-def test_reused_complete_demo_stays_attached_until_original_operator_stops(
+def test_reused_launcher_stays_attached_until_original_operator_stops(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1065,7 +1065,6 @@ def test_reused_complete_demo_stays_attached_until_original_operator_stops(
         },
     )
     existing = {
-        "completeReady": True,
         "url": f"http://127.0.0.1:{port}/#token={token}",
         "runId": "a" * 32,
         "instanceId": instance_id,
@@ -1088,9 +1087,7 @@ def test_reused_complete_demo_stays_attached_until_original_operator_stops(
             operator_app.run_operator(
                 root,
                 port=port,
-                open_browser=False,
                 config_path=config_path,
-                start_demo=True,
                 run_id="c" * 32,
                 source_digest="b" * 64,
                 build_config="Release",
@@ -1108,178 +1105,32 @@ def test_reused_complete_demo_stays_attached_until_original_operator_stops(
     assert not attached.is_alive()
     assert result == [0]
     output = capsys.readouterr().out
-    assert "attached read-only to an existing complete demo" in output
-    assert "complete demo is ready" in output
-    assert "existing complete demo stopped; attachment closed" in output
+    assert "attached read-only to an existing Operator" in output
+    assert "launcher ready" in output
+    assert "existing Operator stopped; attachment closed" in output
 
 
-def test_idle_existing_operator_is_resumed_before_read_only_attachment(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    root = tmp_path / "checkout"
-    root.mkdir()
-    config_path = root / "state/operator/config-v3.wsl.json"
-    idle = {
-        "completeReady": False,
-        "demoIdle": True,
-        "processStates": {
-            "jolt": "stopped",
-            "dashboard": "stopped",
-            "streamer": "stopped",
-        },
-        "revision": 7,
-        "previewHash": "preview-7",
-        "url": "http://127.0.0.1:8787/#token=existing-operator-token",
-        "runId": "a" * 32,
-        "instanceId": "existing-idle-operator",
-        "rootFingerprint": _root_fingerprint(root),
-        "port": 8787,
-        "token": "existing-operator-token",
-    }
-    ready = {
-        **idle,
-        "completeReady": True,
-        "demoIdle": False,
-        "processStates": {
-            "jolt": "ready",
-            "dashboard": "ready",
-            "streamer": "ready",
-        },
-    }
-    resumed: list[dict[str, object]] = []
-    monkeypatch.setattr(operator_app, "_existing_operator_status", lambda *args, **kwargs: idle)
+@pytest.mark.parametrize("state", ["idle", "starting", "ready", "failed"])
+def test_repeated_start_attaches_without_mutating_workflows(tmp_path, monkeypatch, state, capsys):
+    config = tmp_path / "operator/config-v4.wsl.json"
+    identity = {"id": "attached", "rootFingerprint": _root_fingerprint(tmp_path)}
+    _write_instance_state(config.with_name("operator-instance-v1.json"), {
+        "schemaVersion": 1, "instanceId": identity["id"],
+        "rootFingerprint": identity["rootFingerprint"], "port": 8787,
+        "pid": os.getpid(), "processStartTicks": operator_app._process_start_ticks(os.getpid()),
+        "token": "existing", "runId": "a" * 32, "sourceDigest": "", "buildConfig": "Release",
+    })
+    def get_bootstrap(url, **kwargs):
+        assert url.endswith("/bootstrap") and "payload" not in kwargs
+        return {"operatorInstance": identity, "processes": {"dashboard": {"state": state}}}
 
-    def fake_resume(*args, **kwargs):
-        resumed.append(kwargs)
-        return ready
-
-    monkeypatch.setattr(operator_app, "_resume_existing_operator_demo", fake_resume)
-    monkeypatch.setattr(
-        operator_app,
-        "_wait_for_existing_operator",
-        lambda *args, **kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
-    )
-
-    result = operator_app.run_operator(
-        root,
-        port=8787,
-        open_browser=False,
-        config_path=config_path,
-        start_demo=True,
-        run_id="c" * 32,
-        source_digest="b" * 64,
-        build_config="Release",
-    )
-
-    assert result == 0
-    assert len(resumed) == 1
-    assert resumed[0]["existing"] is idle
-    output = capsys.readouterr().out
-    assert "resumed the complete demo in the existing authenticated Operator" in output
-    assert "attached read-only to an existing complete demo" in output
-
-
-def test_resume_existing_operator_posts_start_demo_and_requires_ready(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    root = tmp_path / "checkout"
-    root.mkdir()
-    idle = {
-        "completeReady": False,
-        "demoIdle": True,
-        "processStates": {
-            "jolt": "stopped",
-            "dashboard": "stopped",
-            "streamer": "stopped",
-        },
-        "revision": 11,
-        "previewHash": "preview-11",
-        "url": "http://127.0.0.1:8787/#token=secret",
-        "runId": "a" * 32,
-        "instanceId": "idle-instance",
-        "rootFingerprint": _root_fingerprint(root),
-        "port": 8787,
-        "token": "secret",
-    }
-    ready = {**idle, "completeReady": True, "demoIdle": False}
-    requests: list[dict[str, object]] = []
-
-    def fake_request(url: str, *, token: str, timeout: float, payload=None):
-        requests.append({"url": url, "token": token, "timeout": timeout, "payload": payload})
-        return {"ok": True, "action": "workflow.startDemo"}
-
-    monkeypatch.setattr(operator_app, "_operator_request", fake_request)
-    monkeypatch.setattr(operator_app, "_existing_operator_status", lambda *args, **kwargs: ready)
-
-    result = operator_app._resume_existing_operator_demo(
-        root,
-        expected_port=8787,
-        config_path=root / "state/operator/config-v3.wsl.json",
-        expected_source_digest="b" * 64,
-        expected_build_config="Release",
-        existing=idle,
-    )
-
-    assert result is ready
-    assert requests == [{
-        "url": "http://127.0.0.1:8787/api/operator/v1/actions",
-        "token": "secret",
-        "timeout": 30.0,
-        "payload": {
-            "action": "workflow.startDemo",
-            "configRevision": 11,
-            "previewHash": "preview-11",
-        },
-    }]
-
-
-def test_existing_partial_demo_is_not_mutated_by_another_start(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    root = tmp_path / "checkout"
-    root.mkdir()
-    partial = {
-        "completeReady": False,
-        "demoIdle": False,
-        "processStates": {
-            "jolt": "ready",
-            "dashboard": "stopped",
-            "streamer": "stopped",
-        },
-        "url": "http://127.0.0.1:8787/#token=existing-operator-token",
-        "runId": "a" * 32,
-        "instanceId": "partial-operator",
-        "rootFingerprint": _root_fingerprint(root),
-        "port": 8787,
-        "token": "existing-operator-token",
-    }
-    monkeypatch.setattr(operator_app, "_existing_operator_status", lambda *args, **kwargs: partial)
-    resume_attempts: list[object] = []
-    monkeypatch.setattr(
-        operator_app,
-        "_resume_existing_operator_demo",
-        lambda *args, **kwargs: resume_attempts.append((args, kwargs)),
-    )
-
-    result = operator_app.run_operator(
-        root,
-        port=8787,
-        open_browser=False,
-        config_path=root / "state/operator/config-v3.wsl.json",
-        start_demo=True,
-        run_id="c" * 32,
-        source_digest="b" * 64,
-        build_config="Release",
-    )
-
-    assert result == 1
-    assert resume_attempts == []
-    assert "neither ready nor idle" in capsys.readouterr().err
+    attached = []
+    monkeypatch.setattr(operator_app, "_operator_request", get_bootstrap)
+    monkeypatch.setattr(operator_app, "_wait_for_existing_operator",
+                        lambda *args, **kwargs: attached.append(kwargs["existing"]["instanceId"]))
+    assert operator_app.run_operator(tmp_path, config_path=config, run_id="b" * 32) == 0
+    assert attached == ["attached"]
+    assert "launcher ready" in capsys.readouterr().out
 
 
 def test_attached_ctrl_c_detaches_without_stopping_original_run(
@@ -1291,7 +1142,6 @@ def test_attached_ctrl_c_detaches_without_stopping_original_run(
     root.mkdir()
     config_path = root / "state/operator/config-v3.wsl.json"
     existing = {
-        "completeReady": True,
         "url": "http://127.0.0.1:8787/#token=existing-operator-token",
         "runId": "a" * 32,
         "instanceId": "existing-complete-demo",
@@ -1315,9 +1165,7 @@ def test_attached_ctrl_c_detaches_without_stopping_original_run(
     result = operator_app.run_operator(
         root,
         port=8787,
-        open_browser=False,
         config_path=config_path,
-        start_demo=True,
         run_id="c" * 32,
         source_digest="b" * 64,
         build_config="Release",
@@ -1598,7 +1446,7 @@ def test_start_upgrades_exact_authenticated_old_instance_before_launching(
 
     monkeypatch.setattr(operator_app, "stop_operator", stop)
     monkeypatch.setattr(operator_app, "_serve_operator", serve)
-    assert operator_app.run_operator(tmp_path, start_demo=True, open_browser=False, run_id="b" * 32) == stop_result
+    assert operator_app.run_operator(tmp_path, run_id="b" * 32) == stop_result
     assert calls == (["stop", "start"] if stop_result == 0 else ["stop"])
 
 
@@ -1669,6 +1517,88 @@ def test_maneuver_plan_api_is_authenticated_atomic_and_never_starts_runtime(tmp_
             assert b"preview_token" not in original and b"effective_time_s" not in original
         finally:
             await client.close()
+    asyncio.run(scenario())
+
+
+def test_live_gateway_owns_only_its_streams_and_needs_no_web_assets(tmp_path, monkeypatch):
+    from aiohttp import ClientSession
+
+    async def scenario():
+        root = tmp_path / "static"
+        root.mkdir()
+        (root / "operator.html").write_text("<html><head></head><body>Launcher</body></html>")
+        monkeypatch.setenv("CDE2_STATIC_ROOT", str(root))
+        app = create_operator_app(ROOT, config_path=tmp_path / "operator/config-v4.wsl.json", workflow_timeout=20.)
+        controller = app[CONTROLLER_KEY]
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            assert (await (await client.get("/flight/live")).json())["port"] is None
+            assert not controller.supervisor.active_records()
+            sockets = [socket.socket() for _ in range(3)]
+            for sock in sockets:
+                sock.bind(("127.0.0.1", 0))
+            web_port, listen, control = [sock.getsockname()[1] for sock in sockets]
+            for sock in sockets:
+                sock.close()
+            c = controller.config
+            controller.config = dataclasses.replace(c,
+                dashboard=dataclasses.replace(c.dashboard, web_port=web_port, listen_port=listen),
+                streamer=dataclasses.replace(c.streamer, control_port=control, source="rebound",
+                    input_path=str(ROOT / "examples/inputs/maneuver_earth_orbit.json"),
+                    future=dataclasses.replace(c.streamer.future, horizon=0)))
+            from cde2.game import godot_binary
+            binary = godot_binary()
+            assert binary, "Godot 4.6 required"
+            wrapper = tmp_path / "headless-godot"
+            wrapper.write_text('#!/bin/sh\nexec "$CDE2_TEST_GODOT" --headless "$@"\n')
+            wrapper.chmod(0o700)
+            monkeypatch.setenv("CDE2_TEST_GODOT", binary)
+            monkeypatch.setenv("CDE2_GODOT", str(wrapper))
+            monkeypatch.setenv("CDE2_TEMP_ROOT", str(tmp_path / "game temp"))
+            controller.factory.operator_port = client.port
+            await controller.action({"action": "workflow.startFlight", "configRevision": controller.revision,
+                                     "previewHash": controller.current_preview().preview_hash})
+            flight = controller.supervisor.record("flight")
+            assert flight.state == "ready"
+            await controller._start_realtime({})
+            assert (await (await client.get("/flight/live")).json()) == {"port": web_port}
+            assert controller.dashboard_url() == ""
+            async with ClientSession() as probe:
+                base = f"http://127.0.0.1:{web_port}"
+                async with probe.get(base + "/") as response:
+                    assert response.status == 404
+                async with probe.ws_connect(base + "/ws") as socket_client:
+                    assert (await socket_client.receive_json(timeout=3))["type"] == "init"
+            with pytest.raises(OperatorError, match="Godot"):
+                await controller._open_dashboard({})
+            with pytest.raises(OperatorError) as stale:
+                await controller.action({"action": "workflow.stopRealtime", "params": {"runs": {"streamer": "stale"}}})
+            assert stale.value.code == "run_conflict"
+            assert controller.live_port() == web_port
+            runs = {k: controller.supervisor.record(k).run_id for k in ("dashboard", "streamer")}
+            await controller.action({"action": "workflow.stopRealtime", "params": {"runs": runs}})
+            assert controller.live_port() is None
+            assert controller.supervisor.active_records() == {"flight": flight}
+            await controller.action({"action": "process.stopFlight", "runId": flight.run_id})
+            assert not controller.supervisor.active_records()
+        finally:
+            await client.close()
+    asyncio.run(scenario())
+
+
+def test_flight_failure_before_ready_never_reports_success(tmp_path, monkeypatch):
+    async def scenario():
+        controller = OperatorController(ROOT, config_path=tmp_path / "config.json", workflow_timeout=.3)
+        spec = CommandSpec("flight", (sys.executable, "-c", "import time; time.sleep(60)"), str(ROOT))
+        monkeypatch.setattr(controller.factory, "flight", lambda config: spec)
+        try:
+            with pytest.raises(OperatorError) as failure:
+                await controller._dispatch("workflow.startFlight", None, {})
+            assert failure.value.code == "readiness_timeout"
+            assert not controller.supervisor.active_records()
+        finally:
+            await controller.shutdown()
     asyncio.run(scenario())
 
 

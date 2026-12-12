@@ -24,7 +24,8 @@ var side: PanelContainer
 var nav: HBoxContainer
 var drawer := ""
 var scene_id := ""
-var dashboard := ""
+var live_url := ""
+var discovering := false
 var loading := 0
 var pause_menu := AcceptDialog.new()
 var local_buttons := []
@@ -187,10 +188,6 @@ func _ready() -> void:
 	pause_menu.confirmed.connect(func():
 		if was_playing:
 			pause_flight())
-	var args := OS.get_cmdline_user_args()
-	var port := int(args[0]) if args.size() else 8788
-	if port>0 and port<=65535:
-		dashboard = "ws://127.0.0.1:%d/ws"%port
 	timeline.setup(self)
 	stack.hide()
 	print("CDE2 flight ready")
@@ -240,7 +237,7 @@ func enter(id: String, run_trial := false) -> void:
 	scene_id = id
 	model.live = id=="live" or scene.source=="rail"
 	if id=="live":
-		feed.url = dashboard
+		feed.url = live_url
 	elif model.live:
 		var port := OS.get_environment("CDE2_FLIGHT_PORT").to_int()
 		if port==0:
@@ -284,13 +281,39 @@ func enter(id: String, run_trial := false) -> void:
 
 
 func ask_live() -> void:
+	if discovering:
+		return
+	var operator_port := OS.get_environment("CDE2_OPERATOR_PORT").to_int()
+	if operator_port > 0 and operator_port <= 65535:
+		discovering = true
+		var request := HTTPRequest.new()
+		request.timeout = 3
+		request.max_redirects = 0
+		add_child(request)
+		live_url = ""
+		if request.request("http://127.0.0.1:%d/flight/live"%operator_port)==OK:
+			var reply: Array = await request.request_completed
+			if reply[1]==200:
+				var data = JSON.parse_string(reply[3].get_string_from_utf8())
+				if data is Dictionary and data.get("port") != null:
+					var port := int(data.port)
+					if port > 0 and port <= 65535:
+						live_url = "ws://127.0.0.1:%d/ws"%port
+		request.queue_free()
+		discovering = false
+		if not menu.visible:
+			return
+	if live_url.is_empty():
+		menu.result.text = "请先在启动页开启共享实况，再点击连接。"
+		return
 	var prompt := ConfirmationDialog.new()
 	add_child(prompt)
-	prompt.title = "连接 Dashboard 实况"
+	prompt.title = "连接共享实况"
 	prompt.dialog_text = "暂停、时间倍率、预测设置与已确认的机动会影响共享仿真。\n断开只关闭显示客户端。"
 	prompt.ok_button_text = "连接实况"
 	prompt.confirmed.connect(enter.bind("live"))
-	prompt.close_requested.connect(prompt.queue_free)
+	prompt.confirmed.connect(prompt.queue_free)
+	prompt.canceled.connect(prompt.queue_free)
 	prompt.popup_centered()
 
 
@@ -322,6 +345,7 @@ func settings() -> void:
 	expand(label(r,"界面字体"))
 	spin(r,"size",theme.default_font_size,13,18,1,func(x): theme.default_font_size=int(x))
 	box.confirmed.connect(box.queue_free)
+	box.canceled.connect(box.queue_free)
 	box.popup_centered(Vector2i(340,240))
 
 
@@ -960,43 +984,10 @@ func spawn_dialog() -> void:
 		notify("请先设置参考天体")
 		return
 	var gm: float = float(feed.info.get("G",0))*float(feed.bodies[id].m)*pow(feed.scale,3)
-	if gm<=0:
-		notify("请先选择有引力的参考星体")
-		return
-	var anchor: String = model.instance
-	var panel := ConfirmationDialog.new()
-	panel.title = "创建实况飞船 · "+model.label(id)
-	panel.ok_button_text = "创建飞船"
-	panel.cancel_button_text = "取消"
-	var box := VBoxContainer.new()
-	panel.add_child(box)
-	label(box,"相对参考体 +X 放置，沿 +Y 注入圆轨道速度。",DIM)
-	var name_edit := LineEdit.new()
-	name_edit.text = "ship-%d"%Time.get_ticks_msec()
-	box.add_child(name_edit)
-	label(box,"距参考体中心 / km")
-	var dist := SpinBox.new()
-	dist.max_value = 1e10
-	dist.min_value = maxf(.001,(model.radius(id)+10)*.001)
-	dist.value = maxf(dist.min_value*1.1,100)
-	dist.step = .001
-	box.add_child(dist)
+	var panel := preload("res://flight/spawn_dialog.gd").new()
 	add_child(panel)
-	panel.confirmed.connect(func():
-		if anchor!=model.instance or not feed.ready or not feed.bodies.has(id):
-			notify("实况已变化，请重新创建")
-			return
-		var r := dist.value*1000
-		var title := name_edit.text.strip_edges()
-		var radius_scale: float = feed.info.get("radius_scale",1.0)/float(feed.info.get("position_scale",1.0))
-		feed.command("add_body",{"group":"ship","body_id":title,"display_name":title,"frame_mode":"reference",
-			"frame_body_id":id,"frame_idx":int(feed.bodies[id].idx),"radius":5.5*radius_scale/feed.scale,
-			"x":r/feed.scale,"y":0,"z":0,"vx":0,"vy":sqrt(gm/r)/feed.scale,"vz":0})
-		notify("已发送创建请求"))
-	panel.visibility_changed.connect(func():
-		if not panel.visible:
-			panel.queue_free())
-	panel.popup_centered(Vector2i(435,230))
+	panel.setup(self,id,gm)
+	panel.popup_centered(Vector2i(510,340))
 
 
 func ask_confirm() -> void:

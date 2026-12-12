@@ -70,7 +70,7 @@ def test_paused_visual_edits_survive_browser_reconnect_with_existing_forecast():
 
 
 def test_live_fp64_state_negotiates_per_socket_and_recovers_full_metadata():
-    from cde2.dashboard.orbital import ORBIT_KEYS
+    from cde2.runtime.orbital import ORBIT_KEYS
     from cde2.dashboard.state_wire import FIELDS, STATE_FORMAT
 
     async def run():

@@ -86,7 +86,7 @@ func layout(map, planner) -> void:
 		return
 	var tracks: Dictionary = panel.draft_tracks if preview else feed.tracks
 	var scale: float = 1. if preview else feed.scale
-	var time: float = panel.node_times.get(node_id,feed.clock+node.start_s)
+	var time: float = panel.node_times.get(node_id,feed.clock+panel.library.delay+node.start_s)
 	var ref: String = map.model.reference
 	var sample := Sampling.relative(tracks,pilot,ref,time,"left",scale,feed.inertial_shift)
 	if sample.is_empty():

@@ -6,7 +6,6 @@ import {
   type OperatorCapabilities,
   type OperatorConfig,
   type OperatorPlatform,
-  type OperatorServices,
 } from "../../src/frontend/src/operator/types";
 
 
@@ -39,7 +38,6 @@ interface MockOperator {
   filePickCalls: number;
   previewCalls: number;
   saveCalls: number;
-  serviceCalls: number;
   sendEvent: (event: Record<string, unknown>) => void;
   updateServerTimeScale: (value: string) => void;
   rejectNextAction: (payload: Record<string, unknown>) => void;
@@ -86,7 +84,7 @@ function backendConfig(): OperatorConfig {
 
 async function installOperatorMock(page: Page): Promise<MockOperator> {
   const state: MockOperator = {
-    actions: [], authFrames: [], bootstrapCalls: 0, filePickCalls: 0, previewCalls: 0, saveCalls: 0, serviceCalls: 0,
+    actions: [], authFrames: [], bootstrapCalls: 0, filePickCalls: 0, previewCalls: 0, saveCalls: 0,
     sendEvent: () => undefined,
     updateServerTimeScale: () => undefined,
     rejectNextAction: () => undefined,
@@ -95,7 +93,6 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
   let eventSeq = 11;
   let config = backendConfig();
   let currentCapabilities = JSON.parse(JSON.stringify(capabilities)) as OperatorCapabilities;
-  const services: OperatorServices = { maneuvers: { backend: "native" } };
   let nextActionError: Record<string, unknown> | null = null;
   state.rejectNextAction = (payload) => { nextActionError = payload; };
   const processes = {
@@ -142,7 +139,7 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
     }
     if (path.endsWith("/bootstrap")) {
       state.bootstrapCalls += 1;
-      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, dashboardUrl: "/dashboard-target", authHeader: "X-CDE2-Operator-Token", platform, capabilities: currentCapabilities, services } });
+      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, dashboardUrl: "/dashboard-target", authHeader: "X-CDE2-Operator-Token", platform, capabilities: currentCapabilities } });
       return;
     }
     if (path.endsWith("/preview")) {
@@ -164,7 +161,7 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
       const body = request.postDataJSON() as { config: OperatorConfig };
       config = body.config;
       revision += 1;
-      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq: 12, platform, capabilities: currentCapabilities, services } });
+      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq: 12, platform, capabilities: currentCapabilities } });
       return;
     }
     if (path.endsWith("/actions")) {
@@ -176,7 +173,7 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
         await route.fulfill({ status: 409, json: payload });
         return;
       }
-      await route.fulfill({ json: { ok: true, action: body.action, processes, dashboardUrl: "/dashboard-target", message: "accepted", services } });
+      await route.fulfill({ json: { ok: true, action: body.action, processes, dashboardUrl: "/dashboard-target", message: "accepted" } });
       return;
     }
     if (path.endsWith("/files/pick")) {
@@ -201,20 +198,24 @@ async function openOperator(page: Page): Promise<MockOperator> {
   return mock;
 }
 
-test("flight window uses the active Dashboard without saving a configuration draft", async ({ page }) => {
+test("flight window starts without saving a configuration draft", async ({ page }) => {
   const mock = await openOperator(page);
+  await expect(page.getByTestId("operator-preview")).toHaveCount(0);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
   await page.getByLabel("Time scale", { exact: true }).fill("4");
+  await page.getByRole("button", { name: "启动", exact: true }).click();
   await page.getByRole("button", { name: "启动 Godot" }).click();
   await expect.poll(() => mock.actions.length).toBe(1);
   expect(mock.actions[0]).toMatchObject({ action: "workflow.startFlight", previewHash: "preview-7" });
   expect(mock.saveCalls).toBe(0);
   await expect(page.getByRole("button", { name: "关闭飞行界面" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "启动旧版十船交会" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "启动完整演示" })).toHaveCount(0);
 });
 
 test("hydrates WSL values, previews once per edit, accepts manual paths, and preserves stop runId", async ({ page }, testInfo) => {
   const mock = await openOperator(page);
   await expect(page.getByTestId("operator-platform")).toContainText("LINUX · WSL · POSIX");
+  await page.getByRole("button", { name: "管理共享实况" }).click();
   await expect(page.getByLabel("Time scale", { exact: true })).toHaveValue("2");
   await expect(page.locator(".op-process").filter({ hasText: "Dashboard" })).toContainText("PID 4100");
   await page.waitForTimeout(700);
@@ -260,12 +261,27 @@ test("hydrates WSL values, previews once per edit, accepts manual paths, and pre
 
 test("complete demo uses one simulation for display and physical samples", async ({ page }) => {
   const mock = await openOperator(page);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
+  await page.getByText("网页诊断与完整演示").click();
   const boundary = page.getByTestId("operator-demo-boundary");
   await expect(boundary).toContainText("碰撞与画面共享仿真状态");
   await expect(boundary).toContainText("Jolt 日志");
   await expect(boundary).toContainText("新建飞船和已执行的机动");
   await page.getByRole("button", { name: "启动完整演示", exact: true }).click();
   await expect.poll(() => mock.actions.some((action) => action.action === "workflow.startDemo")).toBe(true);
+});
+
+test("stopping shared flight data targets the observed service runs only", async ({ page }) => {
+  const mock = await openOperator(page);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
+  mock.sendEvent({ type: "processes", seq: 13, payload: { processes: {
+    flight: { key: "flight", kind: "flight", state: "ready", runId: "pilot" },
+    dashboard: { key: "dashboard", kind: "workflow.dashboard", state: "ready", runId: "data" },
+    streamer: { key: "streamer", kind: "workflow.streamer", state: "ready", runId: "producer" },
+  } } });
+  await page.getByRole("button", { name: "停止共享实况" }).click();
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toMatchObject({ action: "workflow.stopRealtime", params: { runs: { dashboard: "data", streamer: "producer" } } });
 });
 
 test("stop-workload and close controls expose different ownership scopes", async ({ page }) => {
@@ -281,6 +297,7 @@ test("stop-workload and close controls expose different ownership scopes", async
 
 test("component fields follow source, output, and future backend modes", async ({ page }) => {
   const mock = await openOperator(page);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
   await page.getByLabel("轨道来源", {exact:true}).selectOption("sim_core");
   await page.getByLabel("加载标准 Rail 星历（太阳系）").check();
   await page.getByLabel("仿真航天器数量").fill("0");
@@ -355,13 +372,10 @@ test("preview validation preserves invalid text and intentionally blank path row
   await expect(bspField.locator(".op-path-item")).toHaveCount(rowsBefore + 1);
 });
 
-
-
-
-
-
 test("opens Dashboard in the current Windows browser when the WSL server cannot", async ({ page }) => {
   const mock = await openOperator(page);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
+  await page.getByText("网页诊断与完整演示").click();
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "打开 Dashboard", exact: true }).click();
   const popup = await popupPromise;
@@ -382,6 +396,7 @@ test("action conflicts retain actionable backend details", async ({ page }) => {
 
 test("snapshot recovery syncs clean state without erasing a dirty draft", async ({ page }) => {
   const mock = await openOperator(page);
+  await page.getByRole("button", { name: "管理共享实况" }).click();
   const timeScale = page.getByLabel("Time scale", { exact: true });
 
   mock.updateServerTimeScale("5");
@@ -427,7 +442,7 @@ test("responsive DPR matrix never creates page-level horizontal overflow", async
 
 test("native v4 config and navigation have no external maneuver service", async ({ page }) => {
   const normalized = normalizeConfig(backendConfig());
-  expect(normalized.streamer.future.backend).toBe("native");
+  expect(normalized.streamer.future).not.toHaveProperty("backend");
   expect(normalized.streamer.inputUnits).toBe("auto");
   expect(normalized).not.toHaveProperty("gmat");
   await openOperator(page);

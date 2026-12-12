@@ -30,15 +30,15 @@ def option(argv: tuple[str, ...], name: str) -> str:
     return argv[argv.index(name) + 1]
 
 
-def test_launcher_cli_contract_supports_foreground_demo_and_verified_stop() -> None:
-    start = build_parser().parse_args(["--start-demo", "--no-browser"])
-    assert start.start_demo is True and start.stop is False
+def test_launcher_cli_contract_supports_launcher_and_verified_stop() -> None:
+    start = build_parser().parse_args([])
+    assert start.stop is False
     assert start.port is None
     stop = build_parser().parse_args(["--stop", "--port", str(DEFAULT_OPERATOR_PORT)])
-    assert stop.stop is True and stop.start_demo is False
+    assert stop.stop is True
     assert stop.port == DEFAULT_OPERATOR_PORT
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["--start-demo", "--stop"])
+        build_parser().parse_args(["--port", "0"])
 
 
 def test_default_config_round_trips_as_frontend_strings() -> None:
@@ -131,7 +131,7 @@ def test_command_factory_preserves_launcher_semantics_and_precision() -> None:
     assert option(dashboard, "--gravity-constant") == "1.0"
     assert option(streamer, "--snapshot") == "-1"
     assert option(streamer, "--position-scale") == "1.0"
-    assert option(streamer, "--future-backend") == "native"
+    assert "--future-backend" not in streamer
     assert option(streamer, "--dt") == repr(high_precision)
     assert "--include-static-source" in streamer and "--realtime" in streamer
     assert option(jolt, "--physics-dt") == repr(high_precision)
@@ -173,6 +173,8 @@ def test_workflow_preview_is_explicit_and_connectable() -> None:
     dashboard = preview.commands["workflow.dashboard"].argv
     streamer = preview.commands["workflow.streamer"].argv
     assert option(dashboard, "--listen") == "127.0.0.1:7777"
+    assert "--stream-only" in dashboard
+    assert "--stream-only" not in preview.commands["workflow.demo.dashboard"].argv
     assert "--control-target" not in dashboard
     assert option(streamer, "--mode") == "tcp"
     assert option(streamer, "--host") == "127.0.0.1"
@@ -555,7 +557,7 @@ def test_v3_migration_keeps_user_paths_and_explicit_units_without_touching_sourc
         assert loaded.revision == 12
         assert loaded.config.streamer.input_path == "/user/scenarios/orbit.bin"
         assert loaded.config.streamer.input_units == "km"
-        assert loaded.config.streamer.future.backend == "native"
+        assert "backend" not in loaded.config.to_dict()["streamer"]["future"]
         assert loaded.config.ephemeris.tls_path == "third_party/ephemeris/kernels/naif0012.tls"
         assert legacy_path.read_bytes() == original
         saved = json.loads(store.path.read_text())

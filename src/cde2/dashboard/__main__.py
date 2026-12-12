@@ -26,7 +26,7 @@ import time
 
 from cde2.dashboard.feed import StreamCommandChannel, replay_jsonl, tcp_client, tcp_server
 from cde2.dashboard.grouping import classify_body
-from cde2.dashboard.server import DashboardServer
+from cde2.dashboard.server import DashboardServer, LiveServer
 from cde2.runtime.state_frame import KinematicFrame
 from cde2.runtime.timing import parse_control_targets, send_control_command
 
@@ -46,7 +46,7 @@ def _compute_gravity_acceleration(
     """Compute Newtonian gravity acceleration from positive-mass source bodies."""
     from cde2.maneuvers.native import enabled
     if enabled():
-        from .native import compute_frame
+        from cde2.runtime.orbital import compute_frame
         return compute_frame(bodies, gravity_constant, softening, flags=2)[1]
     sources = [b for b in bodies if _as_float(b.get("m")) > 0.0]
     eps2 = max(0.0, softening) ** 2
@@ -79,7 +79,7 @@ def _compute_gravity_acceleration(
     return out
 
 
-def _broadcast_with_grouping(server: DashboardServer, gravity_constant: float):
+def _broadcast_with_grouping(server: LiveServer, gravity_constant: float):
     """Return a broadcast callback that enriches frames with group info."""
     body_meta = {}
     prev_velocities: dict[int, tuple[float, float, float]] = {}
@@ -153,7 +153,7 @@ def _broadcast_with_grouping(server: DashboardServer, gravity_constant: float):
             from cde2.maneuvers.native import enabled
             orbits = None
             if enabled():
-                from cde2.dashboard.native import compute_frame
+                from cde2.runtime.orbital import compute_frame
                 orbits, gravity = compute_frame(bodies_list, current_gravity)
             else:
                 gravity = _compute_gravity_acceleration(bodies_list, current_gravity)
@@ -172,7 +172,7 @@ def _broadcast_with_grouping(server: DashboardServer, gravity_constant: float):
 
             # try to compute orbital elements
             try:
-                from cde2.dashboard.orbital import compute_orbital_elements
+                from cde2.runtime.orbital import compute_orbital_elements
                 if orbits is None:
                     orbits = compute_orbital_elements(current_gravity, bodies_list, primary_index=0)
                 for b, orb in zip(bodies_list, orbits):
@@ -209,6 +209,7 @@ def main():
     mode.add_argument("--connect", type=str, help="host:port of TCP JSONL stream")
     mode.add_argument("--listen", type=str, help="host:port to receive CDE2 TCP JSONL streams")
 
+    parser.add_argument("--stream-only", action="store_true", help="Serve the live WebSocket without browser assets")
     parser.add_argument("--port", type=int, default=8765, help="Dashboard web server port (default: 8765)")
     parser.add_argument("--speed", type=float, default=1.0, help="Replay speed multiplier (default: 1.0)")
     parser.add_argument(
@@ -228,7 +229,7 @@ def main():
 
     command_channel = StreamCommandChannel()
     control_targets = parse_control_targets(args.control_target)
-    server = DashboardServer(port=args.port)
+    server = (LiveServer if args.stream_only else DashboardServer)(port=args.port)
 
     def handle_command(packet: dict) -> bool:
         command_name = packet.get("command")

@@ -170,7 +170,7 @@ cd -- "$payload_root"
 
 case "$action" in
     start)
-        arguments=(--start-demo --no-browser)
+        arguments=()
         if [[ -n $run_id ]]; then
             arguments+=(--run-id "$run_id")
         fi

@@ -5,8 +5,7 @@ import random
 import pytest
 import rebound
 
-from cde2.dashboard.native import compute_frame
-from cde2.dashboard.orbital import compute_orbital_elements
+from cde2.runtime.orbital import compute_frame, compute_orbital_elements
 from cde2.dashboard.__main__ import _compute_gravity_acceleration
 
 

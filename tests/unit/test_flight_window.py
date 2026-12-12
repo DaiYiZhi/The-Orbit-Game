@@ -79,8 +79,7 @@ def test_impulse_sides_and_continuous_closest_approach():
 
 def test_godot_flight_planner(tmp_path):
     binary = godot_binary()
-    if not binary:
-        pytest.skip("optional Godot 4.6 client is not installed")
+    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))

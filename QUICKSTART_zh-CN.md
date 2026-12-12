@@ -63,11 +63,10 @@ CDE2 将源码、上游原始数据、可重建缓存、构建状态、可运行
 成功启动后会看到类似输出：
 
 ```text
-[start] Dashboard: http://127.0.0.1:8788
-[start] Operator:  http://127.0.0.1:8787/#token=...
+[start] Operator: http://127.0.0.1:8787/#token=...
 ```
 
-浏览器只会在完整演示全部就绪后打开 Dashboard。Operator 地址中的 fragment 是本地会话凭据，应使用启动器实际输出的完整地址，不要对外分享。
+浏览器默认打开 8787 启动页。Operator 地址中的 fragment 是本地会话凭据，应使用启动器实际输出的完整地址，不要对外分享。
 
 ## 3. 日常开发流程
 
@@ -116,28 +115,27 @@ Standard 默认追加预算 30 分钟；Nightly 默认 6 小时，包含配置�
 HTML/JSON 与原始记录默认位于 `<TempRoot>/reports/orbital-validation-*`。
 具体场景、精度状态和测量边界见[轨道验证程序](docs/orbital-validation.md)。
 
-### 运行演示
+### 打开启动页
 
 ```powershell
 .\cde2.ps1 start
 ```
 
-`start` 只运行与当前可运行输入摘要完全匹配的已安装版本，并依次建立完整本地演示：
+`start` 验证已安装版本，启动 WSL Operator，检查启动页与实例身份。重复启动时只读附着到同一版本，不改变已有仿真。所有端口只绑定 `127.0.0.1`。
 
-1. 启动 WSL Operator；
-2. 启动 JoltConsumer、Dashboard，等待它们开始监听；
-3. 启动一个 REBOUND 实例，同时向 Dashboard 发送显示状态、向 Jolt 发送物理采样；
-4. 确认控制端口就绪、Dashboard 收到本次天体目录、Jolt 已处理首帧后，打印 URL 并打开 Dashboard。
+- **本机飞行**　点击「启动 Godot」。在菜单中选择关卡后才创建本局。
+- **共享实况**　按需启动数据服务和所选生产者。实况端口只提供 WebSocket 和健康检查。停止实况保留 Godot 窗口和独立任务。
+- **网页诊断**　展开「共享实况 → 网页诊断与完整演示」。先停止共享实况，再点击「启动完整演示」。此操作会启动 Jolt、Dashboard 和 REBOUND，等控制端口、天体目录和首帧物理更新就绪后，可点击「打开 Dashboard」。本机飞行和网页演示相互独立。
 
-默认端口如下，全部只绑定 `127.0.0.1`：
+下表列出启动页和完整演示端口，共享实况可在高级设置中改端口。
 
 | 端口 | 用途 |
 |---|---|
 | `7777` | Dashboard JSONL 数据 listener |
 | `7778` | REBOUND 运行时控制 |
 | `7780` | JoltConsumer binary listener |
-| `8787` | Operator HTTP |
-| `8788` | Dashboard HTTP/WebSocket |
+| `8787` | Operator 启动页，默认唯一监听端口 |
+| `8788` | 按需实况 WebSocket 或诊断网页 |
 
 不自动打开浏览器时使用：
 
@@ -155,11 +153,21 @@ HTML/JSON 与原始记录默认位于 `<TempRoot>/reports/orbital-validation-*`�
 
 > 在 Operator 的 Jolt 日志中查看权威接触事件。事件里的 `body_id` 对应 Dashboard 的天体 ID，时间为接触采样的仿真秒数。调整 Dashboard 的 FPS 或关闭浏览器都不会改变物理采样间隔。
 
+### 选择飞行界面
+
+| 需要的功能 | 入口与限制 |
+|---|---|
+| 本机轨道飞行、预测、步进、交会与对接 | 从启动页打开 Godot，选择本机自由模拟关卡。本局有独立的仿真、燃料账本和 Jolt 接触审核。 |
+| 本机多节点计划、持续推力、保存和载入、修订和中止 | 接管后从「机动」进入手动编辑。载入只更新草稿，确认修订后按指定的未来边界替换剩余机动。 |
+| 连接已有数据源、创建实况飞船 | 在启动页开启共享实况，再从 Godot 菜单连接。米制流可用圆轨道或相对位置和速度创建飞船。实况机动取决于数据源能力，Godot 目前提供单个 RTN 脉冲。 |
+| 月轨近距教学 | 从 Godot 菜单选择练习，使用独立教学模型。 |
+| 轨道根数创建、天体外观修改、方向曲线、多关键点推力、实况多节点编辑、独立弹窗 | 保留在诊断网页。需要自选数据源时，在「组件」中启动 Dashboard 和 Streamer，在「共享实况 → 网页诊断与完整演示」中打开 Dashboard。 |
+
 ### 试用原生机动
 
 在 Operator 的组件配置中，将 REBOUND input 设为
 `examples/inputs/maneuver_earth_orbit.json`，选择 IAS15、输入单位 auto，
-保存并启动用户工作流。默认完整演示仍使用无量纲 many-body 输入。
+保存后按上表的诊断网页流程启动 Dashboard 与 Streamer。完整演示固定使用无量纲 many-body 输入。
 Dashboard 机动面板中选择飞船，暂停并规划，导入
 `examples/maneuvers/earth_transfer.json`，预览后确认执行。
 运行中也可以预约未来时刻，并预览、确认剩余计划的修改。
@@ -168,7 +176,7 @@ Dashboard 机动面板中选择飞船，暂停并规划，导入
 
 ### 试玩 Godot 轨道模拟器
 
-在 Windows 源根构建 Release 后运行 `.\cde2.ps1 start`，打开 Operator 的「运行」页，在「轨道模拟器 · Godot」点「启动 Godot」。需要下节的 WSLg、中文字体和 Godot 4.6。菜单中用方向键选择，Enter 进入。Esc 依次关闭工具、退出回看和打开局内菜单。可重开或返回，关闭窗口仅回收这个窗口拥有的资源。
+在 Windows 源根构建 Release 后运行 `.\cde2.ps1 start`，在启动页点「启动 Godot」。需要下节的 WSLg、中文字体和 Godot 4.6。菜单中用方向键选择，Enter 进入。Esc 依次关闭工具、退出回看和打开局内菜单。可重开或返回，关闭窗口仅回收这个窗口拥有的资源。
 
 **太阳系 · 自由模拟**随安装包含[一天的短时星历和初始部署](examples/levels/README.md)，不依赖个人 Rail 或原始内核。开局暂停，地球为焦点和参考系，100 艘船均未接管。空格切换暂停和运行。
 
@@ -183,6 +191,8 @@ Dashboard 机动面板中选择飞船，暂停并规划，导入
 5. **近距**　开新局接管 SC-01，以 SC-02 为比较对象，按 3 看 A1 数据。可从天球点配平标记，转动完成再暂停。按「填入当前建议」后预览、核对并确认平移，允许锁定再继续。若尚有冲突节点，先让脉冲执行完再暂停授权。Jolt 确认接口接触且满足条件后，两个对象保留 ID，按组合体滑行。
 
 **手动机动**　接管本船后点「手动机动」。可输入精确值、拖动彩色滑条或在图上拖动方向手柄。节点中央的时钟控制点火时刻。Shift 精调，拖动时右键或 Esc 撤销。看不到手柄时点「定位节点」，有多个节点时先完整预览。手动草稿可勾选「松手自动预览」，提交仍需确认。
+
+**计划库与修订**　手动草稿可点「保存副本」，通过「读取列表」选择方案载入，载入后仍需完整预览并确认。选择「持续推力」可输入持续秒数和起止推力（N），方向使用惯性或 RTN 坐标系。已有机动时先暂停，选择「用草稿修订后续机动」，填写生效前等待秒数。节点偏移从该边界开始计算。中止需要单独确认，已执行历史和已消耗燃料会保留。
 
 **月球轨迹**　按 Tab 搜索月球，右键选「显示轨迹」。视图自动容纳地月距离，淡蓝椭圆显示月球绕地球的瞬时轨道。可拾取时刻的亮色短弧只覆盖预测区间。按退格键返回之前的视角。
 
@@ -203,11 +213,9 @@ Dashboard 机动面板中选择飞船，暂停并规划，导入
 
 基准结果页分开显示全程、四区巡览和近距交会的 FPS 与帧间隔，以及物理步耗时和实际仿真倍率。可点「复制 JSON」或「再测一次」。报告默认写入 `..\cde2_runtime\temp\reports\godot-flight\stress-*.json`。指定过 `-TempRoot` 时到该目录下的 `reports\godot-flight` 查找。详见[压力场景与报告](examples/levels/README.md#2000-艘压力测试)。
 
-**连接实况**会先提示时间、预测和已确认的机动与 Web 共享。断开不会暂停或停止共享仿真。仅在具备物理单位和相应能力时，可从暂停状态预览并确认单个 RTN 脉冲。实况近距只观察船心状态，缺少真实姿态时显示未知。已有复杂计划和执行中修订请使用 Web。
+**连接实况**　进入启动页的「共享实况」，选数据源并启动，然后在 Godot 主菜单点「连接实况」。共享时钟、预测和已确认机动影响其他客户端。断开只关闭当前客户端。米制实况可创建飞船，支持圆轨道或相对位置（km）和速度（m/s），干质量和燃料用 kg。实况支持单个 RTN 脉冲，缺少姿态数据时只显示船心状态。
 
-### 试玩 Godot 地月交会
-
-在 Windows 运行 `.\cde2.ps1 start`，打开启动输出中的 Operator，在「运行」页「地月交会 · 兼容模式」点击「启动旧版十船交会」。WSLg 会打开独立的 3D 窗口。在该页点击「关闭游戏」或关闭窗口即可结束本局。
+### Godot 运行环境
 
 游戏需要 WSLg 和标准版 Godot 4.6 Linux 可执行文件。本机验证版本为 4.6.1。将二进制放到所选 WSL 用户的 `~/.local/bin/godot` 并赋予执行权限，或在运行环境中用 `CDE2_GODOT` 指向它。界面使用系统中文字体，例如 Noto Sans CJK。可从 [Godot 官方归档](https://godotengine.org/download/archive/4.6.1-stable/)取得对应发行包。
 
@@ -220,25 +228,6 @@ $env:WSLENV = (@($env:WSLENV, 'GALLIUM_DRIVER/u', 'MESA_D3D12_DEFAULT_ADAPTER_NA
 .\cde2.ps1 start
 ```
 
-初始时钟暂停。驾驶「隼」与「雨燕」在月球附近交会。按空格沿初始航迹飞行，发生碰撞后可在舰队图观察其余 8 艘船。按 `R` 重开，提前按 `A` 或 `D` 选择法向，查看未来 40 秒的预计净空，按 `Enter` 确认点火。`Esc` 取消预览。`4` 切换 1× / 4×，`M` 轮换近距飞行、地月总览、月球舰队和地球舰队。近距视图支持拖动和滚轮。
-
-近距视图显示距观察原点 850 米以内的飞船，舰队图保留视窗内的全部标记。超过 32 艘时，舰队图按屏幕网格选取普通船名，优先标出「隼」和「雨燕」。[客户端性能回放](docs/build-test.md#godot-客户端性能回放)
-
-场景使用理想化的地月初始轨道、6 艘月轨船和 4 艘地轨船，数据在 [地月交会场景](examples/inputs/earth_moon_encounter.json)。REBOUND IAS15 推进整个场景，原生机动模块执行已确认的点火并扣减推进剂。每 0.125 仿真秒在相对坐标下向 Jolt 查询船与船的球形包络扫掠。接触事件携带仿真时间和两个稳定的飞船 ID。这个场景消费事件，在本步结束时移除碰撞双方，余船继续沿原轨道飞行。Godot 依据剩余名单更新画面和舰队计数。
-
-#### 配置船型、模型和动力
-
-在场景中给飞船的 `tags.ship_type` 填写[船型表](resources/ships/catalog.json)中的键。「隼」使用 `courier` 三棱柱，「雨燕」使用 `scout` 三棱锥。省略该字段的飞船使用 `default_type`，当前是 `utility` 长方体。把「隼」的 `ship_type` 改为 `scout`，它就会采用该船型的模型、地图颜色和点火参数。驾驶对象由 `encounter.player` 指定。
-
-| 船型字段 | 含义 |
-|---|---|
-| `model` | Godot `res://` 网格资源路径。将新模型保存为带材质的独立 `Mesh`（如 `.tres` 或 `.res`），中心对准原点、外形放进半径为 1 的球。客户端按场景里每艘船的米制 `radius` 缩放。[现有模型](src/frontend/godot/art/ships/) |
-| `map_color` | 舰队图标记和近距标注的 `#RRGGBB` 颜色。三维船身颜色由模型材质控制。 |
-| `impulse_m_s` | 当前交会操作的一次法向点火 Δv，单位 m/s。预览和确认执行使用同一数值。 |
-| `isp_s` | 发动机比冲，单位秒，用于燃料核算。仪表上的剩余 Δv 按此比冲、实际剩余燃料和干质量计算。 |
-
-不同船型可以引用同一模型，各自设置动力参数。每艘船的半径、干质量和初始燃料保存在[场景文件](examples/inputs/earth_moon_encounter.json)。编辑配置或资源后运行 `.\cde2.ps1 build -Config Release`，从新的安装启动即可试玩。
-
 ## 4. 公共命令合同
 
 | 命令 | 用途与成功条件 |
@@ -246,8 +235,8 @@ $env:WSLENV = (@($env:WSLENV, 'GALLIUM_DRIVER/u', 'MESA_D3D12_DEFAULT_ADAPTER_NA
 | `doctor` | 完成环境、路径、安装、manifest 和端口检查；失败时输出修复方向 |
 | `build` | 构建并发布当前源码对应的不可变可运行版本；不测试、不修改源码 |
 | `test -Quick` | 对当前 build 执行快速开发验证；不作为 release gate |
-| `test` | 对当前 build 执行完整门禁；Jolt/原生机动/Playwright 不允许缺失或跳过 |
-| `start` | 验证当前安装并以前台方式启动完整演示；全部 ready 后才打开浏览器 |
+| `test` | 对当前 build 执行完整门禁；Godot 无窗口测试/Jolt/原生机动/Playwright 不允许缺失或跳过 |
+| `start` | 验证当前安装，前台运行 Operator，启动页就绪后打开浏览器 |
 | `stop` | 幂等停止当前安装拥有的组件，不处理归属不明的进程 |
 | `version` | 显示 Git 或源码 release 身份，以及当前 installed runtime |
 | `package` | 从干净、单一 SemVer tag 生成并验证本地确定性源码包 |
@@ -308,9 +297,9 @@ Conda prefix 或 secret 写入 Git。
 | 星历转换输出写到 `data/` 或源码其他目录 | 将 JSON、REBOUND 和候选 Rail 输出恢复为逻辑 `temp/ephemeris/...`；installed runtime 会映射到 `<InstallRoot>\temp\ephemeris`。需要长期使用 Rail 时执行显式“采用生成 Rail”，由它原子提升到 DataRoot 的 `data/rails/`，不要把转换输出直接改到 `data/` |
 | `-StateRoot` 被拒绝，或 state 位于 `/mnt/<drive>` | 改用 WSL 原生绝对路径；不同 clone 应使用不同 state root |
 | 机动预览不可用或确认过期 | 使用有物理单位的输入和 IAS15；检查目标是否为动态飞船，并在暂停或未来时刻重新预览，见[原生机动](docs/native-maneuvers.md) |
-| `start` 报告 `7777`–`8788` 端口冲突 | 先运行 `stop`，再运行 `doctor` 查看具体 PID；无法证明归属时不要强制结束进程 |
+| `start` 报告 `8787` 端口冲突 | 先运行 `stop`，再运行 `doctor` 查看具体 PID；无法证明归属时不要强制结束进程 |
 | `start` 在 ready 前失败 | 新建组件会自动回滚；查看终端输出和 `%LOCALAPPDATA%\CDE2\logs\runtime`，修复后重新启动 |
-| 浏览器没有自动打开，但 `start` 已 ready | 启动器使用 Windows 默认浏览器。打开失败时服务会继续运行，可把 `http://127.0.0.1:8788` 粘贴到浏览器地址栏。Windows 错误保存在 `%LOCALAPPDATA%\CDE2\logs\runtime\*.browser.log`。 |
+| 浏览器没有自动打开，但 `start` 已 ready | 启动器使用 Windows 默认浏览器。打开失败时服务会继续运行，请把终端输出的完整 Operator 地址粘贴到浏览器。诊断信息保存在 `%LOCALAPPDATA%\CDE2\logs\runtime\*.browser.log`。 |
 | Dashboard 没有显示 Jolt collision event | 这是当前已知边界；在 Operator/Jolt 日志确认事件，不要用 Dashboard 距离阈值代替 Jolt 权威 |
 
 如需查看更底层的运行参数、协议或测试合同，分别查阅 [运行时与协议](docs/runtime-protocol.md) 和 [构建与测试](docs/build-test.md)。历史进度文档不作为启动说明。

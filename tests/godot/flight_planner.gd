@@ -323,7 +323,58 @@ func check_handles(panel, feed) -> void:
 	assert(not feed.sent.any(func(packet): return packet.command=="maneuver.commit"))
 
 
+func check_plan_library() -> void:
+	var feed := CapturedStream.new()
+	feed.scene = "stress"
+	feed.ready = true
+	feed.info = {"stream_instance_id":"test","maneuver_capabilities":{"scene_frame":"ICRF","target_ids":["a"]}}
+	feed.frame = {"frame_sequence":1,"pilot":"a","context_revision":2,"origin_revision":3}
+	feed.timing = {"paused":true}
+	feed.order = ["earth","a"]
+	feed.bodies = {"earth":{"m":1},"a":{"tags":{"primary":"earth"}}}
+	var panel := Planner.new()
+	root.add_child(panel)
+	panel.setup(feed)
+	panel.open_manual("a","earth","earth")
+	panel._change_kind(1)
+	assert(panel.handles==null and panel.nodes[0].kind=="burn")
+	panel.fields.duration.text = "20"
+	panel.fields.thrust1.text = "150"
+	panel._edit_node()
+	panel.library.save_copy()
+	var plan: Dictionary = feed.sent.back().plan
+	assert(feed.sent.back().command=="maneuver.save" and plan.segments[0].thrust_curve[1]=={"t_s":20.,"thrust_n":150.})
+	panel.library.send("maneuver.load",{"plan_id":plan.id})
+	panel._message({"request_id":feed.sent.back().request_id,"plan":plan,"ok":true})
+	assert(panel.token=="" and feed.sent.size()==2)
+	var invalid := plan.duplicate(true)
+	invalid.segments[0].direction.mode = "curve"
+	panel.library.load_draft(invalid)
+	assert(panel.nodes[0].direction.mode=="frame")
+	feed.craft_status.a = {"status":"running","plan":plan}
+	panel.library.begin_update()
+	panel.request_preview()
+	assert(feed.sent.back().replace_active and feed.sent.back().effective_time_s==10. and feed.sent.back().plan.revision==2)
+	assert(feed.sent.back().plan.id==plan.id and feed.sent.back().plan.segments[0].id==plan.segments[0].id)
+	panel._invalidate()
+	panel.token = "checked"
+	panel.expected = panel.token
+	panel.confirm()
+	assert(feed.sent.back().command=="maneuver.update")
+	panel.commit_id = ""
+	panel.library.ask_abort()
+	feed.frame.frame_sequence = 2
+	panel.library.confirm_abort()
+	assert(feed.sent.back().command=="maneuver.update")
+	panel.library.abort_prompt.hide()
+	panel.library.ask_abort()
+	panel.library.confirm_abort()
+	assert(feed.sent.back().command=="maneuver.abort" and feed.sent.back().confirmed and feed.sent.back().basis_frame_sequence==2)
+	panel.queue_free()
+
+
 func exercise() -> void:
+	check_plan_library()
 	check_picker()
 	check_origin()
 	check_event_grid()

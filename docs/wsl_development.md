@@ -208,7 +208,7 @@ exact-lock project environment。
 
 ## Loopback and process ownership
 
-演示中的 Operator、Dashboard、REBOUND 控制服务和 Jolt 都只能绑定
+默认启动只需 8787。共享实况和完整演示按需申请端口。Operator、Dashboard、REBOUND 控制服务和 Jolt 都只能绑定
 `127.0.0.1`：
 
 | Port | Owner |
@@ -217,7 +217,7 @@ exact-lock project environment。
 | 7778 | REBOUND runtime control |
 | 7780 | JoltConsumer binary listener |
 | 8787 | Operator HTTP/API |
-| 8788 | Dashboard HTTP/WebSocket |
+| 8788 | 共享实况 WebSocket 或诊断网页 |
 
 未知进程占用端口时，runner 报告具体 owner 并失败；不会切换到 `0.0.0.0`、
 自动换端口或强杀进程。`stop` 依据 runtime digest、run ID、PID/start time 和

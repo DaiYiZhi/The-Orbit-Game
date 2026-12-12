@@ -45,17 +45,3 @@ def classify_body(mass: float, name: str = "", tags: dict[str, Any] | None = Non
             return group
 
     return "debris"
-
-
-def group_bodies(bodies: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Sort bodies into groups. Adds 'group' key to each body dict."""
-    result: dict[str, list[dict[str, Any]]] = {}
-    for body in bodies:
-        group = classify_body(
-            body.get("m", 0.0),
-            body.get("id", ""),
-            body.get("tags"),
-        )
-        body["group"] = group
-        result.setdefault(group, []).append(body)
-    return result
