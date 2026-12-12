@@ -4,6 +4,7 @@ const Field = preload("res://flight/field.gd")
 const Geo = preload("res://flight/geometry.gd")
 var model = Model.new()
 var feed = model.feed
+var session = model.session
 var field = Field.new()
 var sidebar := VBoxContainer.new()
 var tools := VBoxContainer.new()
@@ -16,64 +17,100 @@ var console = preload("res://flight/console.gd").new()
 var planner = preload("res://flight/planner.gd").new()
 var timeline = preload("res://flight/timeline.gd").new()
 var steps = preload("res://flight/time_step.gd").new()
-var planning_space := Control.new()
+var sky = field.sky
+var engagement = preload("res://flight/engagement.gd").new()
+var lanes = preload("res://flight/event_lanes.gd").new()
+var dock_box := VBoxContainer.new()
+var rail := BoxContainer.new()
+var modules := VBoxContainer.new()
+var rail_scroll := ScrollContainer.new()
+var layers := {}
+var opened := []
+var ui_percent := 100
 var quick_button: Button
 var manual_button: Button
 var stack := VBoxContainer.new()
 var side: PanelContainer
 var nav: HBoxContainer
-var drawer := ""
-var scene_id := ""
-var live_url := ""
-var discovering := false
-var loading := 0
+var create_button: Button
 var pause_menu := AcceptDialog.new()
 var local_buttons := []
 var role_line: Label
 var read_line: Label
-var got_state := false
 var display_dirty := false
 var was_playing := false
 var status: Label
-var tabs := []
 var toast: Label
 var until := 0
 var redrawing := false
 var last_tick := 0
-var dialog := ConfirmationDialog.new()
-var confirm_token := ""
 var current_control := ""
-var map_panel: PanelContainer
 var last_instance := ""
 
 
+func canvas_for(pixels: Vector2i) -> Vector2i:
+	# A 4K display has room for a 1920 × 1080 layout at 2×. Gradually
+	# increase the working area as well as type and hit areas on the way.
+	var fit := minf(pixels.x/1280.,pixels.y/720.)
+	var factor := maxf(.96,1.+(fit-1.)*.5)*ui_percent/100.
+	factor = minf(factor,minf(pixels.x/1190.,pixels.y/680.))
+	return Vector2i(Vector2(pixels)/maxf(.01,factor))
+
+
+func resize_canvas() -> void:
+	var window := get_window()
+	if window.size.x<1 or window.size.y<1:
+		return
+	var logical := canvas_for(window.size)
+	if logical!=window.content_scale_size:
+		window.content_scale_size = logical
+	layout_rail()
+
+
+func layout_rail() -> void:
+	if not is_instance_valid(side):
+		return
+	var stacked: bool = size.x<1580. and planner.visible and side.visible
+	rail.vertical = stacked
+	rail.visible = planner.visible or side.visible
+	side.custom_minimum_size.x = clampf(size.x*.18,332.,398.)
+	side.size_flags_vertical = SIZE_EXPAND_FILL
+	side.size_flags_stretch_ratio = .56 if stacked else 1.
+	if engagement.is_node_ready():
+		engagement.compact(stacked)
+	planner.size_flags_vertical = SIZE_EXPAND_FILL
+	field.overlay.queue_redraw()
+
+
 func _ready() -> void:
-	get_window().title = "CDE²   /   飞行规划"
-	get_window().min_size = Vector2i(1060,650)
-	var theme_main := Theme.new()
-	theme_main.default_font_size = 15
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Noto Sans CJK SC","Microsoft YaHei","DejaVu Sans"])
-	theme_main.default_font = font
-	for type in ["Button","OptionButton"]:
-		theme_main.set_stylebox("normal",type,style(Color("#122131")))
-		theme_main.set_stylebox("hover",type,style(Color("#283337"),CYAN))
-		theme_main.set_stylebox("pressed",type,style(Color("#2b3438"),CYAN))
-		theme_main.set_stylebox("disabled",type,style(Color("#101518")))
-	theme_main.set_stylebox("normal","LineEdit",style(Color("#090c0e"),EDGE,4))
-	theme_main.set_stylebox("panel","PanelContainer",style(PANEL,EDGE,10))
-	theme = theme_main
+	get_window().title = "CDE²   /   轨道模拟器"
+	get_window().min_size = Vector2i(960,540)
+	get_window().size_changed.connect(func(): resize_canvas.call_deferred())
+	resized.connect(layout_rail)
+	resize_canvas()
+	theme = flight_theme()
 	add_child(stack)
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stack.add_theme_constant_override("separation",0)
-	header = row(surface(stack,10),10)
-	button(header,"菜单",in_game)
-	for i in 3:
-		tabs.append(button(header,["1  轨道","2  天球","3  近距"][i],func(): set_mode(i)))
-	local_buttons.append(button(header,"列表 Tab",toggle_list))
-	manual_button = button(header,"机动",maneuver)
+	stack.add_theme_constant_override("separation",5)
+	header = row(surface(stack,8),6)
+	var brand := button(header,"CDE²    菜单",in_game)
+	brand.add_theme_font_size_override("font_size",16)
+	for item in [["sky","天球  2",CYAN],["dock","对接  3",CYAN],["engage","交战  4",AMBER]]:
+		var key: String = item[0]
+		var b = preload("res://flight/layer_key.gd").new()
+		header.add_child(b)
+		b.setup(key,item[1],item[2])
+		if key=="sky":
+			b.tooltip_text = "在主图叠加天球  ·  G 经纬网\n按住 Alt 吸附目标、轴向或接口配平标记，单击定向"
+		b.pressed.connect(toggle_layer.bind(key))
+		layers[key] = b
+	var separator := VSeparator.new()
+	header.add_child(separator)
+	local_buttons.append(button(header,"名册 Tab",toggle_list))
+	manual_button = button(header,"手动机动",open_plan)
 	local_buttons.append(manual_button)
 	quick_button = button(header,"快捷机动",open_quick)
+	create_button = button(header,"创建飞船",spawn_dialog)
 	local_buttons.append(button(header,"事件",show_events))
 	local_buttons.append(button(header,"Pro F2",toggle_pro))
 	local_buttons.append(button(header,"终端 F3",toggle_terminal))
@@ -82,30 +119,19 @@ func _ready() -> void:
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status.clip_text = true
 	button(header,"帮助",help)
-	var content := row(stack,0)
+	for c in header.get_children():
+		if c is Button and not c in layers.values():
+			flat_key(c)
+	brand.add_theme_color_override("font_color",TEXT)
+	var content := row(stack,8)
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var left := VBoxContainer.new()
-	expand(left)
-	left.add_theme_constant_override("separation",0)
-	content.add_child(left)
 	field.model = model
-	var map_row := row(left,0)
-	map_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_row.add_child(expand(field))
-	map_row.add_child(planning_space)
-	planning_space.custom_minimum_size.x = 555
-	planning_space.hide()
+	content.add_child(expand(field))
 	field.planner = planner
 	field.edited.connect(field_edited)
 	field.picked.connect(func(id): action("select",id))
 	field.actions.connect(roster.popup_actions)
-	field.aimed.connect(console.point_direction)
 	field.cursor_changed.connect(cursor_changed)
-	map_panel = surface(field,10,Color("#101518ea"))
-	map_panel.position = Vector2(14,14)
-	map_panel.custom_minimum_size.x = 188
-	map_panel.add_child(tools)
-	tools.add_theme_constant_override("separation",7)
 	nav = row(field)
 	nav.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	nav.offset_left = -151
@@ -117,56 +143,76 @@ func _ready() -> void:
 	toast = label(field,"",AMBER,14)
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	toast.offset_left = -310
-	toast.offset_right = 310
+	toast.anchor_left = .06
+	toast.anchor_right = .94
+	toast.offset_left = 0
+	toast.offset_right = 0
 	toast.offset_top = -92
 	toast.offset_bottom = -58
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast.clip_text = true
 	toast.add_theme_stylebox_override("normal",style(PANEL,EDGE,5))
 	toast.visible = false
-	side = surface(content,13)
-	side.custom_minimum_size = Vector2(292,0)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	side.add_child(scroll)
-	scroll.add_child(sidebar)
-	expand(sidebar)
-	sidebar.add_theme_constant_override("separation",6)
-	surface(left,7).add_child(footer)
+	content.add_child(rail)
+	rail.add_theme_constant_override("separation",8)
+	side = surface(rail,14)
+	side.add_child(rail_scroll)
+	rail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rail_scroll.add_child(expand(modules))
+	modules.add_theme_constant_override("separation",12)
+	for group in [engagement,dock_box,tools,sidebar]:
+		modules.add_child(group)
+		group.add_theme_constant_override("separation",7)
+		group.hide()
+	sky.aimed.connect(console.point_direction)
+	sky.aimed.connect(func(_v): field_edited())
+	sky.readout.add_theme_stylebox_override("normal",style(Color("#0c141dcf"),Color("#8199ab54"),6))
+	engagement.setup(self)
+	stack.add_child(lanes)
+	lanes.setup(self)
+	surface(stack,8).add_child(footer)
 	footer.add_theme_constant_override("separation",10)
-	add_child(dialog)
-	dialog.title = "确认实况机动"
-	dialog.ok_button_text = "确认执行"
-	dialog.cancel_button_text = "取消"
-	dialog.confirmed.connect(func(): model.confirm(confirm_token))
 	model.notice.connect(notify)
 	model.changed.connect(defer_rebuild)
 	feed.snapshot.connect(live_update)
 	feed.forecast_changed.connect(live_update)
 	feed.message.connect(feedback)
 	role_line = label(field,"",TEXT,14)
-	role_line.position = Vector2(18,14)
+	role_line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	role_line.offset_left = 19.
+	role_line.offset_right = -162.
+	role_line.offset_top = 16.
+	role_line.clip_text = true
 	role_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	read_line = label(field,"",CYAN,14)
-	read_line.position = Vector2(18,42)
+	read_line = label(field,"",DIM,14)
+	read_line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	read_line.offset_left = 19.
+	read_line.offset_right = -162.
+	read_line.offset_top = 42.
+	read_line.clip_text = true
 	read_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for reading in [role_line,read_line]:
+		reading.add_theme_constant_override("outline_size",5)
+		reading.add_theme_color_override("font_outline_color",INK)
 	add_child(roster)
 	roster.setup(self)
+	frost(roster,12,true)
 	roster.hide()
-	add_child(planner)
-	planner.setup(feed)
+	rail.add_child(planner)
+	frost(planner,12)
+	planner.setup(feed,func(): return model.pilot)
 	planner.take_control.connect(func(id): action("pilot",id))
-	planner.handles_changed.connect(field.overlay.queue_redraw)
+	planner.handles_changed.connect(node_edited)
 	planner.locate_node.connect(field.locate_node)
-	planner.visibility_changed.connect(func():
-		planning_space.visible = planner.visible and model.mode==0
-		field.overlay.queue_redraw())
+	planner.visibility_changed.connect(layout_rail)
+	planner.visibility_changed.connect(node_edited)
 	planner.notice.connect(notify)
 	planner.preview_changed.connect(draft_changed)
 	planner.scrub.connect(func(t,edge): timeline.pin(t,edge,"draft" if not model.review.draft.is_empty() else "base"))
 	planner.hide()
 	add_child(console)
+	frost(console.pro,11,true)
+	frost(console.terminal,11,true)
 	console.configure(func(payload): return feed.command("console",payload),action,func(): return not model.review.event_frame.is_empty())
 	console.hide()
 	add_child(menu)
@@ -182,7 +228,12 @@ func _ready() -> void:
 	pause_menu.add_button("设置",true,"options")
 	pause_menu.custom_action.connect(func(key):
 		pause_menu.hide()
-		if key=="restart": enter(scene_id)
+		if key=="restart":
+			if session.source==Model.Session.Source.SHARED:
+				return_menu()
+				ask_live()
+			else:
+				enter(session.scene_id)
 		elif key=="menu": return_menu()
 		elif key=="options": settings())
 	pause_menu.confirmed.connect(func():
@@ -196,55 +247,42 @@ func _ready() -> void:
 func return_menu() -> void:
 	steps.reset()
 	benchmark.reset()
-	loading = 0
-	got_state = false
+	stack.hide()
+	model.end_session()
 	display_dirty = false
 	toast.hide()
-	feed.url = ""
-	feed.close()
-	feed.scene = ""
-	field.cameras.clear()
+	field.track_pair = false
 	field.history.clear()
-	field.current_view = ""
+	field.grabbed = ""
+	field.follow_origin = ""
+	field.near.frame_pair = false
+	opened.clear()
+	lanes.hide()
+	engagement.reset()
+	sky.clear_pointer()
+	sky.hide()
+	dock_box.hide()
+	clear(dock_box)
+	planner.hide()
 	roster.hide()
 	roster.search.clear()
 	roster.context.hide()
 	roster.choices.hide()
-	planner.reset()
-	planner.hide()
 	console.reset()
 	console.hide()
-	model.playing = false
-	model.mode = 0
-	model.port_view = false
-	model.edit_pose = false
-	model.previous_ref = ""
-	model.inertial = false
-	model.grid = true
-	dialog.hide()
-	drawer = ""
-	stack.hide()
 	menu.show()
 	menu.result.text = ""
 
 
-func enter(id: String, run_trial := false) -> void:
+func enter(id: String, run_trial := false, shared_port := 0) -> void:
 	return_menu()
 	var scene: Dictionary = menu.lookup(id)
-	if (id!="live" and scene.is_empty()) or (run_trial and not scene.has("benchmark")):
-		menu.result.text = "未找到指定的关卡或交会基准。"
+	if run_trial and not scene.has("benchmark"):
+		menu.result.text = "未找到指定的交会基准。"
 		return
-	scene_id = id
-	model.live = id=="live" or scene.source=="rail"
-	if id=="live":
-		feed.url = live_url
-	elif model.live:
-		var port := OS.get_environment("CDE2_FLIGHT_PORT").to_int()
-		if port==0:
-			menu.result.text = "需要从 Operator 启动本机场景"
-			return
-		feed.scene = id
-		feed.url = "ws://127.0.0.1:%d/flight"%port
+	menu.result.text = model.begin_session(id,scene,shared_port)
+	if not menu.result.text.is_empty():
+		return
 	if run_trial:
 		benchmark.begin(scene)
 	field.show_guide_switch = not run_trial
@@ -254,15 +292,7 @@ func enter(id: String, run_trial := false) -> void:
 	footer.get_parent().visible = not benchmark.visible
 	menu.hide()
 	stack.show()
-	feed.reconnect_at = 0
-	if model.live:
-		model.offset = 0
-		model.delta = 20
-		model.burn = Vector3.UP
-		model.horizon = 7200
-		loading = Time.get_ticks_msec()+15000
-	else:
-		model.configure_practice(scene)
+	if not model.live:
 		field.home()
 	if run_trial:
 		# Keep the same viewport size and telemetry controls from the loading
@@ -270,9 +300,11 @@ func enter(id: String, run_trial := false) -> void:
 		for c in [sidebar,tools,footer]:
 			clear(c)
 		parts.clear()
-		map_panel.hide()
+		tools.hide()
+		sidebar.show()
 		nav.hide()
 		side.show()
+		layout_rail()
 		role_line.show()
 		read_line.show()
 		timeline.dock(sidebar)
@@ -281,29 +313,13 @@ func enter(id: String, run_trial := false) -> void:
 
 
 func ask_live() -> void:
-	if discovering:
+	if session.discovering:
 		return
-	var operator_port := OS.get_environment("CDE2_OPERATOR_PORT").to_int()
-	if operator_port > 0 and operator_port <= 65535:
-		discovering = true
-		var request := HTTPRequest.new()
-		request.timeout = 3
-		request.max_redirects = 0
-		add_child(request)
-		live_url = ""
-		if request.request("http://127.0.0.1:%d/flight/live"%operator_port)==OK:
-			var reply: Array = await request.request_completed
-			if reply[1]==200:
-				var data = JSON.parse_string(reply[3].get_string_from_utf8())
-				if data is Dictionary and data.get("port") != null:
-					var port := int(data.port)
-					if port > 0 and port <= 65535:
-						live_url = "ws://127.0.0.1:%d/ws"%port
-		request.queue_free()
-		discovering = false
-		if not menu.visible:
-			return
-	if live_url.is_empty():
+	var generation: int = session.generation
+	var port: int = await session.discover(self)
+	if session.generation!=generation or not menu.visible:
+		return
+	if not port:
 		menu.result.text = "请先在启动页开启共享实况，再点击连接。"
 		return
 	var prompt := ConfirmationDialog.new()
@@ -311,7 +327,7 @@ func ask_live() -> void:
 	prompt.title = "连接共享实况"
 	prompt.dialog_text = "暂停、时间倍率、预测设置与已确认的机动会影响共享仿真。\n断开只关闭显示客户端。"
 	prompt.ok_button_text = "连接实况"
-	prompt.confirmed.connect(enter.bind("live"))
+	prompt.confirmed.connect(enter.bind("live",false,port))
 	prompt.confirmed.connect(prompt.queue_free)
 	prompt.canceled.connect(prompt.queue_free)
 	prompt.popup_centered()
@@ -322,7 +338,7 @@ func in_game() -> void:
 	if was_playing:
 		pause_flight()
 	pause_menu.title = "本局"
-	pause_menu.dialog_text = "共享仿真将继续运行" if scene_id=="live" else "已请求暂停 · 重开将按原种子重新部署"
+	pause_menu.dialog_text = "共享仿真将继续运行" if session.source==Model.Session.Source.SHARED else "已请求暂停 · 重开将按原种子重新部署"
 	pause_menu.popup_centered(Vector2i(465,165))
 
 
@@ -342,8 +358,12 @@ func settings() -> void:
 	expand(label(r,"镜头灵敏度"))
 	spin(r,"sensitivity",field.sensitivity,.2,3,.1,func(x): field.sensitivity=x)
 	r = row(body)
-	expand(label(r,"界面字体"))
-	spin(r,"size",theme.default_font_size,13,18,1,func(x): theme.default_font_size=int(x))
+	expand(label(r,"界面缩放"))
+	var scales := [80,90,100,110,125,150]
+	options(r,"scale",["80%","90%","自动","110%","125%","150%"],scales.find(ui_percent),func(i):
+		ui_percent = scales[i]
+		resize_canvas())
+	label(body,"随分辨率自动调整，小窗口优先容纳完整操作栏。",DIM,12)
 	box.confirmed.connect(box.queue_free)
 	box.canceled.connect(box.queue_free)
 	box.popup_centered(Vector2i(340,240))
@@ -365,9 +385,7 @@ func live_update() -> void:
 		if feed.ready and field.focus!="" and not feed.slots.has(field.focus):
 			field.home()
 			notify("原聚焦对象已离开本局")
-		if feed.ready and not got_state:
-			got_state = true
-			loading = 0
+		if session.first_snapshot():
 			if model.local():
 				var scene: Dictionary = feed.info.scene
 				var pilot: String = scene.get("pilot","")
@@ -378,19 +396,15 @@ func live_update() -> void:
 				if target!="":
 					action("target",target)
 				if pilot!="" and benchmark.state=="idle":
-					notify("已接管 %s · 按 3 查看近距，按 Tab 切换航天器"%pilot)
+					notify("已接管 %s · 3 开关对接工具 · Tab 打开名册"%pilot)
 			field.home()
 			defer_rebuild()
-		if model.local():
-			display_dirty = true
-		else:
-			field.refresh()
+		display_dirty = true
 
 
 func defer_rebuild() -> void:
 	if last_instance!=model.instance:
 		last_instance = model.instance
-		field.cameras.clear()
 		if model.live:
 			field.home()
 	if not redrawing:
@@ -398,40 +412,89 @@ func defer_rebuild() -> void:
 		rebuild.call_deferred()
 
 
-func set_mode(index: int) -> void:
-	if model.port_view:
-		field.external()
-	model.mode = index
-	model.playing = false
-	model.edit_pose = index==1
-	if benchmark.visible:
-		current_control = control_kind()
-		field.home(benchmark.plan.pair_zoom,false)
-		display_dirty = true
+func section_title(box: Control, title: String, key: String) -> void:
+	var r := row(box)
+	expand(label(r,title,TEXT,18))
+	button(r,"×",set_layer.bind(key,false)).tooltip_text = "收起"+title
+	divider(box)
+
+
+func toggle_layer(key: String) -> void:
+	set_layer(key,not opened.has(key))
+
+
+func set_layer(key: String, enabled: bool) -> void:
+	if benchmark.visible or not layers.has(key) or (key=="engage" and not model.live):
 		return
-	drawer = ""
-	roster.hide()
-	planner.hide()
-	rebuild()
+	if enabled and key!="sky":
+		modules.move_child(dock_box if key=="dock" else engagement,0)
+		rail_scroll.scroll_vertical = 0
+	if enabled==opened.has(key):
+		return
+	if enabled:
+		opened.append(key)
+	else:
+		opened.erase(key)
+	match key:
+		"sky":
+			model.sky_open = enabled
+			sky.clear_pointer()
+			if field.grabbed in ["snap","sky"]:
+				field.grabbed = ""
+		"dock":
+			if not enabled:
+				field.external()
+				model.playing = false
+			model.docking = enabled
+		"engage":
+			model.engagement = enabled
+			engagement.activate(enabled)
+	current_control = control_kind()
+	if not model.live and key=="dock":
+		if enabled:
+			modules.move_child(tools,0)
+			modules.move_child(sidebar,1)
+		rebuild()
+	else:
+		update_layers()
+		field.refresh()
+		update_values()
+
+
+func update_layers() -> void:
+	sky.queue_redraw()
+	for key in layers:
+		layers[key].display(opened.has(key))
+	layers.engage.visible = model.live
+	engagement.visible = model.engagement
+	lanes.visible = model.engagement
+	sky.visible = model.sky_open
+	dock_box.visible = model.docking and model.live
+	side.visible = not model.live or model.docking or model.engagement
+	tools.visible = not model.live
+	sidebar.visible = not model.live
+	layout_rail()
+
+
+func clear_layers() -> void:
+	for key in opened.duplicate():
+		set_layer(key,false)
 
 
 func travel(place: String) -> void:
-	if model.mode!=0:
-		set_mode(0)
 	field.go_to(place)
 
 
 func destinations() -> void:
 	var r := row(tools)
 	expand(button(r,"全景",func(): travel("all")))
-	if not model.live:
-		expand(button(r,"地月",func(): travel("earth")))
+	expand(button(r,"地月",func(): travel("earth")))
 	expand(button(r,"轨道",func(): travel("orbit")))
-	if not model.live or model.pair_ready():
-		expand(button(r,"双船",func(): travel("pair")))
+	expand(button(r,"双船",func(): travel("pair")))
 
 
 func field_edited() -> void:
+	sky.queue_redraw()
 	if current_control != control_kind():
 		defer_rebuild()
 	else:
@@ -440,7 +503,7 @@ func field_edited() -> void:
 
 
 func control_kind() -> String:
-	return "%d:%s:%s:%s" % [model.mode,model.live,model.edit_pose,model.port_view]
+	return "%s:%s:%s:%s" % [model.docking,model.live,model.edit_pose,model.port_view]
 
 
 func clear(container: Node) -> void:
@@ -460,55 +523,49 @@ func rebuild() -> void:
 	for c in [sidebar,tools,footer]:
 		clear(c)
 	parts.clear()
-	for i in 3:
-		paint(tabs[i],model.mode==i)
 	for i in local_buttons.size():
 		local_buttons[i].visible = model.live and (i<3 or model.local())
-	manual_button.text = "手动机动" if model.local() else "机动"
+	create_button.visible = model.live and not model.local()
 	quick_button.visible = model.local()
-	map_panel.visible = not model.live
 	role_line.visible = model.live
 	read_line.visible = model.live
-	nav.visible = model.mode!=1 and not benchmark.visible
-	side.visible = not model.live or model.mode==2 or drawer!=""
-	field.switch_view()
+	nav.show()
 	if not model.live:
-		if model.mode!=2:
-			destinations()
-			label(tools,"轨道练习   /   "+model.practice_names[0],DIM,14)
-			for id in ["moon","earth"]:
-				button(tools,"月球" if id=="moon" else "地球",func(): model.set_selection("",id))
-			button(tools,"惯性 XYZ" if model.inertial else "轨道 RTN",toggle_axes)
-		if model.mode==2:
+		destinations()
+		if model.docking:
 			dock_controls()
-		elif model.mode==0:
-			edit_controls()
 		else:
-			label(sidebar,"天球定向",TEXT,18)
-			note(sidebar,"advice","单击任意方向设置舰首。拖动环视，F 定位舰首。")
-			button(sidebar,"对准接口",func(): model.angles=Vector3.ZERO; field.refresh())
-	elif model.mode==2:
-		dock_controls()
-	elif drawer=="burn":
-		edit_controls()
+			var controls := row(tools)
+			for id in ["moon","earth"]:
+				expand(button(controls,"月心" if id=="moon" else "地心",func(): model.practice_reference(id),model.previous_ref==id))
+			expand(button(controls,"惯性 XYZ" if model.inertial else "轨道 RTN",toggle_axes))
+			edit_controls()
+	update_layers()
 	if model.live:
+		if dock_box.get_child_count()==0:
+			section_title(dock_box,"对接遥测","dock")
+			timeline.dock(dock_box)
 		roster.refresh()
 		timeline.build(footer)
 		console.visible = model.local()
 		context_console()
 	else:
 		flight_footer()
-	map_panel.reset_size()
 	update_values()
 	field.refresh()
 
 
 func toggle_grid() -> void:
+	if model.engagement and not model.sky_open:
+		engagement.toggle_geometry("grid")
+		return
 	model.grid = not model.grid
-	rebuild()
+	sky.queue_redraw()
+	field.refresh()
 
 
 func toggle_axes() -> void:
+	sky.queue_redraw()
 	model.inertial = not model.inertial
 	rebuild()
 
@@ -516,11 +573,11 @@ func toggle_axes() -> void:
 func toggle_list() -> void:
 	roster.visible = not roster.visible
 	if roster.visible:
-		planner.hide()
 		roster.refresh()
 
 
 func action(kind: String,id: String) -> void:
+	sky.queue_redraw()
 	if id!="" and not feed.slots.has(id):
 		notify("对象已离开本局")
 		return
@@ -529,9 +586,12 @@ func action(kind: String,id: String) -> void:
 		display_dirty = true
 		return
 	if kind=="focus":
-		if model.mode!=0:
-			set_mode(0)
 		field.focus_on(id)
+	elif kind=="basis":
+		set_layer("engage",true)
+		engagement.choose(id,true)
+	elif kind=="visual":
+		edit_visual(id)
 	elif kind=="plan":
 		open_quick(id)
 	else:
@@ -539,18 +599,13 @@ func action(kind: String,id: String) -> void:
 			toast.hide()
 			if not (planner.visible and planner.quick and planner.pilot==id):
 				planner.reset()
-			drawer = ""
 		model.role(kind,id)
-		if kind=="track" and model.review.watched.has(id) and not model.is_ship(id):
-			if model.mode!=0:
-				set_mode(0)
+		if kind=="track" and model.review.watched.has(id) and not model.is_ship(id) and not model.plot.active():
 			field.frame_orbit(id)
-		if kind in ["pilot","target"] and model.mode==2:
-			field.home()
-		if kind=="pilot" and side.visible and model.mode==0:
-			defer_rebuild()
+		if model.engagement:
+			engagement.roles_changed()
 		timeline.update()
-		if kind=="reference" and model.local():
+		if kind=="reference":
 			planner.set_view_reference(id)
 		roster.update_details()
 		context_console()
@@ -576,22 +631,9 @@ func toggle_terminal() -> void:
 		console.toggle_terminal()
 
 
-func maneuver() -> void:
-	if model.local():
-		open_plan("")
-	else:
-		drawer = "burn" if drawer=="" else ""
-		if model.mode!=0:
-			model.mode = 0
-			model.edit_pose = false
-		rebuild()
-
-
 func open_quick(other := "") -> void:
 	if not model.local() or not feed.ready:
 		return
-	if model.mode!=0:
-		set_mode(0)
 	roster.hide()
 	toast.hide()
 	var source: String = model.pilot
@@ -606,11 +648,12 @@ func open_quick(other := "") -> void:
 	planner.open_quick(source,target,model.reference,model.review.pinned)
 
 
-func open_plan(other: String) -> void:
-	if other!="":
-		open_quick(other)
+func open_plan() -> void:
+	if not model.live or not feed.ready:
+		notify("请等待场景就绪")
 		return
-	if not model.local() or not feed.ready:
+	if not feed.metric or not feed.info.get("maneuver_capabilities",{}).get("enabled",false):
+		notify("当前仿真不支持机动")
 		return
 	var id: String = model.pilot
 	if id=="":
@@ -618,11 +661,16 @@ func open_plan(other: String) -> void:
 		if not roster.visible:
 			toggle_list()
 		return
-	if model.mode!=0:
-		set_mode(0)
 	roster.hide()
 	planner.watch_ids = model.forecast_ids(field.focus)
 	planner.open_manual(id,model.primary(id),model.reference,model.review.pinned)
+
+
+func node_edited() -> void:
+	field.overlay.queue_redraw()
+	if model.engagement:
+		lanes.queue_redraw()
+		display_dirty = true
 
 
 func draft_changed(paths: Dictionary,nodes: Array) -> void:
@@ -637,7 +685,12 @@ func draft_changed(paths: Dictionary,nodes: Array) -> void:
 func cursor_changed() -> void:
 	if not stack.visible or not model.live:
 		return
+	sky.queue_redraw()
 	timeline.update()
+	if model.engagement:
+		engagement.update()
+		lanes.queue_redraw()
+		field.refresh()
 	field.overlay.queue_redraw()
 	if model.local():
 		var id: String = planner.preview_id if model.review.branch=="draft" else ""
@@ -653,16 +706,8 @@ func show_events() -> void:
 
 
 func edit_controls() -> void:
-	if not model.live:
-		label(sidebar,"FLIGHT PLAN      /      N01",DIM,12)
-	label(sidebar,"脉冲机动" if model.live else "节点 01  /  月轨变轨",TEXT,18)
-	if model.live:
-		var bodies: Array = feed.order.filter(func(id): return feed.bodies[id].get("m",0)>0)
-		label(sidebar,"机动参考天体",DIM)
-		options(sidebar,"burn_ref",bodies,bodies.find(model.burn_reference),func(i): model.burn_reference=bodies[i]; model.invalidate())
-		var r := row(sidebar)
-		expand(label(r,"节点偏移  /  s"))
-		spin(r,"offset",model.offset,0,86400,1,change_time)
+	label(sidebar,"FLIGHT PLAN      /      N01",DIM,12)
+	label(sidebar,"节点 01  /  月轨变轨",TEXT,18)
 	divider(sidebar)
 	label(sidebar,"目标船姿 · 仅显示" if model.edit_pose else "方向草稿   /   Δv",CYAN if model.edit_pose else AMBER,13)
 	for i in 3:
@@ -670,7 +715,7 @@ func edit_controls() -> void:
 		var l := row(sidebar)
 		label(l,"Δv" if dv else ["方位","仰角","滚转"][i],DIM,13)
 		var low := 0 if dv else -90 if i==1 else -180
-		var high := (100000 if model.live else 245) if dv else 90 if i==1 else 180
+		var high := 245 if dv else 90 if i==1 else 180
 		var cb := func(x): change_angle(i,x)
 		var slider := HSlider.new()
 		slider.min_value = low
@@ -690,40 +735,21 @@ func edit_controls() -> void:
 			var axis: int = [1,0,2][i]
 			expand(button(line,names[i+j*3],func():
 				model.set_direction(model.axes()[axis]*(1 if j==0 else -1))
-				if model.mode==1:
-					field.locate()
 				field_edited()))
-	if not model.live:
-		button(sidebar,"将船首对准 Δv",align_ship,true)
+	button(sidebar,"将船首对准 Δv",align_ship,true)
 	divider(sidebar)
 	metric(sidebar,"angle_gap","船首与 Δv 夹角",TEXT,true)
 	metric(sidebar,"components","R / T / N",AMBER)
 	metric(sidebar,"orientation","目标方位 / 仰角",CYAN)
-	if model.live:
-		metric(sidebar,"range","距参考体")
-		metric(sidebar,"speed","相对速度")
-		var line := row(sidebar)
-		expand(label(line,"预测时长 / s",DIM,13))
-		spin(line,"horizon",model.horizon,60,604800,60,func(x): model.horizon=x)
-		var cmds := row(sidebar)
-		expand(button(cmds,"请求预测",forecast))
-		expand(button(cmds,"创建飞船",spawn_dialog))
-		var plan_row := row(sidebar)
-		parts.preview = expand(button(plan_row,"预览实况机动",model.request_preview))
-		parts.confirm = expand(button(plan_row,"确认执行…",ask_confirm,true))
-		note(sidebar,"advice","")
-	else:
-		metric(sidebar,"pe","近月点高度")
-		metric(sidebar,"ap","远月点高度")
-		note(sidebar,"advice","滚轮连续缩放，Shift 加速，F 看双船。\n在天球单击指定舰首。")
-	if not model.live:
-		button(sidebar,"查看目标朝向参数",show_parameters)
+	metric(sidebar,"pe","近月点高度")
+	metric(sidebar,"ap","远月点高度")
+	note(sidebar,"advice","滚轮连续缩放，Shift 加速，F 看双船。\n2 开关主图天球，Alt 吸附目标。")
+	button(sidebar,"查看目标朝向参数",show_parameters)
 
 
 func change_angle(i: int, value: float) -> void:
 	if i==2 and not model.edit_pose:
 		model.delta = value
-		model.invalidate()
 		model.refresh_example()
 	else:
 		var a: Vector3 = model.current_angles()
@@ -745,10 +771,7 @@ func align_ship() -> void:
 
 
 func dock_controls() -> void:
-	if model.live:
-		timeline.dock(sidebar)
-		return
-	label(tools,"PROXIMITY   /   03",DIM,11)
+	label(tools,"对接练习",TEXT,17)
 	label(tools,"%s  →  %s  %s"%[model.practice_names[0],model.practice_names[1],model.practice_port],TEXT,17)
 	var switcher := row(tools)
 	for i in 2:
@@ -828,7 +851,7 @@ func exercise_reset() -> void:
 
 
 func flight_footer() -> void:
-	if model.mode!=2:
+	if not model.docking:
 		label(footer,"节点 +s",DIM,13)
 		var slider := HSlider.new()
 		slider.max_value = 3600
@@ -839,7 +862,7 @@ func flight_footer() -> void:
 		slider.value_changed.connect(change_time)
 		parts.timeline = slider
 		spin(footer,"delay",model.offset,0,3600,1,change_time)
-		button(footer,"天球定向  2" if model.mode==0 else "轨道地图  1",func(): set_mode(1-model.mode))
+		button(footer,"节点取景",func(): travel("orbit"))
 	else:
 		parts.dock_time = label(footer,"",CYAN)
 		expand(parts.dock_time)
@@ -852,16 +875,14 @@ func flight_footer() -> void:
 
 func change_time(x: float) -> void:
 	model.offset = x
-	model.invalidate()
 	model.refresh_example()
 	field_edited()
 
 
 func pause_flight() -> void:
 	if model.live:
-		model.invalidate()
 		feed.command("runtime_timing",{"paused":not model.paused()})
-	elif model.mode==2:
+	elif model.docking:
 		model.playing = not model.playing
 		field_edited()
 
@@ -887,16 +908,14 @@ func update_values() -> void:
 			rate = "目标 %s  当前约 %.1f×"%[rate,feed.timing.effective_time_scale]
 		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else rate]) if feed.ready else "等待数据…"
 		timeline.update()
-		if model.mode==2:
+		if model.docking:
 			timeline.update_dock()
-			return
-		if drawer=="":
-			return
-	else:
-		status.text = menu.lookup(scene_id).get("title","")
-		if model.mode==1:
-			return
-	if model.mode == 2:
+		if model.engagement:
+			engagement.update()
+			lanes.queue_redraw()
+		return
+	status.text = menu.lookup(session.scene_id).get("title","")
+	if model.docking:
 		update_docking()
 		return
 	var ang: Vector3 = model.current_angles()
@@ -904,27 +923,15 @@ func update_values() -> void:
 		var v: float = model.delta if i==2 and not model.edit_pose else ang[i]
 		parts["slider%d"%i].set_value_no_signal(v)
 		parts["angle%d"%i].set_value_no_signal(v)
-	if not model.live:
-		parts.timeline.set_value_no_signal(model.offset)
-		parts.delay.set_value_no_signal(model.offset)
+	parts.timeline.set_value_no_signal(model.offset)
+	parts.delay.set_value_no_signal(model.offset)
 	var pose: Vector3 = Geo.angles(model.axes(),model.body())
-	if model.live:
-		parts.angle_gap.get_parent().hide()
-		parts.orientation.get_parent().hide()
 	parts.orientation.text = "%+.1f°   %+.1f°"%[pose.x,pose.y]
 	var rv: Vector3 = model.delta*model.burn
 	parts.components.text = "%+.1f  %+.1f  %+.1f"%[rv.x,rv.y,rv.z]
 	parts.angle_gap.text = "—" if model.delta==0 or model.burn_world().is_zero_approx() else "%.2f°"%rad_to_deg((-model.body().z).angle_to(model.burn_world()))
-	if model.live:
-		parts.range.text = distance_text(feed.relative(model.selected,model.reference).length())
-		parts.speed.text = distance_text(feed.relative(model.selected,model.reference,true).length())+"/s"
-		parts.preview.disabled = not model.can_plan() or not model.paused() or not model.preview_id.is_empty() or not model.commit_id.is_empty()
-		parts.confirm.disabled = not model.can_confirm()
-		parts.advice.text = "请选动态飞船、引力参考体与支持机动的实况。" if not model.can_plan() else ("暂停实况后可预览脉冲。" if not model.paused() else ("预览就绪 · 以节点前状态定向" if model.can_confirm() else "方向按当前 RTN 示意，预览后更新。"))
-		parts.advice.text += "  "+model.fuel
-	else:
-		parts.pe.text = "%.1f km"%(model.example.pe/1000)
-		parts.ap.text = "%.1f km"%(model.example.ap/1000)
+	parts.pe.text = "%.1f km"%(model.example.pe/1000)
+	parts.ap.text = "%.1f km"%(model.example.ap/1000)
 
 
 func update_docking() -> void:
@@ -959,12 +966,14 @@ func forecast() -> void:
 		params.merge({"future_mode":"adaptive_turns","future_turns":1.25,
 			"future_priority_body_ids":ids,"reference_body_id":model.reference})
 	feed.command("future_settings",params)
-	notify("已请求所选对象的预测 · 设置与 Web 共用")
+	notify("已请求所选对象的预测 · 影响所有实况订阅者")
 
 
 func feedback(packet: Dictionary) -> void:
 	if packet.get("type")=="flight.error":
 		menu.result.text = str(packet.error)
+	if packet.get("type")=="body_visuals" and packet.get("ok",false):
+		display_dirty = true
 	if packet.get("type")=="console":
 		console.receive(packet)
 	if model.local() and packet.get("type") in ["maneuver_state","runtime_timing","maneuver_event","flight.event"]:
@@ -976,26 +985,27 @@ func feedback(packet: Dictionary) -> void:
 
 
 func spawn_dialog() -> void:
-	if not feed.ready or not feed.metric:
-		notify("当前数据缺少米制单位，请使用物理轨道场景")
+	if model.local() or not feed.ready or not feed.metric:
+		notify("请使用带有米制单位的共享实况")
 		return
 	var id: String = model.reference
 	if not feed.bodies.has(id):
 		notify("请先设置参考天体")
 		return
-	var gm: float = float(feed.info.get("G",0))*float(feed.bodies[id].m)*pow(feed.scale,3)
+	var gm: float = float(feed.info.get("G",0))*float(feed.bodies[id].get("m",0))*pow(feed.scale,3)
 	var panel := preload("res://flight/spawn_dialog.gd").new()
 	add_child(panel)
 	panel.setup(self,id,gm)
 	panel.popup_centered(Vector2i(510,340))
 
 
-func ask_confirm() -> void:
-	if not model.can_confirm():
+func edit_visual(id: String) -> void:
+	if model.local() or not feed.ready or not feed.slots.has(id):
 		return
-	confirm_token = model.token
-	dialog.dialog_text = "%s  ·  参考 %s\n生效时刻 %.3f s，偏移 %.2f s\n脉冲 Δv %.3f m/s，Isp 300 s\n确认后将提交至当前实况。" % [model.label(model.pilot),model.label(model.burn_reference),model.preview_epoch,model.offset,model.delta]
-	dialog.popup_centered(Vector2i(430,215))
+	var panel := preload("res://flight/visual_dialog.gd").new()
+	add_child(panel)
+	panel.setup(self,id)
+	panel.popup_centered(Vector2i(382,190))
 
 
 func popup(title: String, value: String) -> void:
@@ -1015,10 +1025,13 @@ func show_parameters() -> void:
 
 
 func help() -> void:
-	popup("操作说明","1 轨道    2 天球    3 近距    Tab 对象列表    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n在列表中接管后，天球单击指定舰首，拖动环视。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进会推进本局，回放时空格暂停，Esc 跳到结果。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
+	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战中可选基准和轴向，点击「还原视角」返回。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进会推进本局，回放时空格暂停，Esc 跳到结果。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
 
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.keycode==KEY_ALT and not e.echo and not menu.visible:
+		field.sky_modifier(e.pressed and not steps.visible)
+		return
 	if steps.visible and e is InputEventKey:
 		if e.pressed and not e.echo:
 			if e.keycode==KEY_ESCAPE:
@@ -1045,6 +1058,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if e.keycode==KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
+		if is_instance_valid(lanes.held):
+			lanes.finish(true)
+			return
 		if planner.visible and planner.handles and planner.handles.active_axis>=0:
 			field.gizmo.finish(true)
 			field.grabbed = ""
@@ -1053,17 +1069,14 @@ func _input(e: InputEvent) -> void:
 			return
 		if console.visible and console.dismiss():
 			return
-		if planner.visible:
-			planner.close()
-		elif roster.visible:
+		if roster.visible:
 			roster.hide()
-		elif drawer!="":
-			drawer = ""
-			rebuild()
+		elif planner.visible:
+			planner.close()
 		elif is_finite(model.review.time()) or not model.review.event_frame.is_empty():
 			timeline.current()
-		elif model.mode!=0:
-			set_mode(0)
+		elif not opened.is_empty():
+			set_layer(opened.back(),false)
 		else:
 			in_game()
 		return
@@ -1090,8 +1103,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	elif e.keycode==KEY_R and model.live: action("reference",model.selected)
 	elif e.keycode==KEY_T and model.live: action("target",model.selected)
 	elif e.keycode==KEY_BACKSPACE: field.previous_view()
-	elif e.keycode in [KEY_1,KEY_2,KEY_3]:
-		set_mode(e.keycode-KEY_1)
+	elif e.keycode==KEY_1 and not e.echo:
+		clear_layers()
+	elif e.keycode in [KEY_2,KEY_3,KEY_4] and not e.echo:
+		toggle_layer(["sky","dock","engage"][e.keycode-KEY_2])
 	elif e.keycode==KEY_H:
 		travel("all")
 	elif e.keycode==KEY_F:
@@ -1100,7 +1115,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		toggle_grid()
 	elif e.keycode==KEY_SPACE and not e.echo:
 		pause_flight()
-	elif model.mode==2 and not model.live:
+	elif model.docking and not model.live:
 		var keys := {KEY_W:Vector3.FORWARD,KEY_S:Vector3.BACK,KEY_LEFT:Vector3.LEFT,
 			KEY_UP:Vector3.UP,KEY_RIGHT:Vector3.RIGHT,KEY_DOWN:Vector3.DOWN}
 		if keys.has(e.keycode):
@@ -1110,15 +1125,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if menu.visible:
 		return
-	feed.poll()
-	if not steps.visible:
-		model.sync_tracks(field.focus)
-	var now := Time.get_ticks_msec()
-	if (loading>0 and now>loading) or (model.local() and feed.url==""):
+	if not session.poll():
 		var error: String = menu.result.text
 		return_menu()
 		menu.result.text = error if error!="" else "连接中断或超时，已退出本局。选择场景可重试。"
 		return
+	if not steps.visible:
+		model.sync_tracks(field.focus)
+	var now := Time.get_ticks_msec()
 	benchmark.advance()
 	if steps.visible:
 		steps.advance(delta)
@@ -1133,6 +1147,8 @@ func _process(delta: float) -> void:
 		display_dirty = true
 	if moving or display_dirty:
 		display_dirty = false
+		if model.sky_open:
+			sky.queue_redraw()
 		field.refresh()
 	if moving or now-last_tick>=120:
 		last_tick = now

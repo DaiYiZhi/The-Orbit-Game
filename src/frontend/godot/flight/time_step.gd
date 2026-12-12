@@ -169,8 +169,8 @@ func begin() -> void:
 	collect(feed.frame,feed.rows)
 	ui.roster.hide()
 	ui.timeline.current()
-	if ui.model.mode!=0:
-		ui.set_mode(0)
+	ui.rail.hide()
+	ui.lanes.hide()
 	ui.read_line.hide()
 	ui.toast.hide()
 	ui.nav.hide()
@@ -325,6 +325,7 @@ func reset() -> void:
 		ui.read_line.show()
 		ui.nav.show()
 		ui.footer.get_parent().show()
+		ui.update_layers()
 	hide()
 	feed.replay = {}
 	state = ""

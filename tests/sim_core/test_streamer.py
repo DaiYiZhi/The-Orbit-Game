@@ -1,4 +1,4 @@
-"""Real native owner, bounded TCP delivery, and the production Dashboard."""
+"""Real native owner, bounded TCP delivery, and the Godot flight client."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import json
@@ -6,6 +6,7 @@ import struct
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -20,10 +21,10 @@ from cde2.runtime.future_wire import binary_envelope, binary_payload_length
 from cde2.runtime import state_frame
 from cde2.runtime.state_frame import KinematicFrame
 from cde2.runtime.timing import RuntimeTimingState, send_control_command
-from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
+from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
 from cde2.sim_core.session import SimCoreSession, body_id
 from cde2.streams import rails
-from tests.integration.test_rails_future_hermite import decode_ft2, earth_probe, ellipse, moving_earth_rail
+from tests.integration.test_rails_future_hermite import decode_ft2, ellipse, moving_earth_rail
 
 
 def port():
@@ -165,7 +166,7 @@ def test_adaptive_future_frame_selection_and_independent_times():
         world.set_analytic_gravity([earth])
         ids = [body_id(world.spawn(SpawnDesc((r, 0, 0), (0, 4000 + (mu*(1+e)/r)**.5, 0))))
                for r, e in [(6.6e6, 0), (7e6, .4)]]
-        session = SimCoreSession(WebDisplayBridge(world, gravity_sources=[("Earth", earth)], position_scale=.001),
+        session = SimCoreSession(DisplayBridge(world, gravity_sources=[("Earth", earth)], position_scale=.001),
                                  RuntimeTimingState())
         try:
             session.snapshot()
@@ -223,7 +224,7 @@ def test_reordered_rail_catalog_uses_file_indices_for_states_and_references(tmp_
     gravity = [("moon",RailGravitySource(2,1e6,10)), ("sun",RailGravitySource(0,1e9,20))]
     with SimCoreWorld(SimConfig(worker_threads=1)) as world:
         world.set_rail_gravity(path, [src for _,src in gravity])
-        bridge = WebDisplayBridge(world, gravity_sources=gravity, position_scale=.001,
+        bridge = DisplayBridge(world, gravity_sources=gravity, position_scale=.001,
                                   gravity_metadata={"moon":{"group":"moon","display_name":"Luna"},
                                                     "sun":{"group":"star"}})
         session = SimCoreSession(bridge, RuntimeTimingState(), coverage_end=10)
@@ -246,7 +247,7 @@ def test_lod_snapshot_and_confirmed_boundary():
         world.set_analytic_gravity([source])
         ids = [world.spawn(SpawnDesc((100+i*20, 0, 0), (0, 1, 0), bounding_radius_m=1,
                                      faction_id=i % 2, fuel_mass_kg=20)) for i in range(20)]
-        bridge = WebDisplayBridge(world, gravity_sources=[("earth", source)], max_display_entities=4)
+        bridge = DisplayBridge(world, gravity_sources=[("earth", source)], max_display_entities=4)
         bridge.flagship = ids[18]
         host = SimCoreSession(bridge, RuntimeTimingState())
         try:
@@ -406,49 +407,38 @@ def test_slow_consumer_reconnect_and_concurrent_commands():
         assert not Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text().strip()
 
 
-def test_production_browser_10000_by_512(tmp_path):
-    tcp, web, control = port(), port(), port()
-    env = dict(os.environ)
-    env.setdefault("CDE2_STATIC_ROOT", str(Path(env["CDE2_SIM_CORE"]).parents[1] / "frontend"))
-    # Exercise the production Worker with the actual native curve at a known
-    # scale. One unzoomed semi-major axis spans 32 CSS pixels in the test camera.
-    ecc, rp, mu = .92, 6.8e6, 3.986004418e14
-    fixture = tmp_path / "eccentric.ft2"
-    rail_fixture = tmp_path / "rail-probe.ft2"
-    table = rails.RailTable(moving_earth_rail(tmp_path / "moving-earth.trk"))
-    try:
-        args, bodies = earth_probe(table, scale=1/18000)
-        rail_fixture.write_bytes(rails.future_trails_binary_packet(table, 0, args, bodies))
-    finally:
-        table.close()
-    with SimCoreWorld(SimConfig(worker_threads=1)) as world:
-        earth = GravitySourceDesc((0, 0, 0), mu)
-        world.set_analytic_gravity([earth])
-        ship = world.spawn(SpawnDesc((rp, 0, 0), (0, (mu*(1+ecc)/rp)**.5, 0)))
-        session = SimCoreSession(WebDisplayBridge(world, gravity_sources=[("earth", earth)],
-                                 position_scale=(1-ecc)/rp), RuntimeTimingState())
-        try:
-            session.snapshot()
-            settings = session.handle(request("future_settings", future_horizon=300000, future_turns=1,
-                future_priority_body_ids=[body_id(ship)], reference_body_id="earth"))
-            assert settings["ok"]
-            fixture.write_bytes(session.future_frame())
-        finally:
-            session.close()
-    with child("cde2.dashboard", "--listen", f"127.0.0.1:{tcp}", "--port", web,
-               "--control-target", f"127.0.0.1:{control}", env=env), child(
-            "cde2.streams.sim_core_streamer", "--port", tcp, "--control-port", control):
-        subprocess.run(["node", str(Path(__file__).with_name("browser.mjs")), f"http://127.0.0.1:{web}",
-                        str(fixture), str(rail_fixture)],
-                       check=True, timeout=90)
+def test_real_godot_client_10000_by_512(tmp_path):
+    from cde2.game import godot_binary
+
+    binary = godot_binary()
+    assert binary, "Godot 4.6 required for the live constellation test"
+    root = Path(__file__).resolve().parents[2]
+    project = shutil.copytree(root / "src/frontend/godot", tmp_path / "flight",
+                              ignore=shutil.ignore_patterns(".godot"))
+    shutil.copyfile(Path(__file__).with_name("live.gd"), project / "verify.gd")
+    with ExitStack() as ports:
+        sockets = [ports.enter_context(socket.socket()) for _ in range(3)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        tcp, ws, control = (sock.getsockname()[1] for sock in sockets)
+    with child("cde2.gateway", "--listen", f"127.0.0.1:{tcp}", "--port", ws,
+               "--control-target", f"127.0.0.1:{control}"), child(
+            "cde2.streams.sim_core_streamer", "--port", tcp, "--control-port", control, "--workers", 4):
+        run = subprocess.run(
+            [binary, "--headless", "--path", str(project), "--script", "res://verify.gd",
+             "--", f"ws://127.0.0.1:{ws}/ws"],
+            env={**os.environ, "XDG_DATA_HOME": str(tmp_path / "data")},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50,
+        )
+        assert run.returncode == 0 and b"LIVE_OK" in run.stdout and b"ERROR:" not in run.stdout, run.stdout.decode()
 
 
 def test_websocket_credit_releases_only_the_latest_complete_frame():
-    from tests.unit.test_dashboard_delivery import dashboard
-    from cde2.dashboard.state_wire import STATE_FORMAT
+    from tests.unit.test_gateway_delivery import gateway
+    from cde2.gateway.state_wire import STATE_FORMAT
 
     async def exercise():
-        async with dashboard() as (server, http, url), http.ws_connect(url) as ws:
+        async with gateway() as (server, http, url), http.ws_connect(url) as ws:
             await ws.send_json({"type": "display_subscribe", "state_format": STATE_FORMAT,
                                 "kinematic_format": state_frame.FORMAT, "frame_credit": 1})
             await ws.send_json({"type": "command", "command": "ping"})
@@ -471,7 +461,7 @@ def test_websocket_credit_releases_only_the_latest_complete_frame():
 
 
 def test_split_joined_and_truncated_binary_delivery():
-    from cde2.dashboard.feed import _read_jsonl_socket
+    from cde2.gateway.feed import _read_jsonl_socket
     catalog = {"type": "create_bodies", "tcp_delivery": "display", "sim_core_protocol": "cde2.sim-core.v1",
                "metadata_revision": 1, "bodies": []}
     head = json.dumps(catalog).encode()+b"\n"

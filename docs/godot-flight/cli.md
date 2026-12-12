@@ -1,6 +1,6 @@
 # Godot Pro · 会话 CLI 与观测接口
 
-**2026-12-12 · 协议 v1。** 在本机太阳系场景中，F2 打开状态页，F3 打开会话终端。月轨教学和 Dashboard 实况目前没有接入这套服务。这里的 AI 指消费 JSON 的外部程序，项目不包含模型服务。观测由同一份 [Python 实现](../../src/cde2/game/flight_observation.py)求值。F2 可固定一份观测、比较同对象同主星下总能量的变化，复制保留双精度的 JSON，或复制查询命令。固定读数不暂停本局。
+**协议 v1。** 在本机太阳系场景中，F2 打开状态页，F3 打开会话终端。月轨教学与共享实况共用 Godot 菜单和会话切换，但只有本机仿真提供 F2 和 F3。这里的 AI 指消费 JSON 的外部程序，项目不包含模型服务。观测由同一份 [Python 实现](../../src/cde2/game/flight_observation.py)求值。F2 可固定一份观测、比较同对象同主星下总能量的变化，复制保留双精度的 JSON，或复制查询命令。固定读数不暂停本局。
 
 [完整观测样例](observation.json)与 [JSON Schema](observation.schema.json)描述同一份数据。样例为手工构造的 SC-37 地球轨道状态，采用[示例星历](../../examples/inputs/solar_system_de440.json)的历元和轴向、[天体常数表](../../resources/ephemeris/body_constants.json)中的地球质量。它用于检查字段、数值和界面映射，未从实机采集。
 
@@ -47,7 +47,7 @@ observe SC-37,SC-24 --origin SC-37 --primary earth --fields state --preview D-07
 | `mass` | 同帧 `dry_kg` 与 `fuel_kg` | 给出当前物理质量。试验粒子的引力质量可以为零 |
 | `attitude` | `q_xyzw` 为当前姿态，`target_q_xyzw` 为已接受的目标姿态，`angular_velocity_body_rad_s` 为机体系角速度 | 两列四元数并排。显示剩余转角、命令状态和最近请求 ID。未发送的草稿只作本地叠加 |
 
-**轨道计算。** 在同一帧按物体与主星之差取得惯性轴下的 r 和 v。用场景给出的有效 `mu_m3_s2` 计算瞬时密切轨道，复用[已有根数计算](../../src/cde2/dashboard/orbital.py)并显式选择主星。核对[帧编码](../../src/cde2/dashboard/state_wire.py)携带的主星、单位和历元，不能默认名册首项正确。比轨道能 ε = |v|²/2 − μ/|r|，轨道机械能 E = (干质量 + 剩余燃料) × ε。两者描述指定主星下的瞬时二体关系。多体扰动和机动下可以变化，轨迹预测继续使用现有运行时。参考 [JPL 对密切轨道输入和退化情形的说明](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscelt_c.html)及[轨道比能公式](https://orbital-mechanics.space/constants-of-orbital-motion/energy-is-conserved-in-orbital-motion)。本接口第六根数采用真近点角。
+**轨道计算。** 在同一帧按物体与主星之差取得惯性轴下的 r 和 v。用场景给出的有效 `mu_m3_s2` 计算瞬时密切轨道，复用[已有根数计算](../../src/cde2/runtime/orbital.py)并显式选择主星。核对[帧编码](../../src/cde2/game/flight_session.py)携带的主星、单位和历元，不能默认名册首项正确。比轨道能 ε = |v|²/2 − μ/|r|，轨道机械能 E = (干质量 + 剩余燃料) × ε。两者描述指定主星下的瞬时二体关系。多体扰动和机动下可以变化，轨迹预测继续使用现有运行时。参考 [JPL 对密切轨道输入和退化情形的说明](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscelt_c.html)及[轨道比能公式](https://orbital-mechanics.space/constants-of-orbital-motion/energy-is-conserved-in-orbital-motion)。本接口第六根数采用真近点角。
 
 **姿态计算。** 约定右手系、Hamilton 乘法、向量部在前、标量部在末。四元数把舰体系主动旋转到 `axes`，即 `v_scene = q · (v_body,0) · conjugate(q)` 的向量部。舰首 −Z，舰背 +Y，右舷 +X。q 与 −q 等价，跨帧保持符号连续。完整姿态剩余转角取 `2 acos(clamp(abs(dot(q,target_q)),0,1))`。角速度单独来自运行时，不从未标明时序的相邻帧猜测。外部接入必须核对[四元数顺序与旋转约定](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/q2m_c.html)。
 
@@ -129,7 +129,7 @@ result P-18
 - **观察与接管。** `select`、`focus`、`reference`、`pilot` 和 `target` 对应五种独立选择。玩家终端的 `state` 是观测摘要，`--ref` 只指定此次读数的参考天体。终端、列表和右键菜单共用相同的动作定义。按 Tab 补全 ID 和参数，上下键浏览历史，`help point` 显示单位与示例。
 - **指定方向。** 内置玩家命令 `point` 仅作用于已接管的船。沿用[天球轴约定](../../src/frontend/godot/flight/geometry.gd)，地球 RTN 下方位角从 +T 朝 +R 增大，仰角朝 +N 为正。按指定采样帧转换为惯性方向后保持。省略滚转沿用最短转动，需要时加 `--roll -7deg`。场景惯性系可用 `--frame inertial --vector x,y,z` 或 `--frame inertial --quat x,y,z,w`，其中字母替换为有限数值。三种表达互斥。四元数指定完整目标姿态，向量只指定舰首。外部 `propose.point` 产生待采纳建议。
 - **输入约束。** 文本命令中带量纲参数显式写单位，数值框使用旁边标出的单位。机器接口固定用 SI 和弧度，以字段后缀标明。拒绝非有限数、零方向、零四元数、超出 ±90° 的仰角和退化的 RTN。合法向量、四元数归一化后回显。角度输入更新位置标记，阅读根数和能量不会改变物理状态。
-- **机动。** 三分量按 R、T、N 排列，模长为 Δv，非零时归一化为节点方向。`offset` 相对方案生效时刻。仅声明单脉冲能力的实况沿用暂停后的单脉冲预览。要求到达匹配的多节点草稿须整体预览和确认，能力不足时禁止截断执行。上例只创建草稿和预览，时间继续前不会自动点火。对照[原生机动协议](../native-maneuvers.md)保留稳定节点 ID、修订和未来生效边界。
+- **机动。** 三分量按 R、T、N 排列，模长为 Δv，非零时归一化为节点方向。`offset` 相对方案生效时刻。终端只编辑单个 RTN 脉冲。本机及共享实况的多节点草稿在「手动机动」里整体预览并确认。「高级 JSON」支持完整曲线，执行能力由对应的仿真服务决定。上例只创建草稿和预览，时间继续前不会自动点火。对照[原生机动协议](../native-maneuvers.md)保留稳定节点 ID、修订和未来生效边界。
 - **回执。** `accepted` 只表示已接受。示例中 P-18 在暂停时被接受，继续后才会转向。目标到达、机动执行或失败由运行时另行回报。控制请求绑定会话、操控船和上下文。无权、换局、依据帧丢失、能力缺失或输入非法时给出可区分的错误。相同请求 ID、相同内容只取原结果，换内容则拒绝。丢失确认回执时按 `result` 查询，映射到现有 `maneuver.result` 或会话回执记录。断线后先重新获取状态，不自动重发写入。
 
 ## 5. 验收

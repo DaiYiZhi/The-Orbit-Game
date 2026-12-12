@@ -272,8 +272,8 @@ Windows、Git、WSL、Conda、端口与当前构建，并给出修复命令：
 ## 安全边界
 
 - Windows checkout 是唯一可编辑 source/Git authority；WSL shadow 只由 runner 管理。
-- Operator、Dashboard、streamers 与 Jolt 只绑定 `127.0.0.1`。
-- Jolt 是 physical contact/collision event authority；当前事件只写入 Jolt/Operator 日志，尚未回流 Dashboard。
+- Operator、实况网关、streamers 与 Jolt 只绑定 `127.0.0.1`。
+- Jolt 是 physical contact/collision event authority；当前事件只写入 Jolt/Operator 日志，可在 Operator 查看。
 - 机动由 WSL 中的 REBOUND IAS15 执行，预览使用隔离进程，确认后才改变实际状态。
 - Unreal 代码、插件与 bridge 始终属于 `cde2_unreal`。
 

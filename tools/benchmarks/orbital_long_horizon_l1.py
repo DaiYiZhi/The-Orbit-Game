@@ -1,7 +1,7 @@
 """One cold 30-day preview and future production-producer diagnostic.
 
 Uses verified installed code, the same frozen Rail snapshot, real prediction
-workers and service chunk delivery. No TCP, Dashboard, browser or live ticking
+workers and service chunk delivery. No TCP, Gateway, browser or live ticking
 is measured. Scalar probes are bounded; a failed request is never a latency.
 """
 from __future__ import annotations

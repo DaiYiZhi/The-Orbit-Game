@@ -1,4 +1,4 @@
-"""Stream a native orbital constellation to a loopback Web Dashboard."""
+"""Stream a native orbital constellation to a loopback stream gateway."""
 from __future__ import annotations
 
 import argparse
@@ -12,8 +12,9 @@ from cde2.runtime.ipc_channel import BoundaryControlServer
 from cde2.maneuvers.model import Units
 from cde2.runtime.time_basis import time_basis_from_metadata
 from cde2.runtime.timing import RuntimeTimingState
-from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
+from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
 from cde2.sim_core.session import SimCoreSession
+from cde2.streams.options import add_runtime_options
 from cde2.streams.rail_gravity import G_BY_DISTANCE_UNIT
 from cde2.streams.rail_table import read_rail_header
 
@@ -91,7 +92,7 @@ def run(args):
                 raise ValueError("A massive Earth is required for the initial constellation")
             center = world.sample_gravity_body(getattr(earth[1], "rail_body_index", earth[0]), [world.time_s])[0]
             flagship = constellation(world, args.entities, earth[1].mu_m3_s2, center)
-        bridge = WebDisplayBridge(world, gravity_sources=gravity, max_display_entities=args.display_limit-len(gravity),
+        bridge = DisplayBridge(world, gravity_sources=gravity, max_display_entities=args.display_limit-len(gravity),
                                   position_scale=args.position_scale, gravity_metadata=metadata)
         bridge.flagship = flagship
         session = SimCoreSession(bridge, timing, coverage_end=rail_end)
@@ -170,22 +171,15 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    loopback = ("127.0.0.1", "localhost", "::1")
-    parser.add_argument("--host", choices=loopback, default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=7777)
-    parser.add_argument("--control-host", choices=loopback, default="127.0.0.1")
-    parser.add_argument("--control-port", type=int, default=0)
+    add_runtime_options(parser)
     parser.add_argument("--entities", type=int, default=10_000)
     parser.add_argument("--rails", type=Path, help="Standard Rail gravity and body catalog")
     parser.add_argument("--display-limit", type=int, default=512)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--dt", type=float, default=.1)
     parser.add_argument("--t-end", type=float, default=0.)
-    parser.add_argument("--position-scale", type=float, default=1.)
-    parser.add_argument("--time-scale", type=float, default=1.)
     parser.add_argument("--output-fps", type=float, default=30.)
     parser.add_argument("--epoch-utcgregorian", default="")
-    parser.add_argument("--realtime", action="store_true")
     args = parser.parse_args()
     if (not 0 < args.port <= 65535 or not 0 <= args.control_port <= 65535 or args.entities < (0 if args.rails else 1)
             or not 2 <= args.display_limit <= 1024 or args.workers < 0 or args.t_end < 0

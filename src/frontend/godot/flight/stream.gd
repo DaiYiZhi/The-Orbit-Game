@@ -1,5 +1,5 @@
 extends RefCounted
-## A second display subscriber. Keep wire coordinates as doubles until subtraction.
+## Keep wire coordinates as doubles until subtraction.
 signal catalog
 signal snapshot
 signal forecast_changed
@@ -63,6 +63,9 @@ func clear_state() -> void:
 	craft_status.clear()
 	replay = {}
 	ready = false
+	clock = 0.
+	metric = false
+	scale = 1.
 	frame = {}
 	rows = PackedFloat64Array()
 	inertial_shift = PackedFloat64Array()
@@ -167,9 +170,14 @@ func control(p: Dictionary) -> void:
 		"init":
 			var old_timing = timing.duplicate()
 			var same: bool = info.get("stream_instance_id", "") == p.get("stream_instance_id", null)
+			var old_crafts := craft_status.duplicate()
+			var replacing := not info.is_empty() and not same
 			clear_state()
+			if replacing:
+				lost.emit()
 			if same:
 				timing = old_timing
+				craft_status = old_crafts
 			info = p
 			var caps: Dictionary = info.get("maneuver_capabilities", {})
 			var unit = caps.get("meters_per_unit")
@@ -229,8 +237,17 @@ func control(p: Dictionary) -> void:
 				motion.clear()
 				if p.type=="maneuver_event" or p.get("event",{}).get("kind") in ["locked","contact"]:
 					pending_cut = true
+		"body_visuals":
+			if p.get("ok",true) and p.get("stream_instance_id",info.get("stream_instance_id"))==info.get("stream_instance_id"):
+				for item in p.get("bodies",[]):
+					var body_id: String = by_index.get(int(item.get("idx",-1)),"")
+					if bodies.has(body_id) and item.get("visual") is Dictionary:
+						bodies[body_id].visual = item.visual
+		"maneuver_result":
+			if p.get("ok",false) and p.get("state") is Dictionary and p.state.get("type")=="maneuver_state":
+				control(p.state)
 		"maneuver_state":
-			if not scene.is_empty() and p.get("stream_instance_id") == info.get("stream_instance_id"):
+			if p.get("stream_instance_id") == info.get("stream_instance_id"):
 				craft_status.clear()
 				for craft in p.get("crafts",[]):
 					craft_status[craft.body_id] = craft

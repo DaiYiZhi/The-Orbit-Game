@@ -7,7 +7,8 @@ var gm: float
 var custom := CheckButton.new()
 var ship_name := LineEdit.new()
 var fields := {}
-var circular := VBoxContainer.new()
+var elements := GridContainer.new()
+var issue := Label.new()
 var vectors := GridContainer.new()
 
 
@@ -39,11 +40,20 @@ func setup(window, body: String, gravity: float) -> void:
 	box.add_child(ship_name)
 	custom.text = "自定义相对位置与速度"
 	box.add_child(custom)
-	box.add_child(circular)
-	ui.label(circular,"相对参考体 +X 放置，沿 +Y 注入圆轨道速度。")
+	elements.columns = 3
+	box.add_child(elements)
 	var minimum := maxf(.001,(ui.model.radius(reference)+10.)*.001)
 	var r := maxf(minimum*1.1,100.)
-	number(circular,"distance","距参考体中心 / km",r,minimum)
+	number(elements,"distance","半长轴 / km",r,.001)
+	number(elements,"ecc","偏心率 [0, 1)",0.,0.)
+	number(elements,"inc","倾角 / °",0.,-360.)
+	number(elements,"raan","升交点赤经 / °",0.,-360.)
+	number(elements,"argp","近心点幅角 / °",0.,-360.)
+	number(elements,"anomaly","真近点角 / °",0.,-360.)
+	number(elements,"dt","相位偏移 / s",0.,-1.e12)
+	for key in ["inc","raan","argp","anomaly"]:
+		fields[key].max_value = 360.
+	ui.label(elements,"偏心率为零时\n按圆轨道注入。",ui.DIM,13)
 	vectors.columns = 3
 	box.add_child(vectors)
 	for key in ["x","y","z"]:
@@ -55,14 +65,18 @@ func setup(window, body: String, gravity: float) -> void:
 	number(mass,"dry_mass_kg","干质量 / kg",850.,1.)
 	number(mass,"fuel_mass_kg","燃料 / kg",100.,0.)
 	number(mass,"radius","半径 / m",5.5,.001)
+	box.add_child(issue)
+	issue.add_theme_color_override("font_color",ui.AMBER)
 	custom.toggled.connect(func(on):
-		circular.visible = not on
+		elements.visible = not on
 		vectors.visible = on
 		reset_size())
 	vectors.hide()
 	custom.button_pressed = gm <= 0.
 	custom.disabled = gm <= 0.
+	dialog_hide_on_ok = false
 	confirmed.connect(create)
+	ui.feed.lost.connect(queue_free)
 	visibility_changed.connect(func():
 		if not visible:
 			queue_free())
@@ -71,9 +85,9 @@ func setup(window, body: String, gravity: float) -> void:
 func packet() -> Dictionary:
 	var feed = ui.feed
 	var scale: float = feed.scale
-	var radius_scale: float = feed.info.get("radius_scale",1.0)/float(feed.info.get("position_scale",1.0))
+	var position_scale := float(feed.info.get("position_scale",1.))
+	var radius_scale := float(feed.info.get("radius_scale",position_scale))/position_scale
 	var key := ship_name.text.strip_edges()
-	var radius: float = fields.distance.value*1000.
 	var data := {"group":"ship","body_id":key,"display_name":key,"frame_mode":"reference",
 			"frame_body_id":reference,"frame_idx":int(feed.bodies[reference].idx),
 			"dry_mass_kg":fields.dry_mass_kg.value,"fuel_mass_kg":fields.fuel_mass_kg.value,
@@ -82,16 +96,29 @@ func packet() -> Dictionary:
 		for component in ["x","y","z","vx","vy","vz"]:
 			data[component] = fields[component].value*(1000. if component.length()==1 else 1.)/scale
 	else:
-		data.merge({"x":radius/scale,"y":0.,"z":0.,"vx":0.,"vy":sqrt(gm/radius)/scale,"vz":0.})
+		var state := preload("res://flight/orbital_elements.gd").state(gm,ui.model.radius(reference),
+				fields.distance.value*1000.,fields.ecc.value,fields.inc.value,fields.raan.value,
+				fields.argp.value,fields.anomaly.value,fields.dt.value)
+		if state.is_empty():
+			return {}
+		for component in state:
+			data[component] = state[component]/scale
 	return data
 
 
 func create() -> void:
 	if anchor!=ui.model.instance or not ui.feed.ready or not ui.feed.metric or not ui.feed.bodies.has(reference):
-		ui.notify("实况已变化，请重新创建")
+		issue.text = "实况已变化，请重新创建"
 		return
 	if ship_name.text.strip_edges().is_empty():
-		ui.notify("请输入飞船名称")
+		issue.text = "请输入飞船名称"
 		return
-	var request: String = ui.feed.command("add_body",packet())
-	ui.notify("已发送创建请求" if request else "连接不可用")
+	var payload := packet()
+	if payload.is_empty():
+		issue.text = "请输入椭圆根数，近心点须高于参考体表面。"
+		return
+	if ui.feed.command("add_body",payload).is_empty():
+		issue.text = "连接不可用"
+		return
+	hide()
+	ui.notify("已发送创建请求")

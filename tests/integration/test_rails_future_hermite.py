@@ -53,7 +53,7 @@ def earth_probe(table, scale=1.):
 
 @pytest.mark.parametrize("has_craft", [False, True])
 def test_negotiated_rail_worker_refreshes_only_craft_and_ephemeris_suffix(tmp_path, has_craft):
-    from cde2.dashboard.rail_window import RailWindowCache
+    from cde2.gateway.rail_window import RailWindowCache
     from cde2.runtime.future_wire import HEADER_PREFIX, RAIL_WINDOW_MAGIC
 
     table = RailTable(moving_earth_rail(tmp_path / "moving.trk"))

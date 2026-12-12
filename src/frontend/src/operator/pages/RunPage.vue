@@ -52,7 +52,18 @@ const ui = useOperatorUiStore();
 const busy = computed(() => !!(runtime.acting || runtime.safetyActing));
 const starting = computed(() => runtime.acting === "workflow.startFlight");
 const active = computed(() => runtime.canStop("flight") || runtime.process("flight")?.state === "stopping");
-const ready = computed(() => ["dashboard", "streamer"].every(slot => runtime.process(slot)?.state === "ready"));
+const ready = computed(() => {
+  const gateway = runtime.process("gateway");
+  if (gateway?.state !== "ready") return false;
+  if (gateway.kind === "gateway") return true;
+  const streamer = runtime.process("streamer");
+  const jolt = runtime.process("jolt");
+  if (streamer?.state !== "ready") return false;
+  if (gateway.kind === "workflow.demo.gateway") {
+    return streamer.kind === "workflow.demo.streamer" && jolt?.kind === "workflow.demo.jolt" && jolt.state === "ready";
+  }
+  return streamer.kind === "workflow.streamer";
+});
 </script>
 
 <style scoped>

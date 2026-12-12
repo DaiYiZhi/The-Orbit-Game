@@ -1,4 +1,4 @@
-"""Opt-in, ordered maneuver status updates on a Dashboard display connection."""
+"""Opt-in, ordered maneuver status updates on a Gateway display connection."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

@@ -1,6 +1,8 @@
 extends RefCounted
 ## Durable files are templates. A live revision has a separate identity and clock.
+const Document = preload("res://flight/plan_document.gd")
 var editor
+var document := Document.new()
 var request_id := ""
 var requested_edit := -1
 var name := ""
@@ -18,6 +20,7 @@ func setup(panel) -> void:
 	abort_prompt.cancel_button_text = "保留计划"
 	abort_prompt.confirmed.connect(confirm_abort)
 	panel.add_child(abort_prompt)
+	panel.add_child(document)
 
 
 func reset() -> void:
@@ -27,6 +30,7 @@ func reset() -> void:
 	delay = 0.
 	abort_basis = {}
 	abort_prompt.hide()
+	document.hide()
 
 
 func active() -> Dictionary:
@@ -41,20 +45,36 @@ func identity() -> Dictionary:
 	return {"body_id":editor.pilot,"plan_id":craft.plan.id,"revision":int(craft.plan.revision)}
 
 
+func signature() -> Array:
+	var craft := active()
+	return [identity(),craft.get("pending_revision"),craft.get("status")]
+
+
+func abort_request() -> Dictionary:
+	var basis := identity()
+	if not basis.is_empty():
+		basis.merge(editor.feed.request_basis())
+		var revision = active().get("entity_revision")
+		if revision!=null:
+			basis.expected_revision = int(revision)
+	return basis
+
+
 func render(parent: Control) -> void:
 	var line: HBoxContainer = editor._row(parent)
 	var title := LineEdit.new()
 	title.placeholder_text = "计划名称"
-	title.max_length = 120
+	title.max_length = 200
 	title.text = name
 	title.text_changed.connect(func(text): name = text)
 	line.add_child(editor._fill(title))
+	editor._button(line,"高级 JSON",edit_document)
 	editor._button(line,"保存副本",save_copy)
 	editor._button(line,"读取列表",func(): send("maneuver.list"))
 	plans = OptionButton.new()
 	plans.fit_to_longest_item = false
 	plans.clip_text = true
-	plans.add_item("已保存的计划")
+	plans.add_item("计划库")
 	plans.item_selected.connect(func(i):
 		if i > 0:
 			send("maneuver.load",{"plan_id":plans.get_item_metadata(i)})
@@ -77,7 +97,7 @@ func render(parent: Control) -> void:
 
 
 func send(action: String, fields := {}) -> void:
-	if editor.feed.frame.get("pilot") != editor.pilot:
+	if editor.controlled_pilot() != editor.pilot:
 		editor._note("请先接管该航天器")
 		return
 	fields.body_id = editor.pilot
@@ -109,7 +129,7 @@ func receive(packet: Dictionary) -> void:
 	if packet.has("saved"):
 		editor._note("已保存副本 · "+str(packet.saved.name))
 		return
-	if requested_edit != editor.revision or editor.quick or not editor.visible or editor.feed.frame.get("pilot") != editor.pilot:
+	if requested_edit != editor.revision or editor.quick or not editor.visible or editor.controlled_pilot() != editor.pilot:
 		editor._note("草稿或操控船已变化，请重新读取")
 		return
 	if packet.has("plans"):
@@ -125,24 +145,36 @@ func receive(packet: Dictionary) -> void:
 		load_draft(packet.plan)
 
 
+func edit_document() -> void:
+	document.edit(make_plan(),editor.revision,apply_document)
+
+
+func advanced() -> bool:
+	return editor.nodes.any(Document.needs_json)
+
+
 func load_draft(plan: Dictionary) -> void:
-	if plan.body_id != editor.pilot or plan.scene_frame != editor.feed.info.maneuver_capabilities.scene_frame:
-		editor._note("操控船或坐标系不匹配，已保留草稿")
-		return
-	for node in plan.segments:
-		var direction: Dictionary = node.direction
-		if (direction.mode not in ["frame","vector"] or
-				(direction.mode == "frame" and (direction.frame != "RTN" or direction.reference_body_id not in editor.feed.order))
-				or node.kind not in ["burn","impulse"] or (node.kind == "burn" and node.thrust_curve.size()!=2)):
-			editor._note("计划含当前编辑器不支持的方向、参考体或推力曲线，已保留草稿")
-			return
+	var error := apply_document(plan,editor.revision,true)
+	if not error.is_empty():
+		editor._note(error)
+
+
+func apply_document(plan: Dictionary, revision: int, from_library := false) -> String:
+	if revision!=editor.revision or not editor.visible or editor.controlled_pilot()!=editor.pilot:
+		return "上下文或草稿已变化，请重新打开"
+	plan = plan.duplicate(true)
+	var error := Document.validate(plan,editor.pilot,editor.feed.info.maneuver_capabilities.scene_frame,editor.feed.order)
+	if not error.is_empty():
+		return error
 	editor._invalidate()
-	reset()
-	editor.nodes = plan.segments.duplicate(true)
-	name = plan.name
+	if from_library:
+		reset()
+	editor.nodes = plan.segments
+	name = plan.get("name","")
 	editor.focus_index = 0
 	editor._show_draft()
 	editor._note("已载入草稿 · 需重新预览并确认")
+	return ""
 
 
 func begin_update() -> void:
@@ -166,8 +198,9 @@ func end_update() -> void:
 func edit_boundary() -> void:
 	editor._invalidate()
 	delay = editor._num("delay")
-	for i in editor.nodes.size():
-		editor._update_summary(i)
+	if not advanced():
+		for i in editor.nodes.size():
+			editor._update_summary(i)
 	editor.handles_changed.emit()
 
 
@@ -190,20 +223,18 @@ func ask_abort() -> void:
 	if not editor.feed.timing.get("paused",false) or not editor.commit_id.is_empty():
 		editor._note("请暂停后再中止机动")
 		return
-	abort_basis = identity()
+	abort_basis = abort_request()
 	if abort_basis.is_empty():
 		return
-	abort_basis.merge(editor.feed.request_basis())
 	abort_prompt.dialog_text = "%s · %s  r%d\n中止剩余节点和待生效修订，已消耗燃料与执行历史保留。" % [
 			editor.pilot,abort_basis.plan_id,abort_basis.revision]
 	abort_prompt.popup_centered()
 
 
 func confirm_abort() -> void:
-	var current := identity()
-	current.merge(editor.feed.request_basis())
+	var current := abort_request()
 	if (abort_basis.is_empty() or abort_basis != current or not editor.feed.timing.get("paused",false)
-			or editor.feed.frame.get("pilot") != editor.pilot or not editor.commit_id.is_empty()):
+			or editor.controlled_pilot() != editor.pilot or not editor.commit_id.is_empty()):
 		editor._note("执行状态已变化，请重新核对")
 		return
 	editor._invalidate()

@@ -123,6 +123,104 @@ func press(panel: Control, prefix: String) -> bool:
 	return fail("Missing active button "+prefix)
 
 
+func preview_sky() -> bool:
+	var f = win.field
+	var before := [f.camera,f.focus,f.span,f.goal,f.pan,f.size]
+	var commands: int = win.feed.sequence
+	win.set_layer("sky",true)
+	await process_frame
+	await process_frame
+	if win.side.visible or win.sky.size!=f.size or before!=[f.camera,f.focus,f.span,f.goal,f.pan,f.size]:
+		return fail("Sky opened a drawer or moved the external view")
+	if not await capture("sky-overlay"):
+		return false
+	var target := ""
+	for id in f.near.labels:
+		var p: Vector2 = f.near.labels[id].pos
+		if win.model.is_ship(id) and id!=win.model.pilot and p.y>130. and p.x>f.size.x*.52 and p.x<f.size.x-190.:
+			target = id
+			break
+	if target=="":
+		return fail("Missing snap candidate")
+	var moved := InputEventMouseMotion.new()
+	moved.position = f.near.labels[target].pos+Vector2(2.,0.)
+	moved.alt_pressed = true
+	# Exercise a stationary held modifier. Ignore motion from the real
+	# desktop pointer during the synthetic screenshot.
+	root.gui_disable_input = true
+	f._gui_input(moved)
+	await process_frame
+	if not await capture("sky-alt"):
+		return false
+	if win.sky.snapped.get("kind")!="body" or not win.sky.readout.text.contains("已吸附"):
+		return fail("Alt did not preview a ship: "+win.sky.readout.text)
+	f.sky_modifier(false)
+	root.gui_disable_input = false
+	if not win.sky.snapped.is_empty() or commands!=win.feed.sequence:
+		return fail("Alt hover sent a command or the preview persisted")
+	win.toggle_list()
+	if not await capture("sky-roster"):
+		return false
+	var deployment: Vector2i = root.size
+	root.size = Vector2i(3840,2160)
+	await create_timer(.3).timeout
+	if not await capture("sky-roster-4k"):
+		return false
+	if f.near.viewport.size.x!=root.size.x or win.sky.size!=f.size or f.camera!=before[0]:
+		return fail("Floating roster changed the 4K map or sky")
+	root.size = deployment
+	await create_timer(.25).timeout
+	win.toggle_list()
+	win.set_layer("sky",false)
+	return true
+
+
+func layer_views() -> bool:
+	var f = win.field
+	var initial := [f.focus,f.camera,f.span,f.goal]
+	var deployment: Vector2i = root.size
+	win.set_layer("dock",true)
+	win.set_layer("sky",true)
+	win.set_layer("engage",true)
+	if not planner.visible or not win.sky.visible or initial!=[f.focus,f.camera,f.span,f.goal]:
+		return fail("Tool visibility interrupted editing or camera")
+	win.engagement.orient(0)
+	result.layouts = []
+	for dims in [Vector2i(960,540),Vector2i(1280,760),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3440,1440),Vector2i(3840,2160)]:
+		root.size = dims
+		await create_timer(.22).timeout
+		if not await capture("layers-%d"%dims.x):
+			return false
+		var screen := Rect2(Vector2.ZERO,win.size).grow(2.)
+		var texture_size: Vector2i = f.near.viewport.size
+		var wanted: Vector2 = f.size*Vector2(root.size)/win.size
+		if (Vector2(texture_size)-wanted).length()>3. or win.sky.size!=f.size:
+			return fail("Map texture and window pixels disagree: "+str(texture_size)+" vs "+str(wanted))
+		result.layouts.append({"physical":str(root.size),"logical":str(win.size),"field":str(f.size),
+			"map_pixels":str(texture_size),"stacked":win.rail.vertical})
+		for c in [win.header,win.footer,win.side,planner,f,win.lanes]:
+			if not screen.encloses(c.get_global_rect()):
+				return fail("Outside "+str(dims)+": "+str(c.get_global_rect())+" vs "+str(screen))
+		if f.size.x<520. or f.size.y<400. or not f.near.visible or win.side.get_global_rect().intersects(planner.get_global_rect()):
+			return fail("Unusable map or overlapping drawers")
+	root.size = deployment
+	await create_timer(.2).timeout
+	win.set_layer("sky",false)
+	win.set_layer("dock",false)
+	planner.hide()
+	if not await capture("layers-three-dimensional"):
+		return false
+	planner.show()
+	win.engagement.orient(1)
+	if not await capture("layers-orbit"):
+		return false
+	win.engagement.orient(2)
+	if not await capture("layers-side"):
+		return false
+	win.clear_layers()
+	return initial==[f.focus,f.camera,f.span,f.goal] or fail("Failed to restore map")
+
+
 func preview() -> bool:
 	win.open_quick()
 	if not await pick("SC-37",false,"05-select-ship"):
@@ -162,9 +260,17 @@ func preview() -> bool:
 		return false
 	if planner.visible:
 		planner.close()
-	win.open_plan("")
+	await process_frame
+	await process_frame
+	win.field.home()
+	if not await preview_sky():
+		return false
+	win.open_plan()
 	if not planner.visible or planner.quick or not planner.draft.visible:
 		return fail("Missing manual node editor")
+	win.action("target","SC-64")
+	if not await layer_views():
+		return false
 	if not await capture("10-manual-nodes"):
 		return false
 	if not press(planner.draft,"定位节点"):
@@ -270,12 +376,25 @@ func run() -> void:
 	output = OS.get_cmdline_user_args()[0]
 	root.gui_embed_subwindows = true
 	win = load("res://flight/main.tscn").instantiate()
+	if not win.get("field"):
+		quit(1)
+		return
 	root.add_child(win)
 	chart = win.field.near
 	planner = win.planner
 	await process_frame
 	result.gpu = RenderingServer.get_video_adapter_name()
 	result.window = str(root.size)
+	if not await capture("00-menu"):
+		return
+	win.enter("tutorial")
+	win.field.instant = true
+	win.set_layer("dock",true)
+	win.field.go_to("pair")
+	win.set_layer("sky",true)
+	await process_frame
+	if not await capture("00-tutorial"):
+		return
 	win.enter("solar")
 	if not await wait_for(func(): return win.feed.ready and win.feed.tracks.size()==110,"No solar forecasts"):
 		return

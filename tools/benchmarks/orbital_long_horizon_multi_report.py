@@ -7,7 +7,43 @@ import json
 import math
 from pathlib import Path
 
+import struct
 from orbital_running_report import distribution, read
+
+
+DAY = 86400
+CASES = [
+    dict(id="four-priority-30d", ships=4, all_tracks=False, horizon=30*DAY, samples=4096, preview_samples=4096),
+    dict(id="four-all-30d", ships=4, all_tracks=True, horizon=30*DAY, samples=4096, preview_samples=4096),
+    dict(id="eight-priority-30d", ships=8, all_tracks=False, horizon=30*DAY, samples=4096, preview_samples=4096),
+    dict(id="eight-all-30d", ships=8, all_tracks=True, horizon=30*DAY, samples=4096, preview_samples=4096),
+    dict(id="four-mixed-1d-30d", ships=4, all_tracks=True, horizon=30*DAY, samples=8192, preview_samples=4096, mixed=True),
+    dict(id="four-all-90d", ships=4, all_tracks=True, horizon=90*DAY, samples=4096, preview_samples=4096),
+    dict(id="eight-all-8192-limit", ships=8, all_tracks=True, horizon=30*DAY, samples=8192, preview_samples=8192, expect_budget_rejection=True),
+]
+
+
+def binary_info(payload):
+    if len(payload) < 16:
+        raise ValueError("truncated future prefix")
+    magic, size, offset = struct.unpack_from("<8sII", payload)
+    stride = {b"CDE2FT1\0": 32, b"CDE2FT2\0": 56}.get(magic)
+    if not stride or size <= 0 or offset < 16+size or offset > len(payload):
+        raise ValueError("invalid future payload")
+    header = json.loads(payload[16:16+size])
+    trails = header["trails"]
+    if offset+stride*sum(t["count"] for t in trails) != len(payload):
+        raise ValueError("future payload size mismatch")
+    consumed = 0
+    for trail in trails:
+        if trail["offset"] != consumed or trail["count"] < 2:
+            raise ValueError("non-contiguous or empty future trail")
+        consumed += trail["count"]
+    return {"trajectory_id": header.get("trajectory_id"), "t0": header["t0"],
+            "horizon": header["horizon"], "dt": header["dt"], "bytes": len(payload),
+            "trails": [{**t, "first": struct.unpack_from("<d", payload, offset+stride*t["offset"])[0],
+                        "last": struct.unpack_from("<d", payload, offset+stride*(t["offset"]+t["count"]-1))[0]}
+                       for t in trails]}
 
 
 def lines(path):

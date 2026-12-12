@@ -188,14 +188,8 @@ def run(args):
         configured_budget = int(streamer["future"]["maxPoints"])
         admission = [admission_probe(bodies, units, profile["samples"], 2592000, configured_budget,
                                      ["preflight_ship", "earth"])]
-        # The current browser requests N per priority and two per other body,
-        # subject to its existing floor/cap. Label that arithmetic as a model;
-        # admission itself above/below executes the production Python selector.
-        for priority in (["preflight_ship", "earth"], [*bodies, "preflight_ship"]):
-            requested = profile["samples"]*len(priority)+2*(len(bodies)+1-len(priority))
-            budget = min(500000, max(24000, requested))
-            admission.append({"browser_budget_model": True, **admission_probe(
-                bodies, units, profile["samples"], 2592000, budget, priority)})
+        admission.append(admission_probe(bodies, units, profile["samples"], 2592000, configured_budget,
+                                         [*bodies, "preflight_ship"]))
     mixed = profile["mixed_horizon"]
     needed = math.ceil((mixed["short_samples"]-1)*mixed["long_horizon_s"]/mixed["short_horizon_s"]+1)
     effective = min(needed, profile["limits"]["request_samples"])
@@ -215,7 +209,7 @@ def run(args):
               "analytic_quality": quality, "view": profile["view"], "admission": admission,
               "mixed_grid_model": {**mixed, "uncapped_samples": needed, "effective_samples": effective,
                                    "effective_dt_s": dt, "short_window_grid_points_at_origin": math.floor(mixed["short_horizon_s"]/dt)+1,
-                                   "note": "workspace.ts arithmetic model, not browser execution; endpoint is not inserted"},
+                                   "note": "Uniform sample model without endpoint insertion"},
               "not_measured": profile["not_measured"]}
     # Do not replace earlier evidence, including failed coverage preflights.
     with args.output.open("x", encoding="utf-8") as output:

@@ -237,14 +237,14 @@ def predictions(scratch, n):
 def sim_core_jobs(n):
     """Synchronous world-owner latency for two dynamic observation references."""
     from cde2.runtime.timing import RuntimeTimingState
-    from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, WebDisplayBridge
+    from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
     from cde2.sim_core.session import SimCoreSession, body_id
     with SimCoreWorld(SimConfig(worker_threads=1)) as world:
         source = GravitySourceDesc((0, 0, 0), 3.986004418e14)
         world.set_analytic_gravity([source])
         ids = [body_id(world.spawn(SpawnDesc((7.e6+i*2.e4, 0, 0), (0, 7546., 0), fuel_mass_kg=100)))
                for i in range(3)]
-        bridge = WebDisplayBridge(world, gravity_sources=[("earth", source)])
+        bridge = DisplayBridge(world, gravity_sources=[("earth", source)])
         with closing(SimCoreSession(bridge, RuntimeTimingState())) as host:
             host.snapshot()
             plan = dict(schema="cde2.maneuver-plan.v1", id="native", body_id=ids[0], revision=1,

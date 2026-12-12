@@ -208,16 +208,16 @@ exact-lock project environment。
 
 ## Loopback and process ownership
 
-默认启动只需 8787。共享实况和完整演示按需申请端口。Operator、Dashboard、REBOUND 控制服务和 Jolt 都只能绑定
+默认启动只需 8787。共享实况和物理演示按需申请端口。Operator、实况网关、REBOUND 控制服务和 Jolt 都只能绑定
 `127.0.0.1`：
 
 | Port | Owner |
 |---:|---|
-| 7777 | Dashboard JSONL listener |
+| 7777 | 实况网关 JSONL listener |
 | 7778 | REBOUND runtime control |
 | 7780 | JoltConsumer binary listener |
 | 8787 | Operator HTTP/API |
-| 8788 | 共享实况 WebSocket 或诊断网页 |
+| 8788 | 按需实况 WebSocket 和健康检查 |
 
 未知进程占用端口时，runner 报告具体 owner 并失败；不会切换到 `0.0.0.0`、
 自动换端口或强杀进程。`stop` 依据 runtime digest、run ID、PID/start time 和
@@ -230,7 +230,7 @@ Portable 方案原子保存在 `<DataRoot>/maneuvers/`；保存或装载不启�
 Operator 使用 `config-v4.wsl.json`，迁移时只读旧 v1–v3 配置。
 
 预览使用独立的 WSL Python 进程；超时或崩溃只清理本次拥有的预测进程。
-实际机动由 streamer 的 IAS15 authority 执行，状态经数据流回传 Dashboard。
+实际机动由 streamer 的 IAS15 authority 执行，状态经数据流回传 Godot。
 KSP 节点扩展只改草稿，不直接改场景中的实际位置或速度。
 
 ### Experimental prediction Rail storage
@@ -262,8 +262,8 @@ KSP 节点扩展只改草稿，不直接改场景中的实际位置或速度。
 
 ## Invariant product boundaries
 
-- Jolt 是 physical contact/collision event authority；Dashboard 不推断生产碰撞。
-- 演示中的一个 REBOUND 实例同时给 Dashboard 和 Jolt 供数。Jolt 按独立的仿真时间间隔采样，接触事件写入 Jolt/Operator 日志。
+- Jolt 是 physical contact/collision event authority；Godot 不推断生产碰撞。
+- 演示中的一个 REBOUND 实例同时给 实况网关 和 Jolt 供数。Jolt 按独立的仿真时间间隔采样，接触事件写入 Jolt/Operator 日志。
 - 大型 SPICE/rail bodies 保持 kinematic；dynamic overlays 由 REBOUND/Jolt/flight dynamics 驱动。
 - 高频 `time`/`t` 保持相对秒；绝对时间只使用 `time_basis`。
 - Unreal source、plugins 和 bridge 始终留在 `cde2_unreal`。

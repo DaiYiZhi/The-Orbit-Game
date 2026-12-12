@@ -29,6 +29,28 @@ class StoredConfig:
     diagnostic: str | None = None
 
 
+def _normalize_saved_fields(config: dict[str, Any]) -> None:
+    """Upgrade file inputs before validation. HTTP clients use the current schema."""
+    previous = config.pop("dashboard", None)
+    if previous is not None and "gateway" not in config:
+        config["gateway"] = previous
+    gateway = config.get("gateway")
+    if isinstance(gateway, dict):
+        if "webPort" in gateway:
+            gateway.setdefault("port", gateway.pop("webPort"))
+        if gateway.get("replayPath") == "examples/replays/dashboard_sample.jsonl":
+            gateway["replayPath"] = "examples/replays/gateway_sample.jsonl"
+    ephemeris = config.get("ephemeris")
+    if isinstance(ephemeris, dict) and ephemeris and "railInterpolation" not in ephemeris:
+        ephemeris["railInterpolation"] = "linear-v1"
+        ephemeris.setdefault("sampleDtHours", "1")
+    for section, keys in ((gateway, ("controlTargets",)), (ephemeris, ("bspPaths", "downloadKernels", "bodies"))):
+        if isinstance(section, dict):
+            for key in keys:
+                if isinstance(section.get(key), str):
+                    section[key] = section[key].replace("\n", ";").split(";")
+
+
 class ConfigStore:
     def __init__(self, root: Path, path: Path | None = None) -> None:
         self.root = root.resolve()
@@ -70,7 +92,10 @@ class ConfigStore:
                 revision = payload.get("revision")
                 if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
                     raise ValueError("revision must be a non-negative integer")
-                config, issues = parse_config(payload.get("config"), self.root)
+                raw = payload.get("config")
+                if isinstance(raw, dict):
+                    _normalize_saved_fields(raw)
+                config, issues = parse_config(raw, self.root)
                 if issues:
                     joined = "; ".join(f"{issue.path}: {issue.message}" for issue in issues[:5])
                     raise ValueError(f"stored config failed validation: {joined}")
@@ -124,6 +149,7 @@ class ConfigStore:
             if not isinstance(legacy, dict):
                 raise ValueError("legacy config must contain an object config")
 
+            _normalize_saved_fields(legacy)
             defaults = default_config(self.root)
             migrated: dict[str, Any] = defaults.to_dict()
 
@@ -136,11 +162,11 @@ class ConfigStore:
                 {"timeScale", "outputFps", "paused"},
             )
             _merge_known(
-                migrated["dashboard"],
-                legacy.get("dashboard"),
+                migrated["gateway"],
+                legacy.get("gateway"),
                 {
                     "source", "listenHost", "listenPort", "connectEndpoint",
-                    "webPort", "replaySpeed", "gravityConstant", "controlTargets",
+                    "port", "replaySpeed", "gravityConstant", "controlTargets",
                 },
             )
             _merge_known(
@@ -167,7 +193,7 @@ class ConfigStore:
                 legacy.get("ephemeris"),
                 {
                     "downloadKernels", "epoch", "frame", "bodies", "writeRebound",
-                    "writeRails", "durationDays", "sampleDtHours", "railsUnits",
+                    "writeRails", "durationDays", "sampleDtHours", "railsUnits", "railInterpolation",
                     "moveToCom",
                 },
             )
@@ -190,16 +216,13 @@ class ConfigStore:
                 for section, template in migrated.items():
                     if isinstance(template, dict) and isinstance(legacy.get(section), dict):
                         _merge_known(template, legacy[section], set(template) - {"future"})
-                old_future = legacy.get("streamer", {}).get("future", {})
-                _merge_known(migrated["streamer"]["future"], old_future,
-                             {"horizon", "samples", "every", "maxPoints", "workers"})
-            old_future = legacy.get("streamer", {}).get("future", {})
-            if isinstance(old_future, dict) and old_future.get("gmatUnits") in {"cm", "m", "km"}:
+            old_future = legacy_streamer.get("future") if isinstance(legacy_streamer, dict) else None
+            if isinstance(old_future, dict) and old_future.get("gmatUnits") in ("cm", "m", "km"):
                 migrated["streamer"]["inputUnits"] = old_future["gmatUnits"]
             config, issues = parse_config(migrated, self.root)
             if issues:
                 joined = "; ".join(f"{issue.path}: {issue.message}" for issue in issues[:5])
-                raise ValueError(f"legacy v1 migration failed validation: {joined}")
+                raise ValueError(f"legacy migration failed validation: {joined}")
             revision = payload.get("revision", 0)
             if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
                 revision = 0

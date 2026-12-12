@@ -1,4 +1,4 @@
-"""Compile Web maneuver-plan.v1 to owned SI buffers for the sim_core C ABI."""
+"""Compile maneuver-plan.v1 to owned SI buffers for the sim_core C ABI."""
 from __future__ import annotations
 
 import ctypes as ct
@@ -25,7 +25,7 @@ class CompiledPlan:
 
 
 def compile_plan(document: dict | Plan, reference_bodies: Mapping[str, int]) -> CompiledPlan:
-    """Resolve Web body IDs to the indices accepted by the world's gravity field."""
+    """Resolve body IDs to the indices accepted by the world's gravity field."""
     plan = document if isinstance(document, Plan) else parse_plan(document)
     references = {}
     for segment in plan.segments:

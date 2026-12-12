@@ -23,7 +23,7 @@ ACTIVE_STATES = frozenset(("starting", "ready", "running", "stopping"))
 IDEMPOTENT_STATES = frozenset(("starting", "ready", "running"))
 FINAL_STATES = frozenset(("stopped", "succeeded", "failed"))
 SLOTS = (
-    "dashboard", "streamer", "jolt", "jolt_build",
+    "gateway", "streamer", "jolt", "jolt_build",
     "spice_download", "spice_list", "ephemeris_convert", "flight",
 )
 CONFLICTS = {

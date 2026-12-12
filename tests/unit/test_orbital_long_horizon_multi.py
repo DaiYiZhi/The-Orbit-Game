@@ -8,12 +8,6 @@ import struct
 import pytest
 
 
-@pytest.fixture
-def module(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]/"tools/benchmarks"))
-    return importlib.import_module("orbital_long_horizon_multi")
-
-
 def payload():
     header = json.dumps({"trajectory_id":"test", "t0":10, "horizon":20, "dt":20,
                          "trails":[{"id":"a", "idx":0, "offset":0, "count":2},
@@ -23,24 +17,24 @@ def payload():
         [10,1,2,3,30,4,5,6]+[10,7,8,9,30,10,11,12]))
 
 
-def test_actual_binary_counts_and_endpoints(module):
-    value = module.binary_info(payload())
+def test_actual_binary_counts_and_endpoints(report):
+    value = report.binary_info(payload())
     assert value["bytes"] == len(payload())
     assert [t["id"] for t in value["trails"]] == ["a", "b"]
     assert [(t["first"],t["last"],t["count"]) for t in value["trails"]] == [(10,30,2)]*2
 
 
 @pytest.mark.parametrize("damage", ["truncate", "magic", "offset"])
-def test_invalid_payload_is_not_completed_delivery(module, damage):
+def test_invalid_payload_is_not_completed_delivery(report, damage):
     raw = bytearray(payload())
     if damage == "truncate": raw = raw[:-8]
     elif damage == "magic": raw[0] = 0
     else: struct.pack_into("<I",raw,12,0)
-    with pytest.raises(ValueError): module.binary_info(raw)
+    with pytest.raises(ValueError): report.binary_info(raw)
 
 
-def test_oversized_multi_case_is_kept_as_rejection_not_downsampled(module):
-    case = next(c for c in module.CASES if c.get("expect_budget_rejection"))
+def test_oversized_multi_case_is_kept_as_rejection_not_downsampled(report):
+    case = next(c for c in report.CASES if c.get("expect_budget_rejection"))
     assert (28+case["ships"])*case["samples"] > 262144
     assert case["preview_samples"] == 8192
 

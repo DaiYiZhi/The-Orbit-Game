@@ -3,10 +3,10 @@ extends Control
 ## time pair, including the one-column/one-row case for a locked endpoint.
 signal inspect(cell: Dictionary)
 signal choose(cell: Dictionary)
-const ORANGE := Color("#ff753d")
+const ORANGE := Color("#ff995b")
 const WHITE := Color("#edf0ed")
-const BLUE := Color("#9ec3d3")
-const GRAY := Color("#748188")
+const BLUE := Color("#dbe4ed")
+const GRAY := Color("#aab6c0")
 var x_values := []
 var y_values := []
 var cells := []
@@ -121,9 +121,9 @@ func _draw() -> void:
 		for x in x_values.size():
 			var rect := _cell(x,y).grow(-.7)
 			var cell: Dictionary = cells[y][x] if y < cells.size() else {}
-			var col := Color("#192023")
+			var col := Color("#0c1014")
 			if cell.has("delta_v_m_s"):
-				col = Color("#578499").lerp(Color("#192023"),(cell.delta_v_m_s-low)/maxf(1.e-10,high-low))
+				col = Color("#394955").lerp(Color("#0c1014"),(cell.delta_v_m_s-low)/maxf(1.e-10,high-low))
 			draw_rect(rect,col)
 			if not cell.is_empty() and cell.status != "estimate":
 				draw_line(rect.position,rect.end,ORANGE if cell.status == "budget" else GRAY)

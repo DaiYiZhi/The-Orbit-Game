@@ -1,4 +1,4 @@
-"""Measure an isolated real Rail -> Dashboard -> WebSocket stream in managed WSL.
+"""Measure an isolated real Rail -> Gateway -> WebSocket stream in managed WSL.
 
 Uses read-only Rail input and ephemeral loopback ports/data. No Operator settings
 or existing runtime processes are changed. Browser rendering is not measured.
@@ -27,9 +27,9 @@ import time
 from aiohttp import ClientSession, WSMsgType, web
 
 from maneuver_preview import distribution
-from cde2.dashboard.__main__ import _broadcast_with_grouping
-from cde2.dashboard.feed import StreamCommandChannel, dispatch_packet
-from cde2.dashboard.server import DashboardServer
+from cde2.gateway.__main__ import _broadcast_with_grouping
+from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
+from cde2.gateway.server import LiveServer
 from cde2.maneuvers.model import Units
 from cde2.runtime.future_wire import binary_payload_length
 from cde2.streams.rails import RailTable
@@ -37,11 +37,11 @@ from cde2.streams.rails import RailTable
 
 async def measure(args, epoch, samples):
     channel = StreamCommandChannel()
-    dashboard = DashboardServer(command_handler=channel.send)
-    dashboard._loop = asyncio.get_running_loop()
-    broadcast = _broadcast_with_grouping(dashboard, 6.6743e-11)
+    gateway = LiveServer(command_handler=channel.send)
+    gateway._loop = asyncio.get_running_loop()
+    broadcast = _broadcast_with_grouping(gateway, 6.6743e-11)
     app = web.Application()
-    app.router.add_get('/ws', dashboard._ws_handler)
+    app.router.add_get('/ws', gateway._ws_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, '127.0.0.1', 0).start()
@@ -210,7 +210,7 @@ async def main():
     parser.add_argument('--hz', type=int, choices=(10, 30, 60), default=30)
     parser.add_argument('--repeats', type=int, default=20)
     parser.add_argument('--tcp-delivery', choices=('reliable', 'display'), default='reliable',
-                        help='Streamer TCP contract; Operator-managed Dashboard chains use display')
+                        help='Streamer TCP contract; Operator-managed Gateway chains use display')
     args = parser.parse_args()
     epochs, samples = list(map(float, args.epochs.split(','))), list(map(int, args.samples.split(',')))
     if not all(math.isfinite(v) and v > 0 for v in [args.seconds, args.time_scale, args.horizon]) or args.crafts < 1:
@@ -244,7 +244,7 @@ async def main():
     report = {'schema': 'cde2.rail-delivery-baseline.v1', 'rows': rows,
               'rail_sha256': sha(args.rail), 'library_sha256': sha(args.flight_core),
               'script_sha256': sha(Path(__file__)), 'platform': platform.platform(),
-              'scope': 'Rail with dynamic craft -> real TCP -> Dashboard -> WebSocket; no browser render or isolated socket-wait attribution',
+              'scope': 'Rail with dynamic craft -> real TCP -> Gateway -> WebSocket; no browser render or isolated socket-wait attribution',
               'window_semantics': 'Each window starts a fresh owned producer. First window is cold; later windows warm OS/import caches, not persistent producer state.',
               'actual_output': 'Use observed raw/websocket states and payload bytes; requested Hz is not achieved Hz.'}
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -61,7 +61,7 @@ confirm/reference；service 的 `maneuver.cancel_preview` 对活跃 job 调用
 `close()`，继而关闭整个 `PredictionWorker`，丢失进程内 Rail 缓存。另一方面，
 一般 interactive 请求保留正在执行的有界任务、只替换最新 waiter，**不是每次
 编辑都会重启**。源代码证明重载可能发生，尚未证明它在真实编辑中主导延迟。
-入口见 [maneuvers.ts](../src/frontend/src/stores/maneuvers.ts)、
+入口见 [maneuvers.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts)、
 [service.py](../src/cde2/maneuvers/service.py)、[preview.py](../src/cde2/maneuvers/preview.py)。
 
 ### 执行顺序与选择条件
@@ -163,7 +163,7 @@ miss 的源文件读取/验证/复制总成本、已有副本的 worker 重建�
 调用累计经过时间，**不是 CPU 时间**，包含安全转换、编码、实际字节计量及锁内
 入队，尚未细分。浏览器 main 回调累计约 35 ms 不含全部 Vue/绘制工作；几何
 更新次数约 20/21 次也不能直接解释成绘制瓶颈。优先测量
-[Dashboard 编码入口](../src/cde2/dashboard/server.py)，不先假定某个子阶段占比。
+[Dashboard 编码入口](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/server.py)，不先假定某个子阶段占比。
 
 ### 有界实施范围
 
@@ -248,9 +248,9 @@ miss 的源文件读取/验证/复制总成本、已有副本的 worker 重建�
 
 ### 新证据：前一个结果更快，会改变后一个输入的限频等待
 
-[夹具](../tools/benchmarks/orbital_delivery.mjs)每次按 trajectory_hit → interactive
+[夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.mjs)每次按 trajectory_hit → interactive
 顺序执行，前一个结果完整显示后立即开始手势。
-[生产调度](../src/frontend/src/stores/maneuvers.ts)对 confirm 和 interactive 都更新
+[生产调度](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts)对 confirm 和 interactive 都更新
 `lastPreviewSentAt`，interactive 在 `queuePreview` 和 `pump` 中按这个时间加
 100 ms 等待。旧 B 让前一个 256 点 hit 更快，下一次输入更容易落入同一限频窗。
 
@@ -395,7 +395,7 @@ worker `total` 包含 restoration/integration，服务完成又包含 worker 与
 
 ### 当前只实施一个候选：缩小冻结证明的粒度与生命周期
 
-[freezeManeuverSnapshot](../src/frontend/src/domain/maneuverPredictionSync.ts)现在把递归遇到的每个
+[freezeManeuverSnapshot](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverPredictionSync.ts)现在把递归遇到的每个
 点数组、容器和包装对象都放入模块级 WeakSet。新候选只调整这项发布层开销：长期只缓存已经
 **完整遍历并冻结成功**、后续确实复用的预测/轨迹块边界；逐点的循环与共享引用访问记录留在
 单次或单块遍历内，结束即释放。证明缓存须有明确所有者和清理边界，不能把同一逐点大表移到
@@ -498,7 +498,7 @@ worker 保活或派生 Rail 缓存，不把“减少中间请求”变成减少�
 
 ### 游戏核心服务应补的一个边界
 
-[交付驱动](../tools/benchmarks/orbital_delivery.py)复用的[服务夹具](../tools/benchmarks/orbital_rail_lifecycle.py)
+[交付驱动](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.py)复用的[服务夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.py)
 固定 `t=0`、`paused=true`，真实计算的是独立预测；它没有同时推进真实游戏循环。
 [原生机动验收](../tests/integration/test_maneuver_runtime.py)已有真实 TCP、preview/live、运行中未来
 revision、燃料与 100 次执行循环正确性，但不能据此宣称负载下的推进延迟达标。
@@ -549,7 +549,7 @@ writer 饥饿或 GIL 就是全部根因。
 新增离线核对还有两点必须保留：
 
 - 同一 300.116 s 窗口有 9,007 次源端 snapshot 写入、8,994 个 TCP feed state 和 5,970 个
-  viewer frame。生产 [VIEWER_UPDATE_INTERVAL_MS](../src/frontend/src/domain/dashboard.ts)为
+  viewer frame。生产 [VIEWER_UPDATE_INTERVAL_MS](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/dashboard.ts)为
   50 ms，viewer 约 20 Hz 是既有行为，不能把相对 30 Hz 源端少的帧都叫丢帧。
   5,970/5,970 匹配成功只说明已观测帧能关联源端；按严格递增 sim_time 去重后有 5,966 次
   新状态，最长没有更新到新状态的间隔为 324.30 ms。下一轮同时报告源端、feed、viewer 的
@@ -595,7 +595,7 @@ worker 重构才能成立，记录证据并结束本候选，不现场叠加第�
 
 候选实现前冻结窗口、预留上限、输入、环境、采样和停止条件。复用
 [TCP 交付回归](../tests/unit/test_orbital_p2.py)、
-[Dashboard 交付回归](../tests/unit/test_dashboard_delivery.py)及已有分块验收；只增加本次
+[Dashboard 交付回归](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/unit/test_dashboard_delivery.py)及已有分块验收；只增加本次
 “满后续发、重复重试、接纳时失效/重连、取消/关闭归还预留、慢消费”的必要回归。
 
 | 验收对象 | 本轮出口 |
@@ -844,7 +844,7 @@ feed→WS，则优先处理该新证据指向的交付边界，再继续采样/L
 普通首显的 262.6 / 264.3 ms 对应约 4 s 和 50 s 开始的手势，大结果窗口约为
 12.13–13.76 s，三者不重叠。依据见
 [原始相位](D:/Code/cde2_runtime/temp/capacity-repeat-20261027/run-01/phases.jsonl)及
-[冻结时间表](../tools/benchmarks/orbital_running_sentinel.mjs)。不得将这两次普通超限
+[冻结时间表](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.mjs)。不得将这两次普通超限
 直接解释为大结果挤占，也不能保证下游候选会顺带修好它们。n=3 的 nearest-rank p95
 就是样本最大值；两轮短样本不提供稳定尾延迟或长期资源结论。
 
@@ -877,7 +877,7 @@ future trails 关闭，保留普通操作、压力操作、一个 8192 点请求
 一次新增分段诊断；不先启动第三次原样复测、四次 5 min 或 25 轮资源矩阵。
 
 当前真实路径是 **feed → Dashboard → WebSocket 主线程回调 → Worker → 主线程处理 →
-显示**。WebSocket 在 [stream store](../src/frontend/src/stores/stream.ts) 中接收，
+显示**。WebSocket 在 [stream store](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/stream.ts) 中接收，
 Worker 解析后把预测事件传回主线程，不能漏掉首次主线程转交这一段。
 
 | 边界 | 最少需要的标记与状态 | 要区分的问题 |
@@ -896,7 +896,7 @@ Worker 解析后把预测事件传回主线程，不能漏掉首次主线程转�
 
 原遥测指标的端点保持：source 是 sink.write 调用开始，feed 在 grouping 之前，main 是
 viewer_frame 的主线程处理回调完成，已包含 store 设置，但没有证明绘制完成。依据见
-[浏览器哨兵](../tools/benchmarks/orbital_running_sentinel.mjs)和
+[浏览器哨兵](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.mjs)和
 [离线汇总](../tools/benchmarks/orbital_running_report.py)。新加 handler 入口与显示标记，
 不能替换原端点来获得更小的年龄。50 ms 是既有 viewer 周期，不是仿真步长或丢帧证据。
 
@@ -925,10 +925,10 @@ Window/Worker 时钟，记录时钟域、漂移及误差区间；同域持续时
 - 若具体队列等待主导，只在该边界设计有界处理或让出，完整保留可靠块和总容量记账；
   不把轨迹结果改成可丢的快照，不越过 init、seek、执行事件或结果屏障来“优先发遥测”。
 
-以上是互斥选择，不是待办清单。[Dashboard outbox](../src/cde2/dashboard/server.py)已有
-屏障内遥测合并；[overlay](../src/frontend/src/domain/maneuverOverlay.ts)已有 dirty/rAF
-绘制，[projection](../src/frontend/src/domain/maneuverProjection.ts)已有块投影缓存，
-不把这些现有机制重复列为新优化。[maneuver store](../src/frontend/src/stores/maneuvers.ts)
+以上是互斥选择，不是待办清单。[Dashboard outbox](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/server.py)已有
+屏障内遥测合并；[overlay](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverOverlay.ts)已有 dirty/rAF
+绘制，[projection](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverProjection.ts)已有块投影缓存，
+不把这些现有机制重复列为新优化。[maneuver store](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts)
 还有非 visual 分支的累计数组物化/回传，但须先记录实际是否命中，不能据源码分支就归因。
 
 本项局部交付候选不同时改自动 confirm、独立交互时钟、Worker 生命周期、数值布局、SIMD/汇编、积分器
@@ -1206,9 +1206,9 @@ H2 C 已实现本节最初的主体设计，详见 [H2 报告](orbital-mechanics
 - [service.py](../src/cde2/maneuvers/service.py) 以 `retain_blocks=True` 接收；缓存保留
   `SealedPrediction`，分块消费者只物化未发范围；旧 JSON/结果查询仍返回独立完整列表。
 - [delivery.py](../src/cde2/maneuvers/delivery.py) 已避免服务路径终态重新拼接数组。
-- [server.py](../src/cde2/dashboard/server.py) 的 `broadcast` 仍组合执行安全转换、
+- [server.py](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/server.py) 的 `broadcast` 仍组合执行安全转换、
   JSON 编码、UTF-8 字节计费和入队；这里是新的窄测量入口。
-- [浏览器夹具](../tools/benchmarks/orbital_h2_browser.mjs) 已有输入、消息、geometry
+- [浏览器夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_h2_browser.mjs) 已有输入、消息、geometry
   与 rAF 标记，但 Vue flush 和跨线程等待仍需进一步拆分。
 
 下一项先保持现有协议，从已定位的一个环节减少重复工作。安全转换的 NaN/Inf
@@ -1234,11 +1234,11 @@ H2 C 已实现本节最初的主体设计，详见 [H2 报告](orbital-mechanics
   机动预览/参考仍经过 JSON 块和浏览器对象转换。比较相同查询点/事件/终结清单下
   的 JSON 与 Float64 buffer；沿用 request/generation/sequence/coverage，补齐
   能力协商与未知版本拒绝。浏览器已支持 ArrayBuffer transferable，复用现有层。
-- **按版本更新轨迹几何。** [streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
+- **按版本更新轨迹几何。** [streamStore.worker.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)
   的 `buildViewerFrame` 仍遍历历史/future 并分配线段。将动态
   body 更新与未变轨迹分开；轨迹窗口、参考系、focus origin、缩放、目录、事件变化
-  明确失效。已有 [trajectoryChunks.ts](../src/frontend/src/domain/trajectoryChunks.ts)
-  的惰性视图和 [maneuverProjection.ts](../src/frontend/src/domain/maneuverProjection.ts)
+  明确失效。已有 [trajectoryChunks.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/trajectoryChunks.ts)
+  的惰性视图和 [maneuverProjection.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverProjection.ts)
   的缓存继续复用，不能把它们重新算作新增优化。固定镜头与移动参考系各自验收。
 
 当前 `pickle` protocol 5 仍使用内嵌 buffer；单改协议号不会获得跨进程零复制。

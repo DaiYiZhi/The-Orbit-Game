@@ -180,6 +180,8 @@ static func relative(tracks: Dictionary, id: String, ref: String, t: float, side
 
 
 static func _relative(group: Dictionary, t: float, side: String, velocity := false) -> PackedFloat64Array:
+	if group.has("sample_at"):
+		return group.sample_at.call(t,side)
 	var p := sample(group.track,t,side)
 	if p.is_empty():
 		return p
@@ -191,7 +193,10 @@ static func _relative(group: Dictionary, t: float, side: String, velocity := fal
 	if not velocity or q.size()==3:
 		p.resize(3)
 	for d in p.size():
-		p[d] = (p[d]-(q[d] if not q.is_empty() else 0.))*group.scale
+		if group.has("origin_scale") and group.origin_scale!=group.scale:
+			p[d] = p[d]*group.scale-q[d]*group.origin_scale
+		else:
+			p[d] = (p[d]-(q[d] if not q.is_empty() else 0.))*group.scale
 		if not group.frame.is_empty():
 			p[d] += Coordinates.offset(group.frame,t,d)
 	return p
@@ -222,20 +227,19 @@ static func rebase(group: Dictionary, shift: PackedFloat64Array) -> PackedVector
 static func _append(group: Dictionary, t: float, xyz: PackedFloat64Array) -> void:
 	group.xyz.append_array(xyz)
 	group.times.append(t)
-	# Preserve the legacy view-relative points accessor used by model.future.
-	group.points.append(Vector3(xyz[0],xyz[1],xyz[2]))
 
 
 static func segments(tracks: Dictionary, id: String, ref: String, scale: float, since: float,
-		frame := PackedFloat64Array()) -> Array[Dictionary]:
+		frame := PackedFloat64Array(), projection := {}) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var base := _basis(tracks,id,ref,scale,frame)
+	var base := projection if not projection.is_empty() else _basis(tracks,id,ref,scale,frame)
 	if base.is_empty():
 		return result
 	var track: Dictionary = base.track
 	var origin: Dictionary = base.origin
 	var knots := {}
-	for item in [track,origin]:
+	var supports: Array = base.get("supports",[track,origin])
+	for item in supports:
 		if item.is_empty():
 			continue
 		var a: PackedFloat64Array = item.a
@@ -260,7 +264,7 @@ static func segments(tracks: Dictionary, id: String, ref: String, scale: float, 
 	for i in range(1,times.size()):
 		var start: float = times[i-1]
 		var end: float = times[i]
-		if _gap(track,start,end) or _gap(origin,start,end):
+		if supports.any(func(item): return _gap(item,start,end)):
 			group = {}
 			continue
 		if group.is_empty() or knots[start]:
@@ -269,7 +273,6 @@ static func segments(tracks: Dictionary, id: String, ref: String, scale: float, 
 				group = {}
 				continue
 			group = base.duplicate()
-			group.points = PackedVector3Array()
 			group.xyz = PackedFloat64Array()
 			group.times = PackedFloat64Array()
 			_append(group,start,p)
@@ -277,12 +280,19 @@ static func segments(tracks: Dictionary, id: String, ref: String, scale: float, 
 		if q.is_empty():
 			group = {}
 			continue
-		if group.times.size() == 1:
-			result.append(group)
+		var first: bool = group.times.size()==1
 		for j in range(1,steps):
 			var t := lerpf(start,end,float(j)/steps)
-			_append(group,t,_relative(base,t,"right"))
+			var mid := _relative(base,t,"right")
+			if mid.is_empty():
+				group = {}
+				break
+			_append(group,t,mid)
+		if group.is_empty():
+			continue
 		_append(group,end,q)
+		if first:
+			result.append(group)
 	return result
 
 
@@ -408,7 +418,7 @@ static func pick(groups: Array, mouse: Vector2, project: Callable, sticky := {},
 	for group in groups:
 		if not group.has("times") or group.branch=="history":
 			continue
-		var points: PackedVector3Array = group.get("display",group.points)
+		var points: PackedVector3Array = group.display if group.has("display") else rebase(group,PackedFloat64Array([0.,0.,0.]))
 		if points.size() < 2:
 			continue
 		var previous: Vector2 = project.call(points[0])

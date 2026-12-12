@@ -34,7 +34,7 @@ import type { OperatorRoute } from "./types";
 
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const logs = useOperatorLogsStore(); const ui = useOperatorUiStore();
 const pages: Record<OperatorRoute, Component> = { run: markRaw(RunPage), simulation: markRaw(SimulationPage), jolt: markRaw(JoltPage), ephemeris: markRaw(EphemerisPage), components: markRaw(ComponentsPage) };
-const kinds: Record<OperatorRoute, string[]> = { run: [], simulation: ["workflow"], jolt: ["jolt"], ephemeris: ["ephemeris", "kernel"], components: ["dashboard", "streamer"] };
+const kinds: Record<OperatorRoute, string[]> = { run: [], simulation: ["workflow"], jolt: ["jolt"], ephemeris: ["ephemeris", "kernel"], components: ["gateway", "streamer"] };
 const pageComponent = computed(() => pages[ui.route]); const previewKinds = computed(() => kinds[ui.route]);
 let events: EventConnection | null = null;
 let refreshTask: Promise<void> | null = null;

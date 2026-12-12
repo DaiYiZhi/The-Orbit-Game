@@ -61,7 +61,7 @@ func measure(mode: String):
 					next = t+5.
 			"sky":
 				if t>=next:
-					model.command_direction(field.sky_ray(field.size*.5+Vector2(90.*sin(t),80.*cos(t))))
+					model.command_direction(win.sky.sky_ray(win.sky.size*.5+Vector2(90.*sin(t),80.*cos(t))))
 					next = t+2.
 				field.turn(Vector2(.11,-.04))
 			"terminal":
@@ -134,7 +134,7 @@ func run():
 	if not await wait_for(func(): return model.paused()):
 		return
 	field.home()
-	win.open_plan("")
+	win.open_plan()
 	start = Time.get_ticks_usec()
 	win.planner.request_preview()
 	if not await wait_for(func(): return not win.planner.pending):
@@ -148,14 +148,15 @@ func run():
 	win.timeline.pin(model.feed.clock+180.,"left","draft")
 	await measure("scrub")
 	win.timeline.current()
-	win.open_plan("SC-64")
+	win.open_quick("SC-64")
 	win.planner.request_window()
 	if not await wait_for(func(): return win.planner.window_id==""):
 		return
 	await measure("window")
 	win.planner.close()
-	win.set_mode(1)
-	model.command_direction(field.sky_ray(field.size*.5+Vector2(70,-80)))
+	win.set_layer("sky",true)
+	await process_frame
+	model.command_direction(win.sky.sky_ray(win.sky.size*.5+Vector2(70,-80)))
 	win.pause_flight()
 	if not await wait_for(func(): return not model.paused()):
 		return
@@ -166,13 +167,14 @@ func run():
 	var event: Dictionary = model.event_log.front()
 	model.review.event_frame = event.duplicate(true)
 	model.review.event_frame.attitudes = {event.bodies[0]:event}
-	win.set_mode(0)
+	win.clear_layers()
 	field.instant = true
 	field.focus_on("SC-37")
 	await measure("replay")
 	win.timeline.current()
 	field.instant = false
-	win.set_mode(1)
+	win.set_layer("sky",true)
+	await process_frame
 	win.toggle_pro()
 	win.toggle_terminal()
 	win.console._submit("state SC-37 --ref earth")
@@ -185,7 +187,8 @@ func run():
 		return
 	win.action("pilot","SC-01")
 	win.action("target","SC-02")
-	win.set_mode(2)
+	win.set_layer("dock",true)
+	win.field.go_to("pair")
 	if not await wait_for(func(): return model.feed.frame.proximity.get("compatible",false)):
 		return
 	await create_timer(.4).timeout

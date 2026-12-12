@@ -766,7 +766,7 @@ class SimCoreWorld:
         }
 
     def pack_kinematics(self, dense_indices: np.ndarray | None = None, scale: float = 1.0) -> np.ndarray:
-        """Pack [N, 6] contiguous FP64 (x,y,z,vx,vy,vz) rows in C++ for Web CDE2KIN1."""
+        """Pack [N, 6] contiguous FP64 (x,y,z,vx,vy,vz) rows in C++ for CDE2KIN1."""
         if dense_indices is not None:
             idx = np.ascontiguousarray(dense_indices, dtype=np.uint32)
             count = len(idx)

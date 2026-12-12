@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { cloneConfig, EMPTY_CONFIG, normalizeConfig, type BootstrapResponse, type CommandSpec, type PreviewBundle, type ValidationIssue } from "../types";
+import { cloneConfig, EMPTY_CONFIG, normalizeConfig, type BootstrapResponse, type PreviewBundle, type ValidationIssue } from "../types";
 import { OperatorApiError, previewConfig, saveConfig } from "../transport";
 
 let previewTimer = 0;
@@ -21,15 +21,10 @@ export const useOperatorConfigStore = defineStore("operatorConfig", {
     previewing: false,
     saving: false,
     error: "",
-    dashboardUrl: "",
     lastPreviewInput: "",
   }),
   getters: {
     issuesFor: (state) => (path: string): ValidationIssue[] => state.preview.issues.filter((issue) => issue.path === path || issue.path.startsWith(`${path}.`) || issue.path.startsWith(`${path}[`)),
-    commandFor: (state) => (kinds: string | string[]): CommandSpec | undefined => {
-      const candidates = Array.isArray(kinds) ? kinds : [kinds];
-      return state.preview.commands.find((command) => candidates.includes(command.kind));
-    },
     canRun: (state) => state.hydrated && !state.saving && !state.previewing && state.preview.issues.length === 0 && Boolean(state.preview.previewHash),
   },
   actions: {
@@ -38,18 +33,16 @@ export const useOperatorConfigStore = defineStore("operatorConfig", {
       this.draft = normalizeConfig(data.config);
       this.saved = normalizeConfig(data.config);
       this.preview = data.previews || emptyPreview();
-      this.dashboardUrl = data.dashboardUrl || "";
       this.lastPreviewInput = JSON.stringify(this.draft);
       this.dirty = false;
       this.error = "";
       this.hydrated = true;
     },
-    applyServerUpdate(data: { revision: number; config: unknown; previews?: PreviewBundle; dashboardUrl?: string }) {
+    applyServerUpdate(data: { revision: number; config: unknown; previews?: PreviewBundle }) {
       this.revision = data.revision;
       Object.assign(this.draft, normalizeConfig(data.config));
       this.saved = normalizeConfig(data.config);
       if (data.previews) this.preview = data.previews;
-      if (data.dashboardUrl) this.dashboardUrl = data.dashboardUrl;
       this.lastPreviewInput = JSON.stringify(this.draft);
       this.dirty = false;
       this.error = "";
@@ -100,7 +93,6 @@ export const useOperatorConfigStore = defineStore("operatorConfig", {
         Object.assign(this.draft, normalizeConfig(data.config));
         this.saved = normalizeConfig(data.config);
         this.preview = data.previews || this.preview;
-        this.dashboardUrl = data.dashboardUrl || this.dashboardUrl;
         this.lastPreviewInput = JSON.stringify(this.draft);
         this.dirty = false;
         return data;

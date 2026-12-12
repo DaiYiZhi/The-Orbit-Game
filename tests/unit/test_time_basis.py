@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 
-from cde2.dashboard.feed import convert_create_bodies
+from cde2.gateway.feed import convert_create_bodies
 from cde2.runtime.time_basis import normalize_utcgregorian, time_basis_from_epoch, time_basis_from_metadata, utcgregorian_at
 from cde2.streams import rails as rails_to_jolt
 from cde2.streams import rebound as rebound_to_jolt

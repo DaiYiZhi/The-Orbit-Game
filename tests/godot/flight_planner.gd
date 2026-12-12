@@ -39,7 +39,7 @@ func pair_packet(t: float) -> PackedByteArray:
 
 func check_origin() -> void:
 	var model = preload("res://flight/model.gd").new()
-	model.live = true
+	model.session.source = model.Session.Source.LOCAL
 	var feed = model.feed
 	var t := 300000000.
 	var initial := {"epoch_s":0.,"position_ssb_m":[0,0,0],"velocity_ssb_m_s":[2,0,0],"revision":0}
@@ -335,7 +335,10 @@ func check_plan_library() -> void:
 	var panel := Planner.new()
 	root.add_child(panel)
 	panel.setup(feed)
+	feed.info.context_revision = 0
+	feed.control({"type":"maneuver_state","stream_instance_id":"test","context_revision":2,"crafts":[]})
 	panel.open_manual("a","earth","earth")
+	assert(panel.generation==2 and panel.generation==feed.request_basis().basis_context_revision)
 	panel._change_kind(1)
 	assert(panel.handles==null and panel.nodes[0].kind=="burn")
 	panel.fields.duration.text = "20"
@@ -351,6 +354,7 @@ func check_plan_library() -> void:
 	invalid.segments[0].direction.mode = "curve"
 	panel.library.load_draft(invalid)
 	assert(panel.nodes[0].direction.mode=="frame")
+	check_advanced_plan(panel,feed,plan)
 	feed.craft_status.a = {"status":"running","plan":plan}
 	panel.library.begin_update()
 	panel.request_preview()
@@ -371,6 +375,30 @@ func check_plan_library() -> void:
 	panel.library.confirm_abort()
 	assert(feed.sent.back().command=="maneuver.abort" and feed.sent.back().confirmed and feed.sent.back().basis_frame_sequence==2)
 	panel.queue_free()
+
+
+func check_advanced_plan(panel, feed, source: Dictionary) -> void:
+	var copy := source.duplicate(true)
+	var n: Dictionary = copy.segments[0]
+	n.thrust_curve.insert(1,{"t_s":5.,"thrust_n":123.})
+	n.direction = {"mode":"curve","frame":"VNB","reference_body_id":"earth",
+		"keys":[{"t_s":0.,"vector":[0.,1.,0.]},{"t_s":20.,"vector":[1.,0.,0.]}]}
+	panel.library.edit_document()
+	var document = panel.library.document
+	document.text.text = JSON.stringify(copy)
+	document.confirmed.emit()
+	assert(not document.visible and panel.library.advanced() and panel.handles==null)
+	assert(panel.nodes[0].thrust_curve.size()==3 and panel.nodes[0].direction["keys"].size()==2)
+	assert(feed.sent.size()==2 and panel.token.is_empty())
+	panel.request_preview()
+	assert(feed.sent.back().command=="maneuver.preview")
+	assert(feed.sent.back().plan.segments[0].direction.frame=="VNB" and feed.sent.back().plan.segments[0].thrust_curve[1].thrust_n==123.)
+	panel._invalidate()
+	n.thrust_curve[1].t_s = -1.
+	assert(not panel.library.apply_document(copy,panel.revision).is_empty())
+	assert(panel.nodes[0].thrust_curve[1].t_s==5.)
+	panel.library.load_draft(source)
+	assert(not panel.library.advanced() and panel.nodes[0].direction.mode=="frame")
 
 
 func exercise() -> void:

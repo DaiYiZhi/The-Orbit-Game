@@ -1,6 +1,6 @@
 <template>
   <div class="op-page" data-testid="operator-jolt-page">
-    <div class="op-page__intro"><div><p class="op-eyebrow">COLLISION RUNTIME</p><h1>JoltConsumer</h1><p>完整演示中，Jolt 从执行机动的 REBOUND 实例接收物理采样，并把接触事件写入 Jolt 日志。独立运行时也可直接读取 data/rails 下的 Rail。</p></div><div class="op-intro-processes"><ProcessCard process-key="jolt" label="Jolt" short="JO" /><ProcessCard process-key="jolt_build" label="Build" short="BL" /></div></div>
+    <div class="op-page__intro"><div><p class="op-eyebrow">COLLISION RUNTIME</p><h1>JoltConsumer</h1><p>物理演示中，Jolt 从执行机动的 REBOUND 实例接收物理采样，并把接触事件写入 Jolt 日志。独立运行时也可直接读取 data/rails 下的 Rail。</p></div><div class="op-intro-processes"><ProcessCard process-key="jolt" label="Jolt" short="JO" /><ProcessCard process-key="jolt_build" label="Build" short="BL" /></div></div>
 
     <SectionCard title="运行模式" description="选择 JoltConsumer 的输入协议。" accent>
       <div class="op-segmented" role="group" aria-label="Jolt mode">
@@ -8,26 +8,26 @@
         <button type="button" :class="{ active: draft.jolt.mode === 'stream' }" @click="draft.jolt.mode = 'stream'">Binary stream 监听</button>
       </div>
       <div class="op-form-grid">
-        <PathField v-if="draft.jolt.mode === 'rails'" v-model="draft.jolt.railsPath" label="标准 Rail 输入（data/rails）" path="jolt.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
+        <TextField :hint="PATH_HINT" v-if="draft.jolt.mode === 'rails'" v-model="draft.jolt.railsPath" label="标准 Rail 输入（data/rails）" path="jolt.railsPath" />
         <template v-else>
           <TextField v-model="draft.jolt.streamPort" label="Binary stream port" path="jolt.streamPort" numeric />
           <TextField v-model="draft.jolt.streamTimeScale" label="Stream time scale" path="jolt.streamTimeScale" numeric />
         </template>
       </div>
       <template #footer>
-        <button v-if="runtime.actionAvailable('process.startJolt')" type="button" class="op-button op-button--primary" :disabled="!config.canRun || !runtime.canExecute('process.startJolt') || Boolean(runtime.acting)" :title="actionHint('process.startJolt')" @click="run('process.startJolt')">启动 JoltConsumer</button>
-        <button v-if="runtime.actionAvailable('process.stopJolt')" type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('jolt')" @click="run('process.stopJolt')">停止</button>
+        <button v-if="runtime.canExecute('process.startJolt')" type="button" class="op-button op-button--primary" :disabled="!config.canRun || Boolean(runtime.acting)" @click="run('process.startJolt')">启动 JoltConsumer</button>
+        <button v-if="runtime.canExecute('process.stopJolt')" type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('jolt')" @click="run('process.stopJolt')">停止</button>
       </template>
     </SectionCard>
 
     <SectionCard title="可执行文件与构建" description="使用 WSL checkout 内的 Linux JoltConsumer 产物，或在当前 checkout 构建。">
       <div class="op-form-grid">
-        <PathField v-model="draft.jolt.binary" label="JoltConsumer binary" path="jolt.binary" />
+        <TextField :hint="PATH_HINT" v-model="draft.jolt.binary" label="JoltConsumer binary" path="jolt.binary" />
         <TextField v-model="draft.jolt.buildConfig" label="Build configuration" path="jolt.buildConfig" :options="['Debug', 'Release', 'Distribution']" />
       </div>
       <template #footer>
-        <button v-if="runtime.actionAvailable('process.buildJolt')" type="button" class="op-button" :disabled="!runtime.canExecute('process.buildJolt') || Boolean(runtime.acting)" :title="actionHint('process.buildJolt')" @click="run('process.buildJolt')">构建 JoltConsumer</button>
-        <button v-if="runtime.actionAvailable('process.stopJoltBuild')" type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('jolt_build')" @click="run('process.stopJoltBuild')">停止构建</button>
+        <button v-if="runtime.canExecute('process.buildJolt')" type="button" class="op-button" :disabled="Boolean(runtime.acting)" @click="run('process.buildJolt')">构建 JoltConsumer</button>
+        <button v-if="runtime.canExecute('process.stopJoltBuild')" type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('jolt_build')" @click="run('process.stopJoltBuild')">停止构建</button>
       </template>
     </SectionCard>
 
@@ -56,15 +56,13 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import PathField from "../components/PathField.vue";
 import ProcessCard from "../components/ProcessCard.vue";
 import SectionCard from "../components/SectionCard.vue";
 import TextField from "../components/TextField.vue";
 import { useOperatorConfigStore } from "../stores/config";
 import { useOperatorRuntimeStore } from "../stores/runtime";
 import { useOperatorUiStore } from "../stores/ui";
-import type { OperatorAction } from "../types";
+import { PATH_HINT, type OperatorAction } from "../types";
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const ui = useOperatorUiStore(); const { draft } = storeToRefs(config);
 const run = (action: OperatorAction) => runtime.execute(action);
-const actionHint = (action: OperatorAction) => runtime.canExecute(action) ? "" : runtime.actionReason(action);
 </script>

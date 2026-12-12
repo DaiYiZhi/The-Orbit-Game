@@ -82,20 +82,23 @@ data, including formally adopted Rail inputs under logical `data/rails/`.
 
 The installed Operator binds only 127.0.0.1:8787 on startup. It checks the launcher page and authenticated bootstrap identity before printing its readiness marker. Windows opens the authenticated Operator URL unless `-NoBrowser` is set. A browser launch failure leaves the service running. Repeated starts attach read-only to the same instance and preserve idle, partial and running workloads.
 
-`workflow.startRealtime` starts the stream-only gateway and producer on demand. It requires the JSONL listener, a successful CDE2 response from `/health`, the configured control listener and a fresh producer catalog. The gateway exposes `/ws` without serving HTML or loading web assets. The Operator returns only the ready gateway port or null at loopback `GET /flight/live`. Closing a client leaves the producer running. `workflow.stopRealtime` and `workflow.stopDemo` accept `params.runs` keyed by slot and verify the observed workflow run IDs. Independent flight and processing tasks keep running.
+`workflow.startRealtime` starts the gateway and producer on demand. It requires the JSONL listener, a successful CDE2 response from `/health`, the configured control listener and a fresh producer catalog. The gateway exposes `/ws` without serving HTML or loading web assets. The Operator returns only the ready gateway port or null at loopback `GET /flight/live`. Closing a client leaves the producer running. `workflow.stopRealtime` and `workflow.stopPhysicsDemo` accept `params.runs` keyed by slot and verify the observed workflow run IDs. Independent flight and processing tasks keep running.
 
-The optional browser diagnostic `workflow.startDemo` checks fixed ports and starts the following components in order.
+The optional Jolt physics demo `workflow.startPhysicsDemo` checks fixed ports and starts the following components in order.
 
 1. Start the `JoltConsumer` binary listener on `127.0.0.1:7780`.
-2. Wait for the Dashboard JSONL listener on `127.0.0.1:7777` and its HTTP server.
+2. Wait for the gateway JSONL listener on `127.0.0.1:7777` and its `/health` response.
 3. Start `cde2.streams.rebound` on the installed `examples/inputs/many_body_100.bin`.
    It connects to both listeners and accepts timing and seek commands on `127.0.0.1:7778`.
 
 Readiness requires the control listener's bind confirmation, a fresh body catalog
-received by the Dashboard, and Jolt's first successful physics update on a full live snapshot.
-Use the Dashboard button in the diagnostics section to open the demo.
-The Operator response fields `runId` and
-`joltStreamerRunId` identify the same producer run.
+received by the gateway, and Jolt's first successful physics update on a full live snapshot.
+Choose **连接实况** in Godot. The response identifies the single REBOUND producer
+with `runId`, the gateway with `gatewayRunId`, and Jolt with `joltRunId`.
+
+For independent listen, connect or replay sessions, use `process.startGateway`
+and `process.stopGateway`. The ready gateway is discoverable even if the data
+source is external. The source controls when telemetry becomes available.
 
 If any step fails, only processes created by that workflow are rolled back, in
 reverse order. An unknown fixed-port owner is reported and left untouched. Do
@@ -106,11 +109,11 @@ checks.
 
 | Address | Role | Protocol |
 |---|---|---|
-| `127.0.0.1:7777` | Dashboard stream listener | TCP JSONL |
+| `127.0.0.1:7777` | Gateway stream listener | TCP JSONL |
 | `127.0.0.1:7778` | live REBOUND runtime control | request/response JSON |
 | `127.0.0.1:7780` | JoltConsumer stream listener | CDE2 binary frames |
 | `http://127.0.0.1:8787` | Operator UI/API | HTTP/WebSocket |
-| `http://127.0.0.1:8788` | On-demand stream or optional Dashboard | HTTP/WebSocket |
+| `ws://127.0.0.1:8788/ws` | On-demand live or replay data | WebSocket and HTTP `/health` |
 
 Every endpoint is loopback-only.
 
@@ -118,12 +121,12 @@ Every endpoint is loopback-only.
 
 ```text
 cde2.streams.rebound (one simulation, control :7778)
-  ├─ display states / maneuver commands ↔ Dashboard :7777 → browser :8788/ws
+  ├─ display states / maneuver commands ↔ gateway :7777 → Godot :8788/ws
   └─ physical body catalog and samples → JoltConsumer :7780 → contact logs
 ```
 
 REBOUND owns orbital integration and trajectory generation. A body added in
-the Dashboard enters Jolt's catalog at the same simulation time, including
+Godot enters Jolt's catalog at the same simulation time, including
 while paused. Confirmed maneuvers affect subsequent live samples. A preview
 runs in isolation. Jolt owns physical contact/collision detection.
 
@@ -187,29 +190,29 @@ The server derives `scene.fleet=true` for levels with more than 128 ships or a b
 
 #### Local flight observation and terminal protocol
 
-The local Rail session includes a [command dispatcher](../src/cde2/game/flight_commands.py) and a [same-frame observation service](../src/cde2/game/flight_observation.py). The Godot WebSocket carries a `console` command with a nested `request` and receives `type=console` replies. The local player can select a role or set the piloted ship's pointing. Explicit review in Godot is required before committing a terminal maneuver. This API is unavailable in the lunar tutorial and shared Dashboard viewer.
+The local Rail session includes a [command dispatcher](../src/cde2/game/flight_commands.py) and a [same-frame observation service](../src/cde2/game/flight_observation.py). The Godot WebSocket carries a `console` command with a nested `request` and receives `type=console` replies. The local player can select a role or set the piloted ship's pointing. Explicit review in Godot is required before committing a terminal maneuver. This API is unavailable in the lunar tutorial and shared live mode.
 
-External access starts disabled. Enabling access creates a session-scoped descriptor with owner-only permissions, containing the random loopback TCP port, session ID and secret. The WSL command copied from F2 passes only the path to the [attach-only client](../src/cde2/game/flight_cli.py). The client sends the authentication record on a separate line before any requests. Closing access drops clients, removes the descriptor, revokes grants and invalidates pending external proposals. Changing sessions creates a new authority. No listening port or credential is shared with the Operator, Dashboard or game WebSocket.
+External access starts disabled. Enabling access creates a session-scoped descriptor with owner-only permissions, containing the random loopback TCP port, session ID and secret. The WSL command copied from F2 passes only the path to the [attach-only client](../src/cde2/game/flight_cli.py). The client sends the authentication record on a separate line before any requests. Closing access drops clients, removes the descriptor, revokes grants and invalidates pending external proposals. Changing sessions creates a new authority. No listening port or credential is shared with the Operator, gateway or game WebSocket.
 
 Each UTF-8 JSONL request has `v=1`, `request_id`, `session_id`, `op` and `args`. The installed client fills in a missing session ID from its descriptor. Replies echo the operation and request ID with `ok`, `status` and either `data` or `error`. The `observe` and `watch` data follow [observation v1](godot-flight/observation.schema.json). Positions and velocities use the requested moving origin, while instantaneous elements and energies use the selected primary's gravitational parameter. Unknown fields are null with a reason. Each watch is a separate subscription with a 0.1–10 Hz wall-clock limit. It sends one initial frame and then only changed frame, context or pause states. The `skipped` count covers intervening frame sequence numbers.
 
 External connections share one read scope, with separate pointing-suggestion and maneuver-preview grants per ship. Suggestions must reference the current pilot, frame and context. The independent preview service reserves the execution token on the server. `result` retrieves the correlated outcome without resubmission. External clients have no role, clock, point, grant, approval or commit operations. See [terminal usage, constraints and examples](godot-flight/cli.md).
 
-### Dashboard delivery under load
+### Gateway delivery under load
 
 #### sim_core orbital constellation
 
-In Operator, choose **共享实况 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the complete demo is running, use **停止演示组件** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
+In Operator, choose **共享实况 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the physics demo is running, use **停止物理演示** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
 
 Select **加载标准 Rail 星历（太阳系）** to use an adopted CDE2TRK1 or CDE2TRK2 file. Both Operator configuration pages accept the logical path `data/rails/solar_system_de440.trk`. With zero initial spacecraft the catalog contains the Rail bodies. Positive counts start on orbital shells around the moving Earth. The native Rail world uses DOP853, inherits the file epoch and ends at coverage expiry. With realtime pacing and at most 64 spacecraft the outer tick can cover up to 60 simulation seconds.
 
-Dashboard **Create body** accepts inertial, primary, focus and reference frames. A successful command returns the generation-qualified entity ID and publishes the new catalog and state immediately, including while paused. User-created spacecraft retain display slots and participate in future prediction and maneuver planning. The display limit counts both Rail bodies and spacecraft.
+Use the Godot body editor to send `add_body` to the active streamer. A successful command returns the generation-qualified entity ID and publishes the new catalog and state immediately, including while paused. User-created spacecraft retain display slots and participate in future prediction and maneuver planning. The display limit counts both Rail bodies and spacecraft.
 
-The streamer owns one native world. It packs a bounded roster into FP64 `CDE2KIN1` and sends a `create_bodies` on a roster change or a new TCP connection. Body IDs include their generation. The selection prioritizes the focus and flagship, then spacecraft in the camera interest sphere, then formation representatives. The frame header includes `tick`, `frame_sequence`, `total_sim_entities`, `displayed_entities` and the last event sequence. The Dashboard negotiates `cde2.kinematics.v1` and acknowledges each complete snapshot with `kinematic_received`. One frame can be outstanding and one newer frame can await delivery. The owner keeps stepping while a client is stalled or disconnected.
+The streamer owns one native world. It packs a bounded roster into FP64 `CDE2KIN1` and sends a `create_bodies` on a roster change or a new TCP connection. Body IDs include their generation. The selection prioritizes the focus and flagship, then spacecraft in the camera interest sphere, then formation representatives. The frame header includes `tick`, `frame_sequence`, `total_sim_entities`, `displayed_entities` and the last event sequence. The gateway negotiates `cde2.kinematics.v1` and acknowledges each complete snapshot with `kinematic_received`. One frame can be outstanding and one newer frame can await delivery. The owner keeps stepping while a client is stalled or disconnected.
 
-The catalog advertises `sim_core_protocol=cde2.sim-core.v1` and a per-run `stream_instance_id`. Dashboard commands use the reverse TCP channel. The independent loopback control socket accepts the same newline-delimited requests with a 1 MiB limit, 32 outstanding clients and a two-second deadline. Each command carries `type=command`, a `command_id` and the stream instance. Editor `request_id` is also accepted. Entity mutations carry a generation-qualified `entity_id` and `expected_revision`. The owner applies them at a boundary and replies with the command ID, entity ID, revision and success or error. A repeated mutation with identical contents returns its recorded reply. Reusing an ID with different contents fails. The WebSocket's immediate `command_ack` acknowledges dispatch. The owner sends `sim_core_ack`, `maneuver_result` or `runtime_timing` after processing.
+The catalog advertises `sim_core_protocol=cde2.sim-core.v1` and a per-run `stream_instance_id`. The gateway sends commands to the configured sim_core control endpoint when it matches the catalog, otherwise it uses the reverse TCP channel. The independent loopback control socket accepts the same newline-delimited requests with a 1 MiB limit, 32 outstanding clients and a two-second deadline. Each command carries `type=command`, a `command_id` and the stream instance. Editor `request_id` is also accepted. Entity mutations carry a generation-qualified `entity_id` and `expected_revision`. The owner applies them at a boundary and replies with the command ID, entity ID, revision and success or error. A repeated mutation with identical contents returns its recorded reply. Reusing an ID with different contents fails. The WebSocket's immediate `command_ack` acknowledges dispatch. The owner sends `sim_core_ack`, `maneuver_result` or `runtime_timing` after processing.
 
-The editor uses `maneuver.preview` and an explicit `maneuver.commit` or `maneuver.update`. Reference and interactive queries preserve the confirmable preview. Pause, prediction, orbital coast, timed thrust and relative-velocity matching use the same owner. `sim_core.predict` accepts up to 32 entity IDs and 4,096 result rows. The Dashboard requests forecast tracks for its selected bodies. Ordered `sim_core_events` carry contact, impulse, completion and fuel-depletion records. The browser resumes with `sim_core.events` and its last applied sequence. The producer keeps receipts and events in a process-private temporary database for the duration of the run. Operator's complete REBOUND/Jolt demo continues to use its own contact authority.
+The editor uses `maneuver.preview` and an explicit `maneuver.commit` or `maneuver.update`. Reference and interactive queries preserve the confirmable preview. Pause, prediction, orbital coast, timed thrust and relative-velocity matching use the same owner. `sim_core.predict` accepts up to 32 entity IDs and 4,096 result rows. Godot requests forecast tracks for its selected bodies. Ordered `sim_core_events` carry contact, impulse, completion and fuel-depletion records. A client can resume with `sim_core.events` and its last applied sequence. The producer keeps receipts and events in a process-private temporary database for the duration of the run. Operator's complete REBOUND/Jolt demo continues to use its own contact authority.
 
 The sim_core owner stages a candidate while validating the observation references,
 sample budget and node projections. Dynamic observation tracks share one prediction
@@ -218,16 +221,16 @@ candidate leaves the previous credential usable. Entity revisions and plan revis
 are checked separately. An update requires the active plan ID and its next revision.
 The owner still handles these requests synchronously.
 
-The Dashboard's `future_settings` command selects `adaptive_turns` (default 1.25 revolutions), `adaptive_horizon`, or `uniform`. `future_horizon` caps each forecast at seven days. `future_min_horizon` sets the earliest turns-based stop, and `future_turns=0` uses the full horizon. `future_max_angle_deg` accepts 0.5 to 45 degrees. The owner budgets up to 16,384 nodes across the selected spacecraft and their reference body. Each track has its own times and ends at its own turn, time, or node limit. The selected gravity reference covers the latest actual spacecraft endpoint.
+The `future_settings` command selects `adaptive_turns` (default 1.25 revolutions), `adaptive_horizon`, or `uniform`. `future_horizon` caps each forecast at seven days. `future_min_horizon` sets the earliest turns-based stop, and `future_turns=0` uses the full horizon. `future_max_angle_deg` accepts 0.5 to 45 degrees. The owner budgets up to 16,384 nodes across the selected spacecraft and their reference body. Each track has its own times and ends at its own turn, time, or node limit. The selected gravity reference covers the latest actual spacecraft endpoint.
 
-Adaptive sim_core, Rail and REBOUND binary forecasts with velocity use `CDE2FT2\0`. The little-endian prefix `<8sII` contains the magic, JSON byte count and aligned payload offset. Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Position and velocity share the stream's position scale. Impulse limits arrive as equal-time knots or as separate `trajectory_events`. The Worker aligns moving references in FP64 and subdivides relative cubic curves using the camera's CSS pixel scale. History uses the same tolerance, splits discontinuities and falls back to a chord for missing tangents or undersampled turns. The four-double `CDE2FT1\0` layout supports position-only producers and the explicit sim_core uniform forecast.
+Adaptive sim_core, Rail and REBOUND binary forecasts with velocity use `CDE2FT2\0`. The little-endian prefix `<8sII` contains the magic, JSON byte count and aligned payload offset. Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Position and velocity share the stream's position scale. Impulse limits arrive as equal-time knots or as separate `trajectory_events`. Godot aligns moving references in FP64 before rendering. The four-double `CDE2FT1\0` layout supports position-only producers and the explicit sim_core uniform forecast.
 
 A legacy JSON subscriber to the compact kinematics stream uses a catalog prepared on first use and rebuilt after catalog or appearance changes. In the native backend the display library consumes the FP64 rows, computes orbit and gravity together, and writes the dynamic JSON fields. Modern subscribers receive the existing binary payload.
 
-Each browser has one WebSocket sender and a bounded outbox, including the
+Each client has one WebSocket sender and a bounded outbox, including the
 feed-thread handoff. Unsent `state`, `maneuver_state`, and text/binary
 `future_trails` snapshots are replaced by the latest of the same kind between
-ordering barriers. A slow browser therefore may omit intermediate visual
+ordering barriers. A slow client therefore may omit intermediate visual
 samples; simulation integration, fuel accounting and executed maneuver history
 are unaffected. Init, seek, maneuver events, command results and acknowledgments
 retain their ordering and are never silently coalesced.
@@ -255,8 +258,8 @@ Incoming commands are limited to 256 lines and 1 MiB.
 - `reliable` (default) never coalesces or drops a packet. Exceeding a budget,
   a send deadline or a lost peer fails the stream explicitly on its next
   write; it never blocks integration.
-- `display` is for the Dashboard. Operator-managed streamers use it whenever
-  they target the Dashboard listener. Unsent `snapshot`, `maneuver_state` and
+- `display` is for the gateway. Operator-managed streamers use it whenever
+  they target the gateway listener. Unsent `snapshot`, `maneuver_state` and
   `future_trails` are replaced by the latest of the same kind before encoding,
   but never across a reliable packet. Overflow, a stalled send or a lost peer
   closes that consumer session instead: its unsent packets are discarded, the
@@ -268,21 +271,21 @@ before any later packet: `create_bodies` (with `stream_instance_id`,
 current `snapshot`, `maneuver_state` and `runtime_timing`. Nothing queued for
 the previous consumer crosses that cut. Display snapshots omit per-body radius,
 visual, tag and display-name metadata; each carries the `metadata_revision` of
-the `create_bodies` it depends on, and the Dashboard rejects a snapshot whose
+the `create_bodies` it depends on, and the gateway rejects a snapshot whose
 baseline it has not received. The live producer writes every physical sample
 to a separate reliable Jolt connection, including during a display disconnect.
 
 A display TCP writer marks its `create_bodies` baseline with
-`tcp_delivery: "display"`. For that revision, the Dashboard reader checks for
+`tcp_delivery: "display"`. For that revision, the gateway reader checks for
 already-readable data before converting, deriving fields and encoding for the
-browser. It keeps the latest ordinary snapshot and maneuver status in wire
+client. It keeps the latest ordinary snapshot and maneuver status in wire
 order, flushing when the socket has no more data ready or after an 8 ms drain
 window. Exact-event samples, topology changes, predictions, binary frames and
 control messages flush pending telemetry before delivery. Streams without the
 marker and file replay retain per-packet processing. Velocity-derived display
 acceleration uses the interval between delivered states.
 
-The Dashboard WebSocket accepts a connection-local `display_subscribe` message
+The gateway WebSocket accepts a connection-local `display_subscribe` message
 with `state_format` set to `cde2.live-state.v1`. On this connection an ordinary
 enriched state can use binary FP64 rows. Other clients continue receiving JSON.
 A reliable JSON `state_layout` precedes the first frame for a new layout. It
@@ -292,7 +295,7 @@ A membership, ordering or metadata change publishes a new layout. A late
 subscriber can bootstrap from a complete JSON snapshot before opting in.
 
 A display producer can advertise `kinematic_format: cde2.kinematics.v1` in
-`create_bodies`. The Dashboard opts in for that TCP session with a
+`create_bodies`. The gateway opts in for that TCP session with a
 `display_subscribe` reply naming the same format. A WebSocket subscriber can
 also include this field. Ordinary kinematic frames pass through unchanged.
 Each `CDE2KIN1` frame has a 24-byte prefix with four little-endian uint32s
@@ -328,7 +331,7 @@ have a null apoapsis and period. A numerically parabolic orbit also has a null
 semimajor axis. The viewer subtracts its camera target in double precision
 before transferring body and trajectory positions as Float32 GPU vertices.
 
-The bundled Dashboard requests `state_protocol: "cde2.maneuver-state-delta.v1"`
+A subscriber can request `state_protocol: "cde2.maneuver-state-delta.v1"`
 on `maneuver.status`. A display TCP peer that accepts the request publishes a
 full `maneuver_state` with a `state_revision`. Each subsequent
 `maneuver_state_delta` carries the stream instance, context, event sequence,
@@ -347,7 +350,7 @@ another `maneuver.status` request. On a negotiated feed, legacy WebSocket
 clients receive a full state for each maneuver status change. Reliable TCP,
 file output and command results retain the full-state schema.
 
-The Dashboard feed bounds a JSONL line or binary payload to 16 MiB. It emits
+The gateway feed bounds a JSONL line or binary payload to 16 MiB. It emits
 `{"type": "stream_delivery", "connected": true, "stream_instance_id": ...}`
 after the first baseline of each streamer connection and `connected: false`
 when that connection ends. Commands whose response may have been lost in
@@ -359,17 +362,17 @@ old geometry before allocating the replacement; clearing/removing a trail
 disposes its current geometry. Updating a BufferAttribute must not abandon an
 older allocation on every frame.
 
-Regression coverage is in `tests/unit/test_dashboard_delivery.py` (blocked
+Regression coverage is in `tests/unit/test_gateway_delivery.py` (blocked
 client, high-rate feed, ordering, binary predictions, reconnect and queue/send
-limits) and `tests/frontend/dashboard.spec.ts` (actual WebGL allocations).
-The managed-WSL diagnostic `tools/benchmarks/dashboard_soak.py` accepts explicit
+limits) and `tests/sim_core/test_streamer.py` (real production gateway and headless Godot).
+The managed-WSL diagnostic `tools/benchmarks/gateway_soak.py` accepts explicit
 `--rail`, `--flight-core` and `--output` paths and reports separate windows of
 Rail/enrichment/JSON timings and RSS. It reads the selected Rail without
 adopting it or changing runtime configuration; it does not model a live dynamic
-spacecraft, GPU, or browser queues.
+spacecraft, GPU, or client queues.
 
 Read authoritative contact events in the Jolt/Operator log. Forwarding those
-events to the Dashboard event feed is future work.
+events to the gateway event feed is future work.
 
 ## Operator configuration and path semantics
 
@@ -379,7 +382,10 @@ The active schema is v4. Its mutable default is:
 <per-checkout WSL state>/installed-runtime/operator/config-v4.wsl.json
 ```
 
-The Operator persists configuration atomically. Existing v1/v2/v3 files may be
+The Operator persists configuration atomically. The saved `gateway` section
+uses `port` for the Godot WebSocket and `listenPort` for producer TCP.
+The file reader upgrades old `dashboard.webPort` values and the bundled replay
+path in memory. The next save writes the current fields only. Existing v1/v2/v3 files may be
 read once as migration sources; they are retained and never modified or
 deleted. Browser local storage contains UI preferences, not process commands or
 runtime authority.
@@ -411,7 +417,7 @@ roots.
 
 ## Runtime controls and maneuvers
 
-The Dashboard sends typed commands through the stream store. The demo uses
+Godot sends tagged commands through `flight/stream.gd`. The demo uses
 one REBOUND control target for timing and seek. Runtime commands include
 
 - time scale;
@@ -421,29 +427,22 @@ one REBOUND control target for timing and seek. Runtime commands include
 - create-body, appearance and maneuver commands;
 - future-trail parameters.
 
-Vue components must use `useStreamStore().sendCommand()` rather than write raw
-WebSocket payloads. A committed maneuver must reach the runtime that owns the
-dynamic entity, update authoritative state/velocity, and return in subsequent
-streamed state. Frontend-only offsets are previews.
+A committed maneuver reaches the runtime that owns the dynamic entity. It
+updates authoritative state and velocity and returns in the live stream.
+A draft or a preview has no effect on live execution.
 
-The body editor previews changes on the current and seek-preview models in both
-the Dashboard and its attached popout. Drafts travel over the window sync channel.
 Save sends `set_visual` with the stable `body_id`, a `request_id` and the complete
 `visual` object. REBOUND and Rail apply the edit even while paused and send a
 reliable `body_visuals` packet with `ok`, the same `request_id`, and a `bodies`
 array of `{idx, body_id, visual}` entries. A rejected edit carries an empty array
-and an `error`. New Dashboard clients receive the latest edits after their
+and an `error`. New Godot clients receive the latest edits after their
 initial state. A new streamer connection includes the current visuals in its
 `create_bodies` baseline. Appearance edits preserve trajectory samples and
 maneuver revisions.
 
 `add_body`, `set_visual` and the stream catalog accept these optional visual fields.
-`icon_size_px` selects a camera-facing diamond with that diameter in CSS pixels
-(4–96). Omit it to draw the scaled geometry. `geometry_color` sets the sRGB
-`#RRGGBB` color of the body's model or map icon, including its seek preview.
-`orbit_color` sets the color of its history and predicted orbit in the same
-format. Each color defaults independently to the theme's group color.
-Maneuver overlays keep their planning colors. Collision
+`icon_size_px` controls the icon diameter (4 to 96 pixels).
+`geometry_color` and `orbit_color` use sRGB `#RRGGBB` strings. Collision
 radius and dynamics come from the body's physical properties.
 
 Native maneuvers execute in vendored REBOUND IAS15 for both physical REBOUND
@@ -467,9 +466,9 @@ Running revisions specify a future effective time; the previous plan keeps
 executing until that boundary. Expired or stale confirmations are rejected.
 Already spent fuel and executed history cannot be rewritten.
 
-On disconnect, the Dashboard discards local previews and pending requests.
-Reconnection queries authoritative state and never automatically resubmits a
-commit; a commit, update or abort whose response was lost is looked up by
+On disconnect, Godot discards local previews and pending requests.
+A client must never automatically resubmit a commit. The owner can look up
+a commit, update or abort whose response was lost by
 `request_id` with `maneuver.result`. Saving/loading a plan never arms it. Operator v4 migrates v1–v3 files
 read-only and translates an explicit old `future.gmatUnits` to `inputUnits`.
 
@@ -560,7 +559,7 @@ from their validated rail instead of receiving maneuvers.
 Operator-managed streamers use `--future-wire-format auto`. TCP future trails
 use the existing `CDE2BIN1 <byte-count>\n` envelope with the supported FT1 or FT2 payload.
 Both layouts store Float64 relative seconds and positions. FT2 adds velocity in the
-same distance units per second. Dashboard forwards these bytes through grouping and WebSocket
+same distance units per second. Gateway forwards these bytes through grouping and WebSocket
 without decoding/re-encoding the point tree. File/stdout output and explicitly
 selected `--future-wire-format json` retain JSON compatibility.
 
@@ -568,15 +567,15 @@ Physical future-trail scaling and packet construction run in the prediction
 worker before its result is delivered. The flight loop only consumes the completed
 packet after checking the context revision. This prevents dense prediction
 serialization from blocking live integration; sample budgets and physics are
-unchanged. `tools/benchmarks/rail_delivery.py` measures isolated Rail → Dashboard
+unchanged. `tools/benchmarks/rail_delivery.py` measures isolated Rail → Gateway
 → WebSocket arrival gaps with real dynamic-body creation, while `rail_epoch.py`
 separates integration cost from elapsed simulation time. Run these diagnostics
 through the managed WSL execution path; they are not substitutes for release gates.
 
 #### Rolling Rail display forecasts
 
-The Dashboard advertises `future_format="cde2.rail-window.v1"` with its TCP
-`display_subscribe`. Browsers opt in independently on their WebSocket. The
+The gateway advertises `future_format="cde2.rail-window.v1"` with its TCP
+`display_subscribe`. Clients opt in independently on their WebSocket. The
 default Rail display path keeps the visible Horizon separate from coverage.
 For a fixed grid anchored at simulation second zero, the producer aims for
 one refresh interval of additional coverage plus the larger of two output
@@ -601,15 +600,13 @@ with exact event sides. The optimization does not change integration,
 physical contacts, preview or the sim_core turns-based stopping rule.
 
 The bounded TCP writer keeps dependent updates in order. New TCP sessions,
-seeks, topology changes and settings revisions reset the chain. The Dashboard
+seeks, topology changes and settings revisions reset the chain. The gateway
 keeps one FP64 circular buffer per fixed track and materializes an FT2
 baseline for late joins, legacy clients, explicit WebSocket
 `{"type":"rail_window_resync"}` requests, or when a pending update would be
 coalesced. A client missing a dependency discards that cut and requests
-the latest complete window. The viewer trims old vertices and tessellates
-newly visible intervals using the current pixel tolerance. A new reference
-or tolerance invalidates the affected relative geometry. Independently
-sampled reference frames still use the union of both grids.
+the latest complete window. The Godot client retains the fixed rail grid separately
+from the displayed tracks so that inserted event samples do not alter delta offsets.
 
 ### Replay fixtures
 
@@ -622,11 +619,11 @@ authority.
 The demo enables the live output of `cde2.streams.rebound` with
 `--jolt-port 7780 --jolt-dt <simulation-seconds>`. The Operator takes this
 interval from `jolt.physics_dt`. It is independent of display FPS and
-Dashboard connectivity. Sampling includes the full simulation, even when the
-Dashboard hides the central body. Positions, velocities and sphere radii use
+Gateway connectivity. Sampling includes the full simulation, even when the
+Gateway hides the central body. Positions, velocities and sphere radii use
 metres and seconds for a physical input with declared units. An unlabelled
 archive keeps its native units. Both positions and radii are independent of the
-Dashboard's display scale settings.
+Gateway's display scale settings.
 
 All fields are little-endian with no padding.
 
@@ -708,7 +705,7 @@ consumer releases cached entries as simulation time advances.
 
 The live Rail streamer starts one local `JoltConsumer --rail-flight-contacts`
 child when the first flight object with a physical radius is present. The
-streamer supplies the same spacecraft states used for the Dashboard, together
+streamer supplies the same spacecraft states used for the gateway, together
 with the contemporaneous ephemeris. The sampler splits at accepted IAS15 step
 ends, Rail knots and maneuver boundaries. A spacecraft follows the cubic
 Hermite reconstruction of its endpoint positions and velocities in each
@@ -811,7 +808,7 @@ are scoped to the stream instance, context revision and accepted-step sequence.
 1 = display polynomial query, 2 = exact event, 3 = isolated exact/reference or
 compatibility query. Live snapshots use the singular `sample_kind` field.
 `authoritative_time_s` identifies committed physics time; JSONL `time` and
-Dashboard `t` remain the requested display time. Maneuver freshness uses the
+Gateway `t` remain the requested display time. Maneuver freshness uses the
 authoritative time.
 
 `trajectory_events` contains ordered `{time_s, kind: "exact-event", continuous,
@@ -824,11 +821,11 @@ reliable ordering barriers through both TCP and WebSocket delivery; historical
 and predicted geometry split at the two sides, including continuous force or
 revision boundaries. History compaction preserves retained event-side points.
 
-Dashboard and Operator timing commands add `output_scope: "display"`. The live
+Gateway and Operator timing commands add `output_scope: "display"`. The live
 producer applies `output_fps` to its display stream. Its Jolt samples stay on
 the configured simulation-time grid across FPS changes, time-scale changes and
 pause/resume. Standalone binary producers ignore display-scoped FPS and retain
-their direct unscoped controls. Responses with `output_role: "physical"` do not overwrite Dashboard
+their direct unscoped controls. Responses with `output_role: "physical"` do not overwrite Gateway
 display FPS. `CDE2BIN1`, `CDE2FT1`, P2 generation/sequence/coverage validation,
 preview confirmation, fuel commitment, revision boundaries and Jolt contact
 authority remain unchanged. Partial prediction chunks never acquire a token.
@@ -888,7 +885,7 @@ the same pool. Production leaves these lanes disabled. See the
 
 The root commands remain preferred. When isolating a stream module, run it in
 the managed WSL shadow with an explicit source import path. For example, this
-prints JSONL to the terminal without starting the Dashboard:
+prints JSONL to the terminal without starting the gateway:
 
 ```powershell
 .\tools\wsl\run.ps1 -WorkspaceRoot $PWD.Path -DevArguments @(
@@ -911,48 +908,15 @@ directory.
 
 ## Frontend state boundaries
 
-- `stream` owns WebSocket/worker/reconnect/snapshot transport.
-- `workspace` owns persisted layout, viewer, trajectory, and popout state.
-- `runtime` owns timing, seek, maneuver, and create-body actions.
-- `events` owns the bounded event feed.
-- Panels are registered through typed `PANEL_MANIFEST` and the component map.
-- The orbit view is not a panel: `OrbitPanel` is a full-screen scene layer
-  rendered once behind the toolbar and panel grid (one WebGL context across
-  breakpoints). Only panels, the toolbar and floating docks take pointer input;
-  empty grid space reaches the scene. The camera frames the largest panel-free
-  grid area (`domain/sceneSafeArea.ts`) through an orthographic view offset, and
-  the canvas renders only when the scene, camera or maneuver overlay changes.
-- Appearance (`src/appearance.ts`) owns the dark/light theme, the
-  reduced-transparency choice and the glass settings (tint opacity, frost,
-  refraction on/off, strength, chromatic aberration, lens map, elasticity,
-  quality). They are stored per origin under `cde2.theme`, `cde2.transparency`
-  and `cde2.glass*` keys and followed by popouts through `storage` events. CSS
-  tokens live in `src/theme.css`; canvas, WebGL, SVG and chart colors come from
-  `SCENE_PALETTES` in `domain/visualTheme.ts`. Theme changes recolor existing
-  materials and allocate no GPU buffers.
-- Glass surfaces use the `v-liquid-glass` directive (`domain/liquidGlass.ts`),
-  a Vue port of liquid-glass-react (MIT; lens maps and license in
-  `domain/liquidGlassMaps.ts`). Its SVG filter (lens-map displacement, split
-  per color channel) runs in each surface's own `backdrop-filter` and is
-  Chromium-only; other engines keep frost, tint and rims. Do not give an
-  ancestor of a glass surface `backdrop-filter` or rounded `overflow` clipping:
-  either makes it a backdrop root and the glass sees nothing behind it.
-- Refraction is re-filtered on every scene frame, which a GPU absorbs but a
-  software WebGL renderer cannot. Quality `auto` starts at `full` (`frost` when
-  WebGL reports a software rasterizer) and steps down to `chrome` (dock, HUD and
-  menus only) and then `frost` when scene frames are measurably slow; Glass
-  settings → Quality overrides it. Large panels split color only when enabled.
-- On desktop the panels are either gridstack tiles or free-floating windows
-  (`cde2.layoutMode`). Windows (`WindowWorkspace.vue`, `domain/windowLayout.ts`)
-  overlap in last-touched order, snap their position and edges to a workspace
-  grid (`cde2.snapSize`; Alt places freely) rather than to each other, and
-  persist in `cde2.windowLayout.v1`. The scene frames the largest window-free
-  region the same way it frames the largest tile-free region.
-- Popouts synchronize same-origin snapshots through `BroadcastChannel`.
-- Viewer geometry/appearance is independent of collision shape.
+The installed web build contains only `operator.html` and its assets. The Vue
+launcher owns editable configuration, process status, command previews and logs.
+Its authenticated control API runs on 8787. The stream gateway serves no pages.
 
-Production frontend assets are served only from the selected immutable
-payload. There is no tracked root `static/`.
+Godot owns the flight menu, session state, map, selection, history and maneuver
+editor. Local flight sessions and shared streams use different connection
+lifetimes. Closing a local session releases its world. Disconnecting from shared
+data leaves the gateway, the producer and confirmed maneuvers running.
+The flight decoder keeps FP64 coordinates until reference-frame subtraction.
 
 ## Versioned Rail ephemeris (P4)
 
@@ -1042,15 +1006,15 @@ Do not edit manifests or switch `current.json` manually.
 Run `cde2.ps1 stop`. If `doctor` still reports an owner, inspect that PID; CDE2
 will not stop it without ownership evidence.
 
-### Dashboard opens but shows no stream
+### Godot cannot connect to a live stream
 
-Inspect Operator state/logs for both `dashboard` and `streamer`. Complete
-`start` waits for the first body catalog received by the Dashboard.
+Check the `gateway` and `streamer` logs in the Operator. Start shared data
+or an independent gateway before choosing **连接实况**. The live workflow waits
+for the first body catalog. Independent sources must provide their own data.
 
-### Jolt is ready but the Dashboard has no collision event
+### Jolt is ready but the stream has no collision event
 
-This is the current documented limitation. Inspect Jolt/Operator logs for the
-authoritative event; Dashboard event routing is future work.
+Use the Jolt log for authoritative contact events in the physics demo.
 
 ### `import rebound` fails
 

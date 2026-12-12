@@ -233,14 +233,14 @@ orchestrator manifest、WSL build manifest、immutable installation、Windows la
 
 - Python unit/integration/contract/protocol tests；
 - Vue/TypeScript strict check；
-- Playwright Operator/Dashboard tests；
-- 与当前构建版本匹配的 sim_core CTest、Python ABI、慢读/重连/并发控制，以及生产 Dashboard 的 10,000 航天器、512 行 Chromium 实时渲染验收；
+- Playwright 启动页交互测试；
+- 与当前构建版本匹配的 sim_core CTest、Python ABI、慢读/重连/并发控制，以及10,000 艘航天器、512 行实况数据经生产网关到无头 Godot 的解码、预测和机动确认验收；
 - 真实 Release `JoltConsumer` TCP e2e；
 - 原生机动 REBOUND/Rail 真实 TCP 预览、确认、执行和运行中修改；
 - 地球轨道一小时预览/执行误差 < 0.1 m、< 1e-4 m/s，解析燃料核算；
 - 预览进程崩溃隔离、过期确认拒绝、100 次重复预览/提交/执行；
 - Godot 无窗口场景、计划库、飞行终端、实况连接和机动修订；
-- Operator 启动页、实况与飞行窗口独立启停、按需完整演示与启动失败回滚。
+- Operator 启动页、实况与飞行窗口独立启停、按需 Jolt 联动物理演示与启动失败回滚。
 
 Jolt executable 缺失、native e2e 或机动验收被 skip、runtime identity
 不匹配或 Playwright 缺失均是 gate 失败。
@@ -298,7 +298,7 @@ $renderArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 - 客户端 `load_ms` 从进入基准到暂停首帧和双船角色就绪，`preview_ms` 记录发出预览到收到结果的等待。`render_ms`、`orbit_ms`、`near_ms` 统计运行期间两次绘制完成之间的间隔，首次绘制作为计时起点。`over_33ms` 统计超过 33.333333 ms 的次数。截图模式输出 10 张 PNG，在采样结束后还会检查重测、取消预览、列表翻页、搜索、切换火星航天器、点选与接管船的预测线拾取、参考轨道筛选和自由驾驶暂停。
 - 服务端 `server.step_ms` 计每次实况推进，`windows_ms` 按物理窗口分列检查点、IAS15、采样与 Jolt，`encode_ms` 和 `kin_bytes` 仅统计运行期间实际编码的 KIN1。`realtime` 是仿真时长与提交后实耗时间之比。客户端按最近秩求分位数，服务端使用 NumPy 默认插值。成功判定不设 FPS 门槛。
 
-**飞行操作与遮挡检查**复用上面的安装变量，检查真实窗口中三个缩放尺度的地球表面、前后景深度、月球轨迹、双船选择、完整预览、手动节点拖动、百船和两千船的 10× 运行及步进回放。诊断不提交机动。截图和计时写入 `controls`。
+**飞行操作与遮挡检查**复用上面的安装变量，检查真实窗口中三个缩放尺度的地球表面、前后景深度、月球轨迹、双船选择、完整预览、手动节点拖动、百船和两千船的 10× 运行及步进回放。主图天球截图展示外部视角下的透明经纬网、按住 Alt 悬停时的吸附预览和 4K 下的磨砂名册。还会并用天球、对接、交战和机动编辑器，依次检查 960×540、1280×760、1920×1080、2560×1440、3440×1440、3840×2160 的布局边界和相机还原，并核对 `map_pixels` 是否匹配主图在窗口中的实际像素尺寸。诊断不提交机动。截图和计时写入 `controls`。
 
 ```powershell
 $controls = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
@@ -444,7 +444,7 @@ Node 或 CMake。
 
 确认 manifest 中的 Linux `JoltConsumer` 存在且 hash 匹配，检查
 `127.0.0.1:7780` 是否被未知进程占用，并查看 per-checkout runtime logs。
-不能用 Dashboard 距离推断替代 Jolt test。
+不能用 客户端距离推断替代 Jolt test。
 
 ### Frontend 缺失或旧页面
 

@@ -193,9 +193,9 @@ def render_report(report: dict, path: Path) -> None:
         error_velocity.append(_series(label, rows, 'time_s', 'velocity_error_m_s'))
         load = _samples(case, 'load_samples', {'load_samples'}, path.parent, warnings)
         layer = case.get('metrics', {}).get('measurement_layer', 'service_result')
-        browser = 'frontend' in layer or case.get('category') in {'browser', 'live'}
-        label_complete = 'full display geometry + next rAF' if browser else 'complete service result'
-        label_first = 'first valid geometry + next rAF' if browser else 'first valid service result'
+        endpoint = 'gateway WebSocket' if case.get('category') == 'live' else 'service'
+        label_complete = f'complete {endpoint} result'
+        label_first = f'first valid {endpoint} result'
         load_series = load_layers.setdefault(layer, [])
         load_series.append(_series(label+' · '+label_complete, load, 'offered_rate_hz', 'latest_result_latency_ms'))
         if any('latest_first_valid_latency_ms' in row for row in load):

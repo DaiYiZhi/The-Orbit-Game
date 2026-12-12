@@ -184,7 +184,7 @@ bodies、策略失效，以及 Rail 替换、预算、驱逐、部分结果、�
 
 ### 浏览器可见行为
 
-[相机 A/B/A 测试](../tests/frontend/orbital-h1.spec.ts)验证原轨迹未改变、视角 B
+[相机 A/B/A 测试](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-h1.spec.ts)验证原轨迹未改变、视角 B
 投影改变、返回 A 复用原投影对象；三点夹具耗时 0.400 ms，仅作功能观测。
 复用的是已经存在的投影缓存，不把它算作新增加速。
 

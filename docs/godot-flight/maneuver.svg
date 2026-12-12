@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none" role="img" aria-labelledby="title description">
+<title id="title">轨迹比较 · 同一时刻的两种轨迹</title>
+<desc id="description">SC-37 以地球为机动参考。以 SC-64 为观察原点，示意原轨迹和预览在同一时刻的间距。</desc>
+<defs>
+<style>
+text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-rendering:geometricPrecision;font-variant-numeric:tabular-nums}
+.mono{font-family:"Cascadia Mono","Consolas","DejaVu Sans Mono",monospace;letter-spacing:0}
+.cap{font-family:"Bahnschrift","Arial Narrow","Noto Sans SC",sans-serif;letter-spacing:1.6px;font-weight:500}
+.halo{paint-order:stroke fill;stroke:#090c0e;stroke-width:5;stroke-linejoin:round}
+</style>
+<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(36)"><path d="M0 0V7" stroke="#8998a0" opacity=".42" stroke-width="1.5"/></pattern>
+<pattern id="face" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0V7" stroke="#ff753d" opacity=".79" stroke-width="2"/></pattern>
+</defs>
+<rect x="0" y="0" width="1600" height="900" fill="#090c0e" stroke="none" />
+
+<g id="navigation">
+<g fill="#edf0ed" transform="translate(42 36) scale(0.74)">
+<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
+<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
+<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
+<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<path d="M155 30L155 63" stroke="#485256" stroke-width="1" />
+<text x="181" y="55" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="580">机动预览</text>
+<text x="305" y="54" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >MANEUVER</text>
+<text x="618" y="53" fill="#a2acb0" font-size="15" text-anchor="start" class="cap" >T+</text>
+<text x="655" y="54" fill="#edf0ed" font-size="19" text-anchor="start" class="mono" >00:14:00.0</text>
+<path d="M806 33L806 61" stroke="#485256" stroke-width="1" />
+<path d="M838 40v14M845 40v14" stroke="#edf0ed" stroke-width="3" />
+<text x="862" y="53" fill="#edf0ed" font-size="16" text-anchor="start" class="" font-weight="450">暂停</text>
+<text x="929" y="53" fill="#a2acb0" font-size="17" text-anchor="start" class="mono" >1×</text>
+<path d="M1124 38h-7v7M1117 49v7h7M1129 56h7v-7M1136 45v-7h-7" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1147" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">聚焦</text>
+<text x="1193" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">SC-64</text>
+<path d="M1312 37v18h19M1312 55l12 -12" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1342" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">参考</text>
+<text x="1388" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">SC-64</text>
+<path d="M1490 32L1490 62" stroke="#485256" stroke-width="1" />
+<path d="M1531 40h24M1531 47h24M1531 54h24" stroke="#edf0ed" stroke-width="1.8" />
+</g>
+<rect x="45" y="138" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="60" y="151" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">机动草稿</text>
+<text x="315" y="151" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >DRAFT</text>
+<path d="M45 165L315 165" stroke="#485256" stroke-width="1" />
+<text x="42" y="222" fill="#edf0ed" font-size="41" text-anchor="start" class="mono" >SC-37</text>
+<text x="45" y="266" fill="#ff753d" font-size="18" text-anchor="start" class="mono" >N01</text>
+<text x="110" y="265" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">单次脉冲</text>
+<text x="46" y="321" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">机动参考体</text>
+<text x="314" y="321" fill="#edf0ed" font-size="17" text-anchor="end" class="" font-weight="450">地球</text>
+<text x="46" y="360" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">节点时刻</text>
+<text x="314" y="360" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >T+ 00:16:00</text>
+<text x="46" y="399" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">速度增量</text>
+<text x="314" y="399" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >98.0 m/s</text>
+<rect x="45" y="478" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="60" y="491" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">同刻间距</text>
+<text x="315" y="491" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >T+ 00:26:00</text>
+<path d="M45 505L315 505" stroke="#485256" stroke-width="1" />
+<path d="M47 550L83 550" stroke="#edf0ed" stroke-width="1.6" />
+<text x="96" y="555" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">原轨迹</text>
+<text x="315" y="558" fill="#edf0ed" font-size="23" text-anchor="end" class="mono" >46.4 km</text>
+<path d="M47 608L83 608" stroke="#ff753d" stroke-width="1.8" stroke-dasharray="7 4"/>
+<text x="96" y="613" fill="#ff753d" font-size="16" text-anchor="start" class="" font-weight="450">草稿</text>
+<text x="315" y="616" fill="#ff753d" font-size="23" text-anchor="end" class="mono" >86.0 km</text>
+<path d="M46 645L315 645" stroke="#2a3337" stroke-width="1" />
+<text x="46" y="684" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">比较对象</text>
+<text x="315" y="684" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >SC-64</text>
+<g id="relative-plot">
+<path d="M417.2 455L970.8 691.8" stroke="#151e22" stroke-width="1" />
+<path d="M417.2 455L970.8 218.2" stroke="#151e22" stroke-width="1" />
+<path d="M451.8 440.2L1005.4 677" stroke="#263137" stroke-width="1" />
+<path d="M451.8 469.8L1005.4 233" stroke="#263137" stroke-width="1" />
+<path d="M486.4 425.4L1040 662.2" stroke="#151e22" stroke-width="1" />
+<path d="M486.4 484.6L1040 247.8" stroke="#151e22" stroke-width="1" />
+<path d="M521 410.6L1074.6 647.4" stroke="#263137" stroke-width="1" />
+<path d="M521 499.4L1074.6 262.6" stroke="#263137" stroke-width="1" />
+<path d="M555.6 395.8L1109.2 632.6" stroke="#151e22" stroke-width="1" />
+<path d="M555.6 514.2L1109.2 277.4" stroke="#151e22" stroke-width="1" />
+<path d="M590.2 381L1143.8 617.8" stroke="#263137" stroke-width="1" />
+<path d="M590.2 529L1143.8 292.2" stroke="#263137" stroke-width="1" />
+<path d="M624.8 366.2L1178.4 603" stroke="#151e22" stroke-width="1" />
+<path d="M624.8 543.8L1178.4 307" stroke="#151e22" stroke-width="1" />
+<path d="M659.4 351.4L1213 588.2" stroke="#263137" stroke-width="1" />
+<path d="M659.4 558.6L1213 321.8" stroke="#263137" stroke-width="1" />
+<path d="M694 336.6L1247.6 573.4" stroke="#151e22" stroke-width="1" />
+<path d="M694 573.4L1247.6 336.6" stroke="#151e22" stroke-width="1" />
+<path d="M728.6 321.8L1282.2 558.6" stroke="#263137" stroke-width="1" />
+<path d="M728.6 588.2L1282.2 351.4" stroke="#263137" stroke-width="1" />
+<path d="M763.2 307L1316.8 543.8" stroke="#151e22" stroke-width="1" />
+<path d="M763.2 603L1316.8 366.2" stroke="#151e22" stroke-width="1" />
+<path d="M797.8 292.2L1351.4 529" stroke="#263137" stroke-width="1" />
+<path d="M797.8 617.8L1351.4 381" stroke="#263137" stroke-width="1" />
+<path d="M832.4 277.4L1386 514.2" stroke="#151e22" stroke-width="1" />
+<path d="M832.4 632.6L1386 395.8" stroke="#151e22" stroke-width="1" />
+<path d="M867 262.6L1420.6 499.4" stroke="#263137" stroke-width="1" />
+<path d="M867 647.4L1420.6 410.6" stroke="#263137" stroke-width="1" />
+<path d="M901.6 247.8L1455.2 484.6" stroke="#151e22" stroke-width="1" />
+<path d="M901.6 662.2L1455.2 425.4" stroke="#151e22" stroke-width="1" />
+<path d="M936.2 233L1489.8 469.8" stroke="#263137" stroke-width="1" />
+<path d="M936.2 677L1489.8 440.2" stroke="#263137" stroke-width="1" />
+<path d="M970.8 218.2L1524.4 455" stroke="#151e22" stroke-width="1" />
+<path d="M970.8 691.8L1524.4 455" stroke="#151e22" stroke-width="1" />
+<path d="M694 603L1337.56 327.72" stroke="#748188" stroke-width="1.1" />
+<path d="M694 307L1337.56 582.28" stroke="#748188" stroke-width="1.1" />
+<path d="M1040 455L1040 141.18" stroke="#485256" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="1351.4" y="321.8" fill="#748188" font-size="16" text-anchor="start" class="mono" >X</text>
+<text x="1351.4" y="588.2" fill="#748188" font-size="16" text-anchor="start" class="mono" >Y</text>
+<text x="1040" y="132.34" fill="#748188" font-size="16" text-anchor="middle" class="mono" >Z</text>
+<text x="437.8" y="476.8" fill="#748188" font-size="13" text-anchor="end" class="mono" >−80</text>
+<text x="576.2" y="536" fill="#748188" font-size="13" text-anchor="end" class="mono" >−40</text>
+<text x="714.6" y="595.2" fill="#748188" font-size="13" text-anchor="end" class="mono" >0</text>
+<circle cx="1040" cy="455" r="6" stroke="#9ec3d3" fill="#090c0e" stroke-width="1.5" />
+<path d="M1027 455h26M1040 442v26" stroke="#9ec3d3" stroke-width="1" />
+<path d="M1039 475L1039 526L1072 548L1113 548" stroke="#a2acb0" stroke-width="1" />
+<text x="1124" y="554" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >SC-64</text>
+<text x="1124" y="581" fill="#a2acb0" font-size="15" text-anchor="start" class="" font-weight="450">相对原点</text>
+<path d="M396.44 534.8C441.42 502.34 486.4 483.14 552.14 456.6" stroke="#edf0ed" stroke-width="1.95" />
+<path d="M552.14 456.6C808.18 341.6 1057.3 326.84 1254.52 385.74" stroke="#edf0ed" stroke-width="1.75" />
+<path d="M552.14 456.6C828.94 257.62 1109.2 172.12 1320.26 164.72" stroke="#ff753d" stroke-width="2.3" stroke-dasharray="11 6"/>
+<path d="M704.57 399.42L704.57 473.78" stroke="#edf0ed" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="704.57" cy="473.78" r="2" stroke="#edf0ed" fill="#090c0e" stroke-width="1" />
+<circle cx="704.57" cy="399.42" r="3" stroke="#edf0ed" fill="#edf0ed" stroke-width="1.4" />
+<path d="M718.05 350.55L718.05 473.32" stroke="#ff753d" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="718.05" cy="473.32" r="2" stroke="#ff753d" fill="#090c0e" stroke-width="1" />
+<circle cx="718.05" cy="350.55" r="3" stroke="#ff753d" fill="#ff753d" stroke-width="1.4" />
+<path d="M853.19 365.01L853.19 466.64" stroke="#edf0ed" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="853.19" cy="466.64" r="2" stroke="#edf0ed" fill="#090c0e" stroke-width="1" />
+<circle cx="853.19" cy="365.01" r="3" stroke="#edf0ed" fill="#edf0ed" stroke-width="1.4" />
+<path d="M881.31 270.03L881.31 465.08" stroke="#ff753d" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="881.31" cy="465.08" r="2" stroke="#ff753d" fill="#090c0e" stroke-width="1" />
+<circle cx="881.31" cy="270.03" r="3" stroke="#ff753d" fill="#ff753d" stroke-width="1.4" />
+<text x="881.31" y="253.03" fill="#ff753d" font-size="14" text-anchor="middle" class="mono" >+06 min</text>
+<path d="M995.82 352.12L995.82 461.06" stroke="#edf0ed" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="995.82" cy="461.06" r="2" stroke="#edf0ed" fill="#090c0e" stroke-width="1" />
+<circle cx="995.82" cy="352.12" r="3" stroke="#edf0ed" fill="#edf0ed" stroke-width="1.4" />
+<path d="M1038.42 213.35L1038.42 458.18" stroke="#ff753d" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="1038.42" cy="458.18" r="2" stroke="#ff753d" fill="#090c0e" stroke-width="1" />
+<circle cx="1038.42" cy="213.35" r="3" stroke="#ff753d" fill="#ff753d" stroke-width="1.4" />
+<path d="M1130.32 359.45L1130.32 456.41" stroke="#edf0ed" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="1130.32" cy="456.41" r="2" stroke="#edf0ed" fill="#090c0e" stroke-width="1" />
+<circle cx="1130.32" cy="359.45" r="3" stroke="#edf0ed" fill="#edf0ed" stroke-width="1.4" />
+<path d="M1185.9 178.82L1185.9 452.43" stroke="#ff753d" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="1185.9" cy="452.43" r="2" stroke="#ff753d" fill="#090c0e" stroke-width="1" />
+<circle cx="1185.9" cy="178.82" r="3" stroke="#ff753d" fill="#ff753d" stroke-width="1.4" />
+<text x="1185.9" y="161.82" fill="#ff753d" font-size="14" text-anchor="middle" class="mono" >+10 min</text>
+<path d="M1254.52 385.74L1254.52 452.04" stroke="#edf0ed" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="1254.52" cy="452.04" r="2" stroke="#edf0ed" fill="#090c0e" stroke-width="1" />
+<circle cx="1254.52" cy="385.74" r="5.5" stroke="#edf0ed" fill="#090c0e" stroke-width="1.4" />
+<path d="M1320.26 164.72L1320.26 447.6" stroke="#ff753d" stroke-width="1" stroke-dasharray="2 5" opacity=".47"/>
+<circle cx="1320.26" cy="447.6" r="2" stroke="#ff753d" fill="#090c0e" stroke-width="1" />
+<circle cx="1320.26" cy="164.72" r="5.5" stroke="#ff753d" fill="#090c0e" stroke-width="1.4" />
+<path d="M552.14 446.6L552.14 393.6L526.14 367.6L502.14 367.6" stroke="#ff753d" stroke-width="1" />
+<text x="492.14" y="371.6" fill="#ff753d" font-size="17" text-anchor="end" class="mono" >N01</text>
+<text x="492.14" y="394.6" fill="#a2acb0" font-size="14" text-anchor="end" class="mono" >+02 min</text>
+<path d="M552.14 448.6L560.14 456.6L552.14 464.6L544.14 456.6L552.14 448.6" stroke="#ff753d" stroke-width="2" fill="#090c0e"/>
+<rect x="392.44" y="530.8" width="8" height="8" fill="#edf0ed" stroke="none" />
+<text x="393.44" y="574.8" fill="#edf0ed" font-size="18" text-anchor="start" class="mono" >SC-37</text>
+<path d="M1332.26 164.72L1370.26 164.72" stroke="#ff753d" stroke-width="1" />
+<text x="1380.26" y="170.72" fill="#ff753d" font-size="17" text-anchor="start" class="" font-weight="450">机动后</text>
+<path d="M1267.52 385.74L1314.52 385.74" stroke="#edf0ed" stroke-width="1" />
+<text x="1326.52" y="391.74" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">原轨迹</text>
+<text x="1540" y="675" fill="#a2acb0" font-size="14" text-anchor="end" class="cap" >X Y   /   10 km</text>
+</g>
+<text x="45" y="758" fill="#a2acb0" font-size="17" text-anchor="start" class="mono" >T+</text>
+<text x="83" y="758" fill="#ff753d" font-size="22" text-anchor="start" class="mono" >00:26:00</text>
+<text x="225" y="758" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">预览时刻</text>
+<path d="M391 749L1546 749" stroke="#485256" stroke-width="1" />
+<path d="M391 749L1381 749" stroke="#a2acb0" stroke-width="1" />
+<path d="M391 749v-12M411.63 749v-5M432.25 749v-5M452.88 749v-5M473.5 749v-5M494.13 749v-5M514.75 749v-5M535.38 749v-5M556 749v-12M576.63 749v-5M597.25 749v-5M617.88 749v-5M638.5 749v-5M659.13 749v-5M679.75 749v-5M700.38 749v-5M721 749v-12M741.63 749v-5M762.25 749v-5M782.88 749v-5M803.5 749v-5M824.13 749v-5M844.75 749v-5M865.38 749v-5M886 749v-12M906.63 749v-5M927.25 749v-5M947.88 749v-5M968.5 749v-5M989.13 749v-5M1009.75 749v-5M1030.38 749v-5M1051 749v-12M1071.63 749v-5M1092.25 749v-5M1112.88 749v-5M1133.5 749v-5M1154.13 749v-5M1174.75 749v-5M1195.38 749v-5M1216 749v-12M1236.63 749v-5M1257.25 749v-5M1277.88 749v-5M1298.5 749v-5M1319.13 749v-5M1339.75 749v-5M1360.38 749v-5M1381 749v-12M1401.63 749v-5M1422.25 749v-5M1442.88 749v-5M1463.5 749v-5M1484.13 749v-5M1504.75 749v-5M1525.38 749v-5M1546 749v-12" stroke="#748188" stroke-width="1" />
+<text x="391" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="" font-weight="450">当前</text>
+<text x="556" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+02:00</text>
+<text x="721" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+04:00</text>
+<text x="886" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+06:00</text>
+<text x="1051" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+08:00</text>
+<text x="1216" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+10:00</text>
+<text x="1381" y="779" fill="#ff753d" font-size="14" text-anchor="middle" class="mono" >+12:00</text>
+<text x="1546" y="779" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >+14:00</text>
+<path d="M556 731l-5 -6h10Z" stroke="#ff753d" stroke-width="1.5" fill="#ff753d"/>
+<text x="556" y="713" fill="#ff753d" font-size="14" text-anchor="middle" class="mono" >N01</text>
+<path d="M1381 714v45" stroke="#ff753d" stroke-width="2.5" />
+<path d="M1374 713L1388 713L1381 722Z" fill="#ff753d" />
+<path d="M45 817L1555 817" stroke="#2a3337" stroke-width="1" />
+<rect x="43" y="835" width="39" height="24" fill="none" stroke="#485256" />
+<text x="62.5" y="853" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >← →</text>
+<text x="102" y="853" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">移动游标</text>
+<rect x="223" y="835" width="39" height="24" fill="none" stroke="#485256" />
+<text x="242.5" y="853" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >Esc</text>
+<text x="280" y="853" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">返回编辑</text>
+<text x="1236" y="855" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">预览未执行</text>
+<rect x="1366" y="827" width="186" height="44" fill="none" stroke="#ff753d" />
+<text x="1388" y="855" fill="#ff753d" font-size="17" text-anchor="start" class="" font-weight="450">确认执行…</text>
+<path d="M1525 843l6 6 -6 6" stroke="#ff753d" stroke-width="1.8" />
+</svg>

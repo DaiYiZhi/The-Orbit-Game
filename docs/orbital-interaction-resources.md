@@ -29,7 +29,7 @@
 
 ## 2. 有界观测器修复
 
-[观测器](../tools/benchmarks/orbital_browser_observer.mjs)从交付夹具独立出来。
+[观测器](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_browser_observer.mjs)从交付夹具独立出来。
 每个计时端点完成后，先把完整原始记录（包括路径字符串）追加到外部 `observer.jsonl`，
 成功后才确认释放浏览器引用。Node 汇总保存路径 SHA-256 和字符数，浏览器保留在途请求及
 尚未完成的 rAF 回调。commands/edits/frames 只删除已导出的前缀，新到事件继续保留。
@@ -181,12 +181,12 @@ native workers 已退出；原中断进程仍按失败记录。
 
 ## 6. 实现、验证与边界
 
-实现位于 [observer](../tools/benchmarks/orbital_browser_observer.mjs)、
-[交付夹具](../tools/benchmarks/orbital_delivery.mjs)、
-[诊断驱动](../tools/benchmarks/orbital_interaction.py)、
+实现位于 [observer](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_browser_observer.mjs)、
+[交付夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.mjs)、
+[诊断驱动](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_interaction.py)、
 [结果分析](../tools/benchmarks/orbital_interaction_report.py)、
 [堆快照读取器](../tools/benchmarks/orbital_heap_snapshot.py)。
-[Playwright 回归](../tests/frontend/orbital-observer.spec.ts)两项与
+[Playwright 回归](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-observer.spec.ts)两项与
 [堆快照回归](../tests/unit/test_orbital_heap_snapshot.py)三项已通过定向诊断；后者覆盖跨块读取、
 外部字符串存储、weak-only 根与截断表拒绝。
 

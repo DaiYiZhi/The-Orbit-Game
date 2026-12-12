@@ -22,12 +22,12 @@ func _ready() -> void:
 
 func _draw() -> void:
 	hits.clear()
-	draw_arc(CENTER,54,0,TAU,72,Color("#50647a"),1,true)
+	draw_arc(CENTER,54,0,TAU,72,Color("#666f78"),1,true)
 	for i in 4:
 		var n := Vector2.RIGHT.rotated(i*PI/2)
 		var c := CENTER+n*61
 		var e := n.orthogonal()*4
-		draw_colored_polygon(PackedVector2Array([c+n*4,c-n*3+e,c-n*3-e]), Color("#ffb76b") if hover is int and hover == i else Color("#88a0b9"))
+		draw_colored_polygon(PackedVector2Array([c+n*4,c-n*3+e,c-n*3-e]), Color("#ffb76b") if hover is int and hover == i else Color("#cbd1d7"))
 		hits.append([Rect2(c-Vector2(7,7),Vector2(14,14)),i])
 	var b := camera.transposed()*axes
 	var names := ["R","T","N"] if orbital else ["X","Y","Z"]
@@ -52,18 +52,18 @@ func _draw() -> void:
 					var a := b*p
 					poly.append(CENTER+Vector2(a.x,-a.y)*29)
 				var mid := u==1 and v==1
-				var col := Color("#2d4158") if u==1 or v==1 else Color("#394f67")
+				var col := Color("#11161b") if u==1 or v==1 else Color("#0a0d11")
 				if mid:
-					col = [Color("#357076"),Color("#526b83"),Color("#645b8d")][i]
-				draw_colored_polygon(poly,Color("#c48448") if hover is Vector3 and hover == cell else col)
+					col = Color("#24292d")
+				draw_colored_polygon(poly,Color("#97502e") if hover is Vector3 and hover == cell else col)
 				hits.append([poly,cell])
 				var edge := poly.duplicate()
 				edge.append(edge[0])
-				draw_polyline(edge,Color("#8295a9"),0.8,true)
+				draw_polyline(edge,Color("#90989f"),0.8,true)
 				if mid and absf(b[i].z) > 0.32:
 					var pos := (poly[0]+poly[2])/2-Vector2(15,-4)
 					draw_string(get_theme_default_font(),pos,("+" if sign_i>0 else "−")+names[i],HORIZONTAL_ALIGNMENT_CENTER,30,12)
-	var label := "视图立方体"
+	var label := "R  /  T  /  N" if orbital else "X  /  Y  /  Z"
 	if hover is Vector3:
 		label = ""
 		for i in 3:
@@ -71,7 +71,7 @@ func _draw() -> void:
 				label += (" +" if hover[i]>0 else " −")+names[i]
 	elif hover is int:
 		label = "转动 90°"
-	draw_string(get_theme_default_font(),Vector2(0,144),label,HORIZONTAL_ALIGNMENT_CENTER,148,12,Color("#abc1d9"))
+	draw_string(get_theme_default_font(),Vector2(0,144),label,HORIZONTAL_ALIGNMENT_CENTER,148,12,Color("#c8cdd2"))
 
 
 func hit(point: Vector2):

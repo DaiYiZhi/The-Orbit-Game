@@ -1,4 +1,4 @@
-"""Contact acceptance through the same command channel used by the Dashboard."""
+"""Contact acceptance through the same command channel used by the Gateway."""
 import json
 import math
 import subprocess

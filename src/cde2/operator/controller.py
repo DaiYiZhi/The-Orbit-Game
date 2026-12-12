@@ -21,8 +21,8 @@ from cde2.runtime.timing import send_control_command
 from cde2.game import godot_binary
 
 from cde2.operator.commands import (
-    DEMO_DASHBOARD_STREAM_PORT,
-    DEMO_DASHBOARD_WEB_PORT,
+    DEMO_GATEWAY_STREAM_PORT,
+    DEMO_GATEWAY_PORT,
     DEMO_HOST,
     DEMO_JOLT_STREAM_PORT,
     DEMO_JSONL_CONTROL_PORT,
@@ -58,15 +58,15 @@ from cde2.operator.supervisor import (
 
 
 SAFE_ACTIONS = frozenset((
-    "process.stopDashboard", "process.stopStreamer", "process.stopJolt",
-    "process.stopJoltBuild", "process.stopFlight", "workflow.stopRealtime", "workflow.stopDemo",
+    "process.stopGateway", "process.stopStreamer", "process.stopJolt",
+    "process.stopJoltBuild", "process.stopFlight", "workflow.stopRealtime", "workflow.stopPhysicsDemo",
     "ephemeris.stop",
-    "system.stopAll", "system.shutdown", "system.openDashboard",
+    "system.stopAll", "system.shutdown",
 ))
 
 ALL_ACTIONS = SAFE_ACTIONS | frozenset((
-    "workflow.startRealtime", "workflow.startDemo", "workflow.startFlight",
-    "process.startDashboard", "process.startStreamer", "process.startJolt", "process.buildJolt",
+    "workflow.startRealtime", "workflow.startPhysicsDemo", "workflow.startFlight",
+    "process.startGateway", "process.startStreamer", "process.startJolt", "process.buildJolt",
     "ephemeris.downloadKernels", "ephemeris.listKernels", "ephemeris.convert",
     "ephemeris.useDownloadKeys", "ephemeris.useReboundOutput", "ephemeris.useRailsOutput",
     "runtime.applyTiming",
@@ -144,18 +144,21 @@ class OperatorController:
         return self.factory.preview(self.config)
 
     def live_port(self) -> int | None:
-        gateway = self.supervisor.record("dashboard")
+        gateway = self.supervisor.record("gateway")
         producer = self.supervisor.record("streamer")
-        if not gateway or gateway.state != "ready" or not producer or producer.state != "ready":
+        if not gateway or gateway.state != "ready":
             return None
-        return gateway.active_config.dashboard.web_port
-
-    def dashboard_url(self) -> str:
-        record = self.supervisor.record("dashboard")
-        if record and record.state in ACTIVE_STATES and "--stream-only" in record.command.argv:
-            return ""
-        config = record.active_config if record and record.state in ACTIVE_STATES else self.config
-        return f"http://127.0.0.1:{config.dashboard.web_port}"
+        if gateway.kind == "gateway":
+            # Independent replay/listen/connect sources have no managed producer.
+            return gateway.active_config.gateway.port
+        prefix = gateway.kind.removesuffix("gateway")
+        if not producer or producer.kind != prefix + "streamer" or producer.state != "ready":
+            return None
+        if gateway.kind == "workflow.demo.gateway":
+            jolt = self.supervisor.record("jolt")
+            if not jolt or jolt.kind != "workflow.demo.jolt" or jolt.state != "ready":
+                return None
+        return gateway.active_config.gateway.port
 
     def bootstrap(self) -> dict[str, Any]:
         return {
@@ -166,7 +169,6 @@ class OperatorController:
             "previews": self.current_preview().to_dict(),
             "processes": self.supervisor.snapshots(),
             "eventSeq": self.events.sequence,
-            "dashboardUrl": self.dashboard_url(),
             "authHeader": "X-CDE2-Operator-Token",
             "platform": self.platform_info(),
             "capabilities": self.capabilities(),
@@ -191,8 +193,6 @@ class OperatorController:
         }
 
     def capabilities(self) -> dict[str, Any]:
-        platform_info = self.platform_info()
-        is_wsl = platform_info["environment"] == "wsl"
         actions: dict[str, dict[str, Any]] = {
             action: {"available": True} for action in sorted(ALL_ACTIONS)
         }
@@ -205,17 +205,7 @@ class OperatorController:
                 "available": False,
                 "reason": "Installed runtimes are immutable; run `.\\cde2.ps1 build` from a source checkout.",
             }
-        return {
-            "filePicker": {
-                "available": not is_wsl,
-                **({"reason": "WSL Operator uses manually entered POSIX paths; no Tk picker is started."} if is_wsl else {}),
-            },
-            "openExternal": {
-                "available": not is_wsl,
-                **({"reason": "Open URLs in the Windows browser and copy WSL paths when needed."} if is_wsl else {}),
-            },
-            "actions": actions,
-        }
+        return {"actions": actions}
 
     def preview(self, raw_config: Any) -> dict[str, Any]:
         config, issues = parse_config(raw_config, self.root)
@@ -259,7 +249,7 @@ class OperatorController:
             params = {}
         if "forceRestart" in params and not isinstance(params.get("forceRestart"), bool):
             raise OperatorError(422, "invalid_params", "params.forceRestart must be true or false")
-        # Stop, shutdown, and active-dashboard actions must remain available even
+        # Stop and shutdown actions must remain available even
         # when another window has changed config or the current draft is invalid.
         try:
             if action in SAFE_ACTIONS:
@@ -282,7 +272,6 @@ class OperatorController:
             "ok": True,
             "action": action,
             "processes": self.supervisor.snapshots(),
-            "dashboardUrl": self.dashboard_url(),
         }
         if result:
             payload.update(result)
@@ -322,12 +311,10 @@ class OperatorController:
     async def _dispatch(
         self, action: str, run_id: Any, params: Mapping[str, Any]
     ) -> dict[str, Any] | None:
-        if action == "workflow.startRealtime":
-            return await self._start_realtime(params)
-        if action == "workflow.startDemo":
-            return await self._start_demo(params)
-        if action in ("workflow.stopRealtime", "workflow.stopDemo"):
-            return await self._stop_workflow(action == "workflow.stopDemo", params)
+        if action in ("workflow.startRealtime", "workflow.startPhysicsDemo"):
+            return await self._start_workflow(action == "workflow.startPhysicsDemo", params)
+        if action in ("workflow.stopRealtime", "workflow.stopPhysicsDemo"):
+            return await self._stop_workflow(action == "workflow.stopPhysicsDemo", params)
         if action == "workflow.startFlight":
             record, created = await self._start("flight", self.factory.flight(self.config), self.config, params)
             try:
@@ -342,14 +329,20 @@ class OperatorController:
             return {"runId": record.run_id, "created": created, "message": "Godot 飞行窗口已就绪"}
         if action == "process.stopFlight":
             return await self._stop("flight", run_id)
-        if action == "process.startDashboard":
-            spec = self.factory.dashboard(self.config)
-            if self._should_preflight("dashboard", spec, params):
-                self._preflight_dashboard(self.config)
-            record, created = await self._start("dashboard", spec, self.config, params)
+        if action == "process.startGateway":
+            spec = self.factory.gateway(self.config)
+            if self._should_preflight("gateway", spec, params):
+                self._preflight_gateway(self.config)
+            record, created = await self._start("gateway", spec, self.config, params)
+            try:
+                await self._ready_gateway(record)
+            except (Exception, asyncio.CancelledError):
+                if created:
+                    await self._rollback([("gateway", record.run_id)])
+                raise
             return {"runId": record.run_id, "created": created}
-        if action == "process.stopDashboard":
-            return await self._stop("dashboard", run_id)
+        if action == "process.stopGateway":
+            return await self._stop("gateway", run_id)
         if action == "process.startStreamer":
             spec = self.factory.streamer(self.config)
             if self._should_preflight("streamer", spec, params):
@@ -411,8 +404,6 @@ class OperatorController:
             return self._config_fields()
         if action == "runtime.applyTiming":
             return await self._apply_runtime_timing()
-        if action == "system.openDashboard":
-            return await self._open_dashboard(params)
         if action == "system.stopAll":
             self._workflow_cancel.set()
             await self._stop_all_barrier()
@@ -463,7 +454,7 @@ class OperatorController:
         if current is None or current.run_id != run_id:
             raise RunConflict(f"runId does not match the active {slot} run")
         cancel_workflow = slot in (
-            "dashboard", "streamer", "jolt"
+            "gateway", "streamer", "jolt"
         ) and self._workflow_lock.locked()
         if cancel_workflow:
             self._workflow_cancel.set()
@@ -486,7 +477,7 @@ class OperatorController:
 
     async def _stop_workflow(self, demo: bool, params: Mapping[str, Any]) -> dict[str, Any]:
         prefix = "workflow.demo." if demo else "workflow."
-        slots = ("jolt", "dashboard", "streamer") if demo else ("dashboard", "streamer")
+        slots = ("jolt", "gateway", "streamer") if demo else ("gateway", "streamer")
         targets = [
             (slot, record.run_id) for slot in slots
             if (record := self.supervisor.record(slot)) and record.state in ACTIVE_STATES
@@ -502,78 +493,99 @@ class OperatorController:
             raise OperatorError(500, "stop_failed", "workflow stop failed", details={"failures": failures})
         return {"message": "演示已停止" if demo else "共享实况已停止"}
 
-    async def _start_realtime(self, params: Mapping[str, Any]) -> dict[str, Any]:
+    async def _ready_gateway(
+        self, record: RunRecord, cancel: asyncio.Event | None = None
+    ) -> None:
+        await self._wait_gateway_ready(record, cancel)
+        if not await self.supervisor.mark_ready("gateway", record.run_id):
+            raise OperatorError(409, "gateway_stopped", "gateway stopped during startup")
+
+    async def _start_workflow(self, demo: bool, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Admit the whole workflow before spawning, then start listeners before the producer."""
         if self._workflow_lock.locked():
-            raise OperatorError(409, "workflow_running", "realtime workflow is already starting")
+            raise OperatorError(409, "workflow_running", "another workflow is already starting")
         async with self._workflow_lock:
             self._workflow_cancel = asyncio.Event()
-            config = self.factory.realtime_config(self.config)
-            dashboard_spec = self.factory.workflow_dashboard(self.config)
-            streamer_spec = self.factory.workflow_streamer(self.config)
-            if self._should_preflight("dashboard", dashboard_spec, params):
-                self._preflight_dashboard(config)
-            if self._should_preflight("streamer", streamer_spec, params):
-                self._preflight_streamer(config)
+            config, specs = self.factory.workflow(self.config, demo=demo)
+            needs = {slot: self._should_preflight(slot, spec, params) for slot, spec in specs.items()}
+            if demo:
+                self._preflight_demo(config, needs)
+            else:
+                if needs["gateway"]:
+                    self._preflight_gateway(config)
+                if needs["streamer"]:
+                    self._preflight_streamer(config)
+
             created: list[tuple[str, str]] = []
+            records: dict[str, RunRecord] = {}
+
+            async def start(slot: str) -> RunRecord:
+                self._check_workflow_cancelled()
+                record, new = await self._start(slot, specs[slot], config, params)
+                records[slot] = record
+                if new:
+                    created.append((slot, record.run_id))
+                self._check_workflow_cancelled()
+                return record
+
             try:
-                if self._workflow_cancel.is_set():
-                    raise asyncio.CancelledError
-                dashboard, dashboard_created = await self._start(
-                    "dashboard", dashboard_spec, config, params
-                )
-                if dashboard_created:
-                    created.append(("dashboard", dashboard.run_id))
-                if self._workflow_cancel.is_set():
-                    raise asyncio.CancelledError
-                await self._wait_dashboard_ready(dashboard, self._workflow_cancel)
-                if not await self.supervisor.mark_ready("dashboard", dashboard.run_id):
-                    raise OperatorError(409, "dashboard_stopped", "dashboard was stopped during startup")
-                if self._workflow_cancel.is_set():
-                    raise asyncio.CancelledError
                 connection_after = self.events.sequence
-                streamer, streamer_created = await self._start(
-                    "streamer", streamer_spec, config, params
-                )
-                if streamer_created:
-                    created.append(("streamer", streamer.run_id))
-                if self._workflow_cancel.is_set():
-                    raise asyncio.CancelledError
-                if config.streamer.control_port and (streamer_created or streamer.state != "ready"):
-                    await self._wait_control_ready(streamer, config.streamer.control_host,
-                        config.streamer.control_port, "streamer control listener", self._workflow_cancel)
-                if dashboard_created or streamer_created or streamer.state != "ready":
-                    await self._wait_for_process_log(dashboard, "[dashboard] CDE2 producer baseline received",
-                        "first live Dashboard body catalog", self._workflow_cancel,
-                        after=connection_after if streamer_created else 0)
-                if streamer.state not in ("running", "ready"):
-                    raise OperatorError(409, "streamer_failed", streamer.error or "streamer exited during startup")
+                if demo:
+                    jolt = await start("jolt")
+                    if jolt.state != "ready":
+                        await self._wait_for_process_log(
+                            jolt, f"Waiting for stream on {DEMO_HOST}:{DEMO_JOLT_STREAM_PORT}",
+                            "JoltConsumer binary listener", self._workflow_cancel,
+                        )
+                gateway = await start("gateway")
+                await self._ready_gateway(gateway, self._workflow_cancel)
+                producer_after = self.events.sequence if needs["streamer"] else connection_after
+                streamer = await start("streamer")
+                if config.streamer.control_port and streamer.state != "ready":
+                    if demo:
+                        await self._wait_for_process_log(
+                            streamer, f"[rebound_to_jolt] runtime control listening on {DEMO_HOST}:{DEMO_JSONL_CONTROL_PORT}",
+                            "REBOUND control listener", self._workflow_cancel,
+                        )
+                    else:
+                        await self._wait_control_ready(
+                            streamer, config.streamer.control_host, config.streamer.control_port,
+                            "streamer control listener", self._workflow_cancel,
+                        )
+                if needs["gateway"] or streamer.state != "ready":
+                    await self._wait_for_process_log(
+                        gateway, "[gateway] CDE2 producer baseline received", "first live body catalog",
+                        self._workflow_cancel, after=producer_after,
+                    )
+                if demo:
+                    if jolt.state != "ready" or needs["streamer"]:
+                        await self._wait_for_process_log(
+                            jolt, "[JoltConsumer] Live collision stream ready.", "first complete live Jolt snapshot",
+                            self._workflow_cancel, after=producer_after,
+                        )
+                    if not await self.supervisor.mark_ready("jolt", jolt.run_id):
+                        raise OperatorError(409, "jolt_stopped", "JoltConsumer stopped during startup")
                 if not await self.supervisor.mark_ready("streamer", streamer.run_id):
-                    raise OperatorError(409, "streamer_stopped", "streamer was stopped during startup")
-                if self._workflow_cancel.is_set():
-                    raise asyncio.CancelledError
-                dashboard_current = self.supervisor.record("dashboard")
-                streamer_current = self.supervisor.record("streamer")
-                if (
-                    self._workflow_cancel.is_set()
-                    or dashboard_current is None
-                    or dashboard_current.run_id != dashboard.run_id
-                    or dashboard_current.state != "ready"
-                    or streamer_current is None
-                    or streamer_current.run_id != streamer.run_id
-                    or streamer_current.state != "ready"
-                ):
-                    raise asyncio.CancelledError
-                return {
+                    raise OperatorError(409, "streamer_stopped", "streamer stopped during startup")
+                self._check_workflow_cancelled()
+                for slot, record in records.items():
+                    current = self.supervisor.record(slot)
+                    if current is None or current.run_id != record.run_id or current.state != "ready":
+                        raise asyncio.CancelledError
+                result = {
                     "runId": streamer.run_id,
-                    "dashboardRunId": dashboard.run_id,
+                    "gatewayRunId": gateway.run_id,
                     "message": "共享实况已就绪，可从 Godot 菜单连接",
                 }
+                if demo:
+                    result.update(joltRunId=jolt.run_id, message="物理演示已就绪，碰撞事件请查看 Jolt 日志")
+                return result
             except asyncio.CancelledError as exc:
                 failures = await self._rollback(created)
                 raise OperatorError(
                     409,
                     "workflow_cancelled",
-                    "realtime workflow was cancelled",
+                    "workflow was cancelled",
                     details={"rollbackFailures": failures} if failures else None,
                 ) from exc
             except Exception as exc:
@@ -586,132 +598,6 @@ class OperatorController:
                         500,
                         "workflow_rollback_failed",
                         f"workflow failed and rollback was incomplete: {exc}",
-                        details={"rollbackFailures": failures},
-                    ) from exc
-                raise
-
-    async def _start_demo(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        """Start the complete, fixed-port browser and Jolt demonstration.
-
-        Both listeners must be ready before the shared REBOUND producer starts.
-        Admission precedes all mutations, and rollback covers only this invocation.
-        """
-        if self._workflow_lock.locked():
-            raise OperatorError(409, "workflow_running", "another workflow is already starting")
-        async with self._workflow_lock:
-            self._workflow_cancel = asyncio.Event()
-            config = self.factory.demo_config(self.config)
-            specs = {
-                "jolt": self.factory.demo_jolt(self.config),
-                "dashboard": self.factory.demo_dashboard(self.config),
-                "streamer": self.factory.demo_streamer(self.config),
-            }
-            needs_preflight = {
-                slot: self._should_preflight(slot, spec, params)
-                for slot, spec in specs.items()
-            }
-            self._preflight_demo(config, needs_preflight)
-
-            created: list[tuple[str, str]] = []
-            records: dict[str, RunRecord] = {}
-            try:
-                self._check_workflow_cancelled()
-                jolt, jolt_created = await self._start(
-                    "jolt", specs["jolt"], config, params
-                )
-                records["jolt"] = jolt
-                if jolt_created:
-                    created.append(("jolt", jolt.run_id))
-                if jolt.state != "ready":
-                    self._check_workflow_cancelled()
-                    await self._wait_for_process_log(
-                        jolt,
-                        f"Waiting for stream on {DEMO_HOST}:{DEMO_JOLT_STREAM_PORT}",
-                        "JoltConsumer binary listener",
-                        self._workflow_cancel,
-                    )
-
-                connection_after = self.events.sequence
-
-                self._check_workflow_cancelled()
-                dashboard, was_created = await self._start(
-                    "dashboard", specs["dashboard"], config, params
-                )
-                records["dashboard"] = dashboard
-                dashboard_created = was_created
-                if was_created:
-                    created.append(("dashboard", dashboard.run_id))
-                self._check_workflow_cancelled()
-                await self._wait_dashboard_ready(dashboard, self._workflow_cancel)
-                if not await self.supervisor.mark_ready("dashboard", dashboard.run_id):
-                    raise OperatorError(409, "dashboard_stopped", "dashboard stopped during startup")
-
-                self._check_workflow_cancelled()
-                streamer, was_created = await self._start(
-                    "streamer", specs["streamer"], config, params
-                )
-                records["streamer"] = streamer
-                if was_created:
-                    created.append(("streamer", streamer.run_id))
-                self._check_workflow_cancelled()
-                if was_created or streamer.state != "ready":
-                    await self._wait_for_process_log(
-                        streamer, f"[rebound_to_jolt] runtime control listening on {DEMO_HOST}:{DEMO_JSONL_CONTROL_PORT}",
-                        "REBOUND control listener", self._workflow_cancel,
-                    )
-                if dashboard_created or was_created:
-                    await self._wait_for_process_log(
-                        dashboard, "[dashboard] CDE2 producer baseline received", "first live Dashboard body catalog",
-                        self._workflow_cancel, after=connection_after,
-                    )
-                if jolt_created or was_created or jolt.state != "ready":
-                    await self._wait_for_process_log(
-                        jolt, "[JoltConsumer] Live collision stream ready.", "first complete live Jolt snapshot",
-                        self._workflow_cancel, after=connection_after,
-                    )
-                if not await self.supervisor.mark_ready("jolt", jolt.run_id):
-                    raise OperatorError(409, "jolt_stopped", "JoltConsumer stopped during startup")
-                if not await self.supervisor.mark_ready("streamer", streamer.run_id):
-                    raise OperatorError(409, "streamer_stopped", "JSONL streamer stopped during startup")
-
-                self._check_workflow_cancelled()
-                for slot, record in records.items():
-                    current = self.supervisor.record(slot)
-                    if (
-                        current is None
-                        or current.run_id != record.run_id
-                        or current.state != "ready"
-                    ):
-                        raise asyncio.CancelledError
-                return {
-                    "runId": streamer.run_id,
-                    "dashboardRunId": dashboard.run_id,
-                    "joltRunId": jolt.run_id,
-                    "joltStreamerRunId": streamer.run_id,
-                    "dashboardUrl": self.dashboard_url(),
-                    "message": (
-                        "complete demo is ready; Jolt collision events are available in "
-                        "Jolt logs and are not yet forwarded to the Dashboard event feed"
-                    ),
-                }
-            except asyncio.CancelledError as exc:
-                failures = await self._rollback(created)
-                raise OperatorError(
-                    409,
-                    "workflow_cancelled",
-                    "complete demo workflow was cancelled",
-                    details={"rollbackFailures": failures} if failures else None,
-                ) from exc
-            except Exception as exc:
-                failures = await self._rollback(created)
-                if failures:
-                    if isinstance(exc, OperatorError):
-                        exc.details["rollbackFailures"] = failures
-                        raise
-                    raise OperatorError(
-                        500,
-                        "workflow_rollback_failed",
-                        f"complete demo failed and rollback was incomplete: {exc}",
                         details={"rollbackFailures": failures},
                     ) from exc
                 raise
@@ -731,22 +617,22 @@ class OperatorController:
                 self._require_fixed_demo_port(
                     DEMO_HOST, DEMO_JOLT_STREAM_PORT, "workflow.demo.joltStreamPort"
                 )
-        if needs_preflight.get("dashboard"):
+        if needs_preflight.get("gateway"):
             if not self._active_command_owns_demo_port(
-                "dashboard",
+                "gateway",
                 "--listen",
-                f"{DEMO_HOST}:{DEMO_DASHBOARD_STREAM_PORT}",
+                f"{DEMO_HOST}:{DEMO_GATEWAY_STREAM_PORT}",
             ):
                 self._require_fixed_demo_port(
                     DEMO_HOST,
-                    DEMO_DASHBOARD_STREAM_PORT,
-                    "workflow.demo.dashboardStreamPort",
+                    DEMO_GATEWAY_STREAM_PORT,
+                    "workflow.demo.gatewayStreamPort",
                 )
             if not self._active_command_owns_demo_port(
-                "dashboard", "--port", str(DEMO_DASHBOARD_WEB_PORT)
+                "gateway", "--port", str(DEMO_GATEWAY_PORT)
             ):
                 self._require_fixed_demo_port(
-                    DEMO_HOST, DEMO_DASHBOARD_WEB_PORT, "workflow.demo.dashboardWebPort"
+                    DEMO_HOST, DEMO_GATEWAY_PORT, "workflow.demo.gatewayPort"
                 )
         if needs_preflight.get("streamer"):
             self._require_file(config.streamer.input_path, "streamer.inputPath")
@@ -785,7 +671,7 @@ class OperatorController:
         raise OperatorError(
             409,
             "port_in_use",
-            f"{host}:{port} is required by the complete demo and is already in use ({owner})",
+            f"{host}:{port} is required by the physics demo and is already in use ({owner})",
             details={"path": field, "fixedPort": port, "owner": owner},
         )
 
@@ -856,26 +742,31 @@ class OperatorController:
                 )
             await asyncio.sleep(0.05)
 
-    async def _wait_dashboard_ready(
+    async def _wait_gateway_ready(
         self, record: RunRecord, cancel_event: asyncio.Event | None = None
     ) -> None:
-        config = record.active_config.dashboard
+        config = record.active_config.gateway
         deadline = asyncio.get_running_loop().time() + self.workflow_timeout
+        if record.state != "ready":
+            await self._wait_for_process_log(
+                record, f"[gateway] ws://127.0.0.1:{config.port}/ws",
+                "gateway WebSocket listener", cancel_event,
+            )
         if config.source == "listen" and record.state != "ready":
             await self._wait_for_process_log(
-                record, f"[dashboard] listening for CDE2 JSONL on {config.listen_host}:{config.listen_port}",
-                "Dashboard stream listener", cancel_event,
+                record, f"[gateway] listening for CDE2 JSONL on {config.listen_host}:{config.listen_port}",
+                "Gateway stream listener", cancel_event,
             )
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError
             if record.state in FINAL_STATES:
-                raise OperatorError(409, "dashboard_failed", record.error or "dashboard exited during startup")
-            url = f"http://127.0.0.1:{config.web_port}/health"
+                raise OperatorError(409, "gateway_failed", record.error or "gateway exited during startup")
+            url = f"http://127.0.0.1:{config.port}/health"
             if await _http_reachable(url):
                 return
             if asyncio.get_running_loop().time() >= deadline:
-                raise OperatorError(409, "readiness_timeout", "dashboard HTTP listener timed out",
+                raise OperatorError(409, "readiness_timeout", "gateway HTTP listener timed out",
                                     details={"waitingFor": [url]})
             await asyncio.sleep(0.1)
 
@@ -951,31 +842,6 @@ class OperatorController:
             )
         for error in errors:
             await self.supervisor.log("operator", None, f"stop warning: {error}")
-
-    async def _open_dashboard(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        record = self.supervisor.record("dashboard")
-        if record and record.state in ACTIVE_STATES and "--stream-only" in record.command.argv:
-            raise OperatorError(409, "stream_only", "共享实况未提供网页，请从 Godot 菜单连接。")
-        created = False
-        if record is None or record.state not in ACTIVE_STATES:
-            async with self._command_lock:
-                config = self.config
-                self._preflight_dashboard(config)
-                record, created = await self._start("dashboard", self.factory.dashboard(config), config, params)
-        if record.state != "ready":
-            try:
-                await self._wait_dashboard_ready(record)
-                if not await self.supervisor.mark_ready("dashboard", record.run_id):
-                    raise OperatorError(409, "dashboard_stopped", "dashboard was stopped before it became ready")
-            except Exception:
-                if created and record.state in ACTIVE_STATES:
-                    await self.supervisor.stop("dashboard", record.run_id)
-                raise
-        url = f"http://127.0.0.1:{record.active_config.dashboard.web_port}"
-        current = self.supervisor.record("dashboard")
-        if current is None or current.run_id != record.run_id or current.state != "ready":
-            raise OperatorError(409, "dashboard_stopped", "dashboard stopped before its page was opened")
-        return {"dashboardUrl": url, "runId": record.run_id}
 
     async def _apply_runtime_timing(self) -> dict[str, Any]:
         async with self._runtime_lock:
@@ -1278,23 +1144,23 @@ class OperatorController:
             "previews": self.current_preview().to_dict(),
         }
 
-    def _preflight_dashboard(self, config: OperatorConfig) -> None:
-        current = self.supervisor.record("dashboard")
-        active = current.active_config.dashboard if current and current.state in ACTIVE_STATES else None
-        if active is None or active.web_port != config.dashboard.web_port:
-            self._require_available_port("127.0.0.1", config.dashboard.web_port, "dashboard.webPort")
+    def _preflight_gateway(self, config: OperatorConfig) -> None:
+        current = self.supervisor.record("gateway")
+        active = current.active_config.gateway if current and current.state in ACTIVE_STATES else None
+        if active is None or active.port != config.gateway.port:
+            self._require_available_port("127.0.0.1", config.gateway.port, "gateway.port")
         same_listen = bool(
             active
             and active.source == "listen"
-            and active.listen_host == config.dashboard.listen_host
-            and active.listen_port == config.dashboard.listen_port
+            and active.listen_host == config.gateway.listen_host
+            and active.listen_port == config.gateway.listen_port
         )
-        if config.dashboard.source == "listen" and not same_listen:
+        if config.gateway.source == "listen" and not same_listen:
             self._require_available_port(
-                config.dashboard.listen_host, config.dashboard.listen_port, "dashboard.listenPort"
+                config.gateway.listen_host, config.gateway.listen_port, "gateway.listenPort"
             )
-        if config.dashboard.source == "replay":
-            self._require_file(config.dashboard.replay_path, "dashboard.replayPath")
+        if config.gateway.source == "replay":
+            self._require_file(config.gateway.replay_path, "gateway.replayPath")
 
     def _preflight_streamer(self, config: OperatorConfig) -> None:
         c = config.streamer
@@ -1405,7 +1271,7 @@ def _managed_listener_endpoints(
         endpoints.setdefault((normalized_host, port), set()).add(slot)
 
     for slot, argv in commands.items():
-        if slot == "dashboard":
+        if slot == "gateway":
             listen = _command_option(argv, "--listen")
             if listen and ":" in listen:
                 host, raw_port = listen.rsplit(":", 1)

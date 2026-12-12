@@ -156,19 +156,19 @@ def test_report_scale_axis_uses_actual_queries_and_keeps_fixed_workloads_separat
     assert next(iter(series['query_times'].values()))[0][0] == 1024
 
 
-def test_report_labels_browser_layer_and_parent_killed_partial_evidence(tmp_path, benchmarks):
+def test_report_labels_gateway_layer_and_parent_killed_partial_evidence(tmp_path, benchmarks):
     from orbital_validation_report import render_report
     raw = tmp_path/'errors.jsonl'
     raw.write_text(json.dumps({'time_s': 1., 'position_error_m': float('nan'), 'velocity_error_m_s': .001})+'\n')
-    case = {'id': 'partial', 'category': 'browser', 'execution_status': 'completed',
+    case = {'id': 'partial', 'category': 'live', 'execution_status': 'completed',
             'artifact_dir': str(tmp_path), 'artifacts': [], 'partial_progress': {'query_times_completed': 7},
             'checks': {'accuracy': {'status': 'passed', 'oracle': 'test'}},
-            'metrics': {'measurement_layer': 'production_frontend_geometry_next_raf',
+            'metrics': {'measurement_layer': 'streamer_tcp_gateway_websocket',
                         'load_samples': [{'offered_rate_hz': 10, 'latest_result_latency_ms': 100}]}}
     path = tmp_path/'report.html'
     render_report({'schema': 'test', 'accuracy_certified': True, 'cases': [case]}, path)
     value = path.read_text()
-    assert 'full display geometry + next rAF' in value
+    assert 'complete gateway WebSocket result' in value
     assert 'complete service result' not in value
     assert 'query_times_completed' in value and 'nonfinite error evidence' in value
     assert 'All-case accuracy certified: False' in value

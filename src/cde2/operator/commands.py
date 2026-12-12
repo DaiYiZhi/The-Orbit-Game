@@ -18,10 +18,10 @@ from cde2.operator.models import OperatorConfig, ValidationIssue, _default_jolt_
 
 
 DEMO_HOST = "127.0.0.1"
-DEMO_DASHBOARD_STREAM_PORT = 7777
+DEMO_GATEWAY_STREAM_PORT = 7777
 DEMO_JSONL_CONTROL_PORT = 7778
 DEMO_JOLT_STREAM_PORT = 7780
-DEMO_DASHBOARD_WEB_PORT = 8788
+DEMO_GATEWAY_PORT = 8788
 DEMO_INPUT_PATH = "examples/inputs/many_body_100.bin"
 
 
@@ -78,21 +78,22 @@ class CommandFactory:
         return self._spec("flight", [str(self.python), "-m", "cde2.game.flight",
                                      "--operator-port", str(self.operator_port)])
 
-    def dashboard(self, config: OperatorConfig) -> CommandSpec:
-        c = config.dashboard
-        argv = [str(self.python), "-m", "cde2.dashboard"]
+    def gateway(self, config: OperatorConfig) -> CommandSpec:
+        c = config.gateway
+        argv = [str(self.python), "-m", "cde2.gateway"]
         if c.source == "listen":
             argv += ["--listen", f"{c.listen_host}:{c.listen_port}"]
         elif c.source == "connect":
             argv += ["--connect", c.connect_endpoint]
         else:
             argv += ["--replay", self.path(c.replay_path), "--speed", _number(c.replay_speed)]
-        argv += ["--port", str(c.web_port)]
+        argv += ["--port", str(c.port)]
         if c.gravity_constant is not None:
             argv += ["--gravity-constant", _number(c.gravity_constant, decimal_integer=True)]
-        for target in c.control_targets:
-            argv += ["--control-target", target]
-        return self._spec("dashboard", argv)
+        if c.source != "replay":
+            for target in c.control_targets:
+                argv += ["--control-target", target]
+        return self._spec("gateway", argv)
 
     def streamer(self, config: OperatorConfig) -> CommandSpec:
         c, f = config.streamer, config.streamer.future
@@ -115,20 +116,7 @@ class CommandFactory:
             argv = [str(self.python), "-m", "cde2.streams.rails"]
             if c.rails_path:
                 argv += ["--input", self.path(c.rails_path)]
-            argv += [
-                "--t-end", _number(c.t_end),
-                "--dt-out", _number(c.dt_out),
-                "--position-scale", _number(c.position_scale, decimal_integer=True),
-                "--radius-scale", _number(c.radius_scale, decimal_integer=True),
-                "--default-radius", _number(c.default_radius),
-                "--object-layer", c.object_layer,
-                "--dynamic-backend", c.dynamic_backend,
-                "--time-scale", _number(c.time_scale, decimal_integer=True),
-                "--control-host", c.control_host,
-                "--control-port", str(c.control_port),
-                "--mode", c.mode,
-            ]
-            self._future_args(argv, config)
+            argv += ["--dynamic-backend", c.dynamic_backend, "--future-workers", str(f.workers)]
         else:
             argv = [str(self.python), "-m", "cde2.streams.rebound"]
             if c.input_path:
@@ -138,45 +126,38 @@ class CommandFactory:
                 argv += ["--integrator", c.integrator]
             if c.dt is not None:
                 argv += ["--dt", _number(c.dt)]
-            argv += [
-                "--t-end", _number(c.t_end),
-                "--dt-out", _number(c.dt_out),
-                "--position-scale", _number(c.position_scale, decimal_integer=True),
-                "--radius-scale", _number(c.radius_scale, decimal_integer=True),
-                "--default-radius", _number(c.default_radius),
-                "--object-layer", c.object_layer,
-                "--time-scale", _number(c.time_scale, decimal_integer=True),
-                "--control-host", c.control_host,
-                "--control-port", str(c.control_port),
-                "--mode", c.mode,
-            ]
-            self._future_args(argv, config)
             if c.include_static:
                 argv.append("--include-static-source")
+        argv += [
+            "--t-end", _number(c.t_end),
+            "--dt-out", _number(c.dt_out),
+            "--position-scale", _number(c.position_scale, decimal_integer=True),
+            "--radius-scale", _number(c.radius_scale, decimal_integer=True),
+            "--default-radius", _number(c.default_radius),
+            "--object-layer", c.object_layer,
+            "--time-scale", _number(c.time_scale, decimal_integer=True),
+            "--control-host", c.control_host,
+            "--control-port", str(c.control_port),
+            "--mode", c.mode,
+            "--input-units", c.input_units,
+            "--future-horizon", _number(f.horizon),
+            "--future-samples", str(f.samples),
+            "--future-every", _number(f.every),
+            "--future-max-points", str(f.max_points),
+            "--future-wire-format", "auto",
+        ]
         if c.realtime:
             argv.append("--realtime")
         if c.mode == "file":
             argv += ["--output", self.path(c.output_path)]
         elif c.mode in ("tcp", "udp"):
             argv += ["--host", c.host, "--port", str(c.port)]
-            if (c.mode == "tcp" and config.dashboard.source == "listen"
-                    and (c.host, c.port) == (config.dashboard.listen_host, config.dashboard.listen_port)):
+            if (c.mode == "tcp" and config.gateway.source == "listen"
+                    and (c.host, c.port) == (config.gateway.listen_host, config.gateway.listen_port)):
                 argv += ["--tcp-delivery", "display"]
         if c.epoch_utcgregorian:
             argv += ["--epoch-utcgregorian", c.epoch_utcgregorian]
         return self._spec("streamer", argv)
-
-    def _future_args(self, argv: list[str], config: OperatorConfig) -> None:
-        argv += ["--input-units", config.streamer.input_units]
-        f = config.streamer.future
-        argv += [
-            "--future-horizon", _number(f.horizon),
-            "--future-samples", str(f.samples),
-            "--future-every", _number(f.every),
-            "--future-max-points", str(f.max_points),
-            "--future-workers", str(max(1, f.workers)),
-            "--future-wire-format", "auto",
-        ]
 
     def jolt(self, config: OperatorConfig) -> CommandSpec:
         c = config.jolt
@@ -220,12 +201,12 @@ class CommandFactory:
         Both outputs share the same live simulation and command boundary.
         Fixed listener ports allow admission to finish before spawning processes.
         """
-        dashboard = dataclasses.replace(
-            config.dashboard,
+        gateway = dataclasses.replace(
+            config.gateway,
             source="listen",
             listen_host=DEMO_HOST,
-            listen_port=DEMO_DASHBOARD_STREAM_PORT,
-            web_port=DEMO_DASHBOARD_WEB_PORT,
+            listen_port=DEMO_GATEWAY_STREAM_PORT,
+            port=DEMO_GATEWAY_PORT,
             control_targets=(f"{DEMO_HOST}:{DEMO_JSONL_CONTROL_PORT}",),
         )
         streamer = dataclasses.replace(
@@ -234,7 +215,7 @@ class CommandFactory:
             input_path=DEMO_INPUT_PATH,
             mode="tcp",
             host=DEMO_HOST,
-            port=DEMO_DASHBOARD_STREAM_PORT,
+            port=DEMO_GATEWAY_STREAM_PORT,
             control_host=DEMO_HOST,
             control_port=DEMO_JSONL_CONTROL_PORT,
             realtime=True,
@@ -254,27 +235,10 @@ class CommandFactory:
         )
         return dataclasses.replace(
             config,
-            dashboard=dashboard,
+            gateway=gateway,
             streamer=streamer,
             jolt=jolt,
         )
-
-    def demo_jolt(self, config: OperatorConfig) -> CommandSpec:
-        return dataclasses.replace(
-            self.jolt(self.demo_config(config)), kind="workflow.demo.jolt"
-        )
-
-    def demo_dashboard(self, config: OperatorConfig) -> CommandSpec:
-        return dataclasses.replace(
-            self.dashboard(self.demo_config(config)), kind="workflow.demo.dashboard"
-        )
-
-    def demo_streamer(self, config: OperatorConfig) -> CommandSpec:
-        demo = self.demo_config(config)
-        streamer = self.streamer(demo)
-        return dataclasses.replace(streamer, kind="workflow.demo.streamer", argv=(
-            *streamer.argv, "--jolt-port", str(DEMO_JOLT_STREAM_PORT), "--jolt-dt", _number(demo.jolt.physics_dt),
-        ))
 
     def kernels_download(self, config: OperatorConfig) -> CommandSpec:
         argv = [str(self.python), "tools/ephemeris/download_spice_kernels.py"]
@@ -314,7 +278,7 @@ class CommandFactory:
 
     def all(self, config: OperatorConfig) -> dict[str, CommandSpec]:
         builders: tuple[tuple[str, Callable[[OperatorConfig], CommandSpec]], ...] = (
-            ("dashboard", self.dashboard),
+            ("gateway", self.gateway),
             ("flight", self.flight),
             ("streamer", self.streamer),
             ("jolt", self.jolt),
@@ -324,25 +288,23 @@ class CommandFactory:
             ("ephemeris", self.ephemeris),
         )
         commands = {name: builder(config) for name, builder in builders}
-        commands["workflow.dashboard"] = self.workflow_dashboard(config)
-        commands["workflow.streamer"] = self.workflow_streamer(config)
-        commands["workflow.demo.jolt"] = self.demo_jolt(config)
-        commands["workflow.demo.dashboard"] = self.demo_dashboard(config)
-        commands["workflow.demo.streamer"] = self.demo_streamer(config)
+        for demo in (False, True):
+            _, specs = self.workflow(config, demo=demo)
+            commands.update((spec.kind, spec) for spec in specs.values())
         return commands
 
     def realtime_config(self, config: OperatorConfig) -> OperatorConfig:
-        dashboard, streamer = config.dashboard, config.streamer
+        gateway, streamer = config.gateway, config.streamer
         targets: list[str] = []
         if streamer.control_port > 0:
             targets.append(f"{streamer.control_host}:{streamer.control_port}")
         if config.jolt.control_port > 0 and streamer.source != "sim_core":
             targets.append(f"127.0.0.1:{config.jolt.control_port}")
-        connect_host = dashboard.listen_host if dashboard.listen_host in ("127.0.0.1", "localhost", "::1") else "127.0.0.1"
+        connect_host = gateway.listen_host if gateway.listen_host in ("127.0.0.1", "localhost", "::1") else "127.0.0.1"
         return dataclasses.replace(
             config,
-            dashboard=dataclasses.replace(
-                dashboard,
+            gateway=dataclasses.replace(
+                gateway,
                 source="listen",
                 listen_host=connect_host,
                 control_targets=tuple(targets),
@@ -351,20 +313,29 @@ class CommandFactory:
                 streamer,
                 mode="tcp",
                 host=connect_host,
-                port=dashboard.listen_port,
+                port=gateway.listen_port,
                 realtime=True,
                 time_scale=config.runtime.time_scale,
             ),
         )
 
-    def workflow_dashboard(self, config: OperatorConfig) -> CommandSpec:
-        base = self.dashboard(self.realtime_config(config))
-        return dataclasses.replace(base, kind="workflow.dashboard", argv=(*base.argv, "--stream-only"))
-
-    def workflow_streamer(self, config: OperatorConfig) -> CommandSpec:
-        return dataclasses.replace(
-            self.streamer(self.realtime_config(config)), kind="workflow.streamer"
-        )
+    def workflow(
+        self, config: OperatorConfig, *, demo: bool
+    ) -> tuple[OperatorConfig, dict[str, CommandSpec]]:
+        """Resolve each launch once, using the same spec for preview and execution."""
+        active = self.demo_config(config) if demo else self.realtime_config(config)
+        streamer = self.streamer(active)
+        specs = {}
+        if demo:
+            specs["jolt"] = self.jolt(active)
+            streamer = dataclasses.replace(streamer, argv=(
+                *streamer.argv, "--jolt-port", str(DEMO_JOLT_STREAM_PORT),
+                "--jolt-dt", _number(active.jolt.physics_dt),
+            ))
+        specs["gateway"] = self.gateway(active)
+        specs["streamer"] = streamer
+        prefix = "workflow.demo." if demo else "workflow."
+        return active, {key: dataclasses.replace(spec, kind=prefix + key) for key, spec in specs.items()}
 
     def preview(self, config: OperatorConfig, issues: tuple[ValidationIssue, ...] = ()) -> CommandPreview:
         commands = self.all(config)

@@ -89,7 +89,7 @@ def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_
         package_source.PayloadFile("docs/build-test.md", 0o644, b"guide\n"),
         package_source.PayloadFile("tests/unit/test_example.py", 0o644, b"assert True\n"),
         package_source.PayloadFile("src/cde2/runtime/core.py", 0o644, b"VALUE = 1\n"),
-        package_source.PayloadFile("src/frontend/src/App.vue", 0o644, b"<template/>\n"),
+        package_source.PayloadFile("src/frontend/src/operator/OperatorApp.vue", 0o644, b"<template/>\n"),
         package_source.PayloadFile("src/native/jolt_consumer/JoltConsumer.cpp", 0o644, b"// consumer\n"),
         package_source.PayloadFile("third_party/rebound/LICENSE", 0o644, b"license\n"),
         package_source.PayloadFile("third_party/rebound/rebound.c", 0o644, b"/* rebound */\n"),
@@ -112,7 +112,7 @@ def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_
     assert "docs/build-test.md" not in runtime_paths
     assert "tests/unit/test_example.py" not in runtime_paths
     assert "src/cde2/runtime/core.py" in runtime_paths
-    assert "src/frontend/src/App.vue" in runtime_paths
+    assert "src/frontend/src/operator/OperatorApp.vue" in runtime_paths
     assert "src/native/jolt_consumer/JoltConsumer.cpp" in runtime_paths
     assert "third_party/rebound/rebound.c" in runtime_paths
     assert "resources/maneuver-profile.json" in runtime_paths

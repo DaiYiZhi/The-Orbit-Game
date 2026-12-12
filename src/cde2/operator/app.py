@@ -24,7 +24,6 @@ from cde2.maneuvers.storage import PlanStore
 
 from cde2.operator.controller import OperatorController, OperatorError
 from cde2.operator.events import EventHub
-from cde2.operator.file_picker import NativeFilePicker
 from cde2.operator.persistence import ConfigStore
 
 
@@ -33,7 +32,6 @@ API_ROOT = "/api/operator/v1"
 CONTROLLER_KEY: web.AppKey[OperatorController] = web.AppKey("operator_controller", OperatorController)
 TOKEN_KEY: web.AppKey[str] = web.AppKey("operator_token", str)
 SHUTDOWN_KEY: web.AppKey[asyncio.Event] = web.AppKey("operator_shutdown", asyncio.Event)
-PICKER_KEY: web.AppKey[Any] = web.AppKey("operator_file_picker", object)
 INSTANCE_KEY: web.AppKey[dict[str, str]] = web.AppKey("operator_instance", dict)
 STATIC_ROOT_KEY: web.AppKey[Path] = web.AppKey("operator_static_root", Path)
 WEBSOCKETS_KEY: web.AppKey[WeakSet[web.WebSocketResponse]] = web.AppKey(
@@ -75,11 +73,6 @@ def create_operator_app(
         "rootFingerprint": _root_fingerprint(root),
         "ownerFingerprint": _owner_fingerprint(controller.store),
     }
-    app[PICKER_KEY] = (
-        NativeFilePicker(root)
-        if controller.platform_info()["environment"] != "wsl"
-        else None
-    )
 
     app.router.add_get("/", _operator_page)
     app.router.add_get("/flight/live", _flight_live)
@@ -91,7 +84,6 @@ def create_operator_app(
     app.router.add_get(f"{API_ROOT}/maneuvers/plans", _maneuver_plans)
     app.router.add_get(f"{API_ROOT}/maneuvers/plans/{{plan_id}}", _maneuver_plans)
     app.router.add_put(f"{API_ROOT}/maneuvers/plans/{{plan_id}}", _maneuver_plans)
-    app.router.add_post(f"{API_ROOT}/files/pick", _pick_files)
     app.router.add_get(f"{API_ROOT}/logs", _logs)
     app.router.add_get(f"{API_ROOT}/events", _events)
     assets = static_root / "assets"
@@ -138,7 +130,7 @@ async def _on_shutdown(app: web.Application) -> None:
 
     ``AppRunner.cleanup`` otherwise leaves each live Operator browser WebSocket
     request running until aiohttp's shutdown timeout.  The public ``stop``
-    command has a shorter ownership-verification timeout, so an open dashboard
+    command has a shorter ownership-verification timeout, so an open Operator page
     could make a clean shutdown look like a failure even though every workload
     had already stopped.
     """
@@ -227,23 +219,6 @@ async def _maneuver_plans(request: web.Request) -> web.Response:
         return _json_error(404, "plan_missing", "Plan file not found")
     except (ValueError, OSError) as exc:
         return _json_error(422, getattr(exc, "code", "invalid_plan"), str(exc))
-
-
-async def _pick_files(request: web.Request) -> web.Response:
-    body = await _json_body(request)
-    picker = request.app[PICKER_KEY]
-    if picker is None:
-        raise OperatorError(
-            501,
-            "capability_unavailable",
-            "file picker is unavailable in WSL; enter a POSIX path manually",
-            details={"capability": "filePicker"},
-        )
-    try:
-        payload = await picker.pick(body)
-    except ValueError as exc:
-        raise OperatorError(422, "file_picker_request", str(exc)) from exc
-    return _json(payload)
 
 
 async def _logs(request: web.Request) -> web.Response:

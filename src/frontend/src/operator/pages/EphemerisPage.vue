@@ -7,11 +7,11 @@
       <span>third_party/ephemeris/... → EphemerisRoot（原始只读 kernels）；temp/ephemeris/... → TempRoot（可重建生成物）；data/rails/... → DataRoot（仅显式提升 Rail 时持久写入）。build 不会把 raw kernel 复制到 DataRoot。</span>
     </div>
 
-    <SectionCard title="原始 SPICE kernels（EphemerisRoot）" description="推荐使用 third_party/ephemeris/kernels/... 逻辑路径；BSP 可以多选，TLS 与 body config 使用单文件。" accent>
+    <SectionCard title="原始 SPICE kernels（EphemerisRoot）" description="推荐使用 third_party/ephemeris/kernels/... 逻辑路径。BSP 可逐行添加多个路径，TLS 和天体配置各填一个路径。" accent>
       <div class="op-form-grid">
-        <PathListField v-model="draft.ephemeris.bspPaths" label="BSP / SPK files" path="ephemeris.bspPaths" :filters="[{ name: 'SPK / BSP', patterns: ['*.bsp'] }]" />
-        <PathField v-model="draft.ephemeris.tlsPath" label="Leap seconds (TLS)" path="ephemeris.tlsPath" :filters="[{ name: 'Leap seconds', patterns: ['*.tls'] }]" />
-        <PathField v-model="draft.ephemeris.bodyConfigPath" label="Body config" path="ephemeris.bodyConfigPath" :filters="[{ name: 'JSON', patterns: ['*.json'] }]" />
+        <PathListField v-model="draft.ephemeris.bspPaths" label="BSP / SPK files" path="ephemeris.bspPaths" />
+        <TextField :hint="PATH_HINT" v-model="draft.ephemeris.tlsPath" label="Leap seconds (TLS)" path="ephemeris.tlsPath" />
+        <TextField :hint="PATH_HINT" v-model="draft.ephemeris.bodyConfigPath" label="Body config" path="ephemeris.bodyConfigPath" />
         <TagListField v-model="draft.ephemeris.downloadKernels" label="Kernel keys" path="ephemeris.downloadKernels" hint="空格或逗号分隔，例如 de440s naif0012" />
       </div>
       <template #footer>
@@ -40,14 +40,14 @@
 
     <SectionCard title="临时生成输出（temp/ephemeris）" description="转换结果位于 TempRoot，可删除并重建。采用临时 REBOUND input 只更新当前输入路径，不会复制到 DataRoot；只有显式提升 Rail 才会写入 data/rails。">
       <div class="op-form-grid">
-        <PathField v-model="draft.ephemeris.snapshotJsonPath" label="临时 Snapshot JSON" path="ephemeris.snapshotJsonPath" kind="save" default-extension=".json" />
+        <TextField :hint="PATH_HINT" v-model="draft.ephemeris.snapshotJsonPath" label="临时 Snapshot JSON" path="ephemeris.snapshotJsonPath" />
         <div class="op-output-block">
           <label class="op-toggle"><input v-model="draft.ephemeris.writeRebound" type="checkbox"><span><strong>生成临时 REBOUND input</strong></span></label>
-          <PathField v-if="draft.ephemeris.writeRebound" v-model="draft.ephemeris.reboundOutputPath" label="临时 REBOUND output" path="ephemeris.reboundOutputPath" kind="save" default-extension=".bin" />
+          <TextField :hint="PATH_HINT" v-if="draft.ephemeris.writeRebound" v-model="draft.ephemeris.reboundOutputPath" label="临时 REBOUND output" path="ephemeris.reboundOutputPath" />
         </div>
         <div class="op-output-block">
           <label class="op-toggle"><input v-model="draft.ephemeris.writeRails" type="checkbox"><span><strong>生成临时 Rail 候选</strong></span></label>
-          <PathField v-if="draft.ephemeris.writeRails" v-model="draft.ephemeris.railsOutputPath" label="临时 Rail 候选" path="ephemeris.railsOutputPath" kind="save" default-extension=".trk" />
+          <TextField :hint="PATH_HINT" v-if="draft.ephemeris.writeRails" v-model="draft.ephemeris.railsOutputPath" label="临时 Rail 候选" path="ephemeris.railsOutputPath" />
         </div>
       </div>
       <template #footer>
@@ -62,8 +62,8 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import PathField from "../components/PathField.vue"; import PathListField from "../components/PathListField.vue"; import ProcessCard from "../components/ProcessCard.vue"; import SectionCard from "../components/SectionCard.vue"; import TagListField from "../components/TagListField.vue"; import TextField from "../components/TextField.vue";
-import { useOperatorConfigStore } from "../stores/config"; import { useOperatorRuntimeStore } from "../stores/runtime"; import type { OperatorAction } from "../types";
+import PathListField from "../components/PathListField.vue"; import ProcessCard from "../components/ProcessCard.vue"; import SectionCard from "../components/SectionCard.vue"; import TagListField from "../components/TagListField.vue"; import TextField from "../components/TextField.vue";
+import { useOperatorConfigStore } from "../stores/config"; import { useOperatorRuntimeStore } from "../stores/runtime"; import { PATH_HINT, type OperatorAction } from "../types";
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const { draft } = storeToRefs(config); const run = (action: OperatorAction) => runtime.execute(action);
 function useAccuracyPreset() {
   draft.value.ephemeris.railInterpolation = "hermite-v1";

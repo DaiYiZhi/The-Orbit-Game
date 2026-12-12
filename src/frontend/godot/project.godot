@@ -9,8 +9,10 @@ run/max_fps=60
 window/size/viewport_width=1280
 window/size/viewport_height=760
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/dpi/allow_hidpi=true
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-environment/defaults/default_clear_color=Color(0.035, 0.047, 0.055, 1)
+environment/defaults/default_clear_color=Color(0.019, 0.025, 0.033, 1)

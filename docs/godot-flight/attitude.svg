@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none" role="img" aria-labelledby="title description">
+<title id="title">舰体姿态 · 来向回放示例</title>
+<desc id="description">用分段三棱台的尖端、背脊和尾截面提示方向。来向箭头指向右舷后段。角度标注为画面投影示意，受击为示例事件。</desc>
+<defs>
+<style>
+text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-rendering:geometricPrecision;font-variant-numeric:tabular-nums}
+.mono{font-family:"Cascadia Mono","Consolas","DejaVu Sans Mono",monospace;letter-spacing:0}
+.cap{font-family:"Bahnschrift","Arial Narrow","Noto Sans SC",sans-serif;letter-spacing:1.6px;font-weight:500}
+.halo{paint-order:stroke fill;stroke:#090c0e;stroke-width:5;stroke-linejoin:round}
+</style>
+<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(36)"><path d="M0 0V7" stroke="#8998a0" opacity=".42" stroke-width="1.5"/></pattern>
+<pattern id="face" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0V7" stroke="#ff753d" opacity=".79" stroke-width="2"/></pattern>
+</defs>
+<rect x="0" y="0" width="1600" height="900" fill="#090c0e" stroke="none" />
+
+<g id="navigation">
+<g fill="#edf0ed" transform="translate(42 36) scale(0.74)">
+<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
+<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
+<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
+<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<path d="M155 30L155 63" stroke="#485256" stroke-width="1" />
+<text x="181" y="55" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="580">舰体姿态</text>
+<text x="305" y="54" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >ATTITUDE</text>
+<text x="618" y="53" fill="#a2acb0" font-size="15" text-anchor="start" class="cap" >T+</text>
+<text x="655" y="54" fill="#edf0ed" font-size="19" text-anchor="start" class="mono" >00:08:34.2</text>
+<path d="M806 33L806 61" stroke="#485256" stroke-width="1" />
+<path d="M838 40v14M845 40v14" stroke="#edf0ed" stroke-width="3" />
+<text x="862" y="53" fill="#edf0ed" font-size="16" text-anchor="start" class="" font-weight="450">暂停</text>
+<text x="929" y="53" fill="#a2acb0" font-size="17" text-anchor="start" class="mono" >1×</text>
+<path d="M1124 38h-7v7M1117 49v7h7M1129 56h7v-7M1136 45v-7h-7" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1147" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">聚焦</text>
+<text x="1193" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">SC-37</text>
+<path d="M1312 37v18h19M1312 55l12 -12" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1342" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">参考</text>
+<text x="1388" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">地球</text>
+<path d="M1490 32L1490 62" stroke="#485256" stroke-width="1" />
+<path d="M1531 40h24M1531 47h24M1531 54h24" stroke="#edf0ed" stroke-width="1.8" />
+</g>
+<rect x="45" y="138" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="60" y="151" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">当前航天器</text>
+<text x="316" y="151" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >VESSEL</text>
+<path d="M45 165L316 165" stroke="#485256" stroke-width="1" />
+<text x="43" y="228" fill="#edf0ed" font-size="46" text-anchor="start" class="mono" >SC-37</text>
+<text x="47" y="262" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >BODY FRAME</text>
+<text x="47" y="324" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">地心速度</text>
+<text x="314" y="325" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >7.38 km/s</text>
+<text x="47" y="368" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">船首与速度投影夹角</text>
+<text x="314" y="369" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >19.6°</text>
+<text x="47" y="412" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">滚转角</text>
+<text x="314" y="413" fill="#edf0ed" font-size="17" text-anchor="end" class="mono" >−12.0°</text>
+<rect x="45" y="489" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="60" y="502" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">受击回放</text>
+<text x="316" y="502" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >EVENT  02</text>
+<path d="M45 516L316 516" stroke="#485256" stroke-width="1" />
+<text x="45" y="561" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">受击面</text>
+<text x="314" y="562" fill="#ff753d" font-size="19" text-anchor="end" class="" font-weight="560">右舷后段</text>
+<text x="45" y="604" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">事件时间</text>
+<text x="314" y="605" fill="#edf0ed" font-size="16" text-anchor="end" class="mono" >T+ 00:08:34.2</text>
+<text x="45" y="647" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">记录状态</text>
+<text x="314" y="648" fill="#a2acb0" font-size="16" text-anchor="end" class="" font-weight="450">示例数据</text>
+<path d="M45 688L315 688" stroke="#2a3337" stroke-width="1" />
+<path d="M46 729L85 729" stroke="#edf0ed" stroke-width="1.5" />
+<text x="102" y="734" fill="#edf0ed" font-size="16" text-anchor="start" class="" font-weight="450">船首方向</text>
+<path d="M46 772L85 772" stroke="#9ec3d3" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="102" y="777" fill="#9ec3d3" font-size="16" text-anchor="start" class="" font-weight="450">速度方向</text>
+<path d="M45 817L1555 817" stroke="#2a3337" stroke-width="1" />
+<g id="body-projection">
+<path d="M356.13 614.79L1327.05 262.09" stroke="#485256" stroke-width="1" stroke-dasharray="4 7"/>
+<path d="M796 686.49L796 189.22" stroke="#485256" stroke-width="1" stroke-dasharray="3 7"/>
+<path d="M540.99 661.14L483.64 485.86L1176.44 295.29L1191.37 340.92Z" fill="#171e21" />
+<path d="M540.99 661.14L483.64 485.86L1176.44 295.29L1191.37 340.92L540.99 661.14" stroke="#79868d" stroke-width="1" />
+<path d="M633.9 615.39L582.61 458.63" stroke="#63737c" stroke-width="0.8" />
+<path d="M726.81 569.65L681.58 431.41" stroke="#63737c" stroke-width="0.8" />
+<path d="M819.72 523.9L780.55 404.19" stroke="#63737c" stroke-width="0.8" />
+<path d="M912.63 478.15L879.53 376.96" stroke="#63737c" stroke-width="0.8" />
+<path d="M1005.54 432.41L978.5 349.74" stroke="#63737c" stroke-width="0.8" />
+<path d="M1098.45 386.66L1077.47 322.52" stroke="#63737c" stroke-width="0.8" />
+<path d="M483.64 485.86L426.29 582.21L540.99 661.14Z" fill="#0b0f12" />
+<path d="M483.64 485.86L426.29 582.21L540.99 661.14L483.64 485.86" stroke="#6c7c85" stroke-width="1.4" />
+<path d="M1046.48 466.62L994.63 308.15L1182.05 290.99L1198.54 341.42Z" fill="#20292e" />
+<path d="M1046.48 466.62L994.63 308.15L1182.05 290.99L1198.54 341.42L1046.48 466.62" stroke="#c0cdd3" stroke-width="1.6" />
+<path d="M1122.51 404.02L1088.34 299.57" stroke="#63737c" stroke-width="0.8" />
+<path d="M1045.17 453.77L1195.07 339.65" stroke="#637985" stroke-width="1" />
+<path d="M1001.55 320.44L1180.6 295.42" stroke="#6e838a" stroke-width="0.85" />
+<path d="M994.63 308.15L942.78 395.26L1046.48 466.62Z" fill="#141b1f" />
+<path d="M994.63 308.15L942.78 395.26L1046.48 466.62L994.63 308.15" stroke="#c0cdd3" stroke-width="1.4" />
+<path d="M1013.02 460.12L970.6 330.46L992.23 322.6L1034.65 452.26Z" fill="#171e21" />
+<path d="M1013.02 460.12L970.6 330.46L992.23 322.6L1034.65 452.26L1013.02 460.12" stroke="#79868d" stroke-width="1" />
+<path d="M970.6 330.46L928.18 401.73L1013.02 460.12Z" fill="#0b0f12" />
+<path d="M970.6 330.46L928.18 401.73L1013.02 460.12L970.6 330.46" stroke="#6c7c85" stroke-width="1.4" />
+<path d="M791.45 593.47L722.31 382.18L971.4 314.32L1024.82 477.6Z" fill="#20292e" />
+<path d="M791.45 593.47L722.31 382.18L971.4 314.32L1024.82 477.6L791.45 593.47" stroke="#c0cdd3" stroke-width="1.6" />
+<path d="M869.24 554.85L805.34 359.56" stroke="#63737c" stroke-width="0.8" />
+<path d="M947.03 516.22L888.37 336.94" stroke="#63737c" stroke-width="0.8" />
+<path d="M790.12 577L1017.57 467.86" stroke="#637985" stroke-width="1" />
+<path d="M731.56 398L971.96 328.46" stroke="#6e838a" stroke-width="0.85" />
+<path d="M722.31 382.18L653.18 498.32L791.45 593.47Z" fill="#141b1f" />
+<path d="M722.31 382.18L653.18 498.32L791.45 593.47L722.31 382.18" stroke="#c0cdd3" stroke-width="1.4" />
+<path d="M765.12 592.15L701.49 397.66L722.31 394.63L782.8 579.51Z" fill="#171e21" />
+<path d="M765.12 592.15L701.49 397.66L722.31 394.63L782.8 579.51L765.12 592.15" stroke="#79868d" stroke-width="1" />
+<path d="M701.49 397.66L637.86 504.57L765.12 592.15Z" fill="#0b0f12" />
+<path d="M701.49 397.66L637.86 504.57L765.12 592.15L701.49 397.66" stroke="#6c7c85" stroke-width="1.4" />
+<path d="M598.13 693.24L514.07 436.32L701.49 387.48L772.19 603.58Z" fill="#20292e" />
+<path d="M598.13 693.24L514.07 436.32L701.49 387.48L772.19 603.58L598.13 693.24" stroke="#c0cdd3" stroke-width="1.6" />
+<path d="M685.16 648.41L607.78 411.9" stroke="#63737c" stroke-width="0.8" />
+<path d="M594.87 673.95L764.62 589.75" stroke="#637985" stroke-width="1" />
+<path d="M523.59 456.09L704.35 405.55" stroke="#6e838a" stroke-width="0.85" />
+<path d="M514.07 436.32L430.02 577.55L598.13 693.24Z" fill="#141b1f" />
+<path d="M514.07 436.32L430.02 577.55L598.13 693.24L514.07 436.32" stroke="#c0cdd3" stroke-width="1.4" />
+<path d="M567.19 674.94L498.06 463.64L514.07 454.43L585.56 672.93Z" fill="#171e21" />
+<path d="M567.19 674.94L498.06 463.64L514.07 454.43L585.56 672.93L567.19 674.94" stroke="#79868d" stroke-width="1" />
+<path d="M498.06 463.64L428.92 579.79L567.19 674.94Z" fill="#0b0f12" />
+<path d="M498.06 463.64L428.92 579.79L567.19 674.94L498.06 463.64" stroke="#6c7c85" stroke-width="1.4" />
+<path d="M546.89 710.3L463.62 455.78L498.06 441.01L582.9 700.33Z" fill="#20292e" />
+<path d="M546.89 710.3L463.62 455.78L498.06 441.01L582.9 700.33L546.89 710.3" stroke="#c0cdd3" stroke-width="1.6" />
+<path d="M541.6 692.33L576.42 682.33" stroke="#637985" stroke-width="1" />
+<path d="M470.8 475.93L504.32 461.97" stroke="#6e838a" stroke-width="0.85" />
+<path d="M463.62 455.78L380.34 595.69L546.89 710.3Z" fill="#141b1f" />
+<path d="M463.62 455.78L380.34 595.69L546.89 710.3L463.62 455.78" stroke="#c0cdd3" stroke-width="1.4" />
+<path d="M463.62 471.63L391.34 593.05L535.89 692.53L463.62 471.63" stroke="#a2acb0" stroke-width="1.2" />
+<path d="M463.62 496.53L408.63 588.92L518.61 664.6L463.62 496.53" stroke="#485256" stroke-width="1" />
+<path d="M463.62 544.06L441.62 581.01L485.61 611.29L463.62 544.06" stroke="#a2acb0" stroke-width="1" />
+<path d="M514.07 436.53L701.49 387.31" stroke="#edf0ed" stroke-width="3.2" />
+<path d="M722.31 382.31L971.4 314.29" stroke="#edf0ed" stroke-width="3.2" />
+<path d="M994.63 308.25L1182.05 290.75" stroke="#edf0ed" stroke-width="3.2" />
+<path d="M679.36 630.67L766.52 587.55L706.75 404.88L613.97 430.82Z" fill="#502a1f" />
+<path d="M679.36 630.67L766.52 587.55L706.75 404.88L613.97 430.82Z" fill="url(#face)" />
+<path d="M679.36 630.67L766.52 587.55L706.75 404.88L613.97 430.82L679.36 630.67" stroke="#ff753d" stroke-width="1.4" />
+<path d="M448.24 581.33L1174.78 317.4" stroke="#a9b6bb" stroke-width="1" stroke-dasharray="3 9"/>
+<path d="M1176.66 316.72L1317.27 265.64" stroke="#edf0ed" stroke-width="1.7" />
+<path d="M1327.05 262.09L1314.69 272.25L1315.62 266.24L1311.05 262.22Z" fill="#edf0ed" />
+<text x="1337.05" y="264.09" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">船首</text>
+<text x="1337.05" y="286.09" fill="#748188" font-size="14" text-anchor="start" class="cap" >−Z</text>
+<path d="M796 455L1147.73 164.39" stroke="#9ec3d3" stroke-width="1.8" stroke-dasharray="8 6"/>
+<path d="M1155.24 158.18L1147.53 171.05L1146.45 165.44L1141.15 163.33Z" fill="#9ec3d3" />
+<text x="1167.24" y="162.18" fill="#9ec3d3" font-size="17" text-anchor="start" class="" font-weight="450">地心速度</text>
+<circle cx="796" cy="455" r="6" stroke="#edf0ed" fill="#090c0e" stroke-width="1.3" />
+<path d="M785 455h22M796 444v22" stroke="#edf0ed" stroke-width="1" />
+<path d="M1170.08 319.11L1168.61 315.12L1167.09 311.14L1165.53 307.18L1163.93 303.24L1162.29 299.32L1160.6 295.41L1158.88 291.52L1157.11 287.65L1155.3 283.8L1153.45 279.97L1151.56 276.16L1149.62 272.37L1147.65 268.6L1145.64 264.85L1143.59 261.12L1141.49 257.42L1139.36 253.74L1137.19 250.08L1134.98 246.44L1132.73 242.83L1130.44 239.24L1128.12 235.68L1125.75 232.14L1123.35 228.63L1120.91 225.14L1118.44 221.68L1115.93 218.25L1113.38 214.84L1110.79 211.46L1108.17 208.11L1105.51 204.79L1102.82 201.49" stroke="#a2acb0" stroke-width="1.1" />
+<text x="1167.22" y="252.64" fill="#9ec3d3" font-size="15" text-anchor="start" class="mono" style="paint-order:stroke;stroke:#0b1012;stroke-width:6">19.6°</text>
+<path d="M824.03 353.08L824.03 271.08L758.03 271.08" stroke="#748188" stroke-width="1" />
+<text x="746.03" y="276.08" fill="#a2acb0" font-size="16" text-anchor="end" class="" font-weight="450">舰背</text>
+<text x="746.03" y="297.08" fill="#748188" font-size="14" text-anchor="end" class="cap" >+Y</text>
+<path d="M458.62 575.75L381.62 493.75L381.62 440.75" stroke="#748188" stroke-width="1" />
+<text x="381.62" y="425.75" fill="#a2acb0" font-size="16" text-anchor="middle" class="" font-weight="450">舰尾</text>
+<path d="M1008.03 713.18L703.87 524.66" stroke="#ff753d" stroke-width="2.1" />
+<path d="M695.03 519.18L710.67 522.59L705.37 525.58L705.04 531.66Z" fill="#ff753d" />
+<circle cx="695.03" cy="519.18" r="6" stroke="#ff753d" fill="#090c0e" stroke-width="1.7" />
+<text x="1024.03" y="717.18" fill="#ff753d" font-size="17" text-anchor="start" class="" font-weight="450">来向</text>
+</g>
+<rect x="1284" y="433" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="1299" y="446" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">固定尾视</text>
+<text x="1554" y="446" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >AFT VIEW</text>
+<path d="M1284 460L1554 460" stroke="#485256" stroke-width="1" />
+<path d="M1417 535L1339 660L1495 660L1417 535" stroke="#edf0ed" stroke-width="1.6" />
+<path d="M1417 535L1495 660" stroke="#ff753d" stroke-width="4" />
+<path d="M1417 556.28L1360.84 646.28L1473.16 646.28L1417 556.28" stroke="#748188" stroke-width="1" />
+<path d="M1409 611h16M1417 603v16" stroke="#a2acb0" stroke-width="1" />
+<text x="1417" y="512" fill="#a2acb0" font-size="16" text-anchor="middle" class="" font-weight="450">背</text>
+<text x="1417" y="690" fill="#a2acb0" font-size="16" text-anchor="middle" class="" font-weight="450">腹</text>
+<text x="1314" y="606" fill="#a2acb0" font-size="16" text-anchor="middle" class="" font-weight="450">左舷</text>
+<text x="1519" y="606" fill="#ff753d" font-size="16" text-anchor="middle" class="" font-weight="450">右舷</text>
+<path d="M1538 620L1480.8 620" stroke="#ff753d" stroke-width="1.6" />
+<path d="M1473 620L1484.31 616L1482.12 620L1484.31 624Z" fill="#ff753d" />
+<rect x="43" y="835" width="24" height="24" fill="none" stroke="#485256" />
+<text x="55" y="853" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >V</text>
+<text x="81" y="853" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">切换视角</text>
+<rect x="213" y="835" width="24" height="24" fill="none" stroke="#485256" />
+<text x="225" y="853" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >G</text>
+<text x="251" y="853" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">显示轴线</text>
+<rect x="388" y="835" width="39" height="24" fill="none" stroke="#485256" />
+<text x="407.5" y="853" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >Esc</text>
+<text x="443" y="853" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">返回轨道</text>
+<text x="1392" y="852" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >EVENT REPLAY</text>
+</svg>

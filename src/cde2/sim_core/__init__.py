@@ -1,4 +1,4 @@
-"""Thin Python bindings and Web compatibility bridge for the C++ sim_core engine."""
+"""Thin Python bindings and display bridge for the C++ sim_core engine."""
 
 from .bindings import (
     AdaptivePredictionResult,
@@ -17,7 +17,7 @@ from .bindings import (
     StepStats,
     load_sim_core,
 )
-from .web_bridge import WebDisplayBridge
+from .display_bridge import DisplayBridge
 from .maneuver_compiler import CompiledPlan, PlanPreview, compile_plan
 
 __all__ = [
@@ -38,6 +38,6 @@ __all__ = [
     "SimCoreWorld",
     "SpawnDesc",
     "StepStats",
-    "WebDisplayBridge",
+    "DisplayBridge",
     "load_sim_core",
 ]

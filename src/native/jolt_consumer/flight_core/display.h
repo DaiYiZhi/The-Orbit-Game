@@ -1,7 +1,7 @@
 #pragma once
-// Dashboard-only diagnostics. These values never authorize contact or collision.
+// Gateway-only diagnostics. These values never authorize contact or collision.
 // REBOUND provides relative-state magnitudes; the compatibility adapter keeps
-// the dashboard's eccentricity vector, circular angles and unbound/null rules.
+// the gateway's eccentricity vector, circular angles and unbound/null rules.
 inline void display_orbit(decltype(&reb_orbit_from_particle_err) orbit_fn,
                           const double* row,const double* center,double g,double* out) noexcept {
     const double nan=std::numeric_limits<double>::quiet_NaN();

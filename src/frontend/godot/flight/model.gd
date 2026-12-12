@@ -1,11 +1,16 @@
 extends RefCounted
 const Geo = preload("res://flight/geometry.gd")
-const Stream = preload("res://flight/stream.gd")
+const Session = preload("res://flight/session.gd")
 signal changed
 signal notice(value: String)
-var feed = Stream.new()
-var live := false
-var mode := 0
+var session := Session.new()
+var feed = session.feed
+var live: bool:
+	get: return session.streaming()
+var sky_open := false
+var docking := false
+var engagement := false
+var plot = preload("res://flight/relative_plot.gd").new()
 var edit_pose := false
 var grid := true
 var inertial := false
@@ -13,7 +18,6 @@ var selected := ""
 var reference := ""
 var partner := ""
 var pilot := ""
-var burn_reference := ""
 var review = preload("res://flight/review.gd").new()
 var pending_point := ""
 var pending_direction := Vector3.ZERO
@@ -31,23 +35,10 @@ var port_frame: Basis
 var port_origin: Vector3
 
 var example := {}
-var history := PackedVector3Array()
-var future := PackedVector3Array()
-var preview_line := PackedVector3Array()
-var preview_node := {}
-var preview_id := ""
-var preview_epoch := 0.0
-var token := ""
-var commit_id := ""
-var request_start := 0
-var revision := 0
-var context := 0
 var horizon := 7200.0
 var last_history := -INF
 var last_future := -INF
 var forecast_dirty := false
-var active_draft := {}
-var fuel := ""
 var events: Array[String] = []
 var track_request := ""
 var subscribed_ids := []
@@ -82,6 +73,33 @@ func _init() -> void:
 	feed.forecast_changed.connect(refresh_track)
 	feed.message.connect(on_message)
 	feed.lost.connect(on_loss)
+
+
+func end_session() -> void:
+	session.close()
+	playing = false
+	sky_open = false
+	docking = false
+	engagement = false
+	plot.reset()
+	port_view = false
+	edit_pose = false
+	previous_ref = ""
+	inertial = false
+	grid = true
+	horizon = 7200.
+	offset = 0.
+	delta = 20.
+	burn = Vector3.UP
+	example.clear()
+	_practice.clear()
+
+
+func begin_session(id: String, scene: Dictionary, shared_port: int) -> String:
+	var error := session.open(id,scene,shared_port)
+	if error.is_empty() and session.source==Session.Source.TUTORIAL:
+		configure_practice(scene)
+	return error
 
 
 func configure_practice(scene: Dictionary) -> void:
@@ -134,30 +152,20 @@ func is_ship(key: String) -> bool:
 	return tags.get("dynamic",false) or tags.get("group","") in ["ship","probe"] or key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[])
 
 
+func visual_color(key: String, field: String, fallback: Color) -> Color:
+	var metadata: Dictionary = feed.bodies.get(key,{}).get("visual",{})
+	return Color.from_string(metadata.get(field,""),fallback)
+
+
 func radius(key: String) -> float:
 	var info: Dictionary = feed.info
 	return float(feed.bodies.get(key,{}).get("r",0.0))*feed.scale*float(info.get("position_scale",1.0))/maxf(1e-30,float(info.get("radius_scale",info.get("position_scale",1.0))))
 
 
 func reset_geometry() -> void:
-	history.clear()
-	future.clear()
 	last_history = -INF
 	last_future = -INF
 	forecast_dirty = true
-	invalidate()
-
-
-func invalidate() -> void:
-	revision += 1
-	review.legacy = {}
-	if not local():
-		review.draft = {}
-		review.nodes = []
-	preview_line.clear()
-	preview_id = ""
-	preview_node = {}
-	token = ""
 
 
 func on_loss() -> void:
@@ -174,15 +182,13 @@ func on_loss() -> void:
 	hull_radii.clear()
 	reset_geometry()
 	review = preload("res://flight/review.gd").new()
-	fuel = ""
 	pilot = ""
 	selected = ""
 	partner = ""
 	pending_point = ""
-	burn_reference = ""
 	reference = ""
 	instance = ""
-	commit_id = ""
+	plot.reset()
 	event_log.clear()
 	events.clear()
 	changed.emit()
@@ -214,10 +220,9 @@ func on_catalog() -> void:
 			world_ids.append(key)
 	for key in feed.order:
 		titles[key] = label(key)
-	context = int(feed.info.get("context_revision",0))
 	if fresh:
 		reference = str(feed.info.get("scene",{}).get("reference","earth"))
-	for role in ["selected","pilot","partner","reference","burn_reference"]:
+	for role in ["selected","pilot","partner","reference"]:
 		if get(role)!="" and not feed.bodies.has(get(role)):
 			if not fresh:
 				notice.emit("对象已离开本局 · "+get(role))
@@ -242,23 +247,17 @@ func role(kind: String, id: String) -> void:
 			review.selection_track = id if fleet and ships.has(id) else ""
 		"reference":
 			reference = id
-			if not preview_node.is_empty() and (review.draft.is_empty() or (id!="" and not review.draft.has(id))):
-				invalidate()
-				notice.emit("缺少该参考系的预测，请重新预览")
-			else:
-				preview_line.clear()
 		"target": partner = id
 		"pilot":
 			if id!="" and not controllable.has(id):
 				return
 			if pilot!=id:
-				invalidate()
 				pending_point = ""
-				fuel = ""
 				pilot = id
-				burn_reference = primary(id)
 				if id!="":
 					_watch(id)
+					if not local():
+						feed.command("maneuver.status",{"body_id":id})
 		"track":
 			if review.watched.has(id):
 				review.watched.erase(id)
@@ -269,7 +268,7 @@ func role(kind: String, id: String) -> void:
 	if kind in ["pilot","target"] and local():
 		feed.command("flight.roles",{"pilot":pilot,"target_id":partner})
 	tracks_dirty = true
-	if kind in ["reference","pilot","track"] or (fleet and kind=="select"):
+	if kind in ["reference","pilot","track"] or (engagement and kind=="target") or (fleet and kind=="select"):
 		refresh_track()
 
 
@@ -288,9 +287,14 @@ func _watch(id: String) -> void:
 
 func forecast_ids(focus := "") -> Array:
 	if not fleet:
-		return review.watched.keys()
+		var ids: Array = review.watched.keys()
+		if engagement:
+			for id in [partner,plot.anchor,plot.primary]:
+				if id!="" and not ids.has(id):
+					ids.append(id)
+		return ids
 	var result: Array[String] = []
-	for id in [pilot,partner,reference,selected,focus]:
+	for id in [pilot,partner,plot.anchor,plot.primary,reference,selected,focus]:
 		if id!="" and is_ship(id) and not result.has(id):
 			result.append(id)
 	var watched: Array = review.watched.keys()
@@ -333,7 +337,7 @@ func sync_tracks(focus := "") -> void:
 
 
 func local() -> bool:
-	return live and not feed.scene.is_empty()
+	return session.source==Session.Source.LOCAL
 
 
 func primary(id: String) -> String:
@@ -342,20 +346,22 @@ func primary(id: String) -> String:
 		return key
 	if feed.bodies.get(reference,{}).get("m",0)>0:
 		return reference
-	return "earth" if feed.slots.has("earth") else ""
+	if feed.slots.has("earth"):
+		return "earth"
+	for body_id in world_ids:
+		if float(feed.bodies[body_id].get("m",0))>0.:
+			return body_id
+	return ""
 
 
 func on_state() -> void:
 	if not feed.ready:
 		return
 	if feed.frame.get("origin_changed",false):
-		invalidate()
 		review.draft = {}
 		review.nodes = []
 		review.current()
 		forecast_dirty = true
-	if feed.clock != preview_epoch and (not token.is_empty() or not preview_id.is_empty()):
-		invalidate()
 	if is_finite(review.pinned) and last_history<review.pinned and feed.clock>=review.pinned:
 		notice.emit("已到达固定预览时刻")
 		review.current()
@@ -378,11 +384,6 @@ func refresh_track() -> void:
 	last_future = feed.clock
 	forecast_dirty = false
 	review.rebuild(self)
-	future.clear()
-	for group in review.groups:
-		if group.branch=="base" and group.id==pilot:
-			future = group.points
-			break
 
 
 func on_message(p: Dictionary) -> void:
@@ -401,105 +402,15 @@ func on_message(p: Dictionary) -> void:
 		event_log.resize(mini(64,event_log.size()))
 		if event.kind!="point":
 			notice.emit(str(event.get("reason","已锁定" if event.kind=="locked" else event.kind))+"   "+", ".join(event.get("bodies",[])))
-	if kind == "maneuver_state":
-		if p.get("stream_instance_id","") != instance:
-			return
-		if int(p.get("context_revision",context)) != context:
-			context = int(p.context_revision)
-			forecast_dirty = true
-			invalidate()
-		for c in p.get("crafts",[]):
-			if c.get("body_id") == pilot and c.get("fuel_mass_kg") != null:
-				fuel = "燃料 %.2f kg  %s" % [c.fuel_mass_kg,c.get("status","")]
-	if kind == "command_ack" and not p.get("ok",true):
-		if p.get("request_id") == preview_id:
-			invalidate()
-		if p.get("request_id") == commit_id:
-			commit_id = ""
-	if kind == "runtime_timing" and not paused():
-		invalidate()
 	if kind in ["flight.event","maneuver_event","sim_core_events","runtime_seek","add_body_result","future_settings"]:
 		events.push_front("%.2f s   %s" % [feed.clock, str(p.get("event",p.get("events",kind))).left(130)])
 		events.resize(mini(events.size(),35))
-	var id := str(p.get("request_id",""))
-	if not id.is_empty() and id == commit_id and kind == "maneuver_result":
-		commit_id = ""
-		notice.emit("运行时已接受机动" if p.get("ok",false) else str(p.get("error","提交失败")))
-		changed.emit()
-		return
-	if kind in ["sim_core_ack","runtime_timing","command_ack","add_body_result","future_settings"] and p.get("ok",true) == false:
+	if kind in ["sim_core_ack","runtime_timing","command_ack","add_body_result","future_settings","body_visuals"] and p.get("ok",true) == false:
 		notice.emit(str(p.get("error","请求未生效")))
-	if kind != "maneuver_result" or id.is_empty() or id != preview_id or p.get("queued",false) or p.get("progress",false):
-		return
-	if p.get("stream_instance_id","") != instance or p.get("body_id","") != pilot or p.get("command") != "maneuver.preview":
-		return
-	preview_id = ""
-	if not p.get("ok",false):
-		notice.emit(str(p.get("error","预览失败")))
-		return
-	var result: Dictionary = p.get("preview",{})
-	var paths: Dictionary = result.get("tracks_m",{})
-	if not paused() or feed.clock != preview_epoch or int(p.get("context_revision",-1)) != context or int(p.get("edit_revision",revision)) != revision or not result.get("complete",false) or not feed.matches_preview(result):
-		notice.emit("预览已失效，请重新预览")
-		return
-	if not paths.has(pilot) or not paths.has(reference) or paths[pilot].size() != paths[reference].size() or result.get("nodes",[]).is_empty():
-		notice.emit("缺少飞船或参考体预测")
-		return
-	for i in paths[pilot].size():
-		preview_line.append(Stream.relative_rows(paths[pilot][i],0,paths[reference][i],0,1.0))
-	preview_node = result.nodes[0]
-	if result.has("times_s"):
-		review.draft = preload("res://flight/sampling.gd").preview_tracks(result)
-		review.nodes = result.nodes
-		refresh_track()
-	else:
-		review.legacy = paths
-	token = str(p.preview_token) if p.get("preview_token") else ""
-	notice.emit("预览完成 · 请核对轨道后再确认")
-	changed.emit()
 
 
 func paused() -> bool:
 	return feed.ready and feed.timing.get("paused",false)
-
-
-func can_plan() -> bool:
-	var caps = feed.info.get("maneuver_capabilities",{})
-	return feed.ready and feed.metric and not instance.is_empty() and pilot != burn_reference and caps.get("enabled",false) and pilot in caps.get("target_ids",[]) and float(feed.bodies.get(burn_reference,{}).get("m",0)) > 0
-
-
-func request_preview() -> void:
-	if not live or not can_plan() or not paused() or delta<=0 or not commit_id.is_empty():
-		notice.emit("请选择可机动飞船和引力参考体，并等待运行时暂停")
-		return
-	invalidate()
-	var segment := {"id":"impulse-1","kind":"impulse","start_s":offset,"duration_s":0,
-			"isp_s":300,"delta_v_m_s":delta,"direction":{"mode":"frame","frame":"RTN",
-			"reference_body_id":burn_reference,"vector":[burn.x,burn.y,burn.z]}}
-	var plan := {"schema":"cde2.maneuver-plan.v1", "id":"flight-%s"%Time.get_ticks_usec(),
-			"name":"Godot · N01","revision":1,"body_id":pilot,
-			"scene_frame":feed.info.maneuver_capabilities.scene_frame,"segments":[segment]}
-	preview_epoch = feed.clock
-	request_start = Time.get_ticks_msec()
-	preview_id = feed.command("maneuver.preview",{"body_id":pilot,"plan":plan,
-			"effective_time_s":preview_epoch,"horizon_s":maxf(offset+600,minf(horizon,86400)),
-			"reference_body_id":burn_reference,"view_reference_body_id":reference,
-			"samples":360,"edit_revision":revision,"selected_node_id":"impulse-1"})
-	notice.emit("请求已发送 · 等待运行时预览" if not preview_id.is_empty() else "当前未连接")
-
-
-func can_confirm() -> bool:
-	return live and can_plan() and paused() and preview_epoch == feed.clock and not token.is_empty() and commit_id.is_empty()
-
-
-func confirm(expected: String) -> void:
-	if not can_confirm() or expected != token:
-		notice.emit("预览已失效")
-		return
-	commit_id = feed.command("maneuver.commit",{"body_id":pilot,"preview_token":token})
-	invalidate()
-	notice.emit("等待运行时确认" if not commit_id.is_empty() else "提交失败")
-	changed.emit()
 
 
 func refresh_example() -> void:
@@ -507,22 +418,17 @@ func refresh_example() -> void:
 		example = Geo.practice(offset,burn*delta,previous_ref=="earth",solar.moon_position,solar.lunar_velocity)
 
 
-func set_selection(key: String, ref: String) -> void:
+func practice_reference(ref: String) -> void:
 	if live:
-		role("select",key)
-		role("reference",ref)
-	else:
-		previous_ref = ref
-		refresh_example()
+		return
+	previous_ref = ref
+	refresh_example()
 	changed.emit()
 
 
 func node_frame() -> Basis:
 	if not live:
 		return Geo.orbit(offset)
-	if preview_node.get("basis_rtn"):
-		var v = preview_node.basis_rtn
-		return Basis(Vector3(v[0][0],v[0][1],v[0][2]),Vector3(v[1][0],v[1][1],v[1][2]),Vector3(v[2][0],v[2][1],v[2][2]))
 	var key := pilot if pilot!="" else selected
 	var ref := primary(key)
 	if local():
@@ -531,9 +437,9 @@ func node_frame() -> Basis:
 
 
 func axes() -> Basis:
-	if mode == 2 and not live:
+	if port_view and not live:
 		return port_frame
-	if mode == 2 or inertial:
+	if inertial:
 		return Basis.IDENTITY
 	if not live and previous_ref == "earth":
 		var b := Geo.orbit(offset)
@@ -574,10 +480,12 @@ func body() -> Basis:
 
 func command_direction(v: Vector3, align := false) -> void:
 	if not live:
+		var editing := edit_pose
 		edit_pose = true
 		set_direction(v)
+		edit_pose = editing
 		return
-	if pilot=="" or not local() or not review.event_frame.is_empty() or attitude(pilot).is_empty():
+	if pilot=="" or not local() or is_finite(review.time()) or not review.event_frame.is_empty() or not feed.replay.is_empty() or not attitude(pilot).has("q"):
 		notice.emit("当前仅可观察")
 		return
 	point_sequence += 1
@@ -617,7 +525,6 @@ func set_angles(value: Vector3) -> void:
 		if frame.determinant()<0.5:
 			return
 		burn = (frame.transposed()*-b.z).normalized()
-		invalidate()
 		refresh_example()
 
 
@@ -640,10 +547,7 @@ func pair_ready() -> bool:
 
 
 func advance(dt: float) -> void:
-	if not preview_id.is_empty() and Time.get_ticks_msec()-request_start > 45000:
-		invalidate()
-		notice.emit("预览超时，请重试")
-	if not live and playing and mode == 2:
+	if not live and playing and docking:
 		if velocity.z < 0:
 			dt = minf(dt,maxf(0,-tip().z/velocity.z))
 		elapsed += dt

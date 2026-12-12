@@ -160,7 +160,7 @@ func run() -> void:
 		var t: float = shot[0]
 		if not await wait_for(func(): return win.feed.clock>=t,shot[1],60000):
 			return
-		if win.model.mode!=(0 if t<10. else 2):
+		if win.field.track_pair!=(t>=10.):
 			fail("Unexpected camera for "+shot[1])
 			return
 		if t<10. and win.field.focus!=shot[1].get_slice("-",2):

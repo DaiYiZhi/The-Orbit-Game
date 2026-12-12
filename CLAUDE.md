@@ -45,13 +45,13 @@ first-party pytest file as its own process, and runs `tests/native/test_e2e_tcp.
 
 ## Architecture overview
 
-Process topology (all on `127.0.0.1`, started by the Operator's `workflow.startDemo`):
+Process topology (all on `127.0.0.1`, started by the Operator's `workflow.startPhysicsDemo`):
 
 ```text
 Operator (cde2.operator, :8787)  supervises everything below; owns config-v4 and process ownership records
 
 cde2.streams.rebound (one live simulation, control :7778)
-  -> TCP JSONL :7777 -> cde2.dashboard (:8788, WebSocket /ws) -> browser
+  -> TCP JSONL :7777 -> cde2.gateway (:8788, WebSocket /ws) -> Godot
   -> binary catalog and physical samples :7780 -> JoltConsumer (C++) -> collision logs
 ```
 
@@ -63,16 +63,14 @@ cde2.streams.rebound (one live simulation, control :7778)
 - `src/native/jolt_consumer/`: `JoltConsumer.cpp`, the Jolt collision authority. `flight_core/` is a separately
   configured C++ numerical library (IAS15 flight/rail/plan math) loaded from Python. It is built separately so it
   doesn't inherit Jolt's float-optimization flags.
-- `src/cde2/dashboard/`: JSONL ingest (`feed.py`), grouping, orbital enrichment, and the aiohttp server. The per-client
+- `src/cde2/gateway/`: JSONL ingest (`feed.py`), grouping, orbital enrichment, and the aiohttp server. The per-client
   bounded outbox coalesces `state`, `maneuver_state`, and `future_trails` snapshots but never reorders or drops
   init/seek/event/ack messages.
 - `src/cde2/runtime/`: shared helpers for logical path resolution (`paths.py` maps `examples/`, `resources/`, `data/`,
-  `temp/ephemeris/`, and `bin/` prefixes), time basis, timing, and the `CDE2FT1` binary future-trail wire format.
-- `src/frontend/`: one Vite project with two entry points, `index.html` (Dashboard, `src/`) and `operator.html`
-  (Operator, `src/operator/`). Dashboard state lives in Pinia stores: `stream` (WebSocket, worker, reconnect),
-  `workspace` (layout and persistence), `runtime` (timing, seek, maneuver, create-body), and `events`. Components must
-  send commands through `useStreamStore().sendCommand()`, never raw WebSocket payloads. Pure logic, such as maneuver
-  geometry and projection, lives in `src/domain/`. Panels are registered through `PANEL_MANIFEST`.
+  `temp/ephemeris/`, and `bin/` prefixes), time basis, timing, and binary future-trail formats FT1, FT2 and FT3.
+- `src/frontend/godot/` owns flight sessions, rendering and maneuver interaction.
+  Vite builds only `operator.html` from `src/frontend/src/operator/`. The launcher
+  manages processes and saved configuration. The gateway serves only `/health` and `/ws`.
 - `tools/build/dev.py` implements the WSL side of sync/build/test. `tools/wsl/run.ps1` and `tools/wsl/dev.sh` select
   the distro and environment. `tools/runtime/` assembles and launches the immutable payload.
 

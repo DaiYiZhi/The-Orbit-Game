@@ -2,8 +2,7 @@
 import importlib.util
 import math
 from pathlib import Path
-import shutil
-import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -97,14 +96,14 @@ def test_complete_chunk_contract_and_fault_injection():
             check.accept(damaged)
 
 
-def test_load_profile_contains_closed_loop_and_stable_connection_controls():
+def test_load_profile_keeps_closed_loop_and_production_transport():
     import json
     profile = json.loads((Path(__file__).resolve().parents[2] / "tools/benchmarks/orbital_validation.json").read_text())
     cases = profile["profiles"]["Standard"]["cases"]
     closed = next(case for case in cases if case["id"] == "service-closed-loop")
-    stable = next(case for case in cases if case["id"] == "browser-stable")
+    live = next(case for case in cases if case["id"] == "live-stream-burst")
     assert closed["arrival_mode"] == "closed_loop"
-    assert stable["reconnect"] is False
+    assert live["kind"] == "live_runtime"
 
 
 @pytest.mark.parametrize("mode,rate", [("open_loop", 100), ("closed_loop", 100), ("open_loop", 10)])
@@ -193,38 +192,18 @@ def test_missing_final_or_coverage_cannot_be_complete():
         check.accept(final())
 
 
-def test_browser_probe_distinguishes_current_partial_geometry_from_confirmable_completion():
-    """Execute the same JS classifier installed in production-browser probes."""
-    node = shutil.which("node")
-    assert node, "Managed Node is required; browser contract coverage must not silently skip"
-    module = (Path(__file__).resolve().parents[2] / "tools/benchmarks/orbital_validation_browser_contract.mjs").as_uri()
-    script = """
-import { presentationState, validateCoverage } from MODULE;
-import assert from 'node:assert/strict';
-const latest = {revision: 9};
-const partial = {displayPreview:{edit_revision:9,complete:false},predictionFeedback:{desiredRevision:9},previewStale:true,canConfirm:false};
-assert.deepEqual(presentationState(partial, latest, true), {revision:9,current:true,full:false,regressed:false});
-const complete = {...partial,displayPreview:{edit_revision:9,complete:true},previewStale:false,canConfirm:true};
-assert.equal(presentationState(complete,latest,true).full,true);
-// Inject an old response, a newly edited request, missing geometry and an old token.
-assert.equal(presentationState({...partial,displayPreview:{edit_revision:8,complete:true}},latest,true).current,false);
-assert.equal(presentationState({...partial,predictionFeedback:{desiredRevision:10}},latest,true).current,false);
-assert.equal(presentationState(complete,latest,false).current,false);
-assert.equal(presentationState({...complete,canConfirm:false},latest,true).full,false);
-assert.equal(presentationState({...complete,previewStale:true},latest,true).full,false);
-assert.equal(presentationState(complete,latest,true,10).regressed,true);
-// A nonzero live epoch must cover initial_t + horizon, not horizon alone.
-const block = {times_s:[100,160,220],tracks_m:{ship:[[1,0,0],[2,0,0],[3,0,0]],earth:[[0,0,0],[0,0,0],[0,0,0]]},velocities_m_s:{ship:[[1,0,0],[1,0,0],[1,0,0]],earth:[[0,0,0],[0,0,0],[0,0,0]]}};
-const snapshot = {...complete,plan:{body_id:'ship'},samples:3,horizon:120,displayPreview:{...complete.displayPreview,
-  time_s:100,coverage_start_s:100,coverage_end_s:220,requested_end_s:220,trajectory_chunks:[block]}};
-const wire = {purpose:'confirm',body_id:'ship',reference_body_id:'earth',edit_revision:9,samples:3,horizon_s:120};
-const spec = {samples:3,horizon_s:120}, ids = ['ship','earth'];
-assert.deepEqual(validateCoverage(snapshot,wire,spec,ids).errors,[]);
-assert.equal(validateCoverage(snapshot,wire,spec,ids).actual.horizon_s,120);
-assert.ok(validateCoverage(snapshot,wire,{...spec,samples:4},ids).errors.length);
-assert.ok(validateCoverage(snapshot,wire,{...spec,horizon_s:121},ids).errors.length);
-assert.ok(validateCoverage(snapshot,{...wire,edit_revision:8},spec,ids).errors.length);
-assert.ok(validateCoverage(snapshot,wire,spec,[...ids,'missing']).errors.length);
-assert.ok(validateCoverage({...snapshot,displayPreview:{...snapshot.displayPreview,coverage_end_s:220.000001}},wire,spec,ids).errors.length);
-""".replace("MODULE", repr(module))
-    subprocess.run([node, "--input-type=module", "-e", script], check=True, capture_output=True, text=True, timeout=10)
+def test_live_runtime_validates_reconnected_gateway_and_real_streamer(tmp_path):
+    spec = {"id": "live-short", "kind": "live_runtime", "crafts": 2, "horizon_s": 120,
+            "samples": 32, "duration_s": .15, "rate_hz": 10, "telemetry_s": .1, "drain_timeout_s": 15}
+    result = load.run_case(spec, tmp_path, time.monotonic() + 30)
+    assert result["execution_status"] == "completed"
+    assert result["checks"]["accuracy"]["status"] == "not_evaluated"
+    assert result["actual"]["transport_reconnect"]
+    assert result["actual"]["telemetry_packets"] >= 2
+    assert result["actual"]["spacecraft"] == 2
+    assert result["actual"]["epoch_s"] > 0
+    metrics = result["metrics"]
+    assert metrics["measurement_layer"] == "streamer_tcp_gateway_websocket"
+    assert metrics["counts"]["offered"] == 2 and metrics["counts"]["completed"] >= 1
+    latency = metrics["load_samples"][0]
+    assert 0 <= latency["latest_first_valid_latency_ms"] <= latency["latest_result_latency_ms"]

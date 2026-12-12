@@ -372,7 +372,7 @@ def test_cancelled_start_finishes_spawn_and_stops_exact_run(tmp_path: Path) -> N
         supervisor.log = blocking_log  # type: ignore[method-assign]
         try:
             start_task = asyncio.create_task(
-                supervisor.start("dashboard", spec, config, 1, "preview")
+                supervisor.start("gateway", spec, config, 1, "preview")
             )
             await asyncio.wait_for(entered.wait(), timeout=3.0)
             start_task.cancel()
@@ -382,7 +382,7 @@ def test_cancelled_start_finishes_spawn_and_stops_exact_run(tmp_path: Path) -> N
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await start_task
-            record = supervisor.record("dashboard")
+            record = supervisor.record("gateway")
             assert record is not None
             await _wait_until(
                 lambda: record.state == "stopped",
@@ -446,7 +446,7 @@ def test_cancelled_start_cleanup_does_not_stop_concurrent_same_command_claim(
         supervisor._stop_lifecycle = blocking_stop_lifecycle  # type: ignore[method-assign]
         try:
             cancelled_start = asyncio.create_task(
-                supervisor.start("dashboard", spec, config, 1, "preview")
+                supervisor.start("gateway", spec, config, 1, "preview")
             )
             await asyncio.wait_for(spawn_entered.wait(), timeout=3.0)
             cancelled_start.cancel()
@@ -456,7 +456,7 @@ def test_cancelled_start_cleanup_does_not_stop_concurrent_same_command_claim(
             await asyncio.wait_for(cleanup_entered.wait(), timeout=3.0)
 
             concurrent_start = asyncio.create_task(
-                supervisor.start("dashboard", spec, config, 1, "preview")
+                supervisor.start("gateway", spec, config, 1, "preview")
             )
             await asyncio.sleep(0.05)
             release_cleanup.set()
@@ -466,7 +466,7 @@ def test_cancelled_start_cleanup_does_not_stop_concurrent_same_command_claim(
             claimed, _ = await asyncio.wait_for(concurrent_start, timeout=5.0)
             await asyncio.wait_for(cleanup_finished.wait(), timeout=5.0)
 
-            assert supervisor.record("dashboard") is claimed
+            assert supervisor.record("gateway") is claimed
             assert claimed.state in ("starting", "running", "ready")
             assert claimed.process is not None and claimed.process.returncode is None
         finally:
@@ -557,7 +557,7 @@ def test_cancelled_config_commit_keeps_disk_and_memory_in_sync(tmp_path: Path) -
         controller.store.save = blocking_save  # type: ignore[method-assign]
         try:
             changed = copy.deepcopy(controller.config.to_dict())
-            changed["dashboard"]["webPort"] = "9001"
+            changed["gateway"]["port"] = "9001"
             update_task = asyncio.create_task(
                 controller.update_config(controller.revision, changed)
             )
@@ -568,7 +568,7 @@ def test_cancelled_config_commit_keeps_disk_and_memory_in_sync(tmp_path: Path) -
             await asyncio.sleep(0.01)
 
             next_config = copy.deepcopy(controller.config.to_dict())
-            next_config["dashboard"]["webPort"] = "9002"
+            next_config["gateway"]["port"] = "9002"
             second_update_task = asyncio.create_task(
                 controller.update_config(0, next_config)
             )
@@ -584,7 +584,7 @@ def test_cancelled_config_commit_keeps_disk_and_memory_in_sync(tmp_path: Path) -
 
             stored = controller.store.load()
             assert controller.revision == stored.revision == 1
-            assert controller.config.dashboard.web_port == stored.config.dashboard.web_port == 9001
+            assert controller.config.gateway.port == stored.config.gateway.port == 9001
         finally:
             release.set()
             if entered.is_set():
@@ -617,7 +617,7 @@ def test_authenticated_api_shapes_revision_conflict_and_safe_stop(tmp_path: Path
             assert bootstrap["schemaVersion"] == 4
             assert bootstrap["config"]["runtimeProfile"] == "wsl"
             assert isinstance(bootstrap["previews"]["commands"], list)
-            assert {"key", "state", "runId"} <= bootstrap["processes"]["dashboard"].keys()
+            assert {"key", "state", "runId"} <= bootstrap["processes"]["gateway"].keys()
             assert "jolt_build" in bootstrap["processes"]
             assert "jolt_streamer" not in bootstrap["processes"]
             assert bootstrap["operatorInstance"]["id"]
@@ -632,13 +632,13 @@ def test_authenticated_api_shapes_revision_conflict_and_safe_stop(tmp_path: Path
             assert root_page.headers["Cache-Control"] == "no-store"
 
             invalid = copy.deepcopy(bootstrap["config"])
-            invalid["dashboard"]["webPort"] = "not-a-port"
+            invalid["gateway"]["port"] = "not-a-port"
             response = await client.post(
                 "/api/operator/v1/preview", headers=headers, json={"config": invalid}
             )
             preview = await response.json()
             assert response.status == 200
-            assert any(issue["path"] == "dashboard.webPort" for issue in preview["issues"])
+            assert any(issue["path"] == "gateway.port" for issue in preview["issues"])
 
             response = await client.put(
                 "/api/operator/v1/config",
@@ -681,7 +681,7 @@ def test_operator_serves_versioned_frontend_from_static_root_environment(
         artifact = tmp_path / "frontend-artifact"
         assets = artifact / "assets"
         assets.mkdir(parents=True)
-        (artifact / "index.html").write_text("<html>dashboard build</html>", encoding="utf-8")
+
         (artifact / "operator.html").write_text(
             "<html><body><p>versioned operator build</p></body></html>",
             encoding="utf-8",
@@ -722,7 +722,7 @@ def test_operator_rejects_incomplete_static_root_environment(
 ) -> None:
     artifact = tmp_path / "incomplete-frontend"
     artifact.mkdir()
-    (artifact / "index.html").write_text("<html></html>", encoding="utf-8")
+
     monkeypatch.setenv("CDE2_STATIC_ROOT", str(artifact))
     with pytest.raises(ValueError, match=r"CDE2_STATIC_ROOT.*operator\.html"):
         create_operator_app(ROOT, config_path=tmp_path / "config.json")
@@ -804,7 +804,7 @@ def test_static_asset_alias_and_host_origin_guard(
             '<!doctype html><html><head></head><body><script src="/static/assets/operator-test.js"></script></body></html>',
             encoding="utf-8",
         )
-        (frontend / "index.html").write_text("<!doctype html><html></html>", encoding="utf-8")
+
         monkeypatch.setenv("CDE2_ARTIFACT_ROOT", str(root))
         monkeypatch.delenv("CDE2_STATIC_ROOT", raising=False)
         app = create_operator_app(root, config_path=tmp_path / "config.json", token="static-token")
@@ -835,7 +835,7 @@ def test_stale_component_stop_does_not_cancel_starting_workflow(tmp_path: Path) 
         try:
             with pytest.raises(OperatorError) as captured:
                 await controller.action({
-                    "action": "process.stopDashboard",
+                    "action": "process.stopGateway",
                     "configRevision": -1,
                     "previewHash": "stale",
                     "runId": "not-an-active-run",
@@ -883,27 +883,27 @@ def test_complete_demo_uses_listener_first_order_and_fixed_control_readiness(
         async def fake_log_ready(record, marker, label, cancel, *, after=0):
             steps.append(f"log:{record.slot}:{marker}")
 
-        async def fake_dashboard_ready(record, cancel):
-            steps.append("http:dashboard")
+        async def fake_gateway_ready(record, cancel):
+            steps.append("http:gateway")
 
         controller._start = fake_start  # type: ignore[method-assign]
         controller.supervisor.mark_ready = fake_mark_ready  # type: ignore[method-assign]
         controller._wait_for_process_log = fake_log_ready  # type: ignore[method-assign]
-        controller._wait_dashboard_ready = fake_dashboard_ready  # type: ignore[method-assign]
+        controller._wait_gateway_ready = fake_gateway_ready  # type: ignore[method-assign]
 
-        result = await controller._start_demo({})
-        assert result["joltStreamerRunId"] == result["runId"] == "streamer-run"
-        assert result["dashboardUrl"] == "http://127.0.0.1:8788"
+        result = await controller._start_workflow(True, {})
+        assert result["joltRunId"] == "jolt-run" and result["runId"] == "streamer-run"
+        assert result["gatewayRunId"] == "gateway-run"
         assert steps == [
             "preflight",
             "start:jolt",
             "log:jolt:Waiting for stream on 127.0.0.1:7780",
-            "start:dashboard",
-            "http:dashboard",
-            "ready:dashboard",
+            "start:gateway",
+            "http:gateway",
+            "ready:gateway",
             "start:streamer",
             "log:streamer:[rebound_to_jolt] runtime control listening on 127.0.0.1:7778",
-            "log:dashboard:[dashboard] CDE2 producer baseline received",
+            "log:gateway:[gateway] CDE2 producer baseline received",
             "log:jolt:[JoltConsumer] Live collision stream ready.",
             "ready:jolt",
             "ready:streamer",
@@ -943,7 +943,7 @@ def test_complete_demo_failure_rolls_back_only_created_runs_in_reverse_order(
                 raise OperatorError(409, "readiness_timeout", "injected JSONL failure")
             return None
 
-        async def fake_dashboard_ready(record, cancel):
+        async def fake_gateway_ready(record, cancel):
             return None
 
         async def fake_stop(slot, run_id):
@@ -956,12 +956,12 @@ def test_complete_demo_failure_rolls_back_only_created_runs_in_reverse_order(
         controller.supervisor.mark_ready = fake_mark_ready  # type: ignore[method-assign]
         controller.supervisor.stop = fake_stop  # type: ignore[method-assign]
         controller._wait_for_process_log = fake_log_ready  # type: ignore[method-assign]
-        controller._wait_dashboard_ready = fake_dashboard_ready  # type: ignore[method-assign]
+        controller._wait_gateway_ready = fake_gateway_ready  # type: ignore[method-assign]
 
         with pytest.raises(OperatorError) as captured:
-            await controller._start_demo({})
+            await controller._start_workflow(True, {})
         assert captured.value.code == "readiness_timeout"
-        assert stopped == ["streamer", "dashboard", "jolt"]
+        assert stopped == ["streamer", "gateway", "jolt"]
 
     asyncio.run(scenario())
 
@@ -990,7 +990,7 @@ def test_complete_demo_rejects_unknown_fixed_port_owner_before_starting_any_proc
         controller._require_fixed_demo_port = reject_jolt_port  # type: ignore[method-assign]
         controller._start = fake_start  # type: ignore[method-assign]
         with pytest.raises(OperatorError) as captured:
-            await controller._start_demo({})
+            await controller._start_workflow(True, {})
         assert captured.value.code == "port_in_use"
         assert captured.value.details["fixedPort"] == 7780
         assert starts == []
@@ -1122,7 +1122,7 @@ def test_repeated_start_attaches_without_mutating_workflows(tmp_path, monkeypatc
     })
     def get_bootstrap(url, **kwargs):
         assert url.endswith("/bootstrap") and "payload" not in kwargs
-        return {"operatorInstance": identity, "processes": {"dashboard": {"state": state}}}
+        return {"operatorInstance": identity, "processes": {"gateway": {"state": state}}}
 
     attached = []
     monkeypatch.setattr(operator_app, "_operator_request", get_bootstrap)
@@ -1454,17 +1454,17 @@ def test_stop_all_reports_unstopped_process_and_shutdown_closes_admission(tmp_pa
     async def scenario() -> None:
         controller = OperatorController(ROOT, config_path=tmp_path / "config.json")
         spec = CommandSpec(
-            "test-dashboard",
+            "test-gateway",
             (sys.executable, "-c", "import time; time.sleep(30)"),
             str(tmp_path),
         )
         record, _ = await controller.supervisor.start(
-            "dashboard", spec, controller.config, controller.revision, "test-preview"
+            "gateway", spec, controller.config, controller.revision, "test-preview"
         )
         original_stop_slot = controller.supervisor.stop_slot
 
         async def failing_stop(slot: str):
-            if slot == "dashboard":
+            if slot == "gateway":
                 raise OSError("injected stop failure")
             return await original_stop_slot(slot)
 
@@ -1476,12 +1476,12 @@ def test_stop_all_reports_unstopped_process_and_shutdown_closes_admission(tmp_pa
             assert record.state in ("running", "ready")
         finally:
             controller.supervisor.stop_slot = original_stop_slot  # type: ignore[method-assign]
-            await controller.supervisor.stop("dashboard", record.run_id)
+            await controller.supervisor.stop("gateway", record.run_id)
 
         await controller.supervisor.begin_shutdown()
         with pytest.raises(SupervisorError):
             await controller.supervisor.start(
-                "dashboard", spec, controller.config, controller.revision, "test-preview"
+                "gateway", spec, controller.config, controller.revision, "test-preview"
             )
         await controller.shutdown()
 
@@ -1538,12 +1538,12 @@ def test_live_gateway_owns_only_its_streams_and_needs_no_web_assets(tmp_path, mo
             sockets = [socket.socket() for _ in range(3)]
             for sock in sockets:
                 sock.bind(("127.0.0.1", 0))
-            web_port, listen, control = [sock.getsockname()[1] for sock in sockets]
+            ws_port, listen, control = [sock.getsockname()[1] for sock in sockets]
             for sock in sockets:
                 sock.close()
             c = controller.config
             controller.config = dataclasses.replace(c,
-                dashboard=dataclasses.replace(c.dashboard, web_port=web_port, listen_port=listen),
+                gateway=dataclasses.replace(c.gateway, port=ws_port, listen_port=listen),
                 streamer=dataclasses.replace(c.streamer, control_port=control, source="rebound",
                     input_path=str(ROOT / "examples/inputs/maneuver_earth_orbit.json"),
                     future=dataclasses.replace(c.streamer.future, horizon=0)))
@@ -1561,22 +1561,23 @@ def test_live_gateway_owns_only_its_streams_and_needs_no_web_assets(tmp_path, mo
                                      "previewHash": controller.current_preview().preview_hash})
             flight = controller.supervisor.record("flight")
             assert flight.state == "ready"
-            await controller._start_realtime({})
-            assert (await (await client.get("/flight/live")).json()) == {"port": web_port}
-            assert controller.dashboard_url() == ""
+            await controller._start_workflow(False, {})
+            assert (await (await client.get("/flight/live")).json()) == {"port": ws_port}
+            assert "dashboardUrl" not in controller.bootstrap()
             async with ClientSession() as probe:
-                base = f"http://127.0.0.1:{web_port}"
+                base = f"http://127.0.0.1:{ws_port}"
                 async with probe.get(base + "/") as response:
                     assert response.status == 404
                 async with probe.ws_connect(base + "/ws") as socket_client:
                     assert (await socket_client.receive_json(timeout=3))["type"] == "init"
-            with pytest.raises(OperatorError, match="Godot"):
-                await controller._open_dashboard({})
+            with pytest.raises(OperatorError) as removed:
+                await controller.action({"action": "system.openDashboard"})
+            assert removed.value.code == "unknown_action"
             with pytest.raises(OperatorError) as stale:
                 await controller.action({"action": "workflow.stopRealtime", "params": {"runs": {"streamer": "stale"}}})
             assert stale.value.code == "run_conflict"
-            assert controller.live_port() == web_port
-            runs = {k: controller.supervisor.record(k).run_id for k in ("dashboard", "streamer")}
+            assert controller.live_port() == ws_port
+            runs = {k: controller.supervisor.record(k).run_id for k in ("gateway", "streamer")}
             await controller.action({"action": "workflow.stopRealtime", "params": {"runs": runs}})
             assert controller.live_port() is None
             assert controller.supervisor.active_records() == {"flight": flight}
@@ -1604,3 +1605,39 @@ def test_flight_failure_before_ready_never_reports_success(tmp_path, monkeypatch
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_independent_replay_is_discoverable_and_cannot_send_controls(tmp_path):
+    from aiohttp import ClientSession
+
+    async def scenario():
+        controller = OperatorController(ROOT, config_path=tmp_path / "replay.json")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        config = controller.config
+        controller.config = dataclasses.replace(config, gateway=dataclasses.replace(
+            config.gateway, port=port, source="replay", replay_speed=10000))
+        try:
+            assert "--control-target" not in controller.factory.gateway(controller.config).argv
+            result = await controller.action({"action": "process.startGateway",
+                "configRevision": controller.revision, "previewHash": controller.current_preview().preview_hash})
+            assert controller.live_port() == port and not controller.supervisor.record("streamer")
+            async with ClientSession() as session:
+                base = f"http://127.0.0.1:{port}"
+                for path in ("/", "/static/index.html", "/operator.html"):
+                    async with session.get(base + path) as response:
+                        assert response.status == 404
+                async with session.ws_connect(base + "/ws") as ws:
+                    assert (await ws.receive_json(timeout=4))["type"] == "init"
+                    assert (await ws.receive_json(timeout=4))["type"] == "state"
+                    await ws.send_json({"type": "command", "command": "runtime_timing", "paused": True})
+                    while (packet := await ws.receive_json(timeout=4))["type"] != "command_ack":
+                        pass
+                    assert packet["ok"] is False and "no command channel" in packet["error"]
+            await controller.action({"action": "process.stopGateway", "runId": result["runId"]})
+            assert controller.live_port() is None
+        finally:
+            await controller.shutdown()
+
+    asyncio.run(scenario())

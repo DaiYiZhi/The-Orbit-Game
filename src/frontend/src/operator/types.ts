@@ -19,13 +19,13 @@ export interface RuntimeConfig {
   paused: boolean;
 }
 
-export interface DashboardConfig {
+export interface GatewayConfig {
   source: "listen" | "connect" | "replay";
   listenHost: string;
   listenPort: string;
   connectEndpoint: string;
   replayPath: string;
-  webPort: string;
+  port: string;
   replaySpeed: string;
   gravityConstant: string;
   controlTargets: string[];
@@ -112,7 +112,7 @@ export interface EphemerisConfig {
 export interface OperatorConfig {
   runtimeProfile: "wsl";
   runtime: RuntimeConfig;
-  dashboard: DashboardConfig;
+  gateway: GatewayConfig;
   streamer: StreamerConfig;
   jolt: JoltConfig;
   ephemeris: EphemerisConfig;
@@ -167,7 +167,6 @@ export interface BootstrapResponse {
   previews: PreviewBundle;
   processes: ProcessSnapshot[] | Record<string, ProcessSnapshot>;
   eventSeq: number;
-  dashboardUrl?: string;
   authHeader?: string;
   platform?: OperatorPlatform;
   capabilities?: OperatorCapabilities;
@@ -178,32 +177,17 @@ export interface PreviewResponse extends PreviewBundle {
   config: OperatorConfig;
 }
 
-export interface FilePickRequest {
-  kind: "open" | "openMultiple" | "save" | "directory";
-  title?: string;
-  initialPath?: string;
-  filters?: Array<{ name: string; patterns: string[] }>;
-  defaultExtension?: string;
-}
-
-export interface FilePickResponse {
-  cancelled: boolean;
-  paths: string[];
-}
-
 export type OperatorAction =
-  | "workflow.startRealtime" | "workflow.startDemo" | "workflow.stopRealtime" | "workflow.stopDemo"
+  | "workflow.startRealtime" | "workflow.startPhysicsDemo" | "workflow.stopRealtime" | "workflow.stopPhysicsDemo"
   | "workflow.startFlight" | "process.stopFlight"
-  | "process.startDashboard" | "process.stopDashboard"
+  | "process.startGateway" | "process.stopGateway"
   | "process.startStreamer" | "process.stopStreamer"
   | "process.startJolt" | "process.stopJolt" | "process.buildJolt" | "process.stopJoltBuild"
   | "ephemeris.downloadKernels" | "ephemeris.listKernels" | "ephemeris.convert" | "ephemeris.stop"
   | "ephemeris.useDownloadKeys" | "ephemeris.useReboundOutput" | "ephemeris.useRailsOutput"
-  | "runtime.applyTiming" | "system.stopAll" | "system.shutdown" | "system.openDashboard";
+  | "runtime.applyTiming" | "system.stopAll" | "system.shutdown";
 
 export interface OperatorCapabilities {
-  filePicker: Availability;
-  openExternal: Availability;
   actions: Partial<Record<OperatorAction, Availability>>;
 }
 
@@ -219,7 +203,6 @@ export interface ActionResponse {
   ok: boolean;
   action: OperatorAction;
   processes?: ProcessSnapshot[] | Record<string, ProcessSnapshot>;
-  dashboardUrl?: string;
   message?: string;
   config?: OperatorConfig;
   revision?: number;
@@ -240,18 +223,14 @@ export const DEFAULT_OPERATOR_PLATFORM: OperatorPlatform = {
   executableSuffix: "",
 };
 
-export const DEFAULT_OPERATOR_CAPABILITIES: OperatorCapabilities = {
-  filePicker: { available: false, reason: "WSL Operator 使用手工输入的 POSIX 路径。" },
-  openExternal: { available: false, reason: "网页由当前浏览器打开。" },
-  actions: {},
-};
+export const PATH_HINT = "推荐使用 third_party/...、temp/...、data/... 等逻辑路径。也接受绝对 WSL POSIX 路径。";
 
 export const EMPTY_CONFIG: OperatorConfig = {
   runtimeProfile: "wsl",
   runtime: { timeScale: "1.0", outputFps: "30", paused: false },
-  dashboard: {
+  gateway: {
     source: "listen", listenHost: "127.0.0.1", listenPort: "7777", connectEndpoint: "127.0.0.1:7777",
-    replayPath: "examples/replays/dashboard_sample.jsonl", webPort: "8788", replaySpeed: "1", gravityConstant: "1.0",
+    replayPath: "examples/replays/gateway_sample.jsonl", port: "8788", replaySpeed: "1", gravityConstant: "1.0",
     controlTargets: ["127.0.0.1:7778", "127.0.0.1:7779"],
   },
   streamer: {

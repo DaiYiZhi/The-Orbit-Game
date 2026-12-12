@@ -270,7 +270,7 @@ def build_release_manifest(identity: GitIdentity, files: list[PayloadFile]) -> d
         ],
         "notes": {
             "maneuvers": "Saved plans and live execution state are user data, excluded from source releases.",
-            "joltEvents": "The binary Jolt demo logs collision events; Dashboard event routing is not included.",
+            "joltEvents": "The binary Jolt demo logs collision events; Gateway event routing is not included.",
         },
     }
 

@@ -52,7 +52,7 @@ class RailFlightContacts(AbstractContextManager):
         if self.process is None:
             program = os.environ.get("CDE2_JOLT_EXECUTABLE") or runtime_paths().app_root / "bin/JoltConsumer"
             # Jolt events share the streamer's diagnostic log. stdout can carry
-            # the dashboard JSONL feed and must stay exclusively owned by it.
+            # the stream gateway JSONL feed and must stay exclusively owned by it.
             self.process = subprocess.Popen([str(program), "--rail-flight-contacts"],
                                             stdin=subprocess.PIPE, stdout=2)
         self.process.stdin.write(struct.pack("<cI", b"C", len(raw)))

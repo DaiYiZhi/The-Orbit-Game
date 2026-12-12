@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a REBOUND binary input file for a many-body dashboard test."""
+"""Create a REBOUND binary input file for a many-body gateway test."""
 
 from __future__ import annotations
 

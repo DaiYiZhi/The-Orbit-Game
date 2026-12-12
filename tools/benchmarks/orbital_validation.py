@@ -27,7 +27,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = Path(__file__).with_suffix(".json")
 PHYSICS = {"kepler", "ballistic", "thrust", "impulse", "moving_rail", "capacity", "equivalence"}
-LOAD = {"service_open_loop", "service_soak", "browser_open_loop", "live_runtime"}
+LOAD = {"service_open_loop", "service_soak", "live_runtime"}
 EXTERNAL = {"ephemeris"}
 STATUSES = {"passed", "failed", "measured", "not_evaluated", "inconclusive"}
 

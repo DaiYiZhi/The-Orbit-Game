@@ -3,7 +3,7 @@ extends PanelContainer
 const Sampling = preload("res://flight/sampling.gd")
 const Plot = preload("res://flight/window_plot.gd")
 const ShipPicker = preload("res://flight/ship_picker.gd")
-const ORANGE := Color("#ff753d")
+const ORANGE := Color("#ff995b")
 const WHITE := Color("#edf0ed")
 const BLUE := Color("#9ec3d3")
 const GRAY := Color("#97a6ad")
@@ -17,6 +17,9 @@ signal handles_changed
 signal locate_node
 signal closed
 var feed
+var shared_pilot: Callable
+var submitted := {}
+var execution := []
 var library = preload("res://flight/plan_library.gd").new()
 var watch_ids := []
 var preview_id := ""
@@ -38,6 +41,7 @@ var focus_index := 0
 var serial := 0
 var fields := {}
 var dialog := ConfirmationDialog.new()
+var confirmation := TextEdit.new()
 var expected := ""
 var details := ""
 var contents := VBoxContainer.new()
@@ -138,15 +142,19 @@ func _note(text: String) -> void:
 		notice.emit(text)
 
 
-func setup(stream) -> void:
+func controlled_pilot() -> String:
+	if feed.scene.is_empty() and shared_pilot.is_valid():
+		return shared_pilot.call()
+	return feed.frame.get("pilot","")
+
+
+func setup(stream, chosen_pilot := Callable()) -> void:
 	feed = stream
+	shared_pilot = chosen_pilot
 	library.setup(self)
 	hide()
-	set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	offset_left = -555
-	offset_right = -12
-	offset_top = 60
-	offset_bottom = -62
+	custom_minimum_size.x = 548
+	size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(contents)
 	var bar := _row(contents)
 	_fill(heading)
@@ -179,10 +187,14 @@ func setup(stream) -> void:
 	dialog.ok_button_text = "确认提交"
 	dialog.cancel_button_text = "返回编辑"
 	add_child(dialog)
+	confirmation.editable = false
+	confirmation.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	dialog.add_child(confirmation)
 	dialog.confirmed.connect(confirm)
 	feed.message.connect(_message)
 	feed.lost.connect(reset)
 	feed.snapshot.connect(_snapshot)
+	feed.catalog.connect(_catalog)
 
 
 func _build_window() -> void:
@@ -315,7 +327,7 @@ func _can_scan() -> bool:
 
 
 func _refresh_pair() -> void:
-	var controlled: bool = not pilot.is_empty() and feed.frame.get("pilot","")==pilot
+	var controlled: bool = not pilot.is_empty() and controlled_pilot()==pilot
 	var paused: bool = feed.timing.get("paused",false)
 	var locked: bool = feed.frame.get("attitudes",{}).get(pilot,{}).get("locked_to")!=null
 	heading.text = "快捷机动    /    "+(ShipPicker.primary_name(primary) if primary!="" else "选择两艘同主星航天器")
@@ -349,6 +361,15 @@ func _preview_candidate() -> void:
 		request_preview()
 
 
+func _catalog() -> void:
+	generation = int(feed.info.get("context_revision",-1))
+	if not pilot.is_empty() and not _eligible(pilot):
+		reset()
+	elif not preview_id.is_empty():
+		_invalidate()
+		_note("对象目录已更新，需重新预览")
+
+
 func _snapshot() -> void:
 	if not pilot.is_empty() and not feed.slots.has(pilot):
 		reset()
@@ -357,7 +378,7 @@ func _snapshot() -> void:
 		_set_pair(pilot,"")
 		_note("目标已离开，请重新选择")
 		return
-	if quick and waiting_for_pilot and feed.frame.get("pilot","")==pilot:
+	if quick and waiting_for_pilot and controlled_pilot()==pilot:
 		waiting_for_pilot = false
 		_conditions_changed()
 		return
@@ -371,7 +392,7 @@ func _snapshot() -> void:
 		if visible:
 			_note("物理原点已切换，请重新选窗或预览")
 		return
-	if (not preview_id.is_empty() and feed.frame.get("pilot","") != pilot) or (
+	if (not preview_id.is_empty() and controlled_pilot() != pilot) or (
 			not quick and not port_mm_s.is_empty() and feed.frame.get("target","") != target):
 		_invalidate()
 		_note("操控船或接口已变化")
@@ -422,6 +443,7 @@ func _invalidate(clear_display := true) -> void:
 	preview_id = ""
 	details = ""
 	last_review = {}
+	submitted = {}
 	node_times = {}
 	confirm_button.disabled = true
 	dialog.hide()
@@ -449,11 +471,16 @@ func reset() -> void:
 	commit_id = ""
 	selected_cell = {}
 	status.text = ""
-	generation = -1
+	execution = []
+	horizon = 7200.
+	# Opening a new pilot's draft may reset the panel *after* flight.roles
+	# advanced the session. The catalog only carries the initial revision.
+	generation = maxi(feed.prediction_context,int(feed.info.get("context_revision",-1)))
 
 
 func close() -> void:
 	library.abort_prompt.hide()
+	library.document.hide()
 	library.request_id = ""
 	_cancel_window()
 	waiting_for_pilot = false
@@ -488,7 +515,7 @@ func _bind(body_id: String, primary_id: String, view: String) -> void:
 
 
 func _manual() -> void:
-	if pilot.is_empty() or feed.frame.get("pilot","") != pilot:
+	if pilot.is_empty() or controlled_pilot() != pilot:
 		_note("当前仅供分析，请先接管 "+pilot)
 		return
 	focus_index = 0
@@ -657,7 +684,7 @@ func _choose(cell: Dictionary) -> void:
 	plot.chosen = cell
 	plot.queue_redraw()
 	_refresh_pair()
-	if feed.frame.get("pilot","")!=pilot:
+	if controlled_pilot()!=pilot:
 		_note("只读估算 · 接管本船后将按新帧重算，再选取候选预览")
 	else:
 		_note("已选候选 · 可编辑节点或直接完整预览，预览不会执行")
@@ -672,7 +699,7 @@ func _adopt() -> bool:
 	if not quick or selected_cell.is_empty() or window_epoch != feed.clock or window_basis != feed.request_basis():
 		_note("先选取本次计算的有效格点")
 		return false
-	if feed.frame.get("pilot","") != pilot:
+	if controlled_pilot() != pilot:
 		_note("当前仅供分析，请先接管 "+pilot)
 		return false
 	if (not _can_scan() or not feed.timing.get("paused",false) or selected_cell.get("status")!="estimate"
@@ -725,7 +752,7 @@ func _new_node(offset: float) -> Dictionary:
 	while nodes.any(func(n): return n.id == "N%02d" % serial):
 		serial += 1
 	return {"id":"N%02d" % serial,"kind":"impulse","start_s":offset,"duration_s":0.,
-			"isp_s":float(feed.bodies[pilot].tags.get("isp_s",1200.)),"delta_v_m_s":1.,
+			"isp_s":float(feed.bodies[pilot].get("tags",{}).get("isp_s",300. if feed.scene.is_empty() else 1200.)),"delta_v_m_s":1.,
 			"direction":{"mode":"frame","frame":"RTN","reference_body_id":primary,"vector":[0.,1.,0.]}}
 
 
@@ -789,7 +816,17 @@ func _show_draft() -> void:
 		_note("平移修正只修改草稿")
 		return
 	if constraint.is_empty():
+		execution = library.signature()
 		library.render(draft)
+		if library.advanced():
+			_write(draft,"高级计划 · 在「高级 JSON」中编辑完整节点与曲线",BLUE)
+			var range_row := _row(draft)
+			_write(range_row,"预测时长 s",GRAY)
+			_numeric_input(range_row,"horizon",horizon,_edit_horizon)
+			for node in nodes:
+				_write(draft,"%s    +%.3f s    %s    %s"%[node.id,node.start_s,node.kind,node.direction.mode])
+			_note(details if not details.is_empty() else "请完整预览并核对全部节点")
+			return
 	var bar := _row(draft)
 	node_selector = OptionButton.new()
 	node_selector.fit_to_longest_item = false
@@ -812,6 +849,8 @@ func _show_draft() -> void:
 	var timing := _row(draft)
 	_write(timing,"偏移 s",GRAY)
 	_numeric_input(timing,"offset",active.start_s,_edit_node)
+	_write(timing,"Isp s",GRAY)
+	_numeric_input(timing,"isp",active.isp_s,_edit_node)
 	_write(timing,"方向",GRAY)
 	var frame := OptionButton.new()
 	frame.add_item("惯性 XYZ")
@@ -879,7 +918,7 @@ func describe(node: Dictionary, base: float) -> String:
 	if node.kind == "burn":
 		effect = "%.3f s · %.3f → %.3f N" % [node.duration_s,node.thrust_curve[0].thrust_n,node.thrust_curve[1].thrust_n]
 	var ref: String = node.direction.get("reference_body_id","") if node.direction.mode=="frame" else "XYZ"
-	return "%s    T+ %.3f s    %s    %s" % [node.id,base+node.start_s,effect,ref]
+	return "%s    T+ %.3f s    %s    %s    Isp %.2f s" % [node.id,base+node.start_s,effect,ref,node.isp_s]
 
 
 func _change_kind(index: int) -> void:
@@ -939,6 +978,7 @@ func _edit_node() -> void:
 	_invalidate(not draft_tracks.is_empty() or not preview_id.is_empty() or not token.is_empty())
 	var active: Dictionary = nodes[focus_index]
 	active.start_s = _num("offset")
+	active.isp_s = _num("isp")
 	var x := _num("dv0")
 	var y := _num("dv1")
 	var z := _num("dv2")
@@ -956,8 +996,13 @@ func _edit_node() -> void:
 
 
 func valid_nodes() -> bool:
+	if library.advanced():
+		return true # Only validated JSON can reach this read-only summary.
 	var previous := -1.
 	for node in nodes:
+		if not is_finite(node.isp_s) or node.isp_s<=0.:
+			_note("请输入正数比冲")
+			return false
 		if (not is_finite(node.start_s) or node.start_s < 0. or node.start_s < previous
 				or not is_finite(node.delta_v_m_s) or not is_finite(node.duration_s)):
 			_note("请按顺序输入不重叠的节点和有效数值")
@@ -996,7 +1041,7 @@ func request_preview() -> void:
 	if quick:
 		_note("请先选取候选并生成节点草稿")
 		return
-	if feed.frame.get("pilot","") != pilot or pilot.is_empty():
+	if controlled_pilot() != pilot or pilot.is_empty():
 		_note("当前仅供分析，请先接管 "+pilot)
 		return
 	if not feed.ready or not feed.timing.get("paused",false) or not commit_id.is_empty():
@@ -1020,7 +1065,7 @@ func request_preview() -> void:
 		var remaining: float = float(feed.info.get("scene",{}).get("coverage_s",INF))-feed.clock
 		duration = maxf(horizon,minf(remaining,previous+60.))
 	var request := {"body_id":pilot,"plan":plan,"reference_body_id":primary,"view_reference_body_id":view_ref,
-			"effective_time_s":epoch+library.delay,"samples":clampi(ceili(duration/12.)+1,121,1025),"horizon_s":duration,
+			"effective_time_s":epoch+library.delay,"samples":clampi(ceili(duration/12.)+1,121,1024),"horizon_s":duration,
 			"edit_revision":revision,"watch_ids":watch_ids}
 	if not library.revision_of.is_empty():
 		request.replace_active = true
@@ -1035,19 +1080,27 @@ func request_preview() -> void:
 				_note("选窗依据已变化，请重新计算")
 				return
 		request.constraint = constraint
+	submitted = plan
 	began = Time.get_ticks_msec()
 	preview_id = feed.command("maneuver.preview",request)
 	pending = not preview_id.is_empty()
-	_note("正在隔离预览 · 核对全部节点和沿途接触" if pending else "连接不可用")
+	_note("正在隔离预览 · 核对全部节点和燃料" if pending else "连接不可用")
 
 
 func _message(packet: Dictionary) -> void:
 	if packet.get("stream_instance_id",feed.info.get("stream_instance_id")) != feed.info.get("stream_instance_id"):
 		return
-	if packet.get("type")=="runtime_timing" and packet.get("ok",true) and quick and visible:
-		_conditions_changed()
+	# A gateway receipt only confirms transport. Wait for the producer result.
+	if packet.get("type")=="command_ack" and packet.get("ok",false):
+		return
+	if packet.get("type")=="runtime_timing" and packet.get("ok",true):
+		if not feed.timing.get("paused",false) and not preview_id.is_empty():
+			_invalidate()
+			_note("仿真已继续，请暂停后重新预览")
+		if quick and visible:
+			_conditions_changed()
 	if packet.get("type") == "maneuver_state":
-		var updated := int(packet.context_revision)
+		var updated := int(packet.get("context_revision",-1))
 		if generation >= 0 and generation != updated:
 			_cancel_window()
 			selected_cell = {}
@@ -1056,11 +1109,12 @@ func _message(packet: Dictionary) -> void:
 			if quick:
 				_refresh_pair()
 		generation = updated
-		if visible and not quick and port_mm_s.is_empty() and constraint.is_empty() and not nodes.is_empty():
+		if not quick and port_mm_s.is_empty() and constraint.is_empty() and not nodes.is_empty() and execution!=library.signature():
 			if library.revision_of != library.identity() or library.active().get("pending_revision") != null:
 				library.revision_of = {}
 				library.delay = 0.
-			_show_draft()
+			if visible:
+				_show_draft()
 	var id: String = str(packet.get("request_id",""))
 	if id.is_empty() or packet.get("queued",false):
 		return
@@ -1083,20 +1137,30 @@ func _message(packet: Dictionary) -> void:
 			_note(str(packet.get("error","预览失败")))
 			return
 		var result: Dictionary = packet.get("preview",{})
-		if not result.get("complete",false) or packet.get("body_id") != pilot or int(packet.get("edit_revision",-1)) != revision or epoch != feed.clock or not feed.timing.get("paused",false) or not feed.matches_preview(result):
+		if (not result.get("complete",false) or packet.get("body_id") != pilot or controlled_pilot()!=pilot
+				or int(packet.get("edit_revision",-1)) != revision or epoch != feed.clock
+				or not feed.timing.get("paused",false) or not feed.matches_preview(result)
+				or (generation>=0 and int(packet.get("context_revision",-1))!=generation)):
 			_note("预览与当前草稿不一致，请重试")
 			return
 		draft_tracks = Sampling.preview_tracks(result)
 		if not draft_tracks.has(pilot) or (not view_ref.is_empty() and not draft_tracks.has(view_ref)):
 			_note("缺少所需参考体轨迹，请重新预览")
 			return
-		for node in result.nodes:
-			if node.get("body_id",pilot)==pilot and node.has("time_s") and node.has("node_id") and node.get("plan_id",packet.get("plan_id"))==packet.get("plan_id") and node.get("revision",packet.get("revision"))==packet.get("revision"):
+		for node in result.get("nodes",[]):
+			if (node.get("body_id")==pilot and node.has("time_s") and node.has("node_id")
+					and node.get("plan_id")==submitted.id and node.get("revision")==submitted.revision):
 				node_times[node.node_id] = node.time_s
+		if port_mm_s.is_empty() and nodes.any(func(n): return not node_times.has(n.id)):
+			_note("预览未覆盖本次草稿的全部节点，请重试")
+			return
 		preview_changed.emit(draft_tracks,result.nodes)
 		var report: Dictionary = packet.get("review",{})
 		last_review = report
-		details = "%s   脉冲 Δv %.4f m/s   预计耗油 %.4f kg" % [pilot,report.get("delta_v_m_s",0.),report.get("fuel_kg",0.)]
+		if feed.scene.is_empty():
+			details = shared_summary(result)
+		else:
+			details = "%s   脉冲 Δv %.4f m/s   预计耗油 %.4f kg" % [pilot,report.get("delta_v_m_s",0.),report.get("fuel_kg",0.)]
 		if report.has("clearance_m"):
 			details += "\n位置误差 %.3f m   到达相对速度 %.5f m/s   最小净距 %.3f m" % [report.position_error_m,report.arrival_speed_m_s,report.clearance_m]
 			details += "\n最近点 T+ %.3f s" % report.closest_s
@@ -1109,14 +1173,25 @@ func _message(packet: Dictionary) -> void:
 		if report.get("failures",[]).size() > 0:
 			details += "\n"+" · ".join(report.failures)
 		_note(details)
-		token = str(packet.get("preview_token",""))
+		token = packet.preview_token if packet.get("preview_token") is String else ""
 		confirm_button.disabled = token.is_empty()
 	elif id == commit_id:
 		commit_id = ""
 		if packet.get("ok",false):
-			_note("已中止剩余机动" if packet.get("command")=="maneuver.abort" else "已接受节点    "+"  ".join(packet.get("accepted_nodes",[])))
+			_note("已中止剩余机动" if packet.get("command")=="maneuver.abort" else "已接受计划    "+"  ".join(packet.get("accepted_nodes",[])))
 		else:
 			_note(str(packet.get("error","提交失败")))
+
+
+func shared_summary(result: Dictionary) -> String:
+	var summary := "%s   共享实况 · 仅轨道预测，未审核接触"%pilot
+	var start = feed.craft_status.get(pilot,{}).get("fuel_mass_kg")
+	for craft in result.get("crafts",[]):
+		if craft.body_id==pilot and craft.get("fuel_mass_kg")!=null:
+			summary += "\n预计剩余燃料 %.4f kg"%craft.fuel_mass_kg
+			if start!=null:
+				summary += "   预计耗油 %.4f kg"%(start-craft.fuel_mass_kg)
+	return summary
 
 
 func ask_confirm() -> void:
@@ -1131,14 +1206,19 @@ func ask_confirm() -> void:
 	else:
 		if not library.revision_of.is_empty():
 			lines.append("修订 r%d · T+ %.6f s 起替换剩余计划" % [library.revision_of.revision+1,epoch+library.delay])
-		for node in nodes:
-			lines.append(describe(node,epoch+library.delay)+"  "+str(node.direction.vector))
-	dialog.dialog_text = "\n".join(lines)
-	dialog.popup_centered()
+		if library.advanced():
+			lines.append("生效 T+ %.6f s"%(epoch+library.delay))
+			lines.append(JSON.stringify(submitted,"  ",true,true))
+		else:
+			for node in nodes:
+				lines.append(describe(node,epoch+library.delay)+"  "+str(node.direction.vector))
+	confirmation.text = "\n".join(lines)
+	confirmation.scroll_vertical = 0
+	dialog.popup_centered_clamped(Vector2i(700,530 if library.advanced() else 280))
 
 
 func confirm() -> void:
-	if not token.is_empty() and expected == token and feed.clock == epoch and feed.timing.get("paused",false) and feed.frame.get("pilot","") == pilot:
+	if not token.is_empty() and expected == token and feed.clock == epoch and feed.timing.get("paused",false) and controlled_pilot() == pilot:
 		commit_id = feed.command("maneuver.commit" if library.revision_of.is_empty() else "maneuver.update",{"body_id":pilot,"preview_token":token})
 		_invalidate()
 		_note("等待运行时回执" if not commit_id.is_empty() else "连接不可用")

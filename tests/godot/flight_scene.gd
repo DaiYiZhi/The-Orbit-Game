@@ -25,13 +25,38 @@ func until(condition: Callable, reason: String) -> bool:
 	return true
 
 
-func mouse(p: Vector2, pressed: bool, right := false):
+func mouse(p: Vector2, pressed: bool, alt := false):
 	var e := InputEventMouseButton.new()
 	e.position = p
-	e.global_position = p
+	e.global_position = win.field.global_position+p
 	e.pressed = pressed
-	e.button_index = MOUSE_BUTTON_RIGHT if right else MOUSE_BUTTON_LEFT
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.alt_pressed = alt
 	win.field._gui_input(e)
+
+
+func map_motion(p: Vector2, alt: bool, drag := Vector2.ZERO) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = p
+	e.global_position = win.field.global_position+p
+	e.alt_pressed = alt
+	e.relative = drag
+	if not drag.is_zero_approx():
+		e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	win.field._gui_input(e)
+
+
+func set_alt(pressed: bool) -> void:
+	var e := InputEventKey.new()
+	e.keycode = KEY_ALT
+	e.pressed = pressed
+	e.alt_pressed = pressed
+	win._input(e)
+
+
+func map_click(p: Vector2, alt := false) -> void:
+	mouse(p,true,alt)
+	mouse(p,false,alt)
 
 
 func check_surfaces(m):
@@ -114,6 +139,194 @@ func check_gizmo():
 	field.refresh()
 
 
+func check_lane_drag() -> void:
+	var p = win.planner
+	var commands: int = win.feed.sequence
+	win.set_layer("engage",true)
+	await process_frame
+	await process_frame
+	var nodes: Array = win.lanes.items.filter(func(item): return item.editable)
+	check(nodes.size()==1,"no editable timeline node")
+	if not nodes.is_empty():
+		var down := InputEventMouseButton.new()
+		down.position = nodes[0].at
+		down.pressed = true
+		down.button_index = MOUSE_BUTTON_LEFT
+		var initial: float = p.handles.value(3)
+		win.lanes._gui_input(down)
+		var motion := InputEventMouseMotion.new()
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		motion.position = down.position+Vector2(12.,0.)
+		win.lanes._gui_input(motion)
+		check(p.handles.value(3)>initial,"timeline drag missed current draft")
+		down.button_index = MOUSE_BUTTON_RIGHT
+		win.lanes._gui_input(down)
+		check(p.handles.value(3)==initial and p.handles.active_axis<0,"timeline cancel did not restore node")
+	win.set_layer("engage",false)
+	check(win.feed.sequence==commands and win.model.event_log.is_empty(),"timeline drag wrote live state")
+
+
+func check_layers() -> void:
+	var m = win.model
+	var f = win.field
+	var p = win.planner
+	# Finish any prior animated focus before checking for camera discontinuities.
+	f.span = f.goal
+	f.refresh()
+	var start := [f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference]
+	var draft := [p.token,p.nodes.duplicate(true),m.review.nodes.duplicate(true)]
+	var commands: int = win.feed.sequence
+	for key in ["dock","sky","engage"]:
+		win.layers[key].pressed.emit()
+	await process_frame
+	await process_frame
+	check(p.visible and f.near.visible and win.lanes.visible and win.sky.is_visible_in_tree() and m.docking,"lost a panel")
+	check(m.plot.anchor==m.partner and m.plot.primary=="earth","wrong automatic comparison frame")
+	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"enabling layers moved the observer")
+	win.engagement.orient(0)
+	f.instant = true
+	f.span = f.goal
+	f.refresh()
+	var size_before: float = f.span
+	win.engagement.orient(1)
+	check(f.camera.x.is_equal_approx(m.plot.axes.y) and f.camera.z.is_equal_approx(m.plot.axes.z),"RTN top projection")
+	win.engagement.orient(2)
+	check(f.span==size_before and f.camera.z.is_equal_approx(m.plot.axes.x),"RTN side projection changed scale")
+	win.engagement.toggle_axes()
+	check(not m.plot.rotating and m.plot.anchor==m.partner,"fixed axes lost origin")
+	win.engagement.toggle_axes()
+	win.timeline.pin(90.,"left","draft")
+	check(m.review.time()==90. and not m.review.sample_scene(m,"draft",90.).is_empty(),"draft time not shared")
+	map_click(Vector2(36,158),true)
+	check(m.review.pinned==90. and win.feed.sequence==commands,"sky edited a pinned preview")
+	check(not win.lanes.items.is_empty() and m.event_log.is_empty(),"prediction changed live log")
+	check(win.engagement.switches.sphere.disabled,"invented range without game data")
+	win.timeline.current()
+	win.feed.frame.engagement = {"body_id":m.pilot,"target_id":m.partner,"range_m":22.,"status":"ceasefire"}
+	f.refresh()
+	win.engagement.update()
+	check(f.near.geometry.radius==22. and win.engagement.status.text.contains("停火"),"matching status or supplied sphere missing")
+	win.engagement.toggle_geometry("sphere")
+	check(not m.plot.sphere and m.plot.cone,"range toggle changed cone")
+	win.feed.frame.erase("engagement")
+	win.timeline.pin(90.,"left","draft")
+	var event := {"time_s":.123,"kind":"hit","body_id":m.pilot,"bodies":[m.pilot],"hit_face":"port",
+		"attitudes":{m.pilot:[0.,0.,0.,1.]},"positions_m":{m.pilot:[100.001,0.,0.],m.partner:[100.,0.,0.]}}
+	for kind in ["shot","ceasefire","hit"]:
+		var packet: Dictionary = event.duplicate(true)
+		packet.kind = kind
+		m.on_message({"type":"flight.event","event":packet})
+	win.lanes.queue_redraw()
+	await process_frame
+	await process_frame
+	var records: Array = win.lanes.items.filter(func(item): return not item.event.is_empty())
+	check(records.size()==3,"authoritative event lanes")
+	if not records.is_empty():
+		var click := InputEventMouseButton.new()
+		click.position = records[0].at
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		win.lanes._gui_input(click)
+	check(m.review.event_frame.get("kind")=="hit" and not is_finite(m.review.time()),"event click did not replace preview")
+	check(absf(m.review.event_position(m.pilot,m.partner).x-.001)<1.e-8 and m.attitude(m.pilot).has("q"),"event replay missing")
+	check(not m.review.event_position("SC-99",m.partner).is_finite(),"filled missing event position")
+	map_click(Vector2(36,158),true)
+	check(not m.review.event_frame.is_empty() and win.feed.sequence==commands,"sky edited an event replay")
+	win.timeline.current()
+	m.event_log.clear()
+	win.clear_layers()
+	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"restore after comparison changed roles or camera")
+	check(p.visible and draft==[p.token,p.nodes,m.review.nodes] and not p.token.is_empty(),"lost current preview")
+	check(win.feed.sequence==commands and m.review.event_frame.is_empty(),"layer operations sent commands")
+	f.instant = false
+
+
+func check_sky() -> bool:
+	var m = win.model
+	var field = win.field
+	var sky = win.sky
+	var f = win.feed
+	var chart = field.near
+	await process_frame
+	await process_frame
+	var before := [field.size,field.focus,field.camera,field.span,field.goal,field.pan]
+	win.set_layer("sky",true)
+	await process_frame
+	await process_frame
+	check(sky.get_parent()==field and sky.mouse_filter==Control.MOUSE_FILTER_IGNORE and sky.size==field.size,"sky is not a transparent map overlay")
+	check(not win.side.visible and before==[field.size,field.focus,field.camera,field.span,field.goal,field.pan],"sky moved or resized the map")
+	field.instant = true
+	field.fly(m.radius("earth")*3.4,"earth")
+	field.pan = Vector2(60.,0.)
+	field.snap(Vector3.BACK)
+	await process_frame
+	check(sky.snap_at(field.size*.5).get("kind")=="axis","missing orbit normal direction")
+	var blank := Vector2(75,113)
+	var commands: int = f.sequence
+	var angle: Basis = field.camera
+	var delta := Vector2(21.,9.)
+	set_alt(true)
+	mouse(blank,true,true)
+	map_motion(blank+delta,true,delta)
+	mouse(blank+delta,false,true)
+	set_alt(false)
+	check(angle!=field.camera and f.sequence==commands,"Alt drag did not rotate the map or sent a direction")
+	var ray: Vector3 = sky.sky_ray(blank)
+	check(chart.screen_point(ray).distance_to(blank)<.001 and sky.sky_point(ray).distance_to(blank)<.001,"sky and main lens disagree")
+	check(sky.snap_at(blank).is_empty(),"blank sky snapped to a distant target")
+	set_alt(true)
+	map_click(blank,true)
+	set_alt(false)
+	check(f.sequence==commands,"Alt click without a snap sent a command")
+	var pose: Basis = m.body()
+	map_click(blank)
+	check(f.sequence==commands+1 and m.pending_direction.is_equal_approx(ray),"free click did not use the displayed ray")
+	if not await until(func(): return m.pending_point=="" and not m.event_log.is_empty(),"point ack"):
+		return false
+	check(pose.is_equal_approx(m.body()),"paused rotation")
+
+	# Centre a real, isolated ship, then pan. The clicked map label and the
+	# direction from the pilot to that ship are generally different rays.
+	var target := "SC-64"
+	var radial: Vector3 = f.display_relative(target,"earth").normalized()
+	field.camera = preload("res://flight/geometry.gd").look(radial,Vector3.BACK,Vector3.UP)
+	field.focus_on(target)
+	field.pan = Vector2(60.,25.)
+	field.refresh()
+	await process_frame
+	await process_frame
+	if not chart.labels.has(target):
+		check(false,"missing sky snap test ship")
+		return true
+	var pixel: Vector2 = chart.labels[target].pos
+	var near_target := pixel+Vector2(4.,2.)
+	var expected: Vector3 = f.display_relative(target,m.pilot).normalized()
+	commands = f.sequence
+	map_click(pixel)
+	check(m.selected==target and f.sequence==commands,"ordinary click on a ship sent a direction")
+	win.action("select","SC-58")
+	map_motion(near_target,false)
+	set_alt(true)
+	check(sky.snapped.get("id")==target,"Alt press needed extra mouse motion")
+	mouse(near_target,true,true)
+	root.focus_exited.emit()
+	mouse(near_target,false,true)
+	check(sky.snapped.is_empty() and f.sequence==commands,"lost focus retained a snap or sent a command")
+	map_motion(near_target,true)
+	var snap: Dictionary = sky.snapped
+	check(snap.get("kind")=="body" and snap.get("id")==target and snap.direction.is_equal_approx(expected),"Alt hover missed the visible ship")
+	set_alt(false)
+	check(sky.snapped.is_empty() and f.sequence==commands,"Alt release retained a snap or sent a command")
+	set_alt(true)
+	map_click(near_target,true)
+	set_alt(false)
+	check(f.sequence==commands+1 and m.selected=="SC-58" and m.pending_direction.is_equal_approx(expected),"Alt click selected a ship or aimed along the camera ray")
+	field.camera = before[2]
+	field.pan = before[5]
+	field.refresh()
+	return await until(func(): return m.pending_point=="","body direction ack")
+
+
 func test():
 	win = load("res://flight/main.tscn").instantiate()
 	root.add_child(win)
@@ -152,7 +365,7 @@ func test():
 	win.action("track","SC-24")
 	win.action("track","SC-58")
 	win.action("select","SC-58")
-	check(m.burn_reference=="earth" and m.pilot=="SC-37" and m.partner=="SC-24" and win.field.focus=="SC-37","independent roles")
+	check(m.primary(m.pilot)=="earth" and m.pilot=="SC-37" and m.partner=="SC-24" and win.field.focus=="SC-37","independent roles")
 	win.roster.hide()
 	if not await until(func(): return f.tracks.size()==110 and f.frame.pilot=="SC-37","full FT2"):
 		return
@@ -164,8 +377,9 @@ func test():
 	check(not m.review.relative(m,"SC-58","SC-24","base").is_empty(),"missing comparison")
 	check(f.sequence==old_sequence and f.clock==0.,"read-only cursor sent command")
 	win.timeline.current()
-	win.open_plan("")
+	win.open_plan()
 	check_gizmo()
+	await check_lane_drag()
 	win.planner.request_preview()
 	if not await until(func(): return not win.planner.pending,"preview timeout"):
 		return
@@ -177,6 +391,7 @@ func test():
 		var right = m.review.relative(m,"SC-37","SC-64","draft")
 		check(left.has("v") and right.has("v") and left.v.distance_to(right.v)>.99,"impulse edges")
 	win.timeline.current()
+	await check_layers()
 	win.open_quick("SC-64")
 	win.planner.request_window()
 	if not await until(func(): return win.planner.window_id.is_empty() and not win.planner.plot.best(false).is_empty(),"quick scan"):
@@ -188,20 +403,9 @@ func test():
 	check(win.planner.token!="" and win.planner.nodes.size()==2 and m.partner=="SC-24" and f.clock==0.,"quick preview "+win.planner.status.text)
 	win.planner._restore()
 	win.planner.hide()
-	win.set_mode(1)
-	await process_frame
-	var mid: Vector2 = win.field.size*.5
 	var pose: Basis = m.body()
-	old_sequence = f.sequence
-	mouse(mid,true)
-	mouse(mid+Vector2(6,0),false)
-	check(f.sequence==old_sequence,"drag submitted direction")
-	mouse(mid+Vector2(51,9),true)
-	mouse(mid+Vector2(51,9),false)
-	check(f.sequence==old_sequence+1,"click count")
-	if not await until(func(): return m.pending_point=="" and not m.event_log.is_empty(),"point ack"):
+	if not await check_sky():
 		return
-	check(pose.is_equal_approx(m.body()),"paused rotation")
 	win.pause_flight()
 	if not await until(func(): return f.clock>.12,"clock"):
 		return
@@ -209,10 +413,12 @@ func test():
 	win.pause_flight()
 	if not await until(func(): return m.paused(),"pause"):
 		return
-	win.set_mode(0)
+	win.clear_layers()
 	win.action("pilot","SC-01")
 	win.action("target","SC-02")
-	win.set_mode(2)
+	win.set_layer("dock",true)
+	win.field.instant = true
+	win.field.go_to("pair")
 	if not await until(func(): return f.frame.proximity.get("compatible",false),"A1 ports"):
 		return
 	win.timeline.update_dock()
@@ -221,6 +427,20 @@ func test():
 	var other: Vector3 = chart.target.to_global(Vector3.FORWARD*5.5)
 	check(abs(nose.distance_to(other)/chart.unit_scale-.4)<.001,"displayed interface gap")
 	check(win.timeline.compatible and win.timeline.corrections.size()==3,"docking tools")
+	win.set_layer("sky",true)
+	var axis: Array = f.frame.proximity.align_direction
+	var align := Vector3(axis[0],axis[1],axis[2]).normalized()
+	win.field.camera = preload("res://flight/geometry.gd").look(-align,Vector3.UP,Vector3.RIGHT)
+	win.field.pan = Vector2(80.,0.)
+	win.field.refresh()
+	await process_frame
+	var center: Vector2 = win.field.size*.5
+	check(win.sky.snap_at(center).get("kind")=="align","compatible port direction did not snap")
+	old_sequence = f.sequence
+	map_click(center,true)
+	check(f.sequence==old_sequence+1 and m.pending_direction.is_equal_approx(align),"docking alignment click missed")
+	if not await until(func(): return m.pending_point=="","port alignment ack"):
+		return
 	win.return_menu()
 	await process_frame
 	win.enter("neptune")
@@ -232,10 +452,12 @@ func test():
 	check(f.tracks[primary].a[1]==0. and f.tracks[primary].a[4]==0.,"wrong initial origin in FT2")
 	win.action("pilot","SC-01")
 	win.action("target","SC-02")
-	win.set_mode(2)
+	win.set_layer("dock",true)
+	win.field.instant = true
+	win.field.go_to("pair")
 	if not await until(func(): return f.frame.proximity.get("compatible",false),"Neptune ports"):
 		return
-	win.field.home()
+	win.field.go_to("pair")
 	check(chart.origin_id=="SC-01" and chart.own.visible and chart.target.visible,"Neptune local pair frame")
 	nose = chart.own.to_global(Vector3.FORWARD*5.5)
 	other = chart.target.to_global(Vector3.FORWARD*5.5)

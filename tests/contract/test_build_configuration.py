@@ -303,7 +303,7 @@ def test_root_runner_rejects_install_data_or_temp_roots_that_overlap_source() ->
 
 def test_source_vendor_tests_and_tools_are_classified() -> None:
     required = (
-        "src/cde2/dashboard",
+        "src/cde2/gateway",
         "src/cde2/operator",
         "src/cde2/runtime",
         "src/cde2/streams",
@@ -364,7 +364,7 @@ def test_internal_driver_exposes_only_current_low_level_commands() -> None:
         ["bootstrap-frontend"], ["build"], ["build-jolt"], ["check"],
         ["test", "--quick"], ["test", "--full"], ["verify-build"],
         ["release-gate"], ["start"], ["run-jolt"],
-        ["exec", "--", "python", "-m", "cde2.dashboard"],
+        ["exec", "--", "python", "-m", "cde2.gateway"],
     )
     for arguments in commands:
         parsed = parser.parse_args(arguments)
@@ -396,7 +396,7 @@ def test_hybrid_workspace_policy_and_portable_wsl_runner() -> None:
         "WSL synchronization is serialized by a native filesystem lock",
     )
     for allowed in (
-        "src/cde2/dashboard/server.py", "src/frontend/src/App.vue",
+        "src/cde2/gateway/server.py", "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp", "third_party/rebound/setup.py",
         "examples/inputs/many_body_100.bin", "config/environments/environment-wsl.yml",
     ):
@@ -632,7 +632,7 @@ def test_build_manifest_rejects_stale_tampered_and_escaping_artifacts() -> None:
         frontend = artifact_root / "frontend"
         jolt = artifact_root / "jolt" / "JoltConsumer"
         frontend.mkdir(parents=True)
-        (frontend / "index.html").write_text("frontend\n", encoding="utf-8")
+        (frontend / "operator.html").write_text("frontend\n", encoding="utf-8")
         jolt.parent.mkdir(parents=True)
         jolt.write_bytes(b"jolt")
         installation = base / "installations" / "Release" / runtime_digest
@@ -1117,6 +1117,8 @@ def test_frontend_build_is_anchored_under_src_and_output_is_ephemeral() -> None:
         "emptyOutDir: true", 'base: "/static/"', "rollupOptions",
     ):
         check(value in vite, f"Vite config contains {value}")
+    check('"./operator.html"' in vite and not (frontend / "index.html").exists(), "only the Operator is packaged")
+    check("three" not in package["dependencies"], "the launcher does not bundle a 3D renderer")
     check(package["scripts"]["typecheck"] == "vue-tsc --noEmit", "frontend typecheck is strict")
     check(package["scripts"]["check"] == "npm run typecheck", "frontend check performs strict analysis without a second build")
     check(package["scripts"]["test:frontend"] == "playwright test --config playwright.config.ts", "frontend test uses Playwright config")
@@ -1124,7 +1126,7 @@ def test_frontend_build_is_anchored_under_src_and_output_is_ephemeral() -> None:
         'new URL("../../tests/frontend/", import.meta.url)',
         'new URL("../../temp/test-output/playwright-report/", import.meta.url)',
         'new URL("../../temp/test-output/playwright-artifacts/", import.meta.url)',
-        'const testReadyUrl = `${testBaseUrl}/static/`', "process.env.CONDA_PREFIX",
+        'const testReadyUrl = `${testBaseUrl}/static/operator.html`', "process.env.CONDA_PREFIX",
     ):
         check(value in playwright, f"Playwright config contains {value}")
 

@@ -116,7 +116,7 @@ func check_timeline():
 
 func check_stress_catalogue():
 	var model = preload("res://flight/model.gd").new()
-	model.live = true
+	model.session.source = model.Session.Source.LOCAL
 	var feed = model.feed
 	feed.scene = "custom-deployment"
 	var bodies := [{"idx":0,"id":"earth","m":1.,"r":6371000.}]
@@ -166,14 +166,14 @@ func check_stress_catalogue():
 	var chart = preload("res://flight/chart.gd").new()
 	root.add_child(chart)
 	chart.size = Vector2(1280.,720.)
-	model.mode = 2
 	chart.frame_pair = true
 	chart.model = model
 	chart.present(model,Basis.IDENTITY,chart.pair_extent(),Vector2.ZERO,"",1.)
 	check(chart.own.visible and chart.target.visible and chart.pool.is_empty(),"200 m pair not framed")
 	check(chart.guides.visible_count==0,"orbital guides intruded into docking")
 	check(absf(chart.self_point.distance_to(chart.other_point)-200.)<.001,"pair display baseline")
-	model.mode = 0
+	chart.present(model,Basis.IDENTITY,2e7,Vector2.ZERO,"",1.)
+	check(chart.labels.size()>=2000 and chart.guides.visible_count==2000,"zoom out of a framed pair lost the fleet")
 	chart.frame_pair = false
 	chart.present(model,Basis.IDENTITY,2e6,Vector2.ZERO,"SC-2000",1.)
 	check(chart.labels.has("SC-01") and chart.labels.has("SC-2000") and chart.labels.size()>=2000,"map dropped visible ships")
@@ -218,7 +218,7 @@ func check_selection_tracks(model, chart):
 	feed.forecast_changed.emit()
 	review.refresh_history(model)
 	chart.present(model,Basis.IDENTITY,2e6,Vector2.ZERO,"SC-01",1.)
-	check(chart.pick_paths.size()==2 and not model.future.is_empty(),"missing pilot or temporary forecast")
+	check(chart.pick_paths.size()==2 and review.groups.any(func(g): return g.id==model.pilot and g.branch=="base"),"missing pilot or temporary forecast")
 	var mouse: Vector2 = chart.anchor(Vector3(0.,75000.,0.))
 	var hits := preload("res://flight/sampling.gd").pick(chart.pick_paths,mouse,chart.anchor)
 	check(hits.size()==1 and hits[0].id=="SC-01" and absf(hits[0].time-10.)<.01,"selected FT2 track not pickable")
@@ -258,13 +258,13 @@ func check_practice():
 	model.offset = 21.
 	model.delta = 11.
 	model.burn = Vector3.RIGHT
-	model.set_selection("","moon")
+	model.practice_reference("moon")
 	model.reset_practice()
 	check(model.center==Vector3(.1,.2,7.) and model.velocity==Vector3(0.,.004,-.002),"tutorial reset lost deployment")
 	check(model.angles==Vector3(1.,2.,3.) and model.body().is_equal_approx(initial),"tutorial reset moved the port frame")
 	check(model.step==.001 and not model.playing and model.elapsed==0. and not model.port_view,"tutorial reset lost controls")
 	check(model.offset==21. and model.delta==11. and model.burn==Vector3.RIGHT and model.previous_ref=="moon","tutorial reset discarded orbit edits")
-	model.live = true
+	model.session.source = model.Session.Source.SHARED
 	model.configure_practice(scene)
 	check(model.offset==21. and model.burn==Vector3.RIGHT,"tutorial changed a live draft")
 
@@ -288,7 +288,7 @@ func check_scale(model, field):
 		heights.append(field.span)
 		if field.span==field.goal:
 			break
-	check(heights.size()>70 and field.span<32 and model.mode==0,"zoom must not switch tools")
+	check(heights.size()>70 and field.span<32 and not model.docking and not model.sky_open,"zoom must not switch tools")
 	check(chart.own.visible and chart.target.visible,"missing close-range models")
 	check(saved_pose.is_equal_approx(model.body()) and saved_cam.is_equal_approx(field.camera) and saved_port==model.tip(),"zoom changed attitude or local coordinates")
 	check(chart.own.basis.orthonormalized().is_equal_approx(field.miniature.own.basis.orthonormalized()),"miniature uses another pose")
@@ -299,7 +299,7 @@ func check_scale(model, field):
 	field.go_to("orbit")
 	for i in 180:
 		field._process(1.0/60.0)
-	check(model.mode==0 and field.span==field.goal,"return to orbit")
+	check(not model.docking and not model.sky_open and field.span==field.goal,"return to orbit")
 	field.snap(Vector3(0,1,.15).normalized())
 	var moon: Vector3 = chart.camera_position(chart.reference_point)
 	var ray := moon.normalized()
@@ -318,7 +318,46 @@ func check_scale(model, field):
 	check(field.span==field.goal and field.span>1e13 and model.tip()==saved_port,"roundtrip zoom")
 
 
+func check_rotating_frame():
+	var m = preload("res://flight/model.gd").new()
+	var f = m.feed
+	f.slots = {"earth":0,"P":1,"A":2}
+	f.ready = true
+	f.tracks = {}
+	var rate := sqrt(3.98600408824e14/pow(7.e6,3))
+	for id in f.slots:
+		var data := PackedFloat64Array()
+		var r := 7.e6 if id!="earth" else 0.
+		for t in [0.,600.,1200.,1800.]:
+			var phase: float = t*rate+(.002 if id=="A" else 0.)
+			data.append_array(PackedFloat64Array([t,r*cos(phase),r*sin(phase),0.,-r*rate*sin(phase),r*rate*cos(phase),0.]))
+		f.tracks[id] = {"a":data,"stride":7}
+	var plot = m.plot
+	plot.anchor = "P"
+	plot.primary = "earth"
+	var first: PackedFloat64Array = plot.sample(m,"A",0.,"left","base")
+	for t in [600.,1200.,1800.]:
+		var p: PackedFloat64Array = plot.sample(m,"A",t,"left","base")
+		check(absf(p[1]-first[1])<1.e-7 and absf(p[0]-first[0])<1.e-7 and absf(p[1]-14000.)<.1,"used a single RTN basis for a full orbit")
+	plot.rotating = false
+	check(absf(plot.sample(m,"A",1800.,"left","base")[0]-first[0])>10000.,"fixed axes still rotate")
+	plot.rotating = true
+	m.review.draft = f.tracks.duplicate(true)
+	m.review.draft.P.a[1] += 15.
+	check(plot.sample(m,"P",0.,"left","draft")[0]==15.,"draft subtracted its own origin")
+	f.tracks.earth.gaps = [[600.,1200.]]
+	check(plot.sample(m,"A",900.,"right","base").is_empty(),"missing primary was interpolated")
+	m.review.add_relative(m,"A","base")
+	check(m.review.groups.size()==2,"did not split a primary gap")
+	f.tracks.earth.erase("gaps")
+	f.tracks.P.a[5] = 0.
+	check(plot.sample(m,"A",0.,"left","base").is_empty(),"degenerate RTN frame silently changed axes")
+	var q: PackedFloat64Array = plot.components(PackedFloat64Array([1.,0.,0.,0.,1.,0.]),PackedFloat64Array([0.,0.,12000.]))
+	check(q[0]==0. and q[1]==0. and q[2]==12000.,"projection overlap lost height")
+
+
 func test():
+	check_rotating_frame()
 	check_motion()
 	check_stress_catalogue()
 	check_practice()
@@ -328,6 +367,10 @@ func test():
 	var feed = model.feed
 	await process_frame
 	check(win.menu.visible and not feed.socket,"menu started a session")
+	for dims in [Vector2i(960,540),Vector2i(1280,720),Vector2i(2560,1440),Vector2i(3440,1440),Vector2i(3840,2160)]:
+		var logical: Vector2i = win.canvas_for(dims)
+		check(logical.x>=1189 and logical.y>=679 and absf(float(logical.x)/logical.y-float(dims.x)/dims.y)<.005,"bad UI scale")
+	check(win.canvas_for(Vector2i(3840,2160)).x<2000,"4K UI too small")
 	win.enter("tutorial")
 	await process_frame
 	check(model.offset==1620. and model.delta==110. and model.center==Vector3(.016,-.01,6.32),"menu ignored tutorial.json")
@@ -335,7 +378,7 @@ func test():
 	await process_frame
 	var draft: Vector3 = model.burn
 	var orientation: Basis = model.body()
-	win.set_mode(1)
+	win.set_layer("sky",true)
 	for x in [-1,0,1]:
 		for y in [-1,0,1]:
 			for z in [-1,0,1]:
@@ -346,9 +389,10 @@ func test():
 	check(model.body()==orientation and model.burn==draft,"camera changed a command")
 	win.align_ship()
 	check((-model.body().z).is_equal_approx(model.burn_world()),"single alignment")
-	model.set_selection("","earth")
+	model.practice_reference("earth")
 	check(model.burn==draft,"display reference changed RTN draft")
-	win.set_mode(2)
+	win.set_layer("dock",true)
+	win.field.go_to("pair")
 	win.exercise_reset()
 	check(model.angles==Vector3(1.35,-.8,8.) and model.velocity==Vector3(-.002,.001,-.01),"menu reset ignored tutorial.json")
 	model.step = .001
@@ -362,6 +406,9 @@ func test():
 	model.advance(6.0)
 	check(not model.playing and absf(model.tip().z)<1e-6,"plane overshoot")
 	win.return_menu()
+	check(not model.live and not model.playing and feed.url.is_empty(),"tutorial cleanup")
+	win.enter("live")
+	check(win.menu.visible and not model.live and not feed.socket,"shared mode accepted a missing port")
 	await win.ask_live()
 	var prompt = win.get_children().filter(func(c): return c is ConfirmationDialog and c.title=="连接共享实况")
 	check(prompt.size()==1,"live service discovery failed")
@@ -369,19 +416,48 @@ func test():
 	await process_frame
 	check(not is_instance_valid(prompt[0]),"confirmation leaked")
 	check(model.offset==0. and model.delta==20. and model.burn==Vector3.UP,"live draft inherited tutorial settings")
-	if not await until(func(): return feed.ready and feed.tracks.size()==3 and feed.clock==20.0,"waiting for real Dashboard socket"):
+	if not await until(func(): return feed.ready and feed.tracks.size()==3 and feed.clock==20.0,"waiting for gateway socket"):
 		return
 	check_timeline()
 	var form := preload("res://flight/spawn_dialog.gd").new()
 	win.add_child(form)
 	form.setup(win,"earth",3.986e14)
+	form.fields.distance.value = 7000.
+	var orbit := form.packet()
+	check(orbit.x==7000000. and absf(orbit.vy-sqrt(3.986e14/7.e6))<1.e-9,"circular SI injection")
+	form.fields.ecc.value = .1
+	check(form.packet().is_empty(),"accepted a periapsis inside Earth")
+	form.fields.distance.value = 8000.
+	form.fields.raan.value = 90.
+	form.fields.inc.value = 90.
+	orbit = form.packet()
+	check(absf(orbit.y-7200000.)<1.e-6 and absf(orbit.vz-sqrt(3.986e14*1.1/7.2e6))<1.e-9,"elliptic injection at a rotated ascending node")
+	form.fields.ecc.value = 1.
+	check(form.packet().is_empty(),"accepted a parabolic orbit")
+	const Elements = preload("res://flight/orbital_elements.gd")
+	var next := Elements.state(3.986e14,0.,7.e6,0.,0.,0.,90.,90.,PI*sqrt(pow(7.e6,3)/3.986e14))
+	check(absf(next.x-7.e6)<1.e-6 and absf(next.y)<1.e-6,"phase advance or periapsis rotation")
+	check(Elements.state(0.,0.,7.e6,0.,0.,0.,0.,0.,0.).is_empty(),"accepted nonpositive GM")
 	form.custom.button_pressed = true
 	form.fields.x.value = -7000.
 	form.fields.vy.value = 7123.75
 	form.fields.fuel_mass_kg.value = 50.
 	var packet := form.packet()
 	check(packet.x==-7000000. and packet.vy==7123.75 and packet.fuel_mass_kg==50. and packet.frame_body_id=="earth","relative SI conversion")
+	feed.scale = 1000.
+	check(form.packet().x==-7000. and form.packet().vy==7.12375 and form.packet().radius==.0055,"kilometre stream conversion")
+	feed.scale = 1.
 	form.queue_free()
+	var colors := preload("res://flight/visual_dialog.gd").new()
+	win.add_child(colors)
+	feed.bodies.a.visual = {"geometry":"cone","dimensions":{"height":11.}}
+	colors.setup(win,"a")
+	colors.marker.color = Color("#feb023")
+	var visual := colors.packet()
+	check(visual.visual.geometry=="cone" and visual.visual.dimensions.height==11. and not feed.bodies.a.visual.has("geometry_color"),"visual draft mutated catalog")
+	feed.control({"type":"body_visuals","ok":true,"bodies":[visual]})
+	check(model.visual_color("a","geometry_color",Color.WHITE).to_html(false)=="feb023","visual result ignored")
+	colors.queue_free()
 	check(model.selected=="" and model.partner=="" and model.pilot=="","implicit live command roles")
 	win.action("select","a")
 	check(not model.review.groups.any(func(g): return g.id=="a"),"shared selection implicitly showed a track")
@@ -392,43 +468,52 @@ func test():
 	check(feed.relative("a","b").is_equal_approx(Vector3(-11.125,0,0)),"lost FP64 difference")
 	check(is_equal_approx(feed.relative("a","b",true).x,.0002),"relative velocity")
 	check(feed.tracks.a.a.size()==21 and feed.tracks.a.a[0]==20.0 and feed.tracks.a.a[14]==40.0,"FT3 tail")
-	check(model.future.size()>=3 and model.future[0].is_equal_approx(Vector3(7000000,0,0)),"moving prediction")
-	check(model.can_plan() and model.paused(),"capabilities and timing")
-	win.set_mode(2)
+	var groups: Array = model.review.groups.filter(func(g): return g.id=="a" and g.branch=="base")
+	check(groups.size()==1 and groups[0].times.size()>=3 and groups[0].xyz[0]==7000000.,"moving prediction")
+	check(model.controllable.has("a") and model.paused(),"capabilities and timing")
+	win.set_layer("dock",true)
+	win.field.go_to("pair")
 	check(model.pair_ready(),"live pair")
 	for i in 210:
 		win.field._process(1.0/60.0)
 	var live_chart = win.field.near
 	check(not live_chart.own.visible and not live_chart.target.visible,"unknown attitudes shown as authoritative")
 	check(absf(live_chart.self_point.distance_to(live_chart.other_point)-11.125)<.0001,"live positions lost precision")
-	win.set_mode(0)
-	win.maneuver()
+	win.clear_layers()
+	win.open_plan()
+	var planner = win.planner
+	check(planner.visible and planner.pilot=="a" and planner.nodes[0].isp_s==300.,"shared planner missing")
 	win.action("select","b")
-	win.change_time(60)
-	model.request_preview()
-	if not await until(func(): return model.can_confirm(),"preview response"):
+	planner.request_preview()
+	if not await until(func(): return not planner.token.is_empty(),"preview response"):
 		return
-	check(model.preview_line.size()==2,"preview track")
-	var stale: String = model.token
-	win.change_angle(2,21)
-	model.confirm(stale)
-	check(not model.can_confirm() and model.commit_id=="","stale preview accepted")
-	model.request_preview()
-	if not await until(func(): return model.can_confirm(),"second preview"):
+	check(model.review.draft.a.a.size()==14 and planner.details.contains("预计耗油"),"preview track and fuel")
+	planner.ask_confirm()
+	planner.fields.dv1.text = "21"
+	planner._edit_node()
+	planner.confirm()
+	check(planner.token.is_empty() and planner.commit_id=="","stale preview accepted")
+	planner._append_node()
+	planner._change_kind(1)
+	planner.request_preview()
+	if not await until(func(): return not planner.token.is_empty(),"second preview"):
 		return
-	win.ask_confirm()
-	check(model.commit_id=="","sent before confirmation")
-	win.dialog.confirmed.emit()
-	win.dialog.hide()
-	if not await until(func(): return model.commit_id=="" and feed.clock==30.0,"commit or POS1 not received"):
+	planner.ask_confirm()
+	check(planner.commit_id=="" and planner.dialog.visible,"sent before confirmation")
+	planner.dialog.confirmed.emit()
+	planner.dialog.hide()
+	if not await until(func(): return planner.commit_id=="" and feed.clock==30.0,"commit or POS1 not received"):
 		return
-	check(not model.can_confirm(),"confirmation replay")
+	check(planner.token.is_empty(),"confirmation replay")
 	var before: Vector3 = feed.relative("a","b")
 	check(before.is_equal_approx(Vector3(-11.25,0,0)),"POS1 layout")
 	check(model.paused(),"paused clock lost after preview")
 	feed.control(feed.info.duplicate(true))
 	check(feed.timing.get("paused",false),"same-session catalogue lost the paused clock")
 	feed.control({"type":"stream_delivery","connected":false})
-	check(not feed.ready and model.history.is_empty() and not model.can_confirm(),"disconnect retained geometry")
+	check(not feed.ready and model.review.frames.is_empty() and planner.token.is_empty() and not planner.visible,"disconnect retained geometry")
+	check(model.session.deadline>0 and feed.craft_status.is_empty(),"disconnect retained state")
+	win.enter("tutorial")
+	check(not model.live and not feed.socket and feed.url.is_empty() and model.pilot.is_empty() and model.delta==110.,"shared state leaked into tutorial")
 	print("FLIGHT_CHECK ",not failed)
 	quit(1 if failed else 0)

@@ -142,7 +142,7 @@ func _can_preview() -> bool:
 	return (is_visible_in_tree() and planner.handles==self and planner.auto_preview
 			and planner.constraint.is_empty() and planner.port_mm_s.is_empty() and not planner.quick
 			and planner.commit_id.is_empty() and not planner.pending and planner.token.is_empty()
-			and feed.ready and feed.timing.get("paused",false) and feed.frame.get("pilot","")==planner.pilot
+			and feed.ready and feed.timing.get("paused",false) and planner.controlled_pilot()==planner.pilot
 			and not planner.pilot.is_empty() and planner.nodes[planner.focus_index].delta_v_m_s>0.)
 
 

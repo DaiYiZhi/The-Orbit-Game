@@ -1,4 +1,4 @@
-"""Exercise the native flight window against the stream-only gateway and a fixture producer."""
+"""Exercise the native flight window against the live gateway and a fixture producer."""
 import asyncio
 import dataclasses
 import json
@@ -10,8 +10,8 @@ from aiohttp import web
 import numpy as np
 import pytest
 
-from cde2.dashboard.server import LiveServer
-from cde2.dashboard.state_wire import FIELDS, ORBIT_KEYS
+from cde2.gateway.server import LiveServer
+from cde2.gateway.state_wire import FIELDS, ORBIT_KEYS
 from cde2.game import godot_binary
 from cde2.operator.commands import CommandFactory
 from cde2.operator.models import default_config
@@ -19,9 +19,9 @@ from cde2.runtime.future_wire import RAIL_WINDOW_MAGIC, pack_future_rows
 from cde2.runtime.state_frame import KinematicFrame, encode
 
 
-def test_flight_launcher_is_independent_of_dashboard_port(tmp_path):
+def test_flight_launcher_is_independent_of_gateway_port(tmp_path):
     config = default_config(tmp_path)
-    config = dataclasses.replace(config, dashboard=dataclasses.replace(config.dashboard, web_port=17331))
+    config = dataclasses.replace(config, gateway=dataclasses.replace(config.gateway, port=17331))
     spec = CommandFactory(tmp_path).flight(config)
     assert spec.kind == "flight"
     assert spec.argv[-4:] == ("-m", "cde2.game.flight", "--operator-port", "8787")
@@ -51,10 +51,20 @@ async def _play(binary, stage):
         calls.append(cmd)
         packet = {**{k: cmd[k] for k in ("request_id", "command", "body_id", "stream_instance_id")},
                   "type": "maneuver_result", "ok": True, "context_revision": 0}
+        if cmd["command"] == "maneuver.status":
+            packet["state"] = {"type": "maneuver_state", "stream_instance_id": "lab", "context_revision": 0,
+                               "crafts": [{"body_id": "a", "status": "idle", "fuel_mass_kg": 100}]}
         if cmd["command"] == "maneuver.preview":
-            packet.update(preview={"complete": True, "nodes": [{"position_m": rows[1][:3]}],
-                                   "tracks_m": {key: [row[:3], row[:3]] for key, row in zip(ids, rows)}},
-                          preview_token=f"token-{len(calls)}")
+            plan = cmd["plan"]
+            nodes = [{"node_id": segment["id"], "body_id": "a", "plan_id": plan["id"],
+                      "revision": plan["revision"], "time_s": cmd["effective_time_s"] + segment["start_s"],
+                      "duration_s": segment["duration_s"], "position_m": rows[1][:3]}
+                     for segment in plan["segments"]]
+            packet.update(preview={"complete": True, "times_s": [20., 7220.], "nodes": nodes,
+                                   "crafts": [{"body_id": "a", "fuel_mass_kg": 95}],
+                                   "tracks_m": {key: [row[:3], row[:3]] for key, row in zip(ids, rows)},
+                                   "velocities_m_s": {key: [row[3:], row[3:]] for key, row in zip(ids, rows)}},
+                          edit_revision=cmd["edit_revision"], preview_token=f"token-{len(calls)}")
         server.broadcast(packet)
         if cmd["command"] == "maneuver.commit":
             state = []
@@ -112,9 +122,12 @@ async def _play(binary, stage):
         server.broadcast(rail(2, 4, 5))
         out, _ = await asyncio.wait_for(child.communicate(), 25)
         assert child.returncode == 0 and b"FLIGHT_CHECK true" in out and b"ERROR:" not in out, out.decode()
-        assert [cmd["command"] for cmd in calls] == ["maneuver.preview", "maneuver.preview", "maneuver.commit"]
-        assert calls[-1]["preview_token"] == "token-2"
-        assert calls[1]["plan"]["segments"][0]["delta_v_m_s"] == 21
+        assert [cmd["command"] for cmd in calls] == ["maneuver.status", "maneuver.preview",
+                                                    "maneuver.preview", "maneuver.commit"]
+        assert calls[-1]["preview_token"] == "token-3"
+        assert calls[2]["plan"]["segments"][0]["delta_v_m_s"] == 21
+        assert calls[2]["plan"]["segments"][1]["kind"] == "burn"
+        assert calls[1]["plan"]["segments"][0]["id"] == calls[2]["plan"]["segments"][0]["id"]
     finally:
         if child.returncode is None:
             child.terminate()

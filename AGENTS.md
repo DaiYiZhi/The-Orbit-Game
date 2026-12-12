@@ -1,6 +1,6 @@
 # AGENTS.md — cde2_web
 
-CDE2 contains a Vue/TypeScript dashboard, Python simulation/runtime tooling,
+CDE2 contains a Godot flight UI, a Vue/TypeScript launcher, Python simulation/runtime tooling,
 and a native Jolt consumer. Keep first-party Python in `src/cde2/`, frontend
 code in `src/frontend/`, native integration in `src/native/jolt_consumer/`,
 tests in `tests/`, and tooling in `tools/`.
@@ -152,15 +152,15 @@ authorize termination. Keep run ID/PID ownership evidence; `Ctrl+C` and `stop`
 may stop only components proven to belong to the current run. Default startup verifies
 installation identity, the Operator launcher page and authenticated bootstrap.
 Flight waits for Godot readiness. Shared live data requires a healthy stream
-gateway, configured control listener and producer catalog. The optional full
-demo also requires Dashboard, JSONL, Jolt listener/client and binary producer
+gateway, configured control listener and producer catalog. The optional physics
+demo also requires the gateway, JSONL, Jolt listener/client and binary producer
 checks through the first physics update.
 On partial failure, roll back only this invocation's processes in reverse order.
 
 REBOUND is the orbital integrator; native maneuvers use vendored IAS15 without
 a second integrator. Jolt is the authority for physical contact/collision.
-Dashboard distance/orbit/table/REBOUND heuristics cannot produce authoritative
-collision events. Routing Jolt events into Dashboard remains future work.
+Client distance/orbit/table/REBOUND heuristics cannot produce authoritative
+collision events. Routing Jolt events into the shared stream remains future work.
 
 High-rate `time/t` stays relative seconds; optional absolute time uses
 stream-level `time_basis` with `UTCGregorian`. Units come from metadata or

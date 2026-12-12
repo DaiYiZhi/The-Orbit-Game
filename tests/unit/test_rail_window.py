@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from cde2.dashboard.rail_window import RailWindowCache
-from cde2.dashboard.server import DashboardServer, _Client, _Message
+from cde2.gateway.rail_window import RailWindowCache
+from cde2.gateway.server import LiveServer, _Client, _Message
 from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX, RAIL_WINDOW_MAGIC
 from cde2.streams.rail_window import RailWindow
 
@@ -105,7 +105,7 @@ def test_rebase_gaps_identity_seek_budget_and_exact_coverage_boundary():
 
 def test_slow_websocket_coalescing_and_explicit_resync_send_standalone_state():
     async def check():
-        server = DashboardServer()
+        server = LiveServer()
         server._loop = asyncio.get_running_loop()
         fast, slow, legacy = _Client(rail_windows=True), _Client(rail_windows=True), _Client()
         server._client_state = {1: fast, 2: slow, 3: legacy}

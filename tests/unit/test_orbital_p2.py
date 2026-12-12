@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.dashboard.feed import _read_jsonl_socket
+from cde2.gateway.feed import _read_jsonl_socket
 from cde2.maneuvers.delivery import SCHEMA, ChunkReader, ChunkWriter, DeliveryLost, send_frame
 from cde2.maneuvers.service import ManeuverService
 from cde2.maneuvers.preview import FrozenSnapshot, PredictionWorker, _child, calculate

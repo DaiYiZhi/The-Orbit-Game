@@ -1,7 +1,7 @@
 {
   "name": "cde2-frontend",
   "version": "0.1.2",
-  "description": "Vue and TypeScript frontend for the CDE2 Dashboard and Operator.",
+  "description": "Vue and TypeScript launcher for CDE2 Godot and local services.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,16 +24,12 @@
   },
   "homepage": "https://github.com/DaiYiZhi/cde2_web#readme",
   "dependencies": {
-    "chart.js": "^4.5.1",
-    "gridstack": "^12.6.0",
     "pinia": "^3.0.4",
-    "three": "^0.184.0",
     "vue": "^3.5.35"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
     "@types/node": "^24.13.3",
-    "@types/three": "^0.184.1",
     "@vitejs/plugin-vue": "^6.0.7",
     "typescript": "^6.0.3",
     "vite": "^8.1.4",

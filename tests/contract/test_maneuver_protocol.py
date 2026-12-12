@@ -1,15 +1,15 @@
-"""New maneuver envelopes remain correlated across Dashboard transport."""
+"""New maneuver envelopes remain correlated across Gateway transport."""
 import json
 import socket
 import pytest
-from cde2.dashboard.feed import StreamCommandChannel, dispatch_packet
+from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
 
 @pytest.mark.parametrize("command,plan,before", [
     ("maneuver.reference", None, ""),
     ("maneuver.reference", {"segments": [{"id": "first"}, {"id": "second"}]}, "second"),
     ("maneuver.preview", {"segments": [{"id": "first"}]}, ""),
 ])
-def test_visual_reference_fields_survive_dashboard_transport(command, plan, before):
+def test_visual_reference_fields_survive_gateway_transport(command, plan, before):
     left, right = socket.socketpair()
     try:
         right.settimeout(1)

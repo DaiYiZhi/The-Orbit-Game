@@ -21,13 +21,13 @@ Jolt live 执行和持续遥测。帧边界是呈现机会的代理，未测量 
 
 | 现有材料 | 可复用部分 | 不能直接作为本次配对结果的原因 |
 | --- | --- | --- |
-| [maneuver-runtime.spec.ts](../tests/frontend/maneuver-runtime.spec.ts) | 真实 Dashboard/streamer、REBOUND/Rail 操作与显示验收 | 使用 Vite 前端，场景和输入为长时间拖动；每个后端的验收观测不能代替冻结 H2 A/C 配对 |
-| [orbital-p3.spec.ts](../tests/frontend/orbital-p3.spec.ts) | Worker 解码、轨迹组装、投影、geometry 观测 | 合成的单体 8192 点夹具，不是本次 H2 请求；不能跨场景相减 |
-| [orbital-h1.spec.ts](../tests/frontend/orbital-h1.spec.ts) | 相机 A/B/A 与投影缓存语义 | 检查本地缓存，不覆盖两份不可变安装的完整交付链路 |
+| [maneuver-runtime.spec.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts) | 真实 Dashboard/streamer、REBOUND/Rail 操作与显示验收 | 使用 Vite 前端，场景和输入为长时间拖动；每个后端的验收观测不能代替冻结 H2 A/C 配对 |
+| [orbital-p3.spec.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-p3.spec.ts) | Worker 解码、轨迹组装、投影、geometry 观测 | 合成的单体 8192 点夹具，不是本次 H2 请求；不能跨场景相减 |
+| [orbital-h1.spec.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-h1.spec.ts) | 相机 A/B/A 与投影缓存语义 | 检查本地缓存，不覆盖两份不可变安装的完整交付链路 |
 | [orbital_h2.py](../tools/benchmarks/orbital_h2.py) | 场景、请求语义、安装验证和 FP64/事件指纹 | 服务基准没有 socket、生产浏览器和显示终点 |
 
-本次新增 [Python 驱动](../tools/benchmarks/orbital_h2_browser.py) 和
-[Playwright 驱动](../tools/benchmarks/orbital_h2_browser.mjs)。前者复用冻结
+本次新增 [Python 驱动](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_h2_browser.py) 和
+[Playwright 驱动](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_h2_browser.mjs)。前者复用冻结
 H2 的两个 `main` 场景及 [maneuver_preview.py](../tools/benchmarks/maneuver_preview.py)
 中的 `scene`、`plan`。未把 64 点 interactive、1024 点 reference、旧 JSON
 和结果重放扩展为新的浏览器性能结论，也不宣称连续拖动性能改善。

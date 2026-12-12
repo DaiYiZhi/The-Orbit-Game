@@ -178,7 +178,7 @@ def main():
               "threads": {key: os.environ.get(key) for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
               "code_sha256": {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in inputs if path.is_file()},
-              "scope": "Isolated prediction service; excludes Dashboard transport, browser input and render. Synthetic Rail fixture."}
+              "scope": "Isolated prediction service; excludes Gateway transport, browser input and render. Synthetic Rail fixture."}
     encoded = json.dumps(report, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

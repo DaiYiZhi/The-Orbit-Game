@@ -26,7 +26,6 @@ export default defineConfig({
     assetsDir: "assets",
     rollupOptions: {
       input: {
-        dashboard: fileURLToPath(new URL("./index.html", import.meta.url)),
         operator: fileURLToPath(new URL("./operator.html", import.meta.url)),
       },
     },

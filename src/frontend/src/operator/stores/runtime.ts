@@ -1,7 +1,6 @@
 import { defineStore } from "pinia";
 import { getBootstrap, normalizeProcess, normalizeProcesses, OperatorApiError, sendAction } from "../transport";
 import {
-  DEFAULT_OPERATOR_CAPABILITIES,
   DEFAULT_OPERATOR_PLATFORM,
   type ActionResponse,
   type Availability,
@@ -29,12 +28,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
     error: "",
     platform: { ...DEFAULT_OPERATOR_PLATFORM },
     platformAdvertised: false,
-    capabilities: {
-      filePicker: { ...DEFAULT_OPERATOR_CAPABILITIES.filePicker },
-      openExternal: { ...DEFAULT_OPERATOR_CAPABILITIES.openExternal },
-      actions: {},
-    } as OperatorCapabilities,
-    capabilitiesAdvertised: false,
+    capabilities: { actions: {} } as OperatorCapabilities,
   }),
   getters: {
     process: (state) => (key: string) => state.processes.find((item) => item.key === key),
@@ -49,9 +43,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
     workflowRunning(): (demo: boolean) => boolean {
       return demo => Object.keys(this.workflowRuns(demo)).length > 0;
     },
-    anyRunning: (state) => state.processes.some((item) => ["starting", "ready", "running", "stopping"].includes(item.state)),
     platformLabel: (state) => state.platform.environment === "wsl" ? `${state.platform.os.toUpperCase()} · WSL · ${state.platform.pathStyle.toUpperCase()}` : `${state.platform.os.toUpperCase()} · ${state.platform.pathStyle.toUpperCase()}`,
-    actionAvailable: (state) => (action: OperatorAction): boolean => capabilityFor(state.capabilities, action).available,
     actionReason: (state) => (action: OperatorAction): string => capabilityFor(state.capabilities, action).reason || "此操作在当前运行环境中不可用。",
     canExecute: (state) => (action: OperatorAction): boolean => capabilityFor(state.capabilities, action).available,
   },
@@ -64,14 +56,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         this.platform = { ...DEFAULT_OPERATOR_PLATFORM, ...data.platform };
         this.platformAdvertised = true;
       }
-      if (data.capabilities) {
-        this.capabilities = {
-          filePicker: { ...DEFAULT_OPERATOR_CAPABILITIES.filePicker, ...data.capabilities.filePicker },
-          openExternal: { ...DEFAULT_OPERATOR_CAPABILITIES.openExternal, ...data.capabilities.openExternal },
-          actions: { ...(data.capabilities.actions || {}) },
-        };
-        this.capabilitiesAdvertised = true;
-      }
+      if (data.capabilities) this.capabilities = data.capabilities;
     },
     async saveConfig() {
       const config = useOperatorConfigStore();
@@ -109,12 +94,12 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       }
     },
     stopWorkflow(demo: boolean) {
-      return this.execute(demo ? "workflow.stopDemo" : "workflow.stopRealtime", { params: { runs: this.workflowRuns(demo) } });
+      return this.execute(demo ? "workflow.stopPhysicsDemo" : "workflow.stopRealtime", { params: { runs: this.workflowRuns(demo) } });
     },
     async execute(action: OperatorAction, options: { runId?: string; params?: Record<string, unknown> } = {}): Promise<ActionResponse | null> {
       const safetyActions = new Set<OperatorAction>([
-        "workflow.stopRealtime", "workflow.stopDemo", "process.stopFlight",
-        "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
+        "workflow.stopRealtime", "workflow.stopPhysicsDemo", "process.stopFlight",
+        "process.stopGateway", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
         "system.stopAll", "system.shutdown",
       ]);
       const isSafetyAction = safetyActions.has(action);
@@ -125,12 +110,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         return null;
       }
       const config = useOperatorConfigStore();
-      const safeAgainstInvalidDraft = new Set<OperatorAction>([
-        "workflow.stopRealtime", "workflow.stopDemo", "process.stopFlight", "workflow.startFlight",
-        "process.stopDashboard", "process.stopStreamer", "process.stopJolt", "process.stopJoltBuild", "ephemeris.stop",
-        "system.stopAll", "system.shutdown", "system.openDashboard",
-      ]);
-      if (config.dirty && !safeAgainstInvalidDraft.has(action)) {
+      if (config.dirty && !isSafetyAction && action !== "workflow.startFlight") {
         const saved = await this.saveConfig();
         if (!saved) return null;
       }
@@ -141,7 +121,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
       try {
         const stopSlots: Partial<Record<OperatorAction, string>> = {
           "process.stopFlight": "flight",
-          "process.stopDashboard": "dashboard", "process.stopStreamer": "streamer", "process.stopJolt": "jolt",
+          "process.stopGateway": "gateway", "process.stopStreamer": "streamer", "process.stopJolt": "jolt",
           "process.stopJoltBuild": "jolt_build",
           "ephemeris.stop": "ephemeris",
         };
@@ -155,8 +135,7 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         const response = await sendAction({ action, configRevision: active?.revision ?? config.revision,
           previewHash: active?.previews.previewHash ?? config.preview.previewHash, runId, params: options.params });
         if (response.processes) this.setProcesses(response.processes);
-        if (response.dashboardUrl !== undefined) config.dashboardUrl = response.dashboardUrl;
-        if (response.config && typeof response.revision === "number") config.applyServerUpdate({ revision: response.revision, config: response.config, previews: response.previews, dashboardUrl: response.dashboardUrl });
+        if (response.config && typeof response.revision === "number") config.applyServerUpdate({ revision: response.revision, config: response.config, previews: response.previews });
         this.message = response.message || `${action} 已提交`;
         return response;
       } catch (error) {
@@ -185,30 +164,6 @@ export const useOperatorRuntimeStore = defineStore("operatorRuntime", {
         if (isSafetyAction) this.safetyActing = "";
         else this.acting = "";
       }
-    },
-    async openDashboard() {
-      // Native Windows launchers can open the default browser themselves. A
-      // WSL-hosted Operator cannot reliably do that, so reserve a browser tab
-      // during the click gesture and navigate it after the action returns the
-      // authoritative URL.
-      const openInClient = this.capabilitiesAdvertised && !this.capabilities.openExternal.available;
-      const popup = openInClient ? window.open("about:blank", "_blank") : null;
-      if (popup) popup.opener = null;
-      const response = await this.execute("system.openDashboard");
-      if (!openInClient) return response;
-      const config = useOperatorConfigStore();
-      const dashboardUrl = response?.dashboardUrl || config.dashboardUrl;
-      if (!response || !dashboardUrl) {
-        popup?.close();
-        if (response && !dashboardUrl) this.error = "服务端未返回 Dashboard URL。";
-        return response;
-      }
-      if (!popup) {
-        this.error = "浏览器阻止了新窗口；请允许此站点弹出窗口后重试。";
-        return response;
-      }
-      popup.location.replace(new URL(dashboardUrl, window.location.href).href);
-      return response;
     },
     applyEvent(event: EventEnvelope) {
       this.eventSeq = Math.max(this.eventSeq, event.seq);

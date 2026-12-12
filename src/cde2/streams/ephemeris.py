@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from cde2.runtime.paths import runtime_paths
+from cde2.streams.rebound_scene import load_rebound_module
 
 
 PATHS = runtime_paths()
@@ -144,17 +145,6 @@ class EphemerisTable:
                 }
             )
         return states
-
-
-def load_rebound_module() -> Any:
-    try:
-        import rebound as rebound_module
-    except Exception as exc:
-        raise SystemExit(
-            "Could not import the vendored REBOUND build. Follow "
-            "docs/windows-wsl-install.md and run `.\\cde2.ps1 doctor`."
-        ) from exc
-    return rebound_module
 
 
 def _vector3(value: Any, field: str) -> tuple[float, float, float]:

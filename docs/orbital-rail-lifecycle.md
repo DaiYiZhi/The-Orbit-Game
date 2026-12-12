@@ -34,8 +34,8 @@ p95 比值不超过 0.8，p50 不退化。其他首显/完整显示 p50、p95 �
 
 ## 工作负载和计时边界
 
-[Python 夹具](../tools/benchmarks/orbital_rail_lifecycle.py)和
-[浏览器夹具](../tools/benchmarks/orbital_rail_lifecycle.mjs)加载已验证的不可变安装，
+[Python 夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.py)和
+[浏览器夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.mjs)加载已验证的不可变安装，
 使用正式生产前端、稳定 WebSocket、`ManeuverEditorPort` 和 native IAS15 worker。
 固定单船在 Earth 附近，850 kg 干质量、100 kg 燃料，`rand_seed=17`；正式 Rail
 原始单位为 cm，夹具按元数据换算。快照时间不前进，不允许 save/commit/update，

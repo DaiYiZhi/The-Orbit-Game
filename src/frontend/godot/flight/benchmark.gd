@@ -215,7 +215,9 @@ func advance() -> void:
 		if ui.model.reference!=shot.body:
 			ui.action("reference",shot.body)
 		if shot.mode=="near":
-			ui.set_mode(2)
+			ui.field.track_pair = true
+			ui.field.home(plan.pair_zoom,false)
+			ui.display_dirty = true
 		else:
 			# A scripted cut has no intermediate camera or navigation history.
 			# Present it once, after the interpolated motion advances.

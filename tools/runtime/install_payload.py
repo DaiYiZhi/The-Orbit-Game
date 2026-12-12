@@ -277,7 +277,7 @@ def assemble(
             "entrypoints": {
                 "operator": "cde2.operator",
                 "flight": "cde2.game.flight",
-                "dashboard": "cde2.dashboard",
+                "gateway": "cde2.gateway",
                 "reboundStream": "cde2.streams.rebound",
                 "binaryStream": "cde2.streams.binary",
                 "railsStream": "cde2.streams.rails",

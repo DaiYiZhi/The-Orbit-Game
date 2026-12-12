@@ -10,7 +10,7 @@ if (!Number.isInteger(testPort) || testPort < 1 || testPort > 65535) {
   throw new Error("CDE2_PLAYWRIGHT_PORT must be an integer in the range 1..65535");
 }
 const testBaseUrl = `http://127.0.0.1:${testPort}`;
-const testReadyUrl = `${testBaseUrl}/static/`;
+const testReadyUrl = `${testBaseUrl}/static/operator.html`;
 
 // The minimal WSL image deliberately keeps Chromium's Linux shared
 // libraries in the named Conda environment. Make them visible only to this

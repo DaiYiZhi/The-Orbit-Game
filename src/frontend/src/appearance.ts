@@ -1,14 +1,13 @@
-import { computed, reactive } from "vue";
-import { SCENE_PALETTES, type ScenePalette, type ThemeName } from "./domain/visualTheme";
+import { reactive } from "vue";
 
-export type { ThemeName } from "./domain/visualTheme";
+export type ThemeName = "dark" | "light";
 export type TransparencyMode = "normal" | "reduced";
 export type RefractionMode = "on" | "off";
 /** Displacement maps: the three liquid-glass-react lens maps, or a rim-only map sized to each surface. */
 export type GlassMode = "standard" | "polar" | "prominent" | "rim";
 export const GLASS_MODES: readonly GlassMode[] = ["standard", "polar", "prominent", "rim"];
 
-// The inline boot script in index.html/operator.html reads the theme,
+// The inline boot script in operator.html reads the theme,
 // transparency, opacity and blur keys so the first paint already matches.
 export const THEME_STORAGE_KEY = "cde2.theme";
 export const TRANSPARENCY_STORAGE_KEY = "cde2.transparency";
@@ -16,16 +15,10 @@ export const REFRACTION_STORAGE_KEY = "cde2.refraction";
 export const GLASS_MODE_STORAGE_KEY = "cde2.glassMode";
 // Color split on large panels multiplies the filter cost (three displacements per panel), so it is opt-in.
 export const PANEL_ABERRATION_STORAGE_KEY = "cde2.glassPanelAberration";
-/**
- * Where the lens runs: "full" = every glass surface, "chrome" = only small
- * chrome (docks, HUD, menus), "frost" = frost and rims only. "auto" starts at
- * full (frost on a software WebGL renderer) and steps down if scene frames
- * are measurably slow; see liquidGlass.ts.
- */
+/** Apply the lens to all panels, the header and menus only, or use plain frost. */
 export const GLASS_QUALITY_STORAGE_KEY = "cde2.glassQuality";
-export type GlassQualityLevel = "full" | "chrome" | "frost";
-export type GlassQuality = "auto" | GlassQualityLevel;
-export const GLASS_QUALITIES: readonly GlassQuality[] = ["auto", "full", "chrome", "frost"];
+export type GlassQuality = "full" | "chrome" | "frost";
+export const GLASS_QUALITIES: readonly GlassQuality[] = ["full", "chrome", "frost"];
 
 interface NumberSetting { key: string; min: number; max: number; default: number }
 /** Panel tint opacity in percent; 0 is fully clear glass. */
@@ -36,8 +29,6 @@ export const GLASS_BLUR_RANGE = { key: "cde2.glassBlur", min: 0, max: 40, defaul
 export const GLASS_REFRACTION_RANGE = { key: "cde2.glassRefraction", min: 0, max: 150, default: 70 } as const satisfies NumberSetting;
 /** Chromatic aberration (liquid-glass-react `aberrationIntensity`). */
 export const GLASS_ABERRATION_RANGE = { key: "cde2.glassAberration", min: 0, max: 10, default: 2 } as const satisfies NumberSetting;
-/** Elastic pull toward the pointer in percent (liquid-glass-react `elasticity` × 100). */
-export const GLASS_ELASTICITY_RANGE = { key: "cde2.glassElasticity", min: 0, max: 100, default: 15 } as const satisfies NumberSetting;
 /** Corner radius of glass surfaces in CSS pixels. */
 export const GLASS_RADIUS_RANGE = { key: "cde2.glassRadius", min: 0, max: 32, default: 18 } as const satisfies NumberSetting;
 /** Strength of the white edge lines (border, rim, inset highlights) in percent; 100 is the original look. */
@@ -46,9 +37,6 @@ export const GLASS_EDGE_RANGE = { key: "cde2.glassEdge", min: 0, max: 100, defau
 export const GLASS_BEVEL_RANGE = { key: "cde2.glassBevel", min: 4, max: 64, default: 24 } as const satisfies NumberSetting;
 /** Bevel curvature in percent: 0 bends gently across the bevel, 100 bends sharply right at the edge. */
 export const GLASS_CURVATURE_RANGE = { key: "cde2.glassCurvature", min: 0, max: 100, default: 40 } as const satisfies NumberSetting;
-// Kept for existing callers.
-export const GLASS_OPACITY_STORAGE_KEY = GLASS_OPACITY_RANGE.key;
-export const GLASS_BLUR_STORAGE_KEY = GLASS_BLUR_RANGE.key;
 const SYSTEM_REDUCED_QUERY = "(prefers-reduced-transparency: reduce), (prefers-contrast: more)";
 
 /**
@@ -104,7 +92,7 @@ function storedRefraction(): RefractionMode {
 
 function storedQuality(): GlassQuality {
   const value = readStorage(GLASS_QUALITY_STORAGE_KEY);
-  return (GLASS_QUALITIES as readonly string[]).includes(value ?? "") ? value as GlassQuality : "auto";
+  return (GLASS_QUALITIES as readonly string[]).includes(value ?? "") ? value as GlassQuality : "full";
 }
 
 function storedMode(): GlassMode {
@@ -121,7 +109,6 @@ export const appearance = reactive({
   glassRefraction: storedNumber(GLASS_REFRACTION_RANGE),
   glassAberration: storedNumber(GLASS_ABERRATION_RANGE),
   glassMode: storedMode(),
-  glassElasticity: storedNumber(GLASS_ELASTICITY_RANGE),
   glassRadius: storedNumber(GLASS_RADIUS_RANGE),
   glassEdge: storedNumber(GLASS_EDGE_RANGE),
   glassBevel: storedNumber(GLASS_BEVEL_RANGE),
@@ -130,8 +117,6 @@ export const appearance = reactive({
   panelAberration: readStorage(PANEL_ABERRATION_STORAGE_KEY) === "on",
   glassQuality: storedQuality(),
 });
-
-export const scenePalette = computed<ScenePalette>(() => SCENE_PALETTES[appearance.theme]);
 
 export function applyAppearance(): void {
   const root = document.documentElement;
@@ -156,7 +141,7 @@ export function setTransparency(mode: TransparencyMode): void {
   applyAppearance();
 }
 
-type NumberField = "glassOpacity" | "glassBlur" | "glassRefraction" | "glassAberration" | "glassElasticity" | "glassRadius" | "glassEdge" | "glassBevel" | "glassCurvature";
+type NumberField = "glassOpacity" | "glassBlur" | "glassRefraction" | "glassAberration" | "glassRadius" | "glassEdge" | "glassBevel" | "glassCurvature";
 
 function setNumber(setting: NumberSetting, field: NumberField, value: number): void {
   if (!Number.isFinite(value)) return;
@@ -197,10 +182,6 @@ export function setGlassCurvature(percent: number): void {
   setNumber(GLASS_CURVATURE_RANGE, "glassCurvature", percent);
 }
 
-export function setGlassElasticity(percent: number): void {
-  setNumber(GLASS_ELASTICITY_RANGE, "glassElasticity", percent);
-}
-
 export function setRefraction(mode: RefractionMode): void {
   if (!refractionSupported) return;
   appearance.refraction = mode;
@@ -233,14 +214,13 @@ export function resetGlass(): void {
   setGlassBlur(GLASS_BLUR_RANGE.default);
   setGlassRefraction(GLASS_REFRACTION_RANGE.default);
   setGlassAberration(GLASS_ABERRATION_RANGE.default);
-  setGlassElasticity(GLASS_ELASTICITY_RANGE.default);
   setGlassRadius(GLASS_RADIUS_RANGE.default);
   setGlassEdge(GLASS_EDGE_RANGE.default);
   setGlassBevel(GLASS_BEVEL_RANGE.default);
   setGlassCurvature(GLASS_CURVATURE_RANGE.default);
   setGlassMode("rim");
   setPanelAberration(false);
-  setGlassQuality("auto");
+  setGlassQuality("full");
   setRefraction("on");
 }
 
@@ -255,7 +235,6 @@ function reloadFromStorage(): void {
   appearance.glassMode = storedMode();
   appearance.panelAberration = readStorage(PANEL_ABERRATION_STORAGE_KEY) === "on";
   appearance.glassQuality = storedQuality();
-  appearance.glassElasticity = storedNumber(GLASS_ELASTICITY_RANGE);
   appearance.glassRadius = storedNumber(GLASS_RADIUS_RANGE);
   appearance.glassEdge = storedNumber(GLASS_EDGE_RANGE);
   appearance.glassBevel = storedNumber(GLASS_BEVEL_RANGE);
@@ -265,7 +244,7 @@ function reloadFromStorage(): void {
 
 const STORAGE_KEYS = new Set([
   THEME_STORAGE_KEY, TRANSPARENCY_STORAGE_KEY, REFRACTION_STORAGE_KEY, GLASS_MODE_STORAGE_KEY, PANEL_ABERRATION_STORAGE_KEY, GLASS_QUALITY_STORAGE_KEY,
-  GLASS_OPACITY_RANGE.key, GLASS_BLUR_RANGE.key, GLASS_REFRACTION_RANGE.key, GLASS_ABERRATION_RANGE.key, GLASS_ELASTICITY_RANGE.key,
+  GLASS_OPACITY_RANGE.key, GLASS_BLUR_RANGE.key, GLASS_REFRACTION_RANGE.key, GLASS_ABERRATION_RANGE.key,
   GLASS_RADIUS_RANGE.key, GLASS_EDGE_RANGE.key, GLASS_BEVEL_RANGE.key, GLASS_CURVATURE_RANGE.key,
 ]);
 

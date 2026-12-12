@@ -299,7 +299,7 @@ def built_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     def frontend(_root: Path, destination: Path) -> None:
         destination.mkdir(parents=True)
-        (destination / "index.html").write_text("frontend", encoding="utf-8")
+        (destination / "operator.html").write_text("frontend", encoding="utf-8")
 
     binary = tmp_path / "JoltConsumer"
     binary.write_bytes(b"native fixture")

@@ -14,7 +14,7 @@
 
 ## 1. 改变表示边界
 
-当前 [Worker](../src/frontend/src/workers/streamStore.worker.ts) 将下面两步放在每帧中：
+当前 [Worker](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) 将下面两步放在每帧中：
 
 ```text
 形状：q(t) = p(t) - r(t)                   // 参考系内轨迹，FP64
@@ -88,7 +88,7 @@ high/low 不是 IEEE binary64，也不需要将整个 shader 改成软件双精�
 SwiftShader 和 DPR 1 下已通过；真实参考插值、Three 相机与硬件 GPU 仍待集成验证。
 首版保留原点集合，因此可以逐点验证，不先掺入 LOD 误差。
 
-当前 [ThreeOrbitView](../src/frontend/src/components/ThreeOrbitView.vue) 使用正交相机，
+当前 [ThreeOrbitView](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue) 使用正交相机，
 `unitsPerPixel=20/frameArea.height`。若视平面原始单位误差为 e，实际 renderer pixel
 ratio 为 D（代码上限 2），则：
 
@@ -186,7 +186,7 @@ e_css   <= e_time * scale * zoom * frameArea.height / 20
 
 LOD 只能简化已有折线，不能补回未采到的近地点和短时域细节。另一项后续改动应解除
 每体共享时间网格：CDE2FT1 已按 trail 保存 offset/count，点内自带 t；真正的统一
-网格约束在 [workspace](../src/frontend/src/stores/workspace.ts) 的请求合并和
+网格约束在 [workspace](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/workspace.ts) 的请求合并和
 [preview](../src/cde2/maneuvers/preview.py) 的 output_times/矩形输出，不是二进制布局
 完全做不到。逐体采样仍须定义新的请求与 dt/coverage 语义并保证参考体同时间求值。
 

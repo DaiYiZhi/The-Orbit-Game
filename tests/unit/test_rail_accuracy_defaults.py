@@ -2,6 +2,9 @@
 import dataclasses
 import importlib
 import asyncio
+import json
+
+from cde2.operator.persistence import ConfigStore
 
 import pytest
 
@@ -21,18 +24,24 @@ def test_new_operator_and_cli_emit_explicit_120_second_hermite():
     assert float(command.argv[command.argv.index("--sample-dt-hours") + 1]) * 3600 == pytest.approx(120)
 
 
-def test_saved_legacy_configuration_is_not_reinterpreted_or_densified():
+def test_saved_legacy_configuration_is_not_reinterpreted_or_densified(tmp_path):
+    store = ConfigStore(REPO_ROOT, tmp_path / "config-v4.wsl.json")
+
+    def reload_legacy(payload):
+        store.path.write_text(json.dumps({"schemaVersion": 4, "revision": 1, "config": payload}))
+        loaded = store.load()
+        assert loaded.revision == 1
+        return loaded.config
+
     saved = default_config(REPO_ROOT).to_dict()
     saved["ephemeris"].pop("railInterpolation")
     saved["ephemeris"]["sampleDtHours"] = "1"
-    config, issues = parse_config(saved, REPO_ROOT)
-    assert not issues
+    config = reload_legacy(saved)
     assert config.ephemeris.rail_interpolation == "linear-v1"
     assert config.ephemeris.sample_dt_hours == 1
     assert parse_config(config.to_dict(), REPO_ROOT)[0] == config
     saved["ephemeris"].pop("sampleDtHours")
-    partial, issues = parse_config(saved, REPO_ROOT)
-    assert not issues and partial.ephemeris.sample_dt_hours == 1
+    assert reload_legacy(saved).ephemeris.sample_dt_hours == 1
     accurate = dataclasses.replace(config, ephemeris=dataclasses.replace(
         config.ephemeris, rail_interpolation="hermite-v1", sample_dt_hours=120 / 3600))
     assert parse_config(accurate.to_dict(), REPO_ROOT)[0] == accurate

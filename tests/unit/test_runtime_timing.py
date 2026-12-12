@@ -7,8 +7,8 @@ import socket
 import time
 import json
 
-from cde2.dashboard.feed import StreamCommandChannel, dispatch_packet
-from cde2.dashboard.server import DashboardServer
+from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
+from cde2.gateway.server import LiveServer
 from cde2.runtime.timing import (
     RealtimePacer,
     RuntimeControlServer,
@@ -196,9 +196,9 @@ def test_dispatch_packet_broadcasts_runtime_seek() -> None:
     check(seen == [packet], "runtime_seek status is broadcast unchanged")
 
 
-def test_dashboard_server_caches_runtime_timing() -> None:
-    print("\n-- test_dashboard_server_caches_runtime_timing --")
-    server = DashboardServer(port=0)
+def test_gateway_server_caches_runtime_timing() -> None:
+    print("\n-- test_gateway_server_caches_runtime_timing --")
+    server = LiveServer(port=0)
     packet = {
         "type": "runtime_timing",
         "ok": True,
@@ -208,7 +208,7 @@ def test_dashboard_server_caches_runtime_timing() -> None:
         "paused": False,
     }
     server.broadcast(packet)
-    check(server._last_runtime_timing is not None, "dashboard caches runtime_timing for later clients")
+    check(server._last_runtime_timing is not None, "gateway caches runtime_timing for later clients")
     check('"time_scale": 3600.0' in server._last_runtime_timing, "cached runtime_timing keeps launcher scale")
 
 
@@ -226,7 +226,7 @@ def main() -> None:
     test_stream_command_channel_accepts_runtime_seek()
     test_dispatch_packet_broadcasts_runtime_timing()
     test_dispatch_packet_broadcasts_runtime_seek()
-    test_dashboard_server_caches_runtime_timing()
+    test_gateway_server_caches_runtime_timing()
     print("\nAll runtime timing tests passed.")
 
 

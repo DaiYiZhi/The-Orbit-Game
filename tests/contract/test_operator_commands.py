@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from cde2.operator.commands import (
-    DEMO_DASHBOARD_STREAM_PORT,
-    DEMO_DASHBOARD_WEB_PORT,
+    DEMO_GATEWAY_STREAM_PORT,
+    DEMO_GATEWAY_PORT,
     DEMO_INPUT_PATH,
     DEMO_JOLT_STREAM_PORT,
     DEMO_JSONL_CONTROL_PORT,
@@ -45,7 +45,7 @@ def test_default_config_round_trips_as_frontend_strings() -> None:
     config = default_config(ROOT)
     payload = config.to_dict()
     assert payload["runtimeProfile"] == "wsl"
-    assert isinstance(payload["dashboard"]["webPort"], str)
+    assert isinstance(payload["gateway"]["port"], str)
     assert isinstance(payload["streamer"]["future"]["workers"], str)
     assert payload["jolt"]["threads"] == ""
     assert payload["streamer"]["railsPath"] == "data/rails/solar_system_de440.trk"
@@ -83,6 +83,7 @@ def test_factory_maps_raw_ephemeris_cache_and_durable_data_roots(
     rails_streamer = factory.streamer(
         dataclasses.replace(config, streamer=dataclasses.replace(config.streamer, source="rails"))
     ).argv
+    assert int(option(rails_streamer, "--future-workers")) == config.streamer.future.workers
     rails_jolt = factory.jolt(config).argv
 
     assert factory.path("third_party/ephemeris/kernels/de440.bsp") == str(
@@ -123,12 +124,12 @@ def test_command_factory_preserves_launcher_semantics_and_precision() -> None:
         streamer=dataclasses.replace(base.streamer, dt=high_precision),
         jolt=dataclasses.replace(base.jolt, physics_dt=high_precision),
     )
-    dashboard = factory.dashboard(config).argv
+    gateway = factory.gateway(config).argv
     streamer = factory.streamer(config).argv
     jolt = factory.jolt(config).argv
-    assert dashboard[:3] == (str(Path(sys.executable).resolve()), "-m", "cde2.dashboard")
-    assert option(dashboard, "--listen") == "127.0.0.1:7777"
-    assert option(dashboard, "--gravity-constant") == "1.0"
+    assert gateway[:3] == (str(Path(sys.executable).resolve()), "-m", "cde2.gateway")
+    assert option(gateway, "--listen") == "127.0.0.1:7777"
+    assert option(gateway, "--gravity-constant") == "1.0"
     assert option(streamer, "--snapshot") == "-1"
     assert option(streamer, "--position-scale") == "1.0"
     assert "--future-backend" not in streamer
@@ -164,29 +165,28 @@ def test_workflow_preview_is_explicit_and_connectable() -> None:
     base = default_config(ROOT)
     config = dataclasses.replace(
         base,
-        dashboard=dataclasses.replace(base.dashboard, source="replay", listen_host="0.0.0.0"),
+        gateway=dataclasses.replace(base.gateway, source="replay", listen_host="0.0.0.0"),
         streamer=dataclasses.replace(base.streamer, mode="file", control_port=0, time_scale=12.0),
         jolt=dataclasses.replace(base.jolt, control_port=0),
         runtime=dataclasses.replace(base.runtime, time_scale=42.0),
     )
     preview = factory.preview(config)
-    dashboard = preview.commands["workflow.dashboard"].argv
+    gateway = preview.commands["workflow.gateway"].argv
     streamer = preview.commands["workflow.streamer"].argv
-    assert option(dashboard, "--listen") == "127.0.0.1:7777"
-    assert "--stream-only" in dashboard
-    assert "--stream-only" not in preview.commands["workflow.demo.dashboard"].argv
-    assert "--control-target" not in dashboard
+    assert option(gateway, "--listen") == "127.0.0.1:7777"
+    assert "--stream-only" not in gateway
+    assert "--control-target" not in gateway
     assert option(streamer, "--mode") == "tcp"
     assert option(streamer, "--host") == "127.0.0.1"
     assert option(streamer, "--time-scale") == "42.0"
-    # The Dashboard is a display consumer: bounded coalescing and reconnect.
+    # The Gateway is a display consumer: bounded coalescing and reconnect.
     assert option(streamer, "--tcp-delivery") == "display"
     kinds = [item["kind"] for item in preview.to_dict()["commands"]]
     assert [kind for kind in kinds if kind.startswith("workflow.")] == [
-        "workflow.dashboard",
+        "workflow.gateway",
         "workflow.streamer",
         "workflow.demo.jolt",
-        "workflow.demo.dashboard",
+        "workflow.demo.gateway",
         "workflow.demo.streamer",
     ]
 
@@ -196,7 +196,7 @@ def test_complete_demo_uses_one_live_producer_at_fixed_endpoints() -> None:
     base = default_config(ROOT)
     config = dataclasses.replace(
         base,
-        dashboard=dataclasses.replace(base.dashboard, source="replay", web_port=9999),
+        gateway=dataclasses.replace(base.gateway, source="replay", port=9999),
         streamer=dataclasses.replace(
             base.streamer,
             source="rails",
@@ -207,32 +207,34 @@ def test_complete_demo_uses_one_live_producer_at_fixed_endpoints() -> None:
         jolt=dataclasses.replace(base.jolt, mode="rails", stream_port=9002),
     )
 
-    demo = factory.demo_config(config)
-    dashboard = factory.demo_dashboard(config).argv
-    jsonl = factory.demo_streamer(config).argv
-    jolt = factory.demo_jolt(config).argv
-    user_rebound = factory.workflow_streamer(
-        dataclasses.replace(
-            config,
-            streamer=dataclasses.replace(config.streamer, source="rebound"),
-        )
-    ).argv
+    demo, specs = factory.workflow(config, demo=True)
+    gateway = specs["gateway"].argv
+    jsonl = specs["streamer"].argv
+    jolt = specs["jolt"].argv
+    _, realtime = factory.workflow(
+        dataclasses.replace(config, streamer=dataclasses.replace(config.streamer, source="rebound")),
+        demo=False,
+    )
+    user_rebound = realtime["streamer"].argv
+    assert "--future-workers" not in user_rebound
+    assert "--stream-only" not in gateway
+    assert specs["gateway"] == factory.preview(config).commands["workflow.demo.gateway"]
 
     assert demo.streamer.source == "rebound"
     assert demo.streamer.input_path == DEMO_INPUT_PATH
-    assert demo.dashboard.web_port == DEMO_DASHBOARD_WEB_PORT
-    assert option(dashboard, "--listen") == f"127.0.0.1:{DEMO_DASHBOARD_STREAM_PORT}"
-    assert option(dashboard, "--port") == str(DEMO_DASHBOARD_WEB_PORT)
+    assert demo.gateway.port == DEMO_GATEWAY_PORT
+    assert option(gateway, "--listen") == f"127.0.0.1:{DEMO_GATEWAY_STREAM_PORT}"
+    assert option(gateway, "--port") == str(DEMO_GATEWAY_PORT)
     assert [
-        dashboard[index + 1]
-        for index, value in enumerate(dashboard)
+        gateway[index + 1]
+        for index, value in enumerate(gateway)
         if value == "--control-target"
     ] == [
         f"127.0.0.1:{DEMO_JSONL_CONTROL_PORT}",
     ]
     assert jsonl[1:3] == ("-m", "cde2.streams.rebound")
     assert option(jsonl, "--input") == factory.path(DEMO_INPUT_PATH)
-    assert option(jsonl, "--port") == str(DEMO_DASHBOARD_STREAM_PORT)
+    assert option(jsonl, "--port") == str(DEMO_GATEWAY_STREAM_PORT)
     assert option(jsonl, "--control-port") == str(DEMO_JSONL_CONTROL_PORT)
     assert option(jsonl, "--tcp-delivery") == "display"
     assert option(jsonl, "--jolt-port") == str(DEMO_JOLT_STREAM_PORT)
@@ -245,12 +247,12 @@ def test_complete_demo_uses_one_live_producer_at_fixed_endpoints() -> None:
     )
 
 
-def test_tcp_streamer_outside_the_dashboard_listener_stays_reliable() -> None:
+def test_tcp_streamer_outside_the_gateway_listener_stays_reliable() -> None:
     factory = CommandFactory(ROOT, python=Path(sys.executable))
     base = default_config(ROOT)
     config = dataclasses.replace(
         base,
-        dashboard=dataclasses.replace(base.dashboard, source="listen", listen_port=7777),
+        gateway=dataclasses.replace(base.gateway, source="listen", listen_port=7777),
         streamer=dataclasses.replace(base.streamer, mode="tcp", host="127.0.0.1", port=7790),
     )
     assert "--tcp-delivery" not in factory.streamer(config).argv
@@ -258,27 +260,27 @@ def test_tcp_streamer_outside_the_dashboard_listener_stays_reliable() -> None:
 
 def test_validation_rejects_non_finite_and_boolean_numbers() -> None:
     payload = default_config(ROOT).to_dict()
-    payload["dashboard"]["webPort"] = True
+    payload["gateway"]["port"] = True
     payload["streamer"]["dtOut"] = "nan"
     payload["jolt"]["physicsDt"] = "inf"
     payload["jolt"]["positionScale"] = 0
     payload["jolt"]["radiusScale"] = -1
     _, issues = parse_config(payload, ROOT)
     paths = {issue.path for issue in issues}
-    assert {"dashboard.webPort", "streamer.dtOut", "jolt.physicsDt", "jolt.positionScale", "jolt.radiusScale"} <= paths
+    assert {"gateway.port", "streamer.dtOut", "jolt.physicsDt", "jolt.positionScale", "jolt.radiusScale"} <= paths
 
 
 def test_validation_keeps_runtime_network_endpoints_on_loopback() -> None:
     payload = default_config(ROOT).to_dict()
-    payload["dashboard"]["listenHost"] = "0.0.0.0"
-    payload["dashboard"]["controlTargets"] = ["192.0.2.10:7778"]
+    payload["gateway"]["listenHost"] = "0.0.0.0"
+    payload["gateway"]["controlTargets"] = ["192.0.2.10:7778"]
     payload["streamer"]["host"] = "192.0.2.11"
     payload["streamer"]["controlHost"] = "0.0.0.0"
     _, issues = parse_config(payload, ROOT)
     paths = {issue.path for issue in issues if issue.code == "loopback"}
     assert {
-        "dashboard.listenHost",
-        "dashboard.controlTargets[0]",
+        "gateway.listenHost",
+        "gateway.controlTargets[0]",
         "streamer.host",
         "streamer.controlHost",
     } <= paths
@@ -302,11 +304,11 @@ def test_persistence_is_atomic_portable_and_quarantines_bad_files(tmp_path: Path
     external = portable_config(
         dataclasses.replace(
             config,
-            dashboard=dataclasses.replace(config.dashboard, replay_path=str(replay)),
+            gateway=dataclasses.replace(config.gateway, replay_path=str(replay)),
         ),
         root,
     )
-    assert external.dashboard.replay_path == "examples/replays/custom.jsonl"
+    assert external.gateway.replay_path == "examples/replays/custom.jsonl"
     saved = store.save(external, 3)
     assert saved.revision == 3
     document = json.loads(store.path.read_text(encoding="utf-8"))
@@ -570,3 +572,28 @@ def test_v3_migration_keeps_user_paths_and_explicit_units_without_touching_sourc
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_old_dashboard_config_is_read_only_until_next_explicit_save(tmp_path: Path) -> None:
+    store = ConfigStore(ROOT, tmp_path / "config-v4.wsl.json")
+    old = default_config(ROOT).to_dict()
+    old["dashboard"] = old.pop("gateway")
+    old["dashboard"].pop("port")
+    old["dashboard"].update(webPort="9212", controlTargets="127.0.0.1:7778;127.0.0.1:7779",
+                            replayPath="examples/replays/dashboard_sample.jsonl")
+    old["ephemeris"]["bodies"] = "Sun\nEarth"
+    original = json.dumps({"schemaVersion": 4, "revision": 5, "config": old}).encode()
+    store.path.write_bytes(original)
+    loaded = store.load()
+    assert loaded.revision == 5 and loaded.config.gateway.port == 9212
+    assert loaded.config.gateway.control_targets == ("127.0.0.1:7778", "127.0.0.1:7779")
+    assert loaded.config.gateway.replay_path == "examples/replays/gateway_sample.jsonl"
+    assert loaded.config.ephemeris.bodies == ("Sun", "Earth")
+    assert store.path.read_bytes() == original
+    _, issues = parse_config(old, ROOT)
+    assert {"dashboard", "ephemeris.bodies"} <= {issue.path for issue in issues}
+    store.save(loaded.config, 6)
+    saved = json.loads(store.path.read_bytes())["config"]
+    assert "dashboard" not in saved and "webPort" not in saved["gateway"]
+    assert saved["gateway"]["port"] == "9212"
+    assert store.load().config == loaded.config

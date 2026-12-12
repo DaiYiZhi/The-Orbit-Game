@@ -51,9 +51,9 @@ flowchart LR
 | [preview.py](../src/cde2/maneuvers/preview.py) | 完整快照身份；交互预览前缀缓存，最多 4 项、总计 32 MiB | 跨请求、分支、采样与查询的依赖关系；按重算成本选择保留内容 |
 | [dynamics.py](../src/cde2/maneuvers/dynamics.py) 与 [flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) | 复用原生不可变 Plan；C++ 力回调 | 按当前事件窗口专门化求值代码，自动探索局部数值表达式 |
 | [trajectory.h](../src/native/jolt_consumer/flight_core/trajectory.h) | 接受步多项式、精确端点、分阶段封存、内存上限 | 段查询、保守包围界、按需展开、共享多种视图 |
-| [maneuverProjection.ts](../src/frontend/src/domain/maneuverProjection.ts) | 按轨迹块和视图缓存投影 | 让几何、摘要与物理结果共享明确的版本依赖 |
-| [streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts) | Worker 中组装显示数据 | 根据实际消费方式选择生成哪些数组和摘要 |
-| [maneuvers.ts](../src/frontend/src/stores/maneuvers.ts) | 已有请求合并与交互限频 | 用输入到可见结果的时效指标调度工作，并衡量被取消的浪费 |
+| [maneuverProjection.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverProjection.ts) | 按轨迹块和视图缓存投影 | 让几何、摘要与物理结果共享明确的版本依赖 |
+| [streamStore.worker.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) | Worker 中组装显示数据 | 根据实际消费方式选择生成哪些数组和摘要 |
+| [maneuvers.ts](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts) | 已有请求合并与交互限频 | 用输入到可见结果的时效指标调度工作，并衡量被取消的浪费 |
 
 ## 2. 十个跨领域方向
 

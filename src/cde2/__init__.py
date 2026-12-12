@@ -1,4 +1,4 @@
-"""CDE2 local dashboard and orbital simulation runtime."""
+"""CDE2 local gateway and orbital simulation runtime."""
 
 __all__ = ["__version__"]
 

@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.dashboard.server import DashboardServer, _Client
-from cde2.dashboard.feed import StreamCommandChannel, _read_jsonl_socket
-from cde2.dashboard.state_wire import legacy_kinematics
+from cde2.gateway.server import LiveServer, _Client
+from cde2.gateway.feed import StreamCommandChannel, _read_jsonl_socket
+from cde2.gateway.state_wire import legacy_kinematics
 from cde2.runtime.delivery import TCPSink
 from cde2.runtime.state_frame import KinematicFrame, encode
 from cde2.runtime.trajectory import TrajectorySchedule
@@ -26,7 +26,7 @@ def test_display_uses_catalog_order_and_preserves_absolute_precision():
             KinematicFrame.read(malformed, 8, 2)
     with pytest.raises(ValueError):
         KinematicFrame.read(data, 9, 2)
-    server = DashboardServer()
+    server = LiveServer()
     server.broadcast({"type": "init", "G": 1., "metadata_revision": 8, "bodies": [
         {"idx": 7, "id": "Ship", "body_id": "ship", "m": 0., "r": 1.},
         {"idx": 1, "id": "Source", "body_id": "source", "m": 1., "r": 1.}]})

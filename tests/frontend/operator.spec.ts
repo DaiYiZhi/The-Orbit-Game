@@ -10,7 +10,7 @@ import {
 
 
 test("portable defaults follow the installation, examples, data, and resource layout", () => {
-  expect(EMPTY_CONFIG.dashboard.replayPath).toBe("examples/replays/dashboard_sample.jsonl");
+  expect(EMPTY_CONFIG.gateway.replayPath).toBe("examples/replays/gateway_sample.jsonl");
   expect(EMPTY_CONFIG.streamer).toMatchObject({
     inputPath: "examples/inputs/many_body_100.bin",
     railsPath: "data/rails/solar_system_de440.trk",
@@ -35,7 +35,6 @@ interface MockOperator {
   actions: Array<Record<string, unknown>>;
   authFrames: Array<Record<string, unknown>>;
   bootstrapCalls: number;
-  filePickCalls: number;
   previewCalls: number;
   saveCalls: number;
   sendEvent: (event: Record<string, unknown>) => void;
@@ -51,20 +50,17 @@ const platform: OperatorPlatform = {
 };
 
 const capabilities: OperatorCapabilities = {
-  filePicker: { available: false, reason: "WSL Operator 不提供 Tk 文件选择器，请输入 POSIX 路径。" },
-  openExternal: { available: false, reason: "网页由当前 Windows 浏览器打开。" },
-  actions: {
-  },
+  actions: {},
 };
 
 function commands() {
   return [
-    { kind: "workflow.dashboard", argv: ["python", "-m", "cde2.dashboard"], cwd: "/workspace", display: "python -m cde2.dashboard --listen 127.0.0.1:7777" },
+    { kind: "workflow.gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777" },
     { kind: "workflow.streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777" },
     { kind: "workflow.demo.jolt", argv: ["/workspace/bin/JoltConsumer"], cwd: "/workspace", display: "/workspace/bin/JoltConsumer --port 7780" },
-    { kind: "workflow.demo.dashboard", argv: ["python", "-m", "cde2.dashboard"], cwd: "/workspace", display: "python -m cde2.dashboard --listen 127.0.0.1:7777 --port 8788" },
+    { kind: "workflow.demo.gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777 --port 8788" },
     { kind: "workflow.demo.streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777 --control-port 7778 --jolt-port 7780" },
-    { kind: "dashboard", argv: ["python", "-m", "cde2.dashboard"], cwd: "/workspace", display: "python -m cde2.dashboard --listen 127.0.0.1:7777" },
+    { kind: "gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777" },
     { kind: "streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777" },
     { kind: "jolt", argv: ["/workspace/bin/JoltConsumer"], cwd: "/workspace", display: "/workspace/bin/JoltConsumer --rails data/rails/solar_system_de440.trk" },
     { kind: "ephemeris", argv: ["python", "tools/ephemeris/create_solar_system_from_spice.py"], cwd: "/workspace", display: "python tools/ephemeris/create_solar_system_from_spice.py" },
@@ -76,15 +72,15 @@ function backendConfig(): OperatorConfig {
   // The Python API is allowed to serialize numeric editor values as numbers.
   (config.runtime as unknown as Record<string, unknown>).timeScale = 2;
   (config.runtime as unknown as Record<string, unknown>).outputFps = 24;
-  (config.dashboard as unknown as Record<string, unknown>).webPort = 9099;
-  config.dashboard.replayPath = "/workspace/fixtures/original.jsonl";
+  (config.gateway as unknown as Record<string, unknown>).port = 9099;
+  config.gateway.replayPath = "/workspace/fixtures/original.jsonl";
   config.jolt.binary = "/workspace/bin/JoltConsumer";
   return config;
 }
 
 async function installOperatorMock(page: Page): Promise<MockOperator> {
   const state: MockOperator = {
-    actions: [], authFrames: [], bootstrapCalls: 0, filePickCalls: 0, previewCalls: 0, saveCalls: 0,
+    actions: [], authFrames: [], bootstrapCalls: 0, previewCalls: 0, saveCalls: 0,
     sendEvent: () => undefined,
     updateServerTimeScale: () => undefined,
     rejectNextAction: () => undefined,
@@ -92,11 +88,11 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
   let revision = 7;
   let eventSeq = 11;
   let config = backendConfig();
-  let currentCapabilities = JSON.parse(JSON.stringify(capabilities)) as OperatorCapabilities;
   let nextActionError: Record<string, unknown> | null = null;
   state.rejectNextAction = (payload) => { nextActionError = payload; };
   const processes = {
-    dashboard: { key: "dashboard", state: "running", runId: "dash-run-1", pid: 4100, activeConfigRevision: 7 },
+    flight: { key: "flight", state: "stopped" },
+    gateway: { key: "gateway", state: "running", runId: "gateway-run-1", pid: 4100, activeConfigRevision: 7 },
     streamer: { key: "streamer", state: "stopped" },
     jolt: { key: "jolt", state: "stopped" },
     jolt_build: { key: "jolt_build", state: "running", runId: "build-run-1", pid: 4200 },
@@ -119,13 +115,9 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
       const frame = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8")) as Record<string, unknown>;
       state.authFrames.push(frame);
       if (frame.type === "auth") {
-        state.sendEvent({ type: "log", seq: 12, payload: { seq: 12, slot: "dashboard", line: "event stream online" } });
+        state.sendEvent({ type: "log", seq: 12, payload: { seq: 12, slot: "gateway", line: "event stream online" } });
       }
     });
-  });
-
-  await page.context().route(/\/dashboard-target$/, async (route) => {
-    await route.fulfill({ contentType: "text/html", body: "<!doctype html><title>CDE2 Dashboard target</title><h1>Dashboard target</h1>" });
   });
 
   await page.route(/\/api\/operator\/v1\//, async (route) => {
@@ -139,19 +131,19 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
     }
     if (path.endsWith("/bootstrap")) {
       state.bootstrapCalls += 1;
-      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, dashboardUrl: "/dashboard-target", authHeader: "X-CDE2-Operator-Token", platform, capabilities: currentCapabilities } });
+      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, authHeader: "X-CDE2-Operator-Token", platform, capabilities } });
       return;
     }
     if (path.endsWith("/preview")) {
       state.previewCalls += 1;
       const body = request.postDataJSON() as { config: OperatorConfig };
-      const issues = body.config.dashboard.listenPort === ""
-        ? [{ path: "dashboard.listenPort", code: "required", message: "Port is required" }]
-        : body.config.dashboard.webPort === "abc"
-          ? [{ path: "dashboard.webPort", code: "integer", message: "Port must be an integer" }]
+      const issues = body.config.gateway.listenPort === ""
+        ? [{ path: "gateway.listenPort", code: "required", message: "Port is required" }]
+        : body.config.gateway.port === "abc"
+          ? [{ path: "gateway.port", code: "integer", message: "Port must be an integer" }]
           : [];
       const normalized = cloneConfig(body.config);
-      if (body.config.dashboard.webPort === "abc") normalized.dashboard.webPort = "8788";
+      if (body.config.gateway.port === "abc") normalized.gateway.port = "8788";
       normalized.ephemeris.bspPaths = normalized.ephemeris.bspPaths.filter(Boolean);
       await route.fulfill({ json: { config: normalized, commands: commands(), previewHash: `draft-${state.previewCalls}`, issues } });
       return;
@@ -161,7 +153,7 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
       const body = request.postDataJSON() as { config: OperatorConfig };
       config = body.config;
       revision += 1;
-      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq: 12, platform, capabilities: currentCapabilities } });
+      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq: 12, platform, capabilities } });
       return;
     }
     if (path.endsWith("/actions")) {
@@ -173,16 +165,11 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
         await route.fulfill({ status: 409, json: payload });
         return;
       }
-      await route.fulfill({ json: { ok: true, action: body.action, processes, dashboardUrl: "/dashboard-target", message: "accepted" } });
-      return;
-    }
-    if (path.endsWith("/files/pick")) {
-      state.filePickCalls += 1;
-      await route.fulfill({ status: 501, json: { code: "file_picker_unavailable", message: "WSL Operator does not provide a native picker" } });
+      await route.fulfill({ json: { ok: true, action: body.action, processes, message: "accepted" } });
       return;
     }
     if (path.endsWith("/logs")) {
-      await route.fulfill({ json: { entries: [{ seq: 3, timestamp: "2026-07-14T04:00:00Z", slot: "dashboard", runId: "dash-run-1", line: "bootstrap line" }], nextSeq: 3, dropped: 0 } });
+      await route.fulfill({ json: { entries: [{ seq: 3, timestamp: "2026-07-14T04:00:00Z", slot: "gateway", runId: "gateway-run-1", line: "bootstrap line" }], nextSeq: 3, dropped: 0 } });
       return;
     }
     await route.fulfill({ status: 404, json: { error: `unhandled ${path}` } });
@@ -209,7 +196,7 @@ test("flight window starts without saving a configuration draft", async ({ page 
   expect(mock.actions[0]).toMatchObject({ action: "workflow.startFlight", previewHash: "preview-7" });
   expect(mock.saveCalls).toBe(0);
   await expect(page.getByRole("button", { name: "关闭飞行界面" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "启动完整演示" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "启动物理演示" })).toHaveCount(0);
 });
 
 test("hydrates WSL values, previews once per edit, accepts manual paths, and preserves stop runId", async ({ page }, testInfo) => {
@@ -217,34 +204,33 @@ test("hydrates WSL values, previews once per edit, accepts manual paths, and pre
   await expect(page.getByTestId("operator-platform")).toContainText("LINUX · WSL · POSIX");
   await page.getByRole("button", { name: "管理共享实况" }).click();
   await expect(page.getByLabel("Time scale", { exact: true })).toHaveValue("2");
-  await expect(page.locator(".op-process").filter({ hasText: "Dashboard" })).toContainText("PID 4100");
+  await expect(page.locator(".op-process").filter({ hasText: "实况网关" })).toContainText("PID 4100");
   await page.waitForTimeout(700);
   expect(mock.previewCalls).toBe(0);
 
   await page.getByLabel("Time scale", { exact: true }).fill("4");
   await expect(page.locator(".op-notice--warning")).toBeVisible();
   await expect.poll(() => mock.previewCalls).toBe(1);
-  await expect(page.getByTestId("operator-preview")).toContainText("python -m cde2.dashboard");
+  await expect(page.getByTestId("operator-preview")).toContainText("python -m cde2.gateway");
   await page.waitForTimeout(800);
   expect(mock.previewCalls).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("operator-run.png"), fullPage: false });
 
   await page.getByRole("button", { name: "组件", exact: true }).click();
   await expect(page.getByTestId("operator-components-page")).toBeVisible();
-  await expect(page.getByLabel("Web port", { exact: true })).toHaveValue("9099");
+  await expect(page.getByLabel("WebSocket 端口", { exact: true })).toHaveValue("9099");
   await page.getByRole("button", { name: "回放 JSONL", exact: true }).click();
   const replay = page.getByLabel("Replay JSONL", { exact: true });
   await expect(page.getByRole("button", { name: "浏览", exact: true })).toHaveCount(0);
-  await expect(page.getByText(/WSL Operator 不提供 Tk 文件选择器/).first()).toBeVisible();
-  await replay.fill("/workspace/fixtures/picked.jsonl");
-  await expect(replay).toHaveValue("/workspace/fixtures/picked.jsonl");
-  expect(mock.filePickCalls).toBe(0);
+  await expect(page.getByText(/也接受绝对 WSL POSIX 路径/).first()).toBeVisible();
+  await replay.fill("/workspace/fixtures/星历 1.jsonl");
+  await expect(replay).toHaveValue("/workspace/fixtures/星历 1.jsonl");
 
   const savesBeforeStop = mock.saveCalls;
-  await page.getByRole("button", { name: "停止 Dashboard", exact: true }).click();
-  await expect.poll(() => mock.actions.some((action) => action.action === "process.stopDashboard")).toBe(true);
-  const stop = mock.actions.find((action) => action.action === "process.stopDashboard");
-  expect(stop?.runId).toBe("dash-run-1");
+  await page.getByRole("button", { name: "停止实况网关", exact: true }).click();
+  await expect.poll(() => mock.actions.some((action) => action.action === "process.stopGateway")).toBe(true);
+  const stop = mock.actions.find((action) => action.action === "process.stopGateway");
+  expect(stop?.runId).toBe("gateway-run-1");
   expect(mock.saveCalls).toBe(savesBeforeStop);
 
   await page.getByRole("button", { name: "Jolt", exact: true }).click();
@@ -256,19 +242,29 @@ test("hydrates WSL values, previews once per edit, accepts manual paths, and pre
   const drawer = page.getByTestId("operator-log-drawer");
   await expect(drawer).toContainText("bootstrap line");
   await expect(drawer).toContainText("event stream online");
-  await expect(drawer).toContainText("dashboard");
+  await expect(drawer).toContainText("gateway");
 });
 
-test("complete demo uses one simulation for display and physical samples", async ({ page }) => {
+test("physics demo shares one simulation with Godot and stops only its own processes", async ({ page }) => {
   const mock = await openOperator(page);
   await page.getByRole("button", { name: "管理共享实况" }).click();
-  await page.getByText("网页诊断与完整演示").click();
+  await page.getByText("Jolt 联动物理演示").click();
   const boundary = page.getByTestId("operator-demo-boundary");
-  await expect(boundary).toContainText("碰撞与画面共享仿真状态");
+  await expect(boundary).toContainText("Godot 主菜单");
   await expect(boundary).toContainText("Jolt 日志");
-  await expect(boundary).toContainText("新建飞船和已执行的机动");
-  await page.getByRole("button", { name: "启动完整演示", exact: true }).click();
-  await expect.poll(() => mock.actions.some((action) => action.action === "workflow.startDemo")).toBe(true);
+  await page.getByRole("button", { name: "启动物理演示", exact: true }).click();
+  await expect(page.locator(".op-header__message")).toHaveText("accepted");
+  expect(mock.actions[0].action).toBe("workflow.startPhysicsDemo");
+  mock.sendEvent({ type: "processes", seq: 13, payload: { processes: {
+    flight: { key: "flight", kind: "flight", state: "ready", runId: "pilot" },
+    gateway: { key: "gateway", kind: "workflow.demo.gateway", state: "ready", runId: "data" },
+    streamer: { key: "streamer", kind: "workflow.demo.streamer", state: "ready", runId: "producer" },
+    jolt: { key: "jolt", kind: "workflow.demo.jolt", state: "ready", runId: "contacts" },
+  } } });
+  await page.getByRole("button", { name: "停止物理演示" }).click();
+  await expect.poll(() => mock.actions.length).toBe(2);
+  expect(mock.actions[1].action).toBe("workflow.stopPhysicsDemo");
+  expect(mock.actions[1].params).toEqual({ runs: { gateway: "data", streamer: "producer", jolt: "contacts" } });
 });
 
 test("stopping shared flight data targets the observed service runs only", async ({ page }) => {
@@ -276,12 +272,13 @@ test("stopping shared flight data targets the observed service runs only", async
   await page.getByRole("button", { name: "管理共享实况" }).click();
   mock.sendEvent({ type: "processes", seq: 13, payload: { processes: {
     flight: { key: "flight", kind: "flight", state: "ready", runId: "pilot" },
-    dashboard: { key: "dashboard", kind: "workflow.dashboard", state: "ready", runId: "data" },
+    gateway: { key: "gateway", kind: "workflow.gateway", state: "ready", runId: "data" },
     streamer: { key: "streamer", kind: "workflow.streamer", state: "ready", runId: "producer" },
   } } });
   await page.getByRole("button", { name: "停止共享实况" }).click();
   await expect.poll(() => mock.actions.length).toBe(1);
-  expect(mock.actions[0]).toMatchObject({ action: "workflow.stopRealtime", params: { runs: { dashboard: "data", streamer: "producer" } } });
+  expect(mock.actions[0].action).toBe("workflow.stopRealtime");
+  expect(mock.actions[0].params).toEqual({ runs: { gateway: "data", streamer: "producer" } });
 });
 
 test("stop-workload and close controls expose different ownership scopes", async ({ page }) => {
@@ -296,7 +293,7 @@ test("stop-workload and close controls expose different ownership scopes", async
 });
 
 test("component fields follow source, output, and future backend modes", async ({ page }) => {
-  const mock = await openOperator(page);
+  await openOperator(page);
   await page.getByRole("button", { name: "管理共享实况" }).click();
   await page.getByLabel("轨道来源", {exact:true}).selectOption("sim_core");
   await page.getByLabel("加载标准 Rail 星历（太阳系）").check();
@@ -321,7 +318,9 @@ test("component fields follow source, output, and future backend modes", async (
   await page.getByRole("button", { name: /Future trail prediction/ }).click();
   await page.getByLabel("Input units", { exact: true }).selectOption("km");
   await expect(page.getByLabel("Input units", { exact: true })).toHaveValue("km");
-  await expect(page.getByLabel("Future backend", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Future workers", { exact: true })).toHaveCount(0);
+  await source.selectOption("rails");
+  await expect(page.getByLabel("Future workers", { exact: true })).toHaveValue("1");
 });
 
 test("rail lifecycle copy distinguishes generated candidates from the canonical input", async ({ page }) => {
@@ -355,13 +354,13 @@ test("rail lifecycle copy distinguishes generated candidates from the canonical 
 test("preview validation preserves invalid text and intentionally blank path rows", async ({ page }) => {
   const mock = await openOperator(page);
   await page.getByRole("button", { name: "组件", exact: true }).click();
-  const webPort = page.getByLabel("Web port", { exact: true });
-  await webPort.fill("abc");
+  const port = page.getByLabel("WebSocket 端口", { exact: true });
+  await port.fill("abc");
   await expect.poll(() => mock.previewCalls).toBe(1);
   await page.waitForTimeout(500);
-  await expect(webPort).toHaveValue("abc");
+  await expect(port).toHaveValue("abc");
   await expect(page.getByText("Port must be an integer", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "启动 Dashboard", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "启动实况网关", exact: true })).toBeDisabled();
 
   await page.getByRole("button", { name: "星历", exact: true }).click();
   const bspField = page.locator(".op-field").filter({ hasText: "BSP / SPK files" });
@@ -370,19 +369,59 @@ test("preview validation preserves invalid text and intentionally blank path row
   await expect(bspField.locator(".op-path-item")).toHaveCount(rowsBefore + 1);
   await page.waitForTimeout(700);
   await expect(bspField.locator(".op-path-item")).toHaveCount(rowsBefore + 1);
+  const row = bspField.locator(".op-path-item").last();
+  const path = row.getByRole("textbox");
+  await path.pressSequentially("data/test.bsp");
+  await expect(path).toHaveValue("data/test.bsp");
+  await row.getByRole("button", { name: "移除 data/test.bsp" }).click();
+  await expect(bspField.locator(".op-path-item")).toHaveCount(rowsBefore);
 });
 
-test("opens Dashboard in the current Windows browser when the WSL server cannot", async ({ page }) => {
+test("reload keeps the shared simulation page and its authenticated session", async ({ page }) => {
   const mock = await openOperator(page);
   await page.getByRole("button", { name: "管理共享实况" }).click();
-  await page.getByText("网页诊断与完整演示").click();
-  const popupPromise = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "打开 Dashboard", exact: true }).click();
-  const popup = await popupPromise;
-  await expect(popup).toHaveURL(/\/dashboard-target$/);
-  await expect(popup.getByRole("heading", { name: "Dashboard target" })).toBeVisible();
-  await expect.poll(() => mock.actions.some((action) => action.action === "system.openDashboard")).toBe(true);
-  await popup.close();
+  await expect(page).toHaveURL(/#simulation$/);
+  await page.reload();
+  await expect(page.getByTestId("operator-simulation-page")).toBeVisible();
+  await expect.poll(() => mock.bootstrapCalls).toBe(2);
+  await page.getByRole("button", { name: "启动共享实况", exact: true }).click();
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toMatchObject({ action: "workflow.startRealtime", configRevision: 7, previewHash: "preview-7" });
+});
+
+test("a JSONL replay starts the standalone gateway with its saved WebSocket settings", async ({ page }) => {
+  const mock = await openOperator(page);
+  await page.getByRole("button", { name: "组件", exact: true }).click();
+  await page.getByRole("button", { name: "监听 TCP" }).click();
+  await page.getByLabel("Runtime control targets", { exact: true }).fill("127.0.0.1:7778, 127.0.0.1:7779");
+  await page.getByRole("button", { name: "回放 JSONL" }).click();
+  await page.getByLabel("WebSocket 端口", { exact: true }).fill("8791");
+  await expect(page.getByLabel("Runtime control targets", { exact: true })).toHaveCount(0);
+  const save = page.waitForRequest(request => request.url().endsWith("/config") && request.method() === "PUT");
+  await page.getByRole("button", { name: "启动实况网关", exact: true }).click();
+  const config = (await save).postDataJSON().config;
+  expect(config.gateway).toMatchObject({
+    source: "replay", port: "8791", replayPath: "/workspace/fixtures/original.jsonl",
+    controlTargets: ["127.0.0.1:7778", "127.0.0.1:7779"],
+  });
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toMatchObject({ action: "process.startGateway", configRevision: 8, previewHash: "preview-8" });
+});
+
+test("launcher tracks live readiness and closes only the current Godot run", async ({ page }) => {
+  const mock = await openOperator(page);
+  const status = page.getByRole("heading", { name: /共享实况/ });
+  await expect(status).toContainText("按需启动");
+  mock.sendEvent({ type: "processes", seq: 13, payload: { processes: {
+    flight: { key: "flight", state: "ready", runId: "pilot" },
+    gateway: { key: "gateway", kind: "workflow.gateway", state: "ready", runId: "data" },
+    streamer: { key: "streamer", kind: "workflow.streamer", state: "ready", runId: "producer" },
+  } } });
+  await expect(status).toContainText("可连接");
+  await expect(page.getByRole("button", { name: "窗口已打开" })).toBeDisabled();
+  await page.getByRole("button", { name: "关闭飞行界面" }).click();
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toMatchObject({ action: "process.stopFlight", runId: "pilot" });
 });
 
 test("action conflicts retain actionable backend details", async ({ page }) => {

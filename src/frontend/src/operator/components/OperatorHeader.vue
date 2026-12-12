@@ -1,5 +1,5 @@
 <template>
-  <header v-liquid-glass="{ refraction: 0.6 }" class="op-header glass-chrome" data-testid="operator-header">
+  <header v-liquid-glass="{ chrome: true, refraction: 0.6 }" class="op-header glass-chrome" data-testid="operator-header">
     <div class="op-header__primary">
       <a class="op-brand" href="#run" @click.prevent="ui.setRoute('run')">
         <span class="op-brand__mark">C2</span>
@@ -39,7 +39,7 @@ import { useOperatorUiStore } from "../stores/ui";
 import type { OperatorRoute, ProcessState } from "../types";
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const ui = useOperatorUiStore(); const logs = useOperatorLogsStore();
 const routes: Array<{ id: OperatorRoute; label: string }> = [{ id: "run", label: "启动" }, { id: "simulation", label: "共享实况" }, { id: "jolt", label: "Jolt" }, { id: "ephemeris", label: "星历" }, { id: "components", label: "组件" }];
-const statusItems = [{ key: "flight", label: "GODOT" }, { key: "dashboard", label: "LIVE" }, { key: "streamer", label: "SIM" }, { key: "jolt", label: "JOLT" }];
+const statusItems = [{ key: "flight", label: "GODOT" }, { key: "gateway", label: "LIVE" }, { key: "streamer", label: "SIM" }, { key: "jolt", label: "JOLT" }];
 const stateLabels: Record<string, string> = { stopped: "停止", starting: "启动中", ready: "就绪", running: "运行", stopping: "停止中", succeeded: "完成", failed: "失败" };
 const stateLabel = (state?: ProcessState) => stateLabels[state || "stopped"] || state || "停止";
 const connectionLabel = computed(() => ({ connected: "事件在线", connecting: "连接中", disconnected: "事件离线" }[runtime.socketState]));

@@ -34,7 +34,7 @@ revision 与确认语义均不变；显示点数仍决定积分终点，解耦�
   取消或上下文变化时，以一个失败终结关闭当前代并丢弃未发片段；等待中的预测无法启动或
   交付不变量被破坏时，返回失败结果，不向权威仿真循环抛出异常。按 request_id 重放
   返回完整旧式结果。
-- 前端 [`PredictionAssembly`](../src/frontend/src/domain/predictionDelivery.ts) 执行同样
+- 前端 [`PredictionAssembly`](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/predictionDelivery.ts) 执行同样
   校验；任何故障都以 `prediction_delivery_incomplete` 终止该请求，关闭后拒收迟到片段。
   参考查询只在完整后生效，正式预览的中间覆盖只用于显示，不获得 token。
 
@@ -74,7 +74,7 @@ revision 与确认语义均不变；显示点数仍决定积分终点，解耦�
 
 测试集中在 [P2 单元测试](../tests/unit/test_orbital_p2.py)、
 [机动运行集成测试](../tests/integration/test_maneuver_runtime.py) 与
-[前端组装测试](../tests/frontend/prediction-delivery.spec.ts)。
+[前端组装测试](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/prediction-delivery.spec.ts)。
 
 ## 测量
 

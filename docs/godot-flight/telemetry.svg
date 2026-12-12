@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none" role="img" aria-labelledby="title description">
+<title id="title">Pro · 同一采样帧的轨道与姿态</title>
+<desc id="description">地球为主星，采用 ECLIPJ2000 轴。展示 SC-37 的瞬时根数、比轨道能、地心状态向量和当前与目标姿态四元数。图中读数与示例 JSON 来自同一份样例数据。</desc>
+<defs>
+<style>
+text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-rendering:geometricPrecision;font-variant-numeric:tabular-nums}
+.mono{font-family:"Cascadia Mono","Consolas","DejaVu Sans Mono",monospace;letter-spacing:0}
+.cap{font-family:"Bahnschrift","Arial Narrow","Noto Sans SC",sans-serif;letter-spacing:1.6px;font-weight:500}
+.halo{paint-order:stroke fill;stroke:#090c0e;stroke-width:5;stroke-linejoin:round}
+</style>
+<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(36)"><path d="M0 0V7" stroke="#8998a0" opacity=".42" stroke-width="1.5"/></pattern>
+<pattern id="face" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0V7" stroke="#ff753d" opacity=".79" stroke-width="2"/></pattern>
+</defs>
+<rect x="0" y="0" width="1600" height="900" fill="#090c0e" stroke="none" />
+
+<g id="navigation">
+<g fill="#edf0ed" transform="translate(42 36) scale(0.74)">
+<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
+<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
+<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
+<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<path d="M155 30L155 63" stroke="#485256" stroke-width="1" />
+<text x="181" y="55" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="580">状态数据</text>
+<text x="305" y="54" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >TELEMETRY</text>
+<text x="618" y="53" fill="#a2acb0" font-size="15" text-anchor="start" class="cap" >T+</text>
+<text x="655" y="54" fill="#edf0ed" font-size="19" text-anchor="start" class="mono" >00:06:18.4</text>
+<path d="M806 33L806 61" stroke="#485256" stroke-width="1" />
+<path d="M838 40v14M845 40v14" stroke="#edf0ed" stroke-width="3" />
+<text x="862" y="53" fill="#edf0ed" font-size="16" text-anchor="start" class="" font-weight="450">暂停</text>
+<text x="929" y="53" fill="#a2acb0" font-size="17" text-anchor="start" class="mono" >1×</text>
+<path d="M1124 38h-7v7M1117 49v7h7M1129 56h7v-7M1136 45v-7h-7" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1147" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">聚焦</text>
+<text x="1193" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">SC-37</text>
+<path d="M1312 37v18h19M1312 55l12 -12" stroke="#a2acb0" stroke-width="1.4" />
+<text x="1342" y="54" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">参考</text>
+<text x="1388" y="54" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">地球</text>
+<path d="M1490 32L1490 62" stroke="#485256" stroke-width="1" />
+<path d="M1531 40h24M1531 47h24M1531 54h24" stroke="#edf0ed" stroke-width="1.8" />
+</g>
+<rect x="424" y="34" width="59" height="27" fill="none" stroke="#ff753d" />
+<text x="454" y="53" fill="#ff753d" font-size="14" text-anchor="middle" class="cap" >PRO</text>
+<path d="M44 88L1556 88" stroke="#2a3337" stroke-width="1" />
+<text x="43" y="151" fill="#edf0ed" font-size="36" text-anchor="start" class="mono" >SC-37</text>
+<text x="212" y="147" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">轨道主星</text>
+<text x="296" y="147" fill="#edf0ed" font-size="18" text-anchor="start" class="" font-weight="450">地球</text>
+<path d="M370 125L370 151" stroke="#485256" stroke-width="1" />
+<text x="405" y="147" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">坐标轴</text>
+<text x="477" y="147" fill="#edf0ed" font-size="18" text-anchor="start" class="mono" >ECLIPJ2000</text>
+<path d="M638 125L638 151" stroke="#485256" stroke-width="1" />
+<text x="674" y="147" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">采样帧</text>
+<text x="747" y="147" fill="#9ec3d3" font-size="18" text-anchor="start" class="mono" >S-04  /  1842</text>
+<text x="1118" y="147" fill="#a2acb0" font-size="16" text-anchor="end" class="" font-weight="450">当前帧</text>
+<circle cx="1050" cy="141" r="4" stroke="#9ec3d3" fill="#9ec3d3" stroke-width="1" />
+<rect x="1151" y="116" width="162" height="47" fill="none" stroke="#485256" />
+<path d="M1177 131h12m-10 0v9l-4 5h16l-4-5v-9M1183 145v7" stroke="#a2acb0" stroke-width="1.3" />
+<text x="1209" y="146" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">固定此帧</text>
+<rect x="1331" y="116" width="222" height="47" fill="none" stroke="#edf0ed" />
+<path d="M1356 132v17h13v-17zM1360 128h13v17" stroke="#edf0ed" stroke-width="1.3" />
+<text x="1391" y="146" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">复制 JSON</text>
+<path d="M1526 133l6 6 -6 6" stroke="#edf0ed" stroke-width="1.8" />
+<rect x="46" y="208" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="61" y="221" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">瞬时轨道根数</text>
+<text x="502" y="221" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >OSCULATING</text>
+<path d="M46 235L502 235" stroke="#485256" stroke-width="1" />
+<text x="46" y="280" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >a</text>
+<text x="93" y="280" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">半长轴</text>
+<text x="446" y="280" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >7360.000</text>
+<text x="502" y="280" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >km</text>
+<text x="46" y="330" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >e</text>
+<text x="93" y="330" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">偏心率</text>
+<text x="446" y="330" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >0.0124000</text>
+<text x="502" y="330" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" ></text>
+<text x="46" y="380" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >i</text>
+<text x="93" y="380" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">倾角</text>
+<text x="446" y="380" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >51.6400</text>
+<text x="502" y="380" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >°</text>
+<text x="46" y="430" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >Ω</text>
+<text x="93" y="430" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">升交点黄经</text>
+<text x="446" y="430" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >36.2000</text>
+<text x="502" y="430" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >°</text>
+<text x="46" y="480" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >ω</text>
+<text x="93" y="480" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">近心点幅角</text>
+<text x="446" y="480" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >52.8000</text>
+<text x="502" y="480" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >°</text>
+<text x="46" y="530" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >ν</text>
+<text x="93" y="530" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">真近点角</text>
+<text x="446" y="530" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >87.0000</text>
+<text x="502" y="530" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >°</text>
+<path d="M46 558L502 558" stroke="#2a3337" stroke-width="1" />
+<text x="46" y="603" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >rp</text>
+<text x="93" y="603" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">近心距</text>
+<text x="446" y="603" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >7268.736</text>
+<text x="502" y="603" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >km</text>
+<text x="46" y="653" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >ra</text>
+<text x="93" y="653" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">远心距</text>
+<text x="446" y="653" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >7451.264</text>
+<text x="502" y="653" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >km</text>
+<text x="46" y="703" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >P</text>
+<text x="93" y="703" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">轨道周期</text>
+<text x="446" y="703" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >6283.878</text>
+<text x="502" y="703" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >s</text>
+<text x="46" y="765" fill="#a2acb0" font-size="15" text-anchor="start" class="" font-weight="450">二体瞬时值</text>
+<text x="502" y="765" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >μ  398600.408824 km³/s²</text>
+<rect x="568" y="208" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="583" y="221" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">轨道能量</text>
+<text x="1024" y="221" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >EARTH / 2-BODY</text>
+<path d="M568 235L1024 235" stroke="#485256" stroke-width="1" />
+<text x="568" y="280" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">比轨道能</text>
+<text x="566" y="338" fill="#edf0ed" font-size="42" text-anchor="start" class="mono" >−27.078832</text>
+<text x="1024" y="336" fill="#9ec3d3" font-size="21" text-anchor="end" class="mono" >MJ/kg</text>
+<path d="M568 363L1024 363" stroke="#2a3337" stroke-width="1" />
+<text x="568" y="406" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">比动能</text>
+<text x="932" y="406" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >+27.122313</text>
+<text x="1024" y="406" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >MJ/kg</text>
+<text x="568" y="455" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">比势能</text>
+<text x="932" y="455" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >−54.201145</text>
+<text x="1024" y="455" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >MJ/kg</text>
+<text x="568" y="504" fill="#a2acb0" font-size="17" text-anchor="start" class="" font-weight="450">轨道机械能</text>
+<text x="932" y="504" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >−324.945985</text>
+<text x="1024" y="504" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >GJ</text>
+<text x="568" y="549" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">物理质量</text>
+<text x="932" y="549" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >12 000</text>
+<text x="1024" y="549" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >kg</text>
+<rect x="568" y="593" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="583" y="606" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">地心状态向量</text>
+<text x="1024" y="606" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >STATE</text>
+<path d="M568 620L1024 620" stroke="#485256" stroke-width="1" />
+<text x="568" y="653" fill="#a2acb0" font-size="13" text-anchor="start" class="cap" >AXIS</text>
+<text x="806" y="653" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >r  /  km</text>
+<text x="1024" y="653" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >v  /  km/s</text>
+<text x="568" y="691" fill="#9ec3d3" font-size="17" text-anchor="start" class="mono" >X</text>
+<text x="806" y="691" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >−6272.549513</text>
+<text x="1024" y="691" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >−1.8518811</text>
+<text x="568" y="728" fill="#9ec3d3" font-size="17" text-anchor="start" class="mono" >Y</text>
+<text x="806" y="728" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >−940.273113</text>
+<text x="1024" y="728" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >−5.6360921</text>
+<text x="568" y="765" fill="#9ec3d3" font-size="17" text-anchor="start" class="mono" >Z</text>
+<text x="806" y="765" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >+3722.060406</text>
+<text x="1024" y="765" fill="#edf0ed" font-size="18" text-anchor="end" class="mono" >−4.3645878</text>
+<rect x="1096" y="208" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="1111" y="221" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">姿态四元数</text>
+<text x="1552" y="221" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >BODY → ECLIPJ2000</text>
+<path d="M1096 235L1552 235" stroke="#485256" stroke-width="1" />
+<text x="1096" y="280" fill="#a2acb0" font-size="13" text-anchor="start" class="cap" >XYZW</text>
+<text x="1341" y="280" fill="#edf0ed" font-size="16" text-anchor="end" class="" font-weight="450">当前姿态</text>
+<text x="1552" y="280" fill="#ff753d" font-size="16" text-anchor="end" class="" font-weight="450">指令姿态</text>
+<text x="1096" y="336" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >x</text>
+<text x="1341" y="336" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >−0.08708802</text>
+<text x="1552" y="336" fill="#ff753d" font-size="20" text-anchor="end" class="mono" >−0.35818642</text>
+<text x="1096" y="386" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >y</text>
+<text x="1341" y="386" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >−0.39729263</text>
+<text x="1552" y="386" fill="#ff753d" font-size="20" text-anchor="end" class="mono" >−0.51328291</text>
+<text x="1096" y="436" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >z</text>
+<text x="1341" y="436" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >−0.86818446</text>
+<text x="1552" y="436" fill="#ff753d" font-size="20" text-anchor="end" class="mono" >−0.76743262</text>
+<text x="1096" y="486" fill="#9ec3d3" font-size="19" text-anchor="start" class="mono" >w</text>
+<text x="1341" y="486" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >+0.28430615</text>
+<text x="1552" y="486" fill="#ff753d" font-size="20" text-anchor="end" class="mono" >+0.13888959</text>
+<path d="M1096 515L1552 515" stroke="#2a3337" stroke-width="1" />
+<text x="1096" y="554" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">剩余转角</text>
+<text x="1552" y="554" fill="#edf0ed" font-size="20" text-anchor="end" class="mono" >39.601°</text>
+<rect x="1096" y="594" width="4" height="13" fill="#ff753d" stroke="none" />
+<text x="1111" y="607" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="550">舰体角速度</text>
+<text x="1552" y="607" fill="#a2acb0" font-size="13" text-anchor="end" class="cap" >BODY  /  rad/s</text>
+<path d="M1096 621L1552 621" stroke="#485256" stroke-width="1" />
+<text x="1096" y="662" fill="#9ec3d3" font-size="18" text-anchor="start" class="mono" >X</text>
+<text x="1552" y="662" fill="#edf0ed" font-size="19" text-anchor="end" class="mono" >0.00000000</text>
+<text x="1096" y="707" fill="#9ec3d3" font-size="18" text-anchor="start" class="mono" >Y</text>
+<text x="1552" y="707" fill="#edf0ed" font-size="19" text-anchor="end" class="mono" >0.00000000</text>
+<text x="1096" y="752" fill="#9ec3d3" font-size="18" text-anchor="start" class="mono" >Z</text>
+<text x="1552" y="752" fill="#edf0ed" font-size="19" text-anchor="end" class="mono" >0.00000000</text>
+<path d="M44 806L1556 806" stroke="#485256" stroke-width="1" />
+<text x="46" y="859" fill="#ff753d" font-size="23" text-anchor="start" class="mono" >></text>
+<text x="84" y="858" fill="#edf0ed" font-size="17" text-anchor="start" class="mono" >observe SC-37 --origin earth --primary earth --fields state,elements,energy,attitude,mass</text>
+<path d="M1144 836L1144 863" stroke="#485256" stroke-width="1" />
+<text x="1181" y="856" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">复制命令</text>
+<rect x="1320" y="838" width="30" height="24" fill="none" stroke="#485256" />
+<text x="1335" y="856" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >F3</text>
+<text x="1362" y="856" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">命令行</text>
+<rect x="1449" y="838" width="39" height="24" fill="none" stroke="#485256" />
+<text x="1468.5" y="856" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >Esc</text>
+<text x="1503" y="856" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">返回</text>
+</svg>

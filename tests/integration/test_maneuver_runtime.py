@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from cde2.dashboard.feed import StreamCommandChannel, dispatch_packet
+from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
 
 ROOT = Path(__file__).resolve().parents[2]
 

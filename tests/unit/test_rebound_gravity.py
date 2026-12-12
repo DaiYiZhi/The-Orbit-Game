@@ -12,14 +12,15 @@ from cde2.streams import rebound as stream
 
 
 @pytest.mark.parametrize("budget", [6, 16, 200])
-def test_compatibility_prediction_formats_share_priority_samples(budget):
+def test_prediction_formats_share_priority_samples(budget):
     sim = stream.build_default_simulation()
     args = stream.parse_args([])
     args.include_static_source = True
     args.future_horizon, args.future_samples, args.future_max_points = 1., 6, budget
     args.future_priority_indices = [1]
-    packet = stream.native_future_trails_packet(sim, args)
-    encoded = stream.native_future_trails_binary_packet(sim, args)
+    packet = stream.future_trails_payload(sim, args)
+    args.mode, args.future_wire_format = "tcp", "auto"
+    encoded = stream.future_trails_payload(sim, args)
     magic, size, offset = struct.unpack_from("<8sII", encoded)
     assert magic == b"CDE2FT2\0"
     rows = list(struct.iter_unpack("<7d", encoded[offset:]))

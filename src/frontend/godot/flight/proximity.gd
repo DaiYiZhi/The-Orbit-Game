@@ -1,4 +1,4 @@
-extends SubViewportContainer
+extends TextureRect
 ## Mesh convention matches the orientation editor directly. Nose −Z, top +Y.
 var viewport := SubViewport.new()
 var camera := Camera3D.new()
@@ -6,16 +6,24 @@ var own := Node3D.new()
 var target := Node3D.new()
 var materials := {}
 const LIGHT := Color("#c5d2df")
-const DARK := Color("#30393e")
+const DARK := Color("#13191f")
 const CYAN := Color("#edf0ed")
-const AMBER := Color("#9ec3d3")
+const AMBER := Color("#8ad6ff")
 const ARM := 5.5
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stretch = true
+	# The map uses logical coordinates for layout, projection and picking.
+	# Render its texture at the physical pixel size of this rectangle so a
+	# high-DPI canvas never has to enlarge a low-resolution orbital image.
+	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	stretch_mode = TextureRect.STRETCH_SCALE
 	add_child(viewport)
+	texture = viewport.get_texture()
+	resized.connect(sync_resolution)
+	get_window().size_changed.connect(sync_resolution.call_deferred)
+	sync_resolution()
 	viewport.own_world_3d = true
 	viewport.transparent_bg = true
 	viewport.msaa_3d = Viewport.MSAA_2X
@@ -35,6 +43,19 @@ func _ready() -> void:
 	viewport.add_child(own)
 	build_ship(own,CYAN)
 	build_ship(target,AMBER)
+
+
+func sync_resolution() -> void:
+	if not is_inside_tree() or size.x<=0. or size.y<=0.:
+		return
+	var window := get_window()
+	var logical := window.get_visible_rect().size
+	if logical.x<1. or logical.y<1.:
+		return
+	var pixels := Vector2i((size*Vector2(window.size)/logical).round()).maxi(2)
+	if viewport.size!=pixels:
+		viewport.size = pixels
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func part(parent: Node3D, mesh: Mesh, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -80,9 +101,29 @@ func panel(root: Node3D, pos: Vector3, dims: Vector3, color: Color, angle := 0.0
 
 
 func build_ship(root: Node3D, accent: Color) -> void:
+	# Trace each taper with its actual three edges and cross-sections.
+	var outline := PackedVector3Array()
+	for i in 3:
+		var axis := Vector3(sin(TAU*i/3.),cos(TAU*i/3.),0)
+		var next := Vector3(sin(TAU*(i+1)/3.),cos(TAU*(i+1)/3.),0)
+		var previous := Vector3.INF
+		for spec in [[5.5,2.12],[2.7,1.99],[-.1,1.86],[-2.2,1.385],[-4.3,.91],[-5.5,.51]]:
+			var at: Vector3 = axis*spec[1]*1.009+Vector3.BACK*spec[0]
+			if previous.is_finite():
+				outline.append(previous)
+				outline.append(at)
+			outline.append(at)
+			outline.append(next*spec[1]*1.009+Vector3.BACK*spec[0])
+			previous = at
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = outline
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
+	part(root,mesh,Vector3.ZERO,LIGHT)
 	# The collar's flat face is exactly at -ARM. The dorsal stripe makes roll legible.
-	frustum(root,2.7,5.6,2.12,1.86,Color("#566268"))
-	frustum(root,-2.2,4.2,1.86,.91,Color("#859499"))
+	frustum(root,2.7,5.6,2.12,1.86,Color("#121920"))
+	frustum(root,-2.2,4.2,1.86,.91,Color("#1a232b"))
 	frustum(root,-4.90,1.20,.91,.51,DARK)
 	for spec in [[-4.32,.93],[-.1,1.88],[5.49,2.14]]:
 		frustum(root,spec[0],.08,spec[1],spec[1],accent)
@@ -97,7 +138,7 @@ func place(ship: Node3D, pose: Basis, position_m: Vector3, radius: float) -> voi
 
 
 func project(p: Vector3) -> Vector2:
-	return camera.unproject_position(p)
+	return camera.unproject_position(p)*size/Vector2(viewport.size)
 
 
 func show_attitude(attitude: Basis, view: Basis) -> void:

@@ -1,11 +1,10 @@
 """Open-loop production prediction diagnostics (managed Linux runtime only).
 
-Service timings stop at a validating consumer, never at browser presentation.
+Measurements end at a validating service or WebSocket consumer.
 Raw events and resource windows are append-only; no forced garbage collection.
 """
 from __future__ import annotations
 
-import argparse
 import asyncio
 from collections import Counter, deque
 import contextlib
@@ -13,16 +12,14 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
+import signal
 import socket
 import struct
-import subprocess
 import sys
-import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-KINDS = {"service_open_loop", "service_soak", "browser_open_loop", "live_runtime"}
+KINDS = {"service_open_loop", "service_soak", "live_runtime"}
 
 
 class Schedule:
@@ -237,7 +234,7 @@ def make_scene(spec, output_dir):
     return flight, source, table, end
 
 
-def make_request(service, spec, index):
+def make_request(instance_id, spec, index):
     body = f"ship_{index % int(spec.get('crafts', 2))}"
     horizon = float(spec.get("horizon_s", 12000))
     raw = {"schema": "cde2.maneuver-plan.v1", "id": "validation-load", "name": "Validation load",
@@ -245,7 +242,7 @@ def make_request(service, spec, index):
                {"id": "node-0", "kind": "impulse", "start_s": horizon / 2, "duration_s": 0,
                 "isp_s": 300, "delta_v_m_s": 1 + (index % 101) * .01,
                 "direction": {"mode": "frame", "frame": "RTN", "reference_body_id": "earth", "vector": [0, 1, 0]}}]}
-    return {"command": "maneuver.preview", "request_id": f"load-{index}", "stream_instance_id": service.instance_id,
+    return {"command": "maneuver.preview", "request_id": f"load-{index}", "stream_instance_id": instance_id,
             "body_id": body, "plan": raw, "effective_time_s": 0, "horizon_s": horizon,
             "samples": int(spec.get("samples", 256)), "purpose": "confirm", "edit_revision": index + 1,
             "selected_node_id": "node-0", "reference_body_id": "earth", "view_reference_body_id": "earth",
@@ -289,7 +286,7 @@ def _service_case(spec, output_dir, deadline):
             def dispatch(index, planned):
                 """Offer one edit and retain the planned arrival for latency accounting."""
                 nonlocal final_id, latest_first, latest_full
-                command = make_request(service, spec, index)
+                command = make_request(service.instance_id, spec, index)
                 actual = time.monotonic()
                 guard.expect(command, service.context_revision)
                 latest_first = latest_full = None
@@ -467,7 +464,7 @@ def _service_case(spec, output_dir, deadline):
                     "revision_latency": revision_metrics, "revision_samples": revision_samples,
                     "revision_aggregation": "after service close; full JSONL, last 8192 completion rows embedded",
                     "resource_samples": list(samples), "stale_results_hidden": guard.stale, "worker_pids": sorted(worker_pids),
-                    "measurement_layer": "service_to_validating_consumer", "gc_policy": "natural", "browser_display_ms": None},
+                    "measurement_layer": "service_to_validating_consumer", "gc_policy": "natural"},
         "actual": {"spacecraft": len(flight.crafts), "sources": int(spec.get("rail_sources", 7)) or 1,
                    "horizon_s": float(spec.get("horizon_s", 12000)), "samples": int(spec.get("samples", 256)),
                    "offered_requests": counts["offered"], "scheduled_requests": schedule.count if schedule is not None else counts["offered"],
@@ -485,235 +482,253 @@ def run_case(spec: dict, output_dir: Path, deadline: float) -> dict:
         raise ValueError(f"Unknown load kind: {spec.get('kind')}")
     if spec["kind"].startswith("service_"):
         return _service_case(spec, output_dir, deadline)
-    node = spec.get("node") or shutil.which("node")
-    if not node:
-        raise RuntimeError("Managed Node and pinned Playwright are required; browser coverage was not executed")
-    config = {"spec": spec, "scratch": str(output_dir), "python": sys.executable,
-              "timeout_s": max(.01, deadline - time.monotonic())}
-    path = output_dir / "browser-result.json"
-    with (output_dir / "browser.stdout.log").open("w") as stdout, (output_dir / "browser.stderr.log").open("w") as stderr:
-        process = subprocess.Popen([node, str(Path(__file__).with_suffix(".mjs"))], stdin=subprocess.PIPE,
-                                   stdout=stdout, stderr=stderr, text=True, cwd=ROOT)
-        try:
-            process.communicate(json.dumps(config), timeout=max(.01, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            process.terminate()
+    return asyncio.run(_live_case(spec, output_dir, deadline))
+
+
+def _live_scene(craft_count):
+    if not 1 <= craft_count <= 128:
+        raise ValueError("Live fixture supports 1..128 craft")
+    source = json.loads((ROOT / "examples/inputs/maneuver_earth_orbit.json").read_text())
+    earth, template = source["bodies"]
+    source["bodies"] = [earth]
+    for index in range(craft_count):
+        phase = 2 * math.pi * index / craft_count
+        radius = 7e6 + index * 2000
+        speed = math.sqrt(source["G"] * earth["mass_kg"] / radius)
+        source["bodies"].append({
+            **template, "body_id": f"ship_{index}", "display_name": f"Validation craft {index}",
+            "position": [radius * math.cos(phase), radius * math.sin(phase), index * 100],
+            "velocity": [-speed * math.sin(phase), speed * math.cos(phase), 0],
+        })
+    return source
+
+
+async def _receive(ws):
+    packet = await ws.receive_json()
+    if packet["type"] == "command_ack" and not packet.get("ok"):
+        raise RuntimeError(f"Gateway rejected {packet['command']}: {packet.get('error')}")
+    return packet
+
+
+async def _paused_stream(ws, telemetry_s):
+    """Require advancing telemetry before pausing. A cached initial state alone is insufficient."""
+    first = instance = None
+    count = 0
+    while True:
+        packet = await _receive(ws)
+        if packet["type"] == "init":
+            instance = packet["stream_instance_id"]
+        if packet["type"] == "state":
+            count += 1
+            if first is None:
+                first = packet["t"]
+            elif instance and packet["t"] > first and packet["t"] - first >= telemetry_s:
+                break
+    await ws.send_json({"type": "command", "command": "runtime_timing", "paused": True})
+    while True:
+        packet = await _receive(ws)
+        if packet["type"] == "runtime_timing" and packet.get("paused") and packet.get("ok"):
+            return instance, count
+
+
+async def _status(ws, request_id, instance):
+    await ws.send_json({"type": "command", "command": "maneuver.status", "request_id": request_id})
+    while True:
+        packet = await _receive(ws)
+        if packet["type"] == "maneuver_result" and packet.get("request_id") == request_id:
+            if not packet.get("ok") or packet.get("stream_instance_id") != instance:
+                raise ValueError("Missing or changed live runtime while validating previews")
+            return packet["state"]
+
+
+async def _live_edits(ws, spec, state, requests, progress, pid):
+    """Send at fixed planned times and validate the actual prediction chunks returned over WS."""
+    duration, rate = float(spec["duration_s"]), float(spec["rate_hz"])
+    horizon, samples = float(spec["horizon_s"]), int(spec["samples"])
+    instance, epoch = state["stream_instance_id"], state["time_s"]
+    required = {f"ship_{i}" for i in range(spec["crafts"])} | {"earth"}
+    if set(state["maneuver_capabilities"]["target_ids"]) != required - {"earth"}:
+        raise ValueError("Live runtime spacecraft roster differs from the requested scene")
+    guard, counts, pending = LatestResult(), Counter(), {}
+    started = next_window = time.monotonic()
+    schedule = Schedule(started, rate, duration)
+    latest_first = latest_full = None
+    async with asyncio.timeout(duration + float(spec.get("drain_timeout_s", 30))):
+        while True:
+            now = time.monotonic()
+            for index, planned in schedule.due(now):
+                command = make_request(instance, spec, index)
+                command["plan"]["scene_frame"] = state["maneuver_capabilities"]["scene_frame"]
+                command["effective_time_s"] = epoch
+                guard.expect(command, state["context_revision"])
+                key = command["request_id"]
+                pending[key] = planned, ChunkCheck(command["body_id"], epoch + horizon)
+                latest_first = latest_full = None
+                actual = time.monotonic()
+                await ws.send_json({"type": "command", **command})
+                counts["offered"] += 1
+                _write(requests, {"event": "request", "request_id": key, "body_id": command["body_id"],
+                                  "planned_time_s": planned - started, "actual_time_s": actual - started,
+                                  "dispatch_lag_ms": (actual - planned) * 1000})
+            if now >= next_window:
+                _write(progress, {"wall_time_s": now - started, "counts": counts,
+                                  "parent": _process_metrics(os.getpid()), "streamer": _process_metrics(pid)})
+                next_window += float(spec.get("window_s", 5))
+            if schedule.index == schedule.count and not pending and now >= started + duration:
+                break
+            wake = next_window
+            if schedule.index < schedule.count:
+                wake = min(wake, started + schedule.index / rate)
+            elif now < started + duration:
+                wake = min(wake, started + duration)
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-            raise TimeoutError("Browser validation budget exhausted; partial JSONL evidence retained")
-    if not path.exists():
-        raise RuntimeError(f"Browser validation produced no result (exit={process.returncode}); see browser.stderr.log")
-    return json.loads(path.read_text())
+                async with asyncio.timeout(max(0, wake - time.monotonic())):
+                    packet = await _receive(ws)
+            except TimeoutError:
+                continue
+            if packet["type"] != "maneuver_result" or packet.get("queued"):
+                continue
+            key = packet["request_id"]
+            planned, check = pending[key]
+            if packet["stream_instance_id"] != instance:
+                raise ValueError("Prediction belongs to a different runtime")
+            current = guard.accepts(packet)
+            if not packet["ok"]:
+                if current or packet.get("code") != "preview_superseded":
+                    raise ValueError(f"Unexpected prediction failure: {packet.get('code')}")
+                counts["superseded"] += 1
+                del pending[key]
+                _write(requests, {"event": "superseded", "request_id": key})
+                continue
+            if set(packet["trajectory"]["body_ids"]) != required:
+                raise ValueError("Prediction body coverage differs from the requested scene")
+            if packet["trajectory"]["kind"] == "chunk":
+                preview = packet["preview"]
+                # Positions cover the roster. The service supplies velocities for
+                # the maneuvering craft and the requested reference frames.
+                if set(preview["tracks_m"]) != required or set(preview["velocities_m_s"]) != {check.body_id, "earth"}:
+                    raise ValueError("Prediction position or velocity roster differs from the request")
+                if not check.points and preview["times_s"][0] != epoch:
+                    raise ValueError("Prediction begins outside the paused epoch")
+            complete = check.accept(packet)
+            latency = (time.monotonic() - planned) * 1000
+            if current and latest_first is None:
+                latest_first = latency
+            if complete:
+                if not packet.get("preview_token") or check.points != samples:
+                    raise ValueError("Incomplete prediction samples or missing confirmation token")
+                if current:
+                    latest_full = latency
+                counts["completed"] += 1
+                del pending[key]
+            _write(requests, {"event": "complete" if complete else "chunk", "request_id": key,
+                              "latest": current, "points": check.points, "planned_latency_ms": latency})
+    if latest_full is None:
+        raise ValueError("Latest offered edit never produced a complete valid result")
+    elapsed = time.monotonic() - started
+    _write(progress, {"event": "finished", "wall_time_s": elapsed, "counts": counts})
+    return {"elapsed_s": elapsed, "measurement_layer": "streamer_tcp_gateway_websocket",
+            "counts": dict(counts), "stale_results_hidden": guard.stale,
+            "load_samples": [{"offered_rate_hz": rate, "latest_result_latency_ms": latest_full,
+                              "latest_first_valid_latency_ms": latest_first}]}
 
+@contextlib.asynccontextmanager
+async def _live_streamer(scratch, channel, broadcast):
+    """Start and stop only this case's producer and TCP feed."""
+    import cde2
+    from cde2.gateway.feed import _read_jsonl_socket
 
-async def _serve(config):
-    """Private helper: owns all created processes/sockets; never existing runtime."""
-    spec, scratch = config["spec"], Path(config["scratch"])
-    _setup(spec, scratch)
-    from aiohttp import web
-    from cde2.dashboard.server import DashboardServer
-    installation = Path(spec["installation"])
-    dashboard = DashboardServer()
-    dashboard._loop = asyncio.get_running_loop()
-    state = {"state_packets": 0, "commands": Counter(), "service_errors": [], "transport": "direct_service"}
-    service = table = process = peer = listener = poll_task = None
-    log = (scratch / "backend-progress.jsonl").open("w")
-    original_broadcast = dashboard.broadcast
-
-    def broadcast(packet):
-        kind = packet.get("type")
-        if kind == "state":
-            state["state_packets"] += 1
-            state["latest_simulation_time_s"] = packet.get("t")
-        if kind == "maneuver_result" and not packet.get("ok"):
-            state["service_errors"].append({"code": packet.get("code"), "request_id": packet.get("request_id")})
-            state["service_errors"] = state["service_errors"][-100:]
-        original_broadcast(packet)
-
-    dashboard.broadcast = broadcast
-    runner = None
-    try:
-        if spec["kind"] == "live_runtime":
-            from cde2.dashboard.__main__ import _broadcast_with_grouping
-            from cde2.dashboard.feed import StreamCommandChannel, dispatch_packet
-            source = json.loads((ROOT / "examples/inputs/maneuver_earth_orbit.json").read_text())
-            craft_count = int(spec.get("crafts", 2))
-            if not 1 <= craft_count <= 128:
-                raise ValueError("Live browser fixture supports 1..128 craft")
-            template = source["bodies"][1]
-            source["bodies"] = source["bodies"][:1]
-            for i in range(craft_count):
-                craft = json.loads(json.dumps(template))
-                phase = 2 * math.pi * i / craft_count
-                radius = 7e6 + i * 2000
-                speed = math.sqrt(source["G"] * source["bodies"][0]["mass_kg"] / radius)
-                craft.update(body_id=f"ship_{i}", display_name=f"Validation craft {i}",
-                             position=[radius * math.cos(phase), radius * math.sin(phase), i * 100],
-                             velocity=[-speed * math.sin(phase), speed * math.cos(phase), 0])
-                source["bodies"].append(craft)
-            input_path = scratch / "live-input.json"
-            input_path.write_text(json.dumps(source))
-            channel = StreamCommandChannel()
-            grouped = _broadcast_with_grouping(dashboard, source["G"])
-            listener = socket.socket()
-            listener.bind(("127.0.0.1", 0))
-            listener.listen(1)
-            listener.settimeout(20)
-            stderr = (scratch / "streamer.stderr.log").open("w")
-            env = {**os.environ, "PYTHONPATH": str(installation / "python")}
-            process = subprocess.Popen([sys.executable, "-m", "cde2.streams.rebound", "--input", str(input_path),
-                "--mode", "tcp", "--host", "127.0.0.1", "--port", str(listener.getsockname()[1]),
-                "--t-end", "10000000", "--dt-out", ".1", "--realtime", "--future-horizon", "0",
-                "--tcp-delivery", "reliable", "--include-static-source"], env=env, cwd=scratch,
-                stdout=subprocess.DEVNULL, stderr=stderr)
-            peer, _ = await asyncio.to_thread(listener.accept)
-            channel.attach(peer)
-
-            def reader():
+    env = dict(os.environ, PYTHONPATH=str(Path(cde2.__file__).resolve().parents[1]),
+               CDE2_DATA_ROOT=str(scratch / "data"), CDE2_FLIGHT_BACKEND="native")
+    if env.get("CDE2_FLIGHT_CORE"):
+        env["CDE2_FLIGHT_CORE"] = str(Path(env["CDE2_FLIGHT_CORE"]).resolve(strict=True))
+    log = scratch / "streamer.stderr.log"
+    with socket.socket() as listener, log.open("w") as stderr:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.setblocking(False)
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "cde2.streams.rebound", "--input", str(scratch / "live-input.json"),
+            "--mode", "tcp", "--host", "127.0.0.1", "--port", str(listener.getsockname()[1]),
+            "--t-end", "10000000", "--dt-out", ".1", "--realtime", "--future-horizon", "0",
+            "--tcp-delivery", "reliable", "--include-static-source", env=env, cwd=scratch,
+            stdout=asyncio.subprocess.DEVNULL, stderr=stderr)
+        try:
+            listener_task = asyncio.create_task(asyncio.get_running_loop().sock_accept(listener))
+            stopped = asyncio.create_task(process.wait())
+            try:
+                done, _ = await asyncio.wait((listener_task, stopped), timeout=20, return_when=asyncio.FIRST_COMPLETED)
+                if stopped in done:
+                    raise RuntimeError(f"Streamer exited before connecting: {log.read_text()[-2000:]}")
+                if listener_task not in done:
+                    raise TimeoutError("Streamer did not connect to the gateway")
+                peer, _ = listener_task.result()
+            finally:
+                listener_task.cancel()
+                stopped.cancel()
+                await asyncio.gather(listener_task, stopped, return_exceptions=True)
+            with peer:
+                peer.setblocking(True)
+                channel.attach(peer)
+                feed = asyncio.create_task(asyncio.to_thread(_read_jsonl_socket, peer, broadcast, channel))
                 try:
-                    with peer.makefile("rb") as stream:
-                        for line in stream:
-                            dispatch_packet(json.loads(line), grouped)
-                except (OSError, ValueError):
-                    pass
-
-            threading.Thread(target=reader, daemon=True).start()
-
-            def command(packet):
-                state["commands"][packet.get("command", "")] += 1
-                return channel.send(packet)
-
-            dashboard.set_command_handler(command)
-            state.update(transport="production_streamer_tcp", streamer_pid=process.pid, jolt=False,
-                         spacecraft=craft_count, sources=1)
-            frame = source["frame"]
-            # Observe real telemetry before the editor requests a paused preview.
-            await asyncio.sleep(float(spec.get("telemetry_s", 2)))
-        else:
-            from cde2.maneuvers.service import ManeuverService
-            flight, snapshot, table, end = make_scene(spec, scratch)
-            service = ManeuverService(lambda: flight, end_time=end, snapshot=snapshot)
-            frame = "simulation_inertial"
-
-            def command(packet):
-                name = packet.get("command", "")
-                state["commands"][name] += 1
-                if name == "runtime_timing":
-                    broadcast({"type": "runtime_timing", "ok": True, "paused": True,
-                               "time_scale": 1, "output_fps": 30, "dt_out": 1 / 30})
-                    return True
-                if name == "future_settings":
-                    return False
-                if name not in {"maneuver.preview", "maneuver.reference", "maneuver.status", "maneuver.cancel_preview", "maneuver.result"}:
-                    raise ValueError("Validation Dashboard rejects execution/persistence commands")
-                ack = service.handle(packet, 0)
-                if ack:
-                    broadcast(ack)
-                return True
-
-            dashboard.set_command_handler(command)
-            bodies, states = [], []
-            ids = list(snapshot().get("render_indices", flight.body_indices))
-            for index, body in enumerate(ids):
-                position, velocity = flight.state(body, 0)
-                bodies.append({"idx": index, "id": body, "body_id": body, "m": 0 if body.startswith("ship") else 5.972168e24,
-                               "r": 10000 if body.startswith("ship") else 6371000,
-                               "tags": {"group": "ship" if body.startswith("ship") else "planet"}})
-                states.append({"idx": index, **dict(zip(("x", "y", "z", "vx", "vy", "vz"), (*position, *velocity)))})
-            broadcast({"type": "init", "G": 6.6743e-11, "units": {"position": "m", "velocity": "m/s"},
-                       "position_scale": 1, "radius_scale": 1, "bodies": bodies, **service.capabilities()})
-            broadcast({"type": "state", "t": 0, "bodies": states})
-            broadcast({"type": "runtime_timing", "ok": True, "paused": True, "time_scale": 1, "output_fps": 30, "dt_out": 1 / 30})
-            broadcast(service.state_packet())
-
-        async def poll():
-            while True:
-                if service:
-                    for packet in service.poll():
-                        broadcast(packet)
-                await asyncio.sleep(.001)
-
-        async def resources():
-            while True:
-                worker_pid = _worker_pid(service) if service else None
-                _write(log, {"time_monotonic_s": time.monotonic(), **state,
-                    "parent": _process_metrics(os.getpid()), "worker": _process_metrics(worker_pid),
-                    "streamer": _process_metrics(process.pid if process else None),
-                    "cache_bytes": service.result_bytes if service else None,
-                    "dashboard_clients": len(dashboard.clients)})
-                await asyncio.sleep(float(spec.get("window_s", 5)))
-
-        async def fixture(_):
-            command = make_request(type("Fixture", (), {"instance_id": "fixture"})(), {**spec, "crafts": 1}, 0)
-            command["plan"]["scene_frame"] = frame
-            return web.json_response({"plan": command["plan"], "body_id": "ship_0", "live": spec["kind"] == "live_runtime"})
-
-        async def metrics(_):
-            return web.json_response({**state, "cache_bytes": service.result_bytes if service else None})
-
-        async def reconnect(_):
-            for client in list(dashboard.clients):
-                await client.close()
-            state["reconnects"] = state.get("reconnects", 0) + 1
-            return web.json_response({"closed": True})
-
-        async def index(_):
-            return web.FileResponse(installation / "frontend/index.html")
-
-        app = web.Application()
-        app.router.add_get("/ws", dashboard._ws_handler)
-        app.router.add_get("/bench/fixture", fixture)
-        app.router.add_get("/bench/metrics", metrics)
-        app.router.add_post("/bench/reconnect", reconnect)
-        app.router.add_get("/static/", index)
-        app.router.add_static("/static", installation / "frontend")
-        runner = web.AppRunner(app)
-        await runner.setup()
-        await web.TCPSite(runner, "127.0.0.1", 0).start()
-        poll_task, resource_task = asyncio.create_task(poll()), asyncio.create_task(resources())
-        print(json.dumps({"url": f"http://127.0.0.1:{runner.addresses[0][1]}"}), flush=True)
-        try:
-            await asyncio.to_thread(sys.stdin.read)
+                    yield process.pid
+                finally:
+                    with contextlib.suppress(OSError):
+                        peer.shutdown(socket.SHUT_RDWR)
+                    channel.detach(peer)
+                    with contextlib.suppress(OSError):
+                        await feed
         finally:
-            resource_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await resource_task
-    finally:
-        if poll_task:
-            poll_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await poll_task
-        for client in list(dashboard.clients):
-            await client.close()
-        if runner:
-            await runner.cleanup()
-        if service:
-            service.close(wait=True)
-        if table:
-            table.close()
-        if process:
-            if process.poll() is None:
-                process.terminate()
+            # Unwind the streamer's ExitStack, including its prediction worker.
+            with contextlib.suppress(ProcessLookupError):
+                process.send_signal(signal.SIGINT)
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+                await asyncio.wait_for(process.wait(), 5)
+            except TimeoutError:
                 process.kill()
-                process.wait()
-            stderr.close()
-        if peer:
-            peer.close()
-        if listener:
-            listener.close()
-        log.close()
+                await process.wait()
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--serve", action="store_true")
-    args = parser.parse_args()
-    if not args.serve:
-        parser.error("Use the public cde2.ps1 test orbital validation entry")
-    asyncio.run(_serve(json.loads(sys.stdin.readline())))
+async def _live_case(spec, scratch, deadline):
+    """Own a private TCP streamer and an ephemeral production gateway for this case only."""
+    from aiohttp import ClientSession, web
+    from cde2.gateway.__main__ import _broadcast_with_grouping
+    from cde2.gateway.feed import StreamCommandChannel
+    from cde2.gateway.server import LiveServer
+
+    source = _live_scene(spec["crafts"])
+    (scratch / "live-input.json").write_text(json.dumps(source))
+    requests_path, progress_path = scratch / "requests.jsonl", scratch / "progress.jsonl"
+    channel = StreamCommandChannel()
+    gateway = LiveServer(command_handler=channel.send)
+    gateway._loop = asyncio.get_running_loop()
+    runner = web.AppRunner(gateway.application())
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        url = f"ws://127.0.0.1:{runner.addresses[0][1]}/ws"
+        broadcast = _broadcast_with_grouping(gateway, source["G"])
+        async with (asyncio.timeout(deadline - time.monotonic()), ClientSession() as client,
+                    _live_streamer(scratch, channel, broadcast) as pid):
+            async with client.ws_connect(url) as ws:
+                instance, count = await _paused_stream(ws, float(spec.get("telemetry_s", 2)))
+            async with client.ws_connect(url) as ws:
+                baseline = await _receive(ws)
+                if baseline["type"] != "init" or baseline.get("stream_instance_id") != instance:
+                    raise ValueError("Missing gateway baseline after reconnect")
+                state = await _status(ws, "before", instance)
+                with requests_path.open("w") as requests, progress_path.open("w") as progress:
+                    metrics = await _live_edits(ws, spec, state, requests, progress, pid)
+                if await _status(ws, "after", instance) != state:
+                    raise ValueError("Preview changed authoritative state while paused")
+    finally:
+        await runner.cleanup()
+    return {"id": spec["id"], "category": "live", "execution_status": "completed",
+            "checks": {"correctness": {"status": "passed"}, "accuracy": {"status": "not_evaluated"}},
+            "metrics": metrics,
+            "actual": {"transport_reconnect": True, "telemetry_packets": count, "spacecraft": len(state["crafts"]),
+                       "sources": 1, "jolt": False, "offered_requests": metrics["counts"]["offered"],
+                       "epoch_s": state["time_s"], "horizon_s": spec["horizon_s"], "samples": spec["samples"]},
+            "artifacts": [{"kind": "requests", "path": str(requests_path)},
+                          {"kind": "resources", "path": str(progress_path)}]}

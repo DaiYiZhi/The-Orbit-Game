@@ -26,7 +26,7 @@
 | Nightly moving-rail-30d / 365d | 30/365 天数值场景，513/1025 个输出时刻；使用测试构造的 linear-v1 Rail | 当前正式 Hermite Rail 的月级生产交付、浏览器显示和操作质量 |
 | P0 显示误差 | 1 h 理想 Kepler 轨道的弦中点；8192 点预算 0.3 m | 实际管线的月级投影误差、缩放、参考系切换、选点时间与多圈分支 |
 
-出处：[哨兵](../tools/benchmarks/orbital_running_sentinel.mjs)、
+出处：[哨兵](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.mjs)、
 [profile](../tools/benchmarks/orbital_validation.json)、
 [数值夹具](../tools/benchmarks/orbital_validation_physics.py)、
 [P0 检查](../tools/benchmarks/orbital_p0.py)、[P0 预算](../tools/benchmarks/orbital_p0.json)。
@@ -68,7 +68,7 @@
   已限制在所选节点附近最多 300 s / 64 点，但到远期节点的前缀推进仍可能有计算成本。
 - dense confirm 以不超过 300 s 的推进窗口工作。30 天平滑时域至少约 8640 个窗口，
   另有内部接受步与事件；这是潜在长时域成本，不是已测出的热点。
-- [投影/拾取](../src/frontend/src/domain/maneuverProjection.ts)有块缓存，但仍构造点、
+- [投影/拾取](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverProjection.ts)有块缓存，但仍构造点、
   线段和 SVG path，拾取遍历线段并据折线估算时间。镜头、基准和原点变化会改变缓存身份。
   仅检查点的数值正确，不能保证两点之间的轨迹形状或拾取时间正确。
 
@@ -76,16 +76,16 @@
 
 - [现有协议](runtime-protocol.md#future-trails)已有 CDE2FT1 FP64 二进制：Dashboard
   直接转发，不能把“JSON 改二进制”列为两条链共同缺失的优化。
-- [请求合并](../src/frontend/src/stores/workspace.ts)取所有天体的最大 horizon，并尝试
+- [请求合并](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/workspace.ts)取所有天体的最大 horizon，并尝试
   维持最密的时间间距，最终共享 samples 仍截到 8192。例如一体 1 天/720 点，另一体
   30 天，要维持前者间距需至少 21571 点；上限会使其变稀。这是不同天体分辨率互相
   牵连的源码证据，实际损失还须随请求与可见体集合测量。
 - [ManeuverFuture](../src/cde2/maneuvers/future.py)只有一个在途任务，完成后交付，按
   context_revision 校验；它保留被接纳实体的网格，通过选择输出实体控制总点数，所有
   引力体仍参与物理。事件两侧额外计费。不能把资源受限时未显示的天体算作质量通过。
-- [Worker](../src/frontend/src/workers/streamStore.worker.ts)按可见时间窗和固定 stride
+- [Worker](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)按可见时间窗和固定 stride
   抽点，没有屏幕误差驱动的细分。viewer 更新时重新构造 futureSegments 并 transfer；
-  [ThreeOrbitView](../src/frontend/src/components/ThreeOrbitView.vue)虽复用 GPU buffer
+  [ThreeOrbitView](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)虽复用 GPU buffer
   容量，每次仍 position.set、标记整段上传和重算包围范围。这说明“已是二进制”没有
   消除重复几何工作；其成本占比尚未实测，不能直接断言主导延迟。
 
@@ -243,9 +243,9 @@ ECLIPJ2000/SSB，文件单位 cm、cm/s。Operator 本次读取仍为 revision 1
 3. **混合时域影响短轨迹网格。** 1 d/720 点与 30 d 合并需要 21571 点；8192 上限给出
    316.445 s 间隔。t=0 的首个 1 d 窗口仅含 274 个原网格点，末端不恰好在网格上。
    这是公式推导，不包含 Worker 当前状态拼接、事件补点或实际绘制顶点。
-4. **已有能力保留。** [拾取器](../src/frontend/src/domain/maneuverProjection.ts)已返回
+4. **已有能力保留。** [拾取器](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/maneuverProjection.ts)已返回
    多个时间分支并按 sampleInterval 去重，需测试密集月级轨迹而非重新设计一个“首个”
-   多分支拾取器。[GPU 更新](../src/frontend/src/components/ThreeOrbitView.vue)已有容量
+   多分支拾取器。[GPU 更新](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)已有容量
    复用和有效区间 updateRange；重复上传的是本次有效整段，不是每次重新分配全部容量。
 5. **背景分支分开。** [FutureTrailWorker](../src/cde2/streams/rails.py)在存在 maneuver
    flight 时走 ManeuverFuture，否则走 Rail 查询线程。本次 probe 只代表包含动态船的

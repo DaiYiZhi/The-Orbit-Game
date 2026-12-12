@@ -112,7 +112,7 @@ def test_rail_events_dense_accuracy_and_full_step_sequences(tmp_path, monkeypatc
 def test_future_event_metadata_preserves_grid_and_scales_separate_sides():
     import json, struct
     from cde2.runtime.future_wire import packet_from_prediction
-    from cde2.dashboard.feed import convert_snapshot, convert_future_trails
+    from cde2.gateway.feed import convert_snapshot, convert_future_trails
     runtime = flight(); runtime.schedule(parse_plan(definition(kind="impulse")), 17.3)
     result = calculate(runtime.snapshot(), {"samples": 64, "horizon_s": 100, "required_body_ids": ["ship"]}, array_output=True)
     packet = packet_from_prediction(result, {"ship": 0}, 100, binary=False)
@@ -188,7 +188,7 @@ def test_required_events_fail_explicitly_when_point_budget_cannot_hold_them():
 def test_live_event_between_display_ticks_retains_both_sides_and_exact_authority():
     from types import SimpleNamespace
     from cde2.runtime.trajectory import display_metadata
-    from cde2.dashboard.feed import convert_snapshot
+    from cde2.gateway.feed import convert_snapshot
     runtime = flight(); runtime.schedule(parse_plan(definition(kind="impulse")), 17.3)
     schedule = TrajectorySchedule(0)
     schedule.configure_output(0, RuntimeTimingState(time_scale=300, output_fps=10).snapshot())
@@ -207,13 +207,13 @@ def test_live_event_between_display_ticks_retains_both_sides_and_exact_authority
 def test_live_event_is_a_reliable_barrier_in_tcp_and_websocket(monkeypatch):
     import json, threading
     from cde2.runtime import delivery
-    from cde2.dashboard.server import DashboardServer, _Client
+    from cde2.gateway.server import LiveServer, _Client
     from tests.unit.test_orbital_p2 import listener
     event = {"trajectory_events": [{"time_s": 1}], "time": 1}
-    dashboard = DashboardServer(); client_state = _Client()
-    dashboard._client_state["probe"] = client_state
+    gateway = LiveServer(); client_state = _Client()
+    gateway._client_state["probe"] = client_state
     for packet in ({"time": 0}, event, {"time": 2}, {"time": 3}):
-        dashboard.broadcast({"type": "state", **packet})
+        gateway.broadcast({"type": "state", **packet})
     assert [message.key for message in client_state.outbox.messages.values()] == ["state", None, "state"]
     entered, release = threading.Event(), threading.Event()
     original = delivery.json.dumps

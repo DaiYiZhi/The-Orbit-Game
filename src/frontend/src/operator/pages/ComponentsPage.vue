@@ -1,42 +1,41 @@
 <template>
   <div class="op-page" data-testid="operator-components-page">
-    <div class="op-page__intro"><div><p class="op-eyebrow">ADVANCED COMPONENTS</p><h1>Dashboard 与 Streamer</h1><p>分别配置、预览和启停底层组件。实时组合请优先使用“运行”页。</p></div></div>
+    <div class="op-page__intro"><div><p class="op-eyebrow">ADVANCED COMPONENTS</p><h1>实况网关与仿真数据流</h1><p>分别配置、预览和启停底层组件。在“共享实况”页可以一起启动网关和数据流。</p></div></div>
 
-    <SectionCard title="Dashboard" description="HTTP/WebSocket server 与上游 JSONL adapter。" accent>
-      <div class="op-segmented" role="group" aria-label="Dashboard source">
-        <button type="button" :class="{ active: draft.dashboard.source === 'listen' }" @click="draft.dashboard.source = 'listen'">监听 TCP</button>
-        <button type="button" :class="{ active: draft.dashboard.source === 'connect' }" @click="draft.dashboard.source = 'connect'">连接 TCP</button>
-        <button type="button" :class="{ active: draft.dashboard.source === 'replay' }" @click="draft.dashboard.source = 'replay'">回放 JSONL</button>
+    <SectionCard title="实况网关" description="将 TCP 数据流或 JSONL 回放通过 WebSocket 提供给 Godot。" accent>
+      <div class="op-segmented" role="group" aria-label="实况来源">
+        <button type="button" :class="{ active: draft.gateway.source === 'listen' }" @click="draft.gateway.source = 'listen'">监听 TCP</button>
+        <button type="button" :class="{ active: draft.gateway.source === 'connect' }" @click="draft.gateway.source = 'connect'">连接 TCP</button>
+        <button type="button" :class="{ active: draft.gateway.source === 'replay' }" @click="draft.gateway.source = 'replay'">回放 JSONL</button>
       </div>
       <div class="op-form-grid op-form-grid--three">
-        <template v-if="draft.dashboard.source === 'listen'">
-          <TextField v-model="draft.dashboard.listenHost" label="Listen host" path="dashboard.listenHost" />
-          <TextField v-model="draft.dashboard.listenPort" label="Listen port" path="dashboard.listenPort" numeric />
+        <template v-if="draft.gateway.source === 'listen'">
+          <TextField v-model="draft.gateway.listenHost" label="Listen host" path="gateway.listenHost" />
+          <TextField v-model="draft.gateway.listenPort" label="Listen port" path="gateway.listenPort" numeric />
         </template>
-        <TextField v-else-if="draft.dashboard.source === 'connect'" v-model="draft.dashboard.connectEndpoint" label="Connect endpoint" path="dashboard.connectEndpoint" placeholder="127.0.0.1:7777" />
+        <TextField v-else-if="draft.gateway.source === 'connect'" v-model="draft.gateway.connectEndpoint" label="Connect endpoint" path="gateway.connectEndpoint" placeholder="127.0.0.1:7777" />
         <template v-else>
-          <PathField v-model="draft.dashboard.replayPath" label="Replay JSONL" path="dashboard.replayPath" :filters="[{ name: 'JSONL', patterns: ['*.jsonl'] }]" />
-          <TextField v-model="draft.dashboard.replaySpeed" label="Replay speed" path="dashboard.replaySpeed" numeric />
+          <TextField :hint="PATH_HINT" v-model="draft.gateway.replayPath" label="Replay JSONL" path="gateway.replayPath" />
+          <TextField v-model="draft.gateway.replaySpeed" label="Replay speed" path="gateway.replaySpeed" numeric />
         </template>
-        <TextField v-model="draft.dashboard.webPort" label="Web port" path="dashboard.webPort" numeric />
-        <TextField v-model="draft.dashboard.gravityConstant" label="Gravity constant" path="dashboard.gravityConstant" numeric />
-        <TagListField v-model="draft.dashboard.controlTargets" label="Runtime control targets" path="dashboard.controlTargets" hint="host:port，使用逗号分隔" />
+        <TextField v-model="draft.gateway.port" label="WebSocket 端口" path="gateway.port" numeric />
+        <TextField v-model="draft.gateway.gravityConstant" label="Gravity constant" path="gateway.gravityConstant" numeric />
+        <TagListField v-if="draft.gateway.source !== 'replay'" v-model="draft.gateway.controlTargets" label="Runtime control targets" path="gateway.controlTargets" hint="host:port，使用逗号分隔" />
       </div>
       <template #footer>
-        <button type="button" class="op-button op-button--primary" :disabled="!config.canRun || Boolean(runtime.acting)" @click="run('process.startDashboard')">启动 Dashboard</button>
-        <button type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('dashboard')" @click="run('process.stopDashboard')">停止 Dashboard</button>
-        <button v-if="runtime.actionAvailable('system.openDashboard')" type="button" class="op-button" :disabled="!runtime.canExecute('system.openDashboard') || Boolean(runtime.acting)" :title="actionHint('system.openDashboard')" @click="runtime.openDashboard()">打开网页</button>
+        <button type="button" class="op-button op-button--primary" :disabled="!config.canRun || Boolean(runtime.acting)" @click="run('process.startGateway')">启动实况网关</button>
+        <button type="button" class="op-button op-button--danger" :disabled="Boolean(runtime.safetyActing) || !runtime.canStop('gateway')" @click="run('process.stopGateway')">停止实况网关</button>
       </template>
     </SectionCard>
 
-    <SectionCard title="Trajectory Streamer" description="选择轨道数据源和 Dashboard 输出。">
+    <SectionCard title="Trajectory Streamer" description="选择轨道数据源和输出方式。">
       <div class="op-form-grid">
         <TextField v-model="draft.streamer.source" label="Source" path="streamer.source" :options="[{ value: 'rebound', label: 'REBOUND input' }, { value: 'rails', label: 'CDE2TRK1 标准 Rail' }, { value: 'sim_core', label: 'sim_core 轨道星座' }]" />
-        <PathField v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" :filters="[{ name: 'REBOUND input', patterns: ['*.bin', '*.json'] }]" />
-        <PathField v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
+        <TextField :hint="PATH_HINT" v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" />
+        <TextField :hint="PATH_HINT" v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" />
         <template v-else>
           <label class="op-toggle"><input v-model="draft.streamer.simUseRails" type="checkbox"><span>加载标准 Rail 星历（太阳系）</span></label>
-          <PathField v-if="draft.streamer.simUseRails" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" :filters="[{ name: 'CDE2 rails', patterns: ['*.trk'] }]" />
+          <TextField :hint="PATH_HINT" v-if="draft.streamer.simUseRails" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" />
           <TextField v-model="draft.streamer.simEntities" label="仿真航天器数量" path="streamer.simEntities" numeric />
           <TextField v-model="draft.streamer.displayLimit" label="显示名册上限（含天体）" path="streamer.displayLimit" numeric />
         </template>
@@ -65,7 +64,7 @@
       <h3 class="op-form-heading">输出</h3>
       <div class="op-form-grid op-form-grid--three">
         <TextField v-model="draft.streamer.mode" label="Output mode" path="streamer.mode" :options="draft.streamer.source === 'sim_core' ? ['tcp'] : ['stdout', 'file', 'tcp', 'udp']" />
-        <PathField v-if="draft.streamer.mode === 'file'" v-model="draft.streamer.outputPath" label="JSONL output" path="streamer.outputPath" kind="save" default-extension=".jsonl" />
+        <TextField :hint="PATH_HINT" v-if="draft.streamer.mode === 'file'" v-model="draft.streamer.outputPath" label="JSONL output" path="streamer.outputPath" />
         <template v-if="draft.streamer.mode === 'tcp' || draft.streamer.mode === 'udp'">
           <TextField v-model="draft.streamer.host" label="Output host" path="streamer.host" />
           <TextField v-model="draft.streamer.port" label="Output port" path="streamer.port" numeric />
@@ -82,7 +81,7 @@
           <TextField v-model="draft.streamer.future.samples" label="Future samples" path="streamer.future.samples" numeric />
           <TextField v-model="draft.streamer.future.every" label="Future every" path="streamer.future.every" numeric />
           <TextField v-model="draft.streamer.future.maxPoints" label="Future max points" path="streamer.future.maxPoints" numeric />
-          <TextField v-model="draft.streamer.future.workers" label="Future workers" path="streamer.future.workers" numeric />
+          <TextField v-if="draft.streamer.source === 'rails'" v-model="draft.streamer.future.workers" label="Future workers" path="streamer.future.workers" numeric />
         </div>
       </section>
 
@@ -96,8 +95,7 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import PathField from "../components/PathField.vue"; import SectionCard from "../components/SectionCard.vue"; import TagListField from "../components/TagListField.vue"; import TextField from "../components/TextField.vue";
-import { useOperatorConfigStore } from "../stores/config"; import { useOperatorRuntimeStore } from "../stores/runtime"; import { useOperatorUiStore } from "../stores/ui"; import type { OperatorAction } from "../types";
+import SectionCard from "../components/SectionCard.vue"; import TagListField from "../components/TagListField.vue"; import TextField from "../components/TextField.vue";
+import { useOperatorConfigStore } from "../stores/config"; import { useOperatorRuntimeStore } from "../stores/runtime"; import { useOperatorUiStore } from "../stores/ui"; import { PATH_HINT, type OperatorAction } from "../types";
 const config = useOperatorConfigStore(); const runtime = useOperatorRuntimeStore(); const ui = useOperatorUiStore(); const { draft } = storeToRefs(config); const run = (action: OperatorAction) => runtime.execute(action);
-const actionHint = (action: OperatorAction) => runtime.canExecute(action) ? "" : runtime.actionReason(action);
 </script>

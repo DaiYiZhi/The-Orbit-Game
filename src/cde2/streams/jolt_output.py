@@ -8,8 +8,9 @@ import numpy as np
 from cde2.maneuvers.model import Units
 from cde2.streams.binary import (
     BinaryTCPSink, DISCONTINUITY_FRAME, MAGIC_SNAPSHOT_F64, build_end_frame,
-    metadata_radius, particle_name, particle_radius, particle_snapshot,
+    particle_snapshot,
 )
+from cde2.streams.rebound_scene import metadata_radius, particle_name, particle_radius
 
 
 MAGIC_CATALOG = 0x4A4F4C54
@@ -24,7 +25,7 @@ class JoltOutput(BinaryTCPSink):
         self.last_sample = None
         if not math.isfinite(self.dt) or self.dt <= 0 or self.next_time <= start:
             raise ValueError("Jolt sample interval must advance simulation time")
-        # An unlabelled normalized scene retains its native unit. Dashboard
+        # An unlabelled normalized scene retains its native unit. Display
         # position and radius scales never enter the physical stream.
         metadata = args._input_metadata_packet
         self.scale = (Units.from_metadata(metadata, args.input_units).meters_per_unit

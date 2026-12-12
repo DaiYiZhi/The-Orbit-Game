@@ -225,7 +225,7 @@ def test_legacy_stage_filter_keeps_classified_source_and_excludes_state(tmp_path
     source = tmp_path / "source"
     for relative in (
         "src/cde2/module.py",
-        "src/frontend/src/App.vue",
+        "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
         "third_party/ephemeris/kernels.manifest.json",
@@ -253,7 +253,7 @@ def test_legacy_stage_filter_keeps_classified_source_and_excludes_state(tmp_path
 
     for relative in (
         "src/cde2/module.py",
-        "src/frontend/src/App.vue",
+        "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
         "third_party/ephemeris/kernels.manifest.json",

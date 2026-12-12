@@ -37,6 +37,8 @@ func build(footer) -> void:
 		ui.button(footer,"步进…",ui.steps.open,true)
 	slider = HSlider.new()
 	slider.step = .01
+	slider.custom_minimum_size.y = 29.
+	slider.draw.connect(draw_ruler)
 	slider.focus_mode = Control.FOCUS_NONE
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ui.expand(slider)
@@ -78,10 +80,21 @@ func build(footer) -> void:
 	ui.button(footer,"预测",forecast)
 
 
+func draw_ruler() -> void:
+	var min_x := 8.
+	var width := slider.size.x-16.
+	var ticks := maxi(2,floori(width/82.))
+	var y := slider.size.y*.5
+	for i in range(ticks*5+1):
+		var x := min_x+width*i/(ticks*5.)
+		var length := 7. if i%5==0 else 3.5
+		slider.draw_line(Vector2(x,y-length),Vector2(x,y+length),Color(ui.DIM,.54),1.)
+
+
 func forecast() -> void:
 	var panel := ConfirmationDialog.new()
 	ui.add_child(panel)
-	panel.title = "本局预测" if model.local() else "更改共享 Dashboard 预测"
+	panel.title = "本局预测" if model.local() else "更改共享实况预测"
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 	var scope := "本局所有对象" if model.local() else "更改会影响所有实况订阅者"
@@ -176,8 +189,11 @@ func update() -> void:
 
 
 func dock(box) -> void:
-	ui.label(box,"双船遥测" if ui.benchmark.visible else "近距工具",ui.TEXT,18)
-	pair_status = ui.label(box,"",ui.CYAN,15)
+	if ui.benchmark.visible:
+		ui.label(box,"双船遥测",ui.TEXT,18)
+	else:
+		ui.button(box,"双船取景",func(): ui.field.go_to("pair"))
+	pair_status = ui.label(box,"",ui.TEXT,15)
 	pair_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	corrections.clear()
 	compatible = false
@@ -212,7 +228,7 @@ func dock(box) -> void:
 	lock = ui.button(box,"允许锁定",func():
 		feed.command("flight.lock",{"body_id":model.pilot,"target_id":model.partner,
 			"allowed":not feed.frame.get("proximity",{}).get("allowed",false)}))
-	ui.button(box,"在天球点选接口配平",func(): ui.set_mode(1))
+	ui.button(box,"打开主图天球   2",ui.set_layer.bind("sky",true))
 
 
 func suggest() -> void:
@@ -224,7 +240,7 @@ func suggest() -> void:
 
 func update_dock() -> void:
 	var p: Dictionary = feed.frame.get("proximity",{})
-	var valid: bool = p.get("compatible",false) and model.partner==feed.frame.get("target","") and model.pilot==feed.frame.get("pilot","")
+	var valid: bool = model.review.event_frame.is_empty() and not is_finite(model.review.time()) and p.get("compatible",false) and model.partner==feed.frame.get("target","") and model.pilot==feed.frame.get("pilot","")
 	if not corrections.is_empty():
 		lock.disabled = not valid or p.get("locked",false)
 		lock.text = "取消允许锁定" if p.get("allowed",false) else "允许锁定"
@@ -235,12 +251,21 @@ func update_dock() -> void:
 	if not model.pair_ready():
 		pair_status.text = "等待双船状态…" if ui.benchmark.visible else "请接管一艘航天器，另选比较对象。"
 		return
-	var reading: String = "船心观察   "+ui.distance_text(feed.relative(model.subject(),model.partner).length())
+	if not model.review.event_frame.is_empty() or is_finite(model.review.time()):
+		pair_status.text = "回看中 · 返回当前查看接口遥测"
+		return
+	var reading: String = "船心距离   "+ui.distance_text(feed.relative(model.subject(),model.partner).length())
 	if valid:
 		var port: Dictionary = feed.bodies[model.pilot].tags.port
 		var status: String = "已锁定" if p.locked else "已允许锁定" if p.allowed else "待授权"
 		reading += "\n%s 接口  ·  %s\n间隙  %.2f mm\n闭合  %.2f mm/s\n偏心  %.2f / %.2f mm\n横移  %.2f / %.2f mm/s\n轴线  %.3f°   滚转  %.3f°"%[port.id,status,p.gap_m*1000,p.closing_m_s*1000,p.offset_m[0]*1000,p.offset_m[1]*1000,p.drift_m_s[0]*1000,p.drift_m_s[1]*1000,p.angle_deg,p.roll_deg]
 	pair_status.text = reading
+
+
+func recall(item: Dictionary) -> void:
+	model.review.recall(item)
+	ui.cursor_changed()
+	ui.field.refresh()
 
 
 func events() -> void:
@@ -257,11 +282,7 @@ func events() -> void:
 	for item in model.event_log:
 		var title := "T+%.3f s   %s   %s"%[item.time_s,item.kind,str(item.get("bodies",[]))]
 		var b = ui.button(box,title,func():
-			model.review.current()
-			model.review.event_frame = item.duplicate(true)
-			if item.has("q") and item.get("bodies",[]).size()==1:
-				model.review.event_frame.attitudes = {item.bodies[0]:item}
-			ui.field.refresh()
+			recall(item)
 			ui.popup(title,JSON.stringify(item,"  ").left(520)+"\n缺少事件侧与接触点时，方位未知。返回当前可退出回看。")
 			panel.hide())
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT

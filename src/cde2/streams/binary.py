@@ -20,14 +20,13 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import socket
 import struct
 import sys
 import time
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, closing
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -39,13 +38,14 @@ from cde2.runtime.timing import (
     runtime_seek_packet,
 )
 from cde2.runtime.paths import runtime_paths
-from cde2.streams.rebound_gravity import configure_stream_simulation
+from cde2.streams.options import add_output_options, add_rebound_options
+from cde2.streams.rebound_scene import (
+    build_default_simulation, load_simulation, metadata_radius, particle_name,
+    particle_radius, read_scene_metadata,
+)
 
 PATHS = runtime_paths()
-ROOT = PATHS.app_root
-LOCAL_REBOUND = ROOT / "third_party" / "rebound"
 DEFAULT_OUTPUT = PATHS.temp_root / "streams" / "trajectory.bin"
-rebound = None
 
 # ─── 二进制协议 ──────────────────────────────────────────────
 MAGIC_CREATE_BODIES = 0x4A4F4C42
@@ -63,30 +63,6 @@ FMT_PARTICLE     = "<Iffffff"  # index(u32) + x,y,z,vx,vy,vz (6×f32)
 PARTICLE_F32 = struct.Struct(FMT_PARTICLE)
 PARTICLE_F64 = struct.Struct("<I6d")
 FMT_END          = "<Id"       # magic(u32) + time(f64)
-
-
-# ─── REBOUND 模块加载 ────────────────────────────────────────
-
-def load_rebound_module() -> Any:
-    global rebound
-    if rebound is not None:
-        return rebound
-    try:
-        import rebound as rebound_module
-    except Exception as first_exc:
-        if LOCAL_REBOUND.exists():
-            sys.path.insert(0, str(LOCAL_REBOUND))
-            try:
-                import rebound as rebound_module
-            except Exception as second_exc:
-                raise SystemExit(
-                    "Could not import rebound. Install it with `pip install rebound` "
-                    "or build the vendored third_party/rebound Python package first."
-                ) from second_exc
-        else:
-            raise SystemExit("Could not import rebound.") from first_exc
-    rebound = rebound_module
-    return rebound_module
 
 
 # ─── 输出目标 (BinarySink) ───────────────────────────────────
@@ -136,56 +112,6 @@ def make_binary_sink(args: argparse.Namespace) -> BinarySink:
 
 
 # ─── 帧构建函数 ─────────────────────────────────────────────
-
-def load_input_metadata(input_path: str | None) -> list[dict[str, Any]]:
-    if not input_path:
-        return []
-    metadata_path = Path(input_path).with_suffix(Path(input_path).suffix + ".json")
-    if not metadata_path.exists():
-        return []
-    try:
-        packet = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        print(f"[rebound_binary_stream] warning: could not read metadata {metadata_path}: {exc}", file=sys.stderr)
-        return []
-    bodies = packet.get("bodies", [])
-    return bodies if isinstance(bodies, list) else []
-
-
-def body_metadata(args: argparse.Namespace | None, index: int) -> dict[str, Any]:
-    metadata = getattr(args, "_body_metadata", []) if args is not None else []
-    if 0 <= index < len(metadata) and isinstance(metadata[index], dict):
-        return metadata[index]
-    return {}
-
-
-def particle_name(index: int, particle: Any, args: argparse.Namespace | None = None) -> str:
-    meta = body_metadata(args, index)
-    if meta.get("body_id"):
-        return str(meta["body_id"])
-    try:
-        hash_val = int(particle.hash.value)
-    except AttributeError:
-        hash_val = int(particle.hash)
-    return f"rebound_{index}_{hash_val}"
-
-
-def particle_radius(particle: Any, fallback: float) -> float:
-    r = float(getattr(particle, "r", 0.0))
-    return r if r > 0.0 else fallback
-
-
-def metadata_radius(args: argparse.Namespace, index: int) -> float | None:
-    meta = body_metadata(args, index)
-    for key in ("radius", "radius_cm"):
-        if key in meta:
-            try:
-                radius = float(meta[key])
-            except (TypeError, ValueError):
-                return None
-            return radius if radius > 0.0 else None
-    return None
-
 
 def build_create_frame(sim: Any, args: argparse.Namespace) -> bytes:
     particles = list(sim.particles)
@@ -237,35 +163,10 @@ def build_end_frame(sim: Any) -> bytes:
     return struct.pack(FMT_END, MAGIC_END, float(sim.t))
 
 
-# ─── 仿真构建 ────────────────────────────────────────────────
-
-def build_default_simulation(integrator: str | None = None) -> Any:
-    sim = load_rebound_module().Simulation()
-    sim.G = 1.0
-    sim.integrator = "ias15"
-    sim.add(m=1.0, hash="star", r=0.08)
-    sim.add(m=1.0e-3, a=1.0, e=0.03, hash="planet", r=0.025)
-    sim.add(m=0.0, a=1.45, e=0.15, f=0.8, hash="test_0", r=0.012)
-    sim.add(m=0.0, a=1.75, e=0.08, f=2.1, hash="test_1", r=0.012)
-    sim.move_to_com()
-    return configure_stream_simulation(sim, integrator)
-
-
-def load_simulation(path: Path, snapshot: int, integrator: str | None = None) -> Any:
-    sim = load_rebound_module().Simulation(str(path), snapshot=snapshot)
-    return configure_stream_simulation(sim, integrator)
-
-
-def stream_times(t_start: float, t_end: float, dt_out: float) -> Iterable[float]:
-    n_steps = int((t_end - t_start) / dt_out)
-    for i in range(1, n_steps + 1):
-        yield t_start + i * dt_out
-
-
 # ─── 主循环 ──────────────────────────────────────────────────
 
 def run(args: argparse.Namespace) -> None:
-    args._body_metadata = load_input_metadata(args.input)
+    read_scene_metadata(args)
     if args.input:
         sim = load_simulation(Path(args.input), args.snapshot, args.integrator)
     else:
@@ -278,11 +179,11 @@ def run(args: argparse.Namespace) -> None:
     args.time_scale = timing_snapshot.time_scale
     args.dt_out = timing_snapshot.dt_out
     control_server = RuntimeControlServer(args.control_host, args.control_port, timing, name="rebound_binary_stream")
-    control_server.start()
     pacer = RealtimePacer()
     pacer.reset(float(sim.t), timing_snapshot)
 
-    with make_binary_sink(args) as sink:
+    with closing(control_server), make_binary_sink(args) as sink:
+        control_server.start()
         sink.write_bytes(build_create_frame(sim, args))
         sink.write_bytes(build_snapshot_frame(sim, args))
 
@@ -321,34 +222,31 @@ def run(args: argparse.Namespace) -> None:
                     )
                 request.respond(response)
 
-        try:
-            while float(sim.t) + 1.0e-12 < args.t_end:
-                for packet in control_server.pop_statuses():
-                    if packet.get("ok"):
-                        args.time_scale = float(packet.get("time_scale", args.time_scale))
-                        args.dt_out = float(packet.get("dt_out", args.dt_out))
-                process_control_commands()
-                timing_snapshot = timing.snapshot()
-                if timing_snapshot.paused:
-                    pacer.reset(float(sim.t), timing_snapshot)
-                    time.sleep(0.05)
-                    continue
+        while float(sim.t) + 1.0e-12 < args.t_end:
+            for packet in control_server.pop_statuses():
+                if packet.get("ok"):
+                    args.time_scale = float(packet.get("time_scale", args.time_scale))
+                    args.dt_out = float(packet.get("dt_out", args.dt_out))
+            process_control_commands()
+            timing_snapshot = timing.snapshot()
+            if timing_snapshot.paused:
+                pacer.reset(float(sim.t), timing_snapshot)
+                time.sleep(0.05)
+                continue
 
-                target_t = min(float(sim.t) + timing_snapshot.dt_out, args.t_end)
-                sim.integrate(target_t)
-                sink.write_bytes(build_snapshot_frame(sim, args))
+            target_t = min(float(sim.t) + timing_snapshot.dt_out, args.t_end)
+            sim.integrate(target_t)
+            sink.write_bytes(build_snapshot_frame(sim, args))
 
-                if args.realtime:
-                    lag = pacer.wait(float(sim.t), timing)
-                    if lag_warning_count < 5 and lag > 1.0:
-                        print(
-                            f"[rebound_binary_stream] realtime lag {lag:.2f}s; "
-                            "integration/output is slower than requested time-scale",
-                            file=sys.stderr,
-                        )
-                        lag_warning_count += 1
-        finally:
-            control_server.close()
+            if args.realtime:
+                lag = pacer.wait(float(sim.t), timing)
+                if lag_warning_count < 5 and lag > 1.0:
+                    print(
+                        f"[rebound_binary_stream] realtime lag {lag:.2f}s; "
+                        "integration/output is slower than requested time-scale",
+                        file=sys.stderr,
+                    )
+                    lag_warning_count += 1
 
         sink.write_bytes(build_end_frame(sim))
 
@@ -359,25 +257,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Stream REBOUND particles as binary kinematic frames for a Jolt receiver."
     )
-    p.add_argument("--input", help="REBOUND SimulationArchive/bin 输入文件。")
-    p.add_argument("--snapshot", type=int, default=-1, help="输入文件快照索引。")
+    add_rebound_options(p)
+    add_output_options(p, DEFAULT_OUTPUT, default_radius=0.02)
+    p.add_argument("--mode", choices=("tcp", "file"), default="tcp")
     p.add_argument("--snapshot-format", choices=("f64", "f32"), default="f64",
                    help="Binary position/velocity precision; use f32 for legacy consumers.")
-    p.add_argument("--integrator", help="覆盖积分器类型（如 ias15, leapfrog）。")
-    p.add_argument("--dt", type=float, help="Fixed internal timestep for fixed-step integrators such as whfast.")
-    p.add_argument("--t-end", type=float, default=20.0, help="仿真结束时间。")
-    p.add_argument("--dt-out", type=float, default=1.0 / 60.0, help="输出步长（默认 60 FPS）。")
-    p.add_argument("--position-scale", type=float, default=1.0, help="坐标缩放系数。")
-    p.add_argument("--radius-scale", type=float, default=1.0, help="半径缩放系数。")
-    p.add_argument("--default-radius", type=float, default=0.02, help="默认球体半径。")
-    p.add_argument("--realtime", action="store_true", help="实时模式。")
-    p.add_argument("--time-scale", type=float, default=1.0, help="实时模式时间倍率。")
-    p.add_argument("--mode", choices=("tcp", "file"), default="tcp", help="输出模式。")
-    p.add_argument("--output", default=str(DEFAULT_OUTPUT), help="file 模式输出路径。")
-    p.add_argument("--host", default="127.0.0.1", help="tcp 模式目标主机。")
-    p.add_argument("--port", type=int, default=7777, help="tcp 模式目标端口。")
-    p.add_argument("--control-host", default="127.0.0.1", help="Runtime control listen host.")
-    p.add_argument("--control-port", type=int, default=0, help="Runtime control TCP port; 0 disables.")
     return p.parse_args(argv)
 
 

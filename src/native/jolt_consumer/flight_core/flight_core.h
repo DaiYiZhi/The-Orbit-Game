@@ -197,7 +197,7 @@ CDE2_API int cde2_fc_batch(struct reb_simulation*, const double* times, size_t s
                          const int32_t*, size_t bodies, double meters,
                          double* output, size_t capacity, size_t* completed);
 /* Display only: states [N][7] = x,y,z,vx,vy,vz,m. Output [N][17] contains
- * 14 dashboard orbit fields followed by gx,gy,gz. NaN encodes an undefined
+ * 14 gateway orbit fields followed by gx,gy,gz. NaN encodes an undefined
  * field. Equal ids suppress self gravity. Flags: 1 orbits, 2 gravity. */
 CDE2_API int cde2_fc_display(const double* states,const int32_t* ids,size_t count,
                            double g,double softening,int32_t primary,unsigned flags,

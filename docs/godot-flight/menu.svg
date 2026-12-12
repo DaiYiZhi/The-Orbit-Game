@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none" role="img" aria-labelledby="title description">
+<title id="title">场景选择 · 初始部署</title>
+<desc id="description">按场景数据绘制高度分布。太阳系场景为自由模拟，无强制目标。右侧仅有部署与目标信息。</desc>
+<defs>
+<style>
+text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-rendering:geometricPrecision;font-variant-numeric:tabular-nums}
+.mono{font-family:"Cascadia Mono","Consolas","DejaVu Sans Mono",monospace;letter-spacing:0}
+.cap{font-family:"Bahnschrift","Arial Narrow","Noto Sans SC",sans-serif;letter-spacing:1.6px;font-weight:500}
+.halo{paint-order:stroke fill;stroke:#090c0e;stroke-width:5;stroke-linejoin:round}
+</style>
+<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(36)"><path d="M0 0V7" stroke="#8998a0" opacity=".42" stroke-width="1.5"/></pattern>
+<pattern id="face" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0V7" stroke="#ff753d" opacity=".79" stroke-width="2"/></pattern>
+</defs>
+<rect x="0" y="0" width="1600" height="900" fill="#090c0e" stroke="none" />
+
+<g fill="#edf0ed" transform="translate(58 49) scale(1.03)">
+<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
+<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
+<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
+<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<path d="M210 38L210 90" stroke="#485256" stroke-width="1" />
+<text x="242" y="74" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="550">轨道模拟器</text>
+<text x="389" y="73" fill="#a2acb0" font-size="15" text-anchor="start" class="cap" >ORBITAL SIMULATOR</text>
+<text x="1170" y="72" fill="#edf0ed" font-size="18" text-anchor="start" class="" font-weight="450">连接实况</text>
+<path d="M1283 54L1283 77" stroke="#485256" stroke-width="1" />
+<text x="1320" y="72" fill="#edf0ed" font-size="18" text-anchor="start" class="" font-weight="450">设置</text>
+<path d="M1397 54L1397 77" stroke="#485256" stroke-width="1" />
+<text x="1435" y="72" fill="#edf0ed" font-size="18" text-anchor="start" class="" font-weight="450">退出</text>
+<path d="M58 116L1542 116" stroke="#485256" stroke-width="1" />
+<rect x="58" y="115" width="122" height="3" fill="#ff753d" stroke="none" />
+<text x="61" y="190" fill="#a2acb0" font-size="15" text-anchor="start" class="cap" >SCENARIOS</text>
+<text x="58" y="250" fill="#edf0ed" font-size="44" text-anchor="start" class="" font-weight="540">选择场景</text>
+<path d="M58 304L490 304" stroke="#485256" stroke-width="1" />
+<rect x="58" y="305" width="432" height="110" fill="#151b1e" stroke="none" />
+<rect x="58" y="305" width="4" height="110" fill="#ff753d" stroke="none" />
+<text x="84" y="355" fill="#ff753d" font-size="20" text-anchor="start" class="mono" >01</text>
+<text x="144" y="356" fill="#edf0ed" font-size="25" text-anchor="start" class="" font-weight="560">太阳系</text>
+<text x="145" y="390" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">自由模拟</text>
+<path d="M453 354l6 6 -6 6" stroke="#ff753d" stroke-width="1.8" />
+<path d="M58 416L490 416" stroke="#485256" stroke-width="1" />
+<text x="84" y="464" fill="#a2acb0" font-size="20" text-anchor="start" class="mono" >02</text>
+<text x="144" y="465" fill="#a2acb0" font-size="25" text-anchor="start" class="" font-weight="450">月球轨道</text>
+<text x="145" y="499" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">近距操作练习</text>
+<path d="M58 526L490 526" stroke="#485256" stroke-width="1" />
+<path d="M561 172L561 716" stroke="#2a3337" stroke-width="1" />
+<text x="638" y="195" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="550">初始部署</text>
+<text x="1537" y="195" fill="#a2acb0" font-size="14" text-anchor="end" class="cap" >DEPLOYMENT</text>
+<path d="M638 219L1537 219" stroke="#485256" stroke-width="1" />
+<text x="638" y="262" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">起始时刻</text>
+<text x="773" y="263" fill="#edf0ed" font-size="19" text-anchor="start" class="mono" >2026-05-21  00:00:00 UTC</text>
+<text x="1251" y="262" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">初始参考系</text>
+<text x="1536" y="263" fill="#edf0ed" font-size="18" text-anchor="end" class="" font-weight="450">地心惯性系</text>
+<text x="638" y="315" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">部署位置</text>
+<text x="772" y="316" fill="#edf0ed" font-size="19" text-anchor="start" class="" font-weight="450">地球轨道</text>
+<text x="1251" y="315" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">航天器总数</text>
+<text x="1537" y="316" fill="#edf0ed" font-size="21" text-anchor="end" class="mono" >100</text>
+<text x="638" y="391" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">初始高度分布</text>
+<text x="1537" y="391" fill="#a2acb0" font-size="16" text-anchor="end" class="mono" >km</text>
+<path d="M656 488L1520 488" stroke="#485256" stroke-width="1" />
+<path d="M656 488L656 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M692 488L692 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M728 488L728 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M764 488L764 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M800 488L800 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M836 488L836 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M872 488L872 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M908 488L908 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M944 488L944 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M980 488L980 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1016 488L1016 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1052 488L1052 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1088 488L1088 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M1124 488L1124 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1160 488L1160 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1196 488L1196 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1232 488L1232 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M1268 488L1268 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1304 488L1304 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1340 488L1340 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1376 488L1376 498" stroke="#a2acb0" stroke-width="1" />
+<path d="M1412 488L1412 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1448 488L1448 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1484 488L1484 493" stroke="#a2acb0" stroke-width="1" />
+<path d="M1520 488L1520 498" stroke="#a2acb0" stroke-width="1" />
+<text x="656" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >400</text>
+<text x="800" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >600</text>
+<text x="944" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >800</text>
+<text x="1088" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >1000</text>
+<text x="1232" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >1200</text>
+<text x="1376" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >1400</text>
+<text x="1520" y="526" fill="#a2acb0" font-size="15" text-anchor="middle" class="mono" >1600</text>
+<rect x="668.4" y="472" width="4" height="13" fill="#ff753d" stroke="none" />
+<rect x="668.4" y="456" width="4" height="13" fill="#ff753d" stroke="none" />
+<rect x="690" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="697.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="733.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="733.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="740.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="747.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="747.6" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="769.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="769.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="790.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="798" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="798" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="798" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="826.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="834" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="841.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="841.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="841.2" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="848.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="848.4" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="848.4" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="848.4" y="424" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="862.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="862.8" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="862.8" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="870" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="877.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="884.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="884.4" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="884.4" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="898.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="927.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="949.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="956.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="963.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="985.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="985.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1014" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1021.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1028.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1035.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1042.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1050" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1050" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1050" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1050" y="424" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1057.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1064.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1064.4" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1071.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1086" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1107.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1122" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1136.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1143.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1143.6" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1150.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1158" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1172.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1172.4" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1179.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1194" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1201.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1201.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1215.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1215.6" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1215.6" y="440" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1215.6" y="424" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1222.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1237.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1251.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1258.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1273.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1273.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1287.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1294.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1302" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1302" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1309.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1323.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1330.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1338" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1345.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1388.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1395.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1410" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1417.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1417.2" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1424.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1438.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1438.8" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1446" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1453.2" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1460.4" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1460.4" y="456" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1474.8" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1482" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<rect x="1503.6" y="472" width="4" height="13" fill="#a4b2b9" stroke="none" />
+<path d="M671 449v-21h26" stroke="#ff753d" stroke-width="1" />
+<text x="710" y="434" fill="#ff753d" font-size="15" text-anchor="start" class="mono" >420 km</text>
+<text x="782" y="434" fill="#ff753d" font-size="15" text-anchor="start" class="" font-weight="450">·  2 艘</text>
+<text x="638" y="578" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">部署明细</text>
+<text x="772" y="578" fill="#edf0ed" font-size="17" text-anchor="start" class="" font-weight="450">98 艘分布在 450–1 600 km，另有 2 艘同轨，相距约 30 m。</text>
+<text x="638" y="656" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="550">场景目标</text>
+<text x="1537" y="656" fill="#a2acb0" font-size="14" text-anchor="end" class="cap" >OBJECTIVES</text>
+<path d="M638 678L1537 678" stroke="#485256" stroke-width="1" />
+<text x="638" y="717" fill="#edf0ed" font-size="18" text-anchor="start" class="" font-weight="450">自由模拟，无强制目标。</text>
+<path d="M58 780L1542 780" stroke="#485256" stroke-width="1" />
+<rect x="59" y="824" width="39" height="24" fill="none" stroke="#485256" />
+<text x="78.5" y="842" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >↑ ↓</text>
+<text x="115" y="842" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">切换场景</text>
+<rect x="254" y="824" width="39" height="24" fill="none" stroke="#485256" />
+<text x="273.5" y="842" fill="#a2acb0" font-size="14" text-anchor="middle" class="mono" >Esc</text>
+<text x="310" y="842" fill="#a2acb0" font-size="16" text-anchor="start" class="" font-weight="450">退出</text>
+<rect x="1251" y="806" width="290" height="60" fill="#ff753d" stroke="none" />
+<text x="1278" y="843" fill="#090c0e" font-size="20" text-anchor="start" class="" font-weight="630">开始模拟</text>
+<path d="M1503 828v10h-19l6 -6m-6 6 6 6" stroke="#090c0e" stroke-width="1.8" />
+</svg>

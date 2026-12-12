@@ -12,7 +12,6 @@ var watched := {}
 var selection_track := ""
 var groups := []
 var draft := {}
-var legacy := {}
 var nodes := []
 var frames := []
 var path_revision := 0
@@ -120,6 +119,17 @@ func rebuild(model) -> void:
 	groups.clear()
 	var feed = model.feed
 	var ref: String = model.reference
+	var plot = model.get("plot")
+	if plot and plot.active():
+		var ids := _visible_ids()
+		for id in [model.pilot,model.partner,plot.anchor]:
+			if id!="" and not ids.has(id):
+				ids.append(id)
+		for id in ids:
+			add_relative(model,id,"base")
+		if not draft.is_empty() and model.pilot!="":
+			add_relative(model,model.pilot,"draft")
+		return
 	for id in _visible_ids():
 		if not feed.slots.has(id):
 			continue
@@ -129,7 +139,20 @@ func rebuild(model) -> void:
 		add_path(draft,model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
 
 
+func add_relative(model, id: String, path: String) -> void:
+	var plot = model.plot
+	var projection: Dictionary = plot.projection(model,id,path)
+	if projection.is_empty():
+		return
+	for part in Sampling.segments({},id,plot.anchor,1.,model.feed.display_clock,PackedFloat64Array(),projection):
+		part.id = id
+		part.branch = path
+		groups.append(part)
+
+
 func refresh_history(model) -> void:
+	if model.get("plot") and model.plot.active():
+		return
 	var predictions := groups.filter(func(group): return group.branch!="history")
 	groups.clear()
 	for id in _visible_ids():
@@ -154,7 +177,11 @@ func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.
 	var ref: String = model.reference
 	var result := {}
 	for id in tracks:
-		var a := Sampling.relative(tracks,id,ref,t,side,factor,feed.inertial_shift)
+		var a: PackedFloat64Array
+		if model.get("plot") and model.plot.active():
+			a = model.plot.sample(model,id,t,side,path)
+		else:
+			a = Sampling.relative(tracks,id,ref,t,side,factor,feed.inertial_shift)
 		if a.is_empty():
 			continue
 		var row := {"p":Sampling.translated(a,[],1.,shift)}
@@ -179,3 +206,31 @@ func relative(model, first: String, second: String, path: String) -> Dictionary:
 	if a.size()==6:
 		result.v = Vector3(a[3],a[4],a[5])
 	return result
+
+
+## Retain exact event samples only. An absent or differently timed ship
+## must not be presented as a historical position.
+func recall(event: Dictionary) -> void:
+	current()
+	event_frame = event.duplicate(true)
+	if event.has("q") and event.get("bodies",[]).size()==1:
+		event_frame.attitudes = {event.bodies[0]:event}
+	for i in range(frames.size()-1,-1,-1):
+		var snap: Dictionary = frames[i]
+		if snap.time==event.time_s:
+			event_frame.snapshot = snap
+			break
+
+
+func event_position(id: String,origin: String) -> Vector3:
+	var positions: Dictionary = event_frame.get("positions_m",{})
+	if positions.get(id) is Array and (origin=="" or positions.get(origin) is Array):
+		var a: Array = positions[id]
+		var b: Array = positions.get(origin,[0.,0.,0.])
+		if a.size()==3 and b.size()==3:
+			return Vector3(a[0]-b[0],a[1]-b[1],a[2]-b[2])
+	var snap: Dictionary = event_frame.get("snapshot",{})
+	if snap.is_empty() or not snap.slots.has(id) or (origin!="" and not snap.slots.has(origin)):
+		return Vector3.INF
+	var delta := Coordinates.displacement(snap.rows,snap.slots,id,origin,snap.scale,snap.frame,snap.time,snap.pair,snap.delta)
+	return Vector3(delta[0],delta[1],delta[2])

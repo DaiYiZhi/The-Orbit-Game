@@ -55,7 +55,7 @@ warm 都命中 H1 完成分支，`integration=0`，32 次 cleanup 均正常退�
 
 同批 C 的 warm native worker total median 为 Earth/Rail7 约 2.37/5.56 ms；
 Dashboard broadcast 同步区间约 28.74/77.67 ms。当前
-[server.py](../src/cde2/dashboard/server.py) 的 `broadcast` 确实包含递归
+[server.py](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/server.py) 的 `broadcast` 确实包含递归
 `_json_safe`、`json.dumps`、`_Message.create` 的字节计费和加锁入队，但已有
 计时没有把它们拆开，不能宣称其中某一个已经是确定热点。
 

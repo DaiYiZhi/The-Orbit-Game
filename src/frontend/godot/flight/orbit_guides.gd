@@ -84,7 +84,7 @@ func update_batch(batch: Dictionary, model, parent: String, radius: float, gm: f
 	batch.stamp = stamp
 	var mesh: MultiMesh = batch.node.multimesh
 	var ids: Array = members[parent]
-	var faint := Color("#6bb1cd",clampf(2.1/sqrt(float(ids.size())),.035,.29))
+	var faint := Color("#d9e0e7",clampf(1.6/sqrt(float(ids.size())),.032,.25))
 	var index := 0
 	for id in ids:
 		var focus: bool = id==model.selected or id==model.pilot or id==model.partner or model.review.watched.has(id)
@@ -111,7 +111,7 @@ func present(chart) -> void:
 	var model = chart.model
 	var feed = model.feed
 	visible_count = 0
-	visible = display!=Display.OFF and model.local() and model.mode==0 and feed.metric
+	visible = display!=Display.OFF and model.local() and not chart.close_pair() and not model.plot.active() and feed.metric
 	if not visible:
 		return
 	if session!=model.instance:

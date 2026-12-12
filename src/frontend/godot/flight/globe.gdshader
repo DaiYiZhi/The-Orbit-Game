@@ -64,6 +64,6 @@ void fragment() {
 	vec2 detail = smoothstep(vec2(.00001),vec2(.0001),width)*(1.-smoothstep(vec2(.005),vec2(.02),width));
 	lines = max(lines,.5*detail*(1.-smoothstep(vec2(.1),vec2(.85),minor)));
 	float limb = 1. - smoothstep(0.,.12,incidence);
-	vec3 base = mix(vec3(.085,.122,.141),vec3(.067,.095,.112),incidence);
-	ALBEDO = mix(base,vec3(.35,.42,.45),max(lines.x,lines.y)*.56+limb*.42);
+	vec3 base = mix(vec3(.102,.116,.132),vec3(.071,.079,.093),incidence);
+	ALBEDO = mix(base,vec3(.72,.76,.80),max(lines.x,lines.y)*.26+limb*.80);
 }

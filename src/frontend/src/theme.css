@@ -1,8 +1,4 @@
-/*
- * Shared Dashboard/Operator design tokens.
- * Dark is the default; appearance.ts and the inline boot script in each HTML
- * entry set html[data-theme] and html[data-transparency].
- */
+/* Operator colors and surfaces. The launch page sets the theme before first paint. */
 :root {
   --cde-font-sans: Inter, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --cde-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
@@ -198,11 +194,7 @@
   content: "";
 }
 
-/*
- * Liquid glass. Chrome surfaces (toolbar, docks) are lighter and blur more;
- * dense surfaces (panels, cards, menus) keep text legible over bright orbits.
- * Never nest a glass surface inside another: inner controls use tinted fills.
- */
+/* The header uses a lighter tint and more blur than the cards and menus. */
 .glass-chrome,
 .glass-surface {
   position: relative;
@@ -249,15 +241,10 @@
     inset 0 -14px 24px -18px var(--glass-edge-light);
 }
 
-/* Keep text crisp on clear glass over bright orbit lines. */
-.glass-text {
-  text-shadow: var(--glass-text-shadow);
-}
-
 /*
  * Liquid glass layers injected by domain/liquidGlass.ts (port of
  * liquid-glass-react). The lens filter runs in the surface's own backdrop-filter;
- * these layers add the pointer-following rims, edge light and hover sheen.
+ * these layers add the pointer-following rims and edge light.
  */
 .lg-host {
   isolation: isolate;
@@ -303,7 +290,7 @@
  * One ring stands in for liquid-glass-react's screen + overlay rim pair: on
  * dark glass their combined highlight is close to plain white at these alphas,
  * and a normal-blend layer avoids re-compositing an isolated blend group on
- * every scene frame (about as costly as the frost itself in measurements).
+ * every frame.
  */
 .lg-rim {
   z-index: 41;
@@ -318,30 +305,6 @@
   mask-composite: exclude;
 }
 
-.lg-hover {
-  z-index: 39;
-  opacity: 0;
-  background-image: radial-gradient(circle at 50% 0%, rgb(255 255 255 / 45%) 0%, rgb(255 255 255 / 0) 90%);
-  transition: opacity 0.2s ease-out;
-}
-
-.lg-interactive:hover > .lg-hover {
-  opacity: 0.4;
-}
-
-.lg-interactive:active > .lg-hover {
-  opacity: 0.8;
-}
-
-.lg-elastic {
-  transition: transform 0.2s ease-out;
-}
-
-:root[data-transparency="reduced"] .lg-rim,
-:root[data-transparency="reduced"] .lg-hover {
+:root[data-transparency="reduced"] .lg-rim {
   display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lg-elastic { transition: none; }
 }

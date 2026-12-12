@@ -1,8 +1,9 @@
 # 轨道验证程序：精度、规模与持续负载
 
-日期：2026-10-13（Asia/Shanghai）。本页描述首版实现合同与操作方法；运行证据
-另见[本轮验收记录](orbital-validation-results.md)。测试专用的高精度参考不进入
-生产物理路径，生产仍使用 vendored IAS15、原有 epsilon 与默认 Rail 策略。
+2026-12-13 更新。轨道验证已移除旧网页的 `browser-burst` 和 `browser-stable`
+场景，`live-stream-burst` 改用真实 WebSocket 客户端检查实况网关。
+[首版验收记录](orbital-validation-results.md)保留当时的网页测量，不能用来评估
+当前网关延迟或 Godot 帧率。测试专用的高精度参考不进入生产物理路径。
 
 ## 运行与依赖
 
@@ -54,7 +55,8 @@ Standard --case <id>`。`--case` 总是标记 subset/incomplete，不能代替�
 | 源数 | 1/7/32（固定 16 船） | 1024 船×32 源容量探索 |
 | 输出 | 64/1024/8192；128 船×8192点 | 保留同配置作交叉对照 |
 | 坐标变换 | 组合等价变换 | 平移、旋转、boost、epoch、单位分别测 |
-| 输入负载 | 2/10/30 Hz 各10秒、浏览器与实时流 | 各30秒、2小时自然GC持续压力 |
+| 服务负载 | 2/10/30 Hz 各 10 秒，另测 30 秒闭环请求 | 2/10/30 Hz 各 30 秒、2 小时自然 GC 持续压力 |
+| 实况网关 | REBOUND 经 TCP 和 WebSocket 传输，10 Hz 连续请求 10 秒 | 继承 Standard |
 | 实际星历 | 已采用 Rail 的 CSPICE held-out 查值 | 同样保持实际采用策略及数据身份 |
 
 全部数字是执行请求，最终以报告 actual 为准。容量和交付分开记账；没有精度
@@ -99,13 +101,15 @@ native 查询/输出仍按 `samples` 执行，固定抽样的船和时刻才进�
 最终最新结果完成时间与取消/合并结果。产品允许淘汰旧预览，故不要求所有旧
 请求完成；要求旧结果不覆盖新 revision，停止输入后能恢复有效最终结果。
 
-负载结果同时保存 `metrics.revision_latency`：所有完整结果和接收时仍为最新
- revision 的结果分别给出 count/min/p50/p95/p99/max，另记录首个有效分块、
- `revision_age`、最新结果比例和停止输入后的 `settle_time_ms`。原始
- `requests.jsonl` 的每个响应带有 `latest_revision_at_receive`、版本年龄和
- `latest` 标记；因此开放输入的总体 p95 不会再被误读为“用户看到的最新结果”
- p95。`arrival_mode=closed_loop` 的场景只在上一条当前结果完整后发送下一条，
- 用于测服务自身的产能。
+### 直接调用预测服务
+
+`service_open_loop` 和 `service_soak` 的 `metrics.measurement_layer` 为
+`service_to_validating_consumer`。报告在 `metrics.revision_latency` 中分别统计
+所有完整结果和接收时仍为最新版本的结果，给出 count/min/p50/p95/p99/max。
+这里也记录首个有效分块、`revision_age`、最新结果比例和停止输入后的
+`settle_time_ms`。`requests.jsonl` 的响应记录包含 `latest_revision_at_receive`、
+版本年龄和 `latest` 标记。分析最新版本的响应时间时只看对应的子集。
+`arrival_mode=closed_loop` 的场景只在上一条当前结果完整后发送下一条，用于测服务自身的产能。
 
 输入窗口持续到配置的 `duration_s`，最后一次输入提前完成不会缩短窗口；最终
 结果在停止输入前已完整到达时，settle 明确记为 0。首块/完成明细即时写入
@@ -113,10 +117,30 @@ native 查询/输出仍按 `samples` 执行，固定抽样的船和时刻才进�
 测试工具持续保留明细而污染 RSS 曲线。报告内只嵌入最后 8192 个完成行，分位数
 仍覆盖完整日志；外层整个验证进程的峰值可能包含事后汇总，应与窗口资源曲线分开。
 
-浏览器负载把稳定 WebSocket 与主动重连作为独立 case；重连 case 的结果用于恢复
-正确性，稳定 case 才能进入稳定连接的性能比较。两者仍以真实 Dashboard、
-WebSocket、Worker、geometry 后下一次 rAF 为边界，rAF 是呈现机会，不是 GPU
-扫描输出。
+持续压力场景轮换缓存失效、换船、取消、预测进程恢复和慢消费者。采集实际可得的
+RSS、文件描述符、队列、缓存与子进程指标。缺失的指标不做估算。默认使用自然 GC。
+
+### 实况网关
+
+[`live_runtime` 场景](../tools/benchmarks/orbital_validation_load.py)在
+`127.0.0.1` 临时端口启动独立的 REBOUND 数据流和 `cde2.gateway`。数据流使用
+可靠 TCP 传输，验证客户端连接网关的 `/ws`。它不占用正在运行的 Operator
+或共享实况端口，也不启动 Godot 或 Jolt。
+
+1. 确认多帧遥测的模拟时间持续推进，发出暂停命令并等待运行时确认。
+2. 断开 WebSocket，再次连接后核对初始化包中的实例 ID，读取暂停时刻与航天器状态。
+3. 从该时刻开始交替向两艘航天器发送机动预览。默认请求覆盖 12,000 模拟秒、
+   每体 1,024 个采样点。验证分块顺序、天体名册、位置和速度、采样数及覆盖终点。
+   最后一次请求必须返回完整结果和确认令牌。整个场景不提交机动。
+4. 再次查询权威状态，核对模拟时间、燃料和执行状态未被预览改变。
+
+此场景的 `metrics.measurement_layer` 为 `streamer_tcp_gateway_websocket`。
+`metrics.load_samples` 记录末次请求从计划发送到收到并验证首个有效分块和完整
+结果的耗时。重连发生在计时前。逐次请求和分块写入 `requests.jsonl`，资源记录
+写入 `progress.jsonl`。这些数字不含界面绘制和显示延迟，也不提供数值精度认证。
+完整 Release 验收仍单独检查真实 Jolt TCP 和原生机动。
+
+### 独立 Rail 质量与成本矩阵
 
 独立的 [Rail 质量—成本矩阵](../tools/benchmarks/orbital_rail_matrix.py) 使用冻结
 [profile](../tools/benchmarks/orbital_rail_matrix.json)，通过本文的 managed WSL
@@ -138,14 +162,7 @@ Hermite 候选分别记录误差、文件大小、加载、无缓存预测、全
 )
 ```
 
-service 压力轮换缓存失效、换船、取消、worker 恢复、慢消费者。采集实际可得的
-RSS、文件描述符、队列/缓存与子进程指标；不可得指标明确缺失，不构造估算值。
-默认自然 GC，不能用强制 GC 掩盖持续增长。browser 通过真实 production frontend
-与 Dashboard WS，live 另覆盖隔离 streamer/TCP/持续遥测。浏览器显示边界使用
-geometry 后的 rAF，表示呈现机会，不表示物理屏幕发光或 GPU 完成。
-
-live 场景的 Jolt contact 生命周期不包含在负载数字中，仍由完整 Release gate
-的真实 Jolt TCP/原生机动验收独立覆盖；不称作完整 Jolt 长时压力认证。
+### 场景预算与清理
 
 每 case 有父进程截止与进程组清理，按此次创建的 session/pid 清理，不按端口
 或名称杀进程。内存上限默认当前可用内存的一半，上限 8 GiB，下限 512 MiB；

@@ -7,6 +7,7 @@ from typing import Any
 from cde2.maneuvers.dynamics import CraftInput, FlightDynamics
 from cde2.maneuvers.model import ManeuverError, Units
 from cde2.maneuvers.service import ManeuverService
+from cde2.streams.rebound_scene import body_metadata, particle_name
 
 
 def craft_input(body_id: str, index: int, tags: dict) -> CraftInput:
@@ -19,7 +20,6 @@ def refresh_rebound(args: Any, sim: Any) -> None:
     flight = getattr(args, "_maneuver_flight", None)
     if flight is None:
         return
-    from cde2.streams.rebound import body_metadata, particle_name
     for index, particle in enumerate(sim.particles):
         body_id = particle_name(index, particle, args)
         flight.body_indices[body_id] = index

@@ -1,165 +1,47 @@
 #!/usr/bin/env python3
-"""Stream a CDE2TRK1 trajectory rail cache as JSONL kinematic body frames."""
+"""Stream an ephemeris rail cache and dynamic spacecraft as kinematic frames."""
 
 from __future__ import annotations
 
 import argparse
 from array import array
-import json
 import os
-import socket
 import sys
-import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Sequence
 
-from cde2.maneuvers.state_stream import ManeuverStateStream
+from cde2.maneuvers.future import ManeuverFuture
 from cde2.maneuvers.service import ManeuverService
-from cde2.maneuvers.future import ManeuverFuture, refresh_future_worker
-from cde2.streams.native_maneuvers import rail_snapshot
-from cde2.streams.rail_table import RailTable
-from cde2.streams.rail_dynamics import RailDrivenReboundRuntime, dynamic_state_at
-from cde2.streams.rail_contacts import RailFlightContacts
-from cde2.streams.rail_future_sampling import reference_indices, refined_times
-from cde2.streams.rail_window import RailWindow
-from cde2.streams.rail_gravity import (
-    source_gravity_constant, gravity_sources, dynamic_acceleration,
-)
-from cde2.runtime.future_wire import (
-    binary_envelope,
-    encode_future_trails_hermite_arrays,
-    maybe_encode_future_packet,
-    should_write_binary_future,
-)
-from cde2.runtime.timing import (
-    RealtimePacer,
-    RuntimeCommandRequest,
-    RuntimeControlServer,
-    RuntimeTimingState,
-    apply_runtime_timing_command,
-    resolve_runtime_seek_command,
-    runtime_seek_packet,
-)
-from cde2.runtime.time_basis import time_basis_from_metadata
-from cde2.runtime.delivery import TCPSink
-from cde2.runtime.trajectory import TrajectorySchedule, publish_trajectory, sample_header, endpoint_thrust
+from cde2.runtime.future_wire import encode_future_trails_hermite_arrays, should_write_binary_future
 from cde2.runtime.paths import runtime_paths
-from cde2.streams.visual import normalize_visual, visual_result, stream_visual
-from cde2.streams.identity import normalize_id as _normalize_id, sanitize_body_id as _sanitize_body_id
+from cde2.runtime.time_basis import time_basis_from_metadata
+from cde2.runtime.timing import RuntimeSeek
+from cde2.runtime.trajectory import TrajectorySchedule, endpoint_thrust, publish_trajectory, sample_header
+from cde2.streams.control import StreamControl
+from cde2.streams.identity import BodyCatalog, normalize_id
+from cde2.streams.native_maneuvers import rail_snapshot
+from cde2.streams.options import add_output_options, add_telemetry_options
+from cde2.streams.output import SCHEMA, Sink, make_sink
+from cde2.streams.prediction import FutureSchedule, prioritized_future_sample_counts, priority_indices
+from cde2.streams.rail_contacts import RailFlightContacts
+from cde2.streams.rail_dynamics import RailDrivenReboundRuntime, dynamic_state_at
+from cde2.streams.rail_future_sampling import reference_indices, refined_times
+from cde2.streams.rail_gravity import dynamic_acceleration, gravity_sources, source_gravity_constant
+from cde2.streams.rail_table import RailTable
+from cde2.streams.rail_window import RailWindow
+from cde2.streams.visual import normalize_visual, stream_visual, visual_result
 
 
 PATHS = runtime_paths()
 DEFAULT_INPUT = PATHS.data_root / "rails" / "solar_system_de440.trk"
 DEFAULT_OUTPUT = PATHS.temp_root / "streams" / "rails_jolt_stream.jsonl"
-MAGIC = b"CDE2TRK1"
-SCHEMA = "rebound.jolt.kinematic.v1"
-MIN_FUTURE_EVERY = 60.0
 MAX_FUTURE_WORKERS = 128
-RAIL_FRAME_CACHE_SIZE = 8
-
-
-def stream_time_basis(table: RailTable, args: argparse.Namespace) -> dict[str, Any] | None:
-    return time_basis_from_metadata(
-        table.header,
-        override_epoch=getattr(args, "epoch_utcgregorian", ""),
-        source="rail",
-    )
-
-
-class Sink(AbstractContextManager):
-    def write(self, packet: dict[str, Any]) -> None:
-        raise NotImplementedError
-
-    def write_future(self, packet: dict[str, Any] | bytes, args: argparse.Namespace) -> None:
-        self.write(packet)
-
-    def pop_commands(self) -> list[dict[str, Any]]:
-        return []
-
-    def close(self) -> None:
-        pass
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self.close()
-
-
-class StdoutSink(Sink):
-    def write(self, packet: dict[str, Any]) -> None:
-        print(json.dumps(packet, separators=(",", ":")), flush=True)
-
-
-class FileSink(Sink):
-    def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = path.open("w", encoding="utf-8", newline="\n")
-
-    def write(self, packet: dict[str, Any]) -> None:
-        self._file.write(json.dumps(packet, separators=(",", ":")) + "\n")
-        self._file.flush()
-
-    def close(self) -> None:
-        self._file.close()
-
-
-class UDPSink(Sink):
-    def __init__(self, host: str, port: int) -> None:
-        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._address = (host, port)
-
-    def write(self, packet: dict[str, Any]) -> None:
-        payload = json.dumps(packet, separators=(",", ":")).encode("utf-8")
-        if len(payload) > 65000:
-            raise RuntimeError("UDP packet is too large; use tcp or file")
-        self._socket.sendto(payload, self._address)
-
-    def close(self) -> None:
-        self._socket.close()
-
-
-def make_sink(args: argparse.Namespace) -> Sink:
-    if args.mode == "stdout":
-        return StdoutSink()
-    if args.mode == "file":
-        return FileSink(Path(args.output))
-    if args.mode == "tcp":
-        return TCPSink(args.host, args.port, display=getattr(args, "tcp_delivery", "reliable") == "display")
-    if args.mode == "udp":
-        return UDPSink(args.host, args.port)
-    raise ValueError(args.mode)
-
-
-def _command_float(command: dict[str, Any], key: str, fallback: float = 0.0) -> float:
-    try:
-        return float(command.get(key, fallback))
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _command_int(command: dict[str, Any], key: str, fallback: int = -1) -> int:
-    try:
-        return int(float(command.get(key, fallback)))
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _unique_dynamic_body_id(table: RailTable, dynamic_bodies: list[dict[str, Any]], requested: str, fallback: str) -> str:
-    existing = {_normalize_id(body.get("body_id")) for body in table.bodies}
-    existing.update(_normalize_id(body.get("body_id")) for body in dynamic_bodies)
-    base = _sanitize_body_id(requested, fallback)
-    candidate = base
-    suffix = 1
-    while _normalize_id(candidate) in existing:
-        suffix += 1
-        candidate = f"{base}_{suffix}"
-    return candidate
 
 
 def dynamic_backend(args: argparse.Namespace) -> str:
     backend = str(getattr(args, "dynamic_backend", "rebound") or "rebound").strip().lower()
-    if not getattr(args, "dynamic_gravity", True):
-        return "constant"
     if backend not in {"rebound", "rk4", "constant"}:
         return "rebound"
     return backend
@@ -432,35 +314,8 @@ def snapshot_packet(
             "metadata_revision": getattr(args, "_metadata_revision", 0)}
 
 
-def capped_future_samples(requested: int, body_count: int, max_points: int) -> int:
-    samples = max(2, int(requested or 2))
-    if max_points > 0 and body_count > 0:
-        samples = min(samples, max(2, max_points // body_count))
-    return samples
-
-
-def _int_set_setting(value: Any) -> set[int]:
-    if value is None:
-        return set()
-    if isinstance(value, str):
-        items = [item.strip() for item in value.split(",")]
-    elif isinstance(value, (list, tuple, set)):
-        items = list(value)
-    else:
-        items = [value]
-    out: set[int] = set()
-    for item in items:
-        if item in (None, ""):
-            continue
-        try:
-            out.add(int(float(item)))
-        except (TypeError, ValueError):
-            continue
-    return out
-
-
 def priority_rail_indices(args: argparse.Namespace, table: RailTable) -> set[int]:
-    wanted = _int_set_setting(getattr(args, "future_priority_indices", None))
+    wanted = priority_indices(getattr(args, "future_priority_indices", None))
     return {idx for idx in wanted if 0 <= idx < table.body_count}
 
 
@@ -471,24 +326,10 @@ def future_sample_counts(
     max_points: int,
     protected_rail_count: int = 0,
 ) -> tuple[int, int]:
-    requested_samples = max(2, int(requested or 2))
-    protected_rail_count = max(0, min(rail_count, protected_rail_count))
-    high_priority_count = dynamic_count + protected_rail_count
-    if max_points <= 0 or high_priority_count <= 0:
-        samples = capped_future_samples(requested_samples, rail_count + dynamic_count, max_points)
-        return samples, samples
-
-    high_priority_samples = min(
-        requested_samples,
-        max(2, max_points // high_priority_count),
+    protected = max(0, min(rail_count, protected_rail_count))
+    return prioritized_future_sample_counts(
+        requested, rail_count + dynamic_count, dynamic_count + protected, max_points,
     )
-    background_rail_count = max(0, rail_count - protected_rail_count)
-    remaining = max_points - high_priority_samples * high_priority_count
-    if background_rail_count <= 0 or remaining < background_rail_count * 2:
-        background_rail_samples = 0
-    else:
-        background_rail_samples = min(requested_samples, max(2, remaining // background_rail_count))
-    return background_rail_samples, high_priority_samples
 
 
 def dynamic_reference_rail_indices(table: RailTable, dynamic_bodies: list[dict[str, Any]]) -> set[int]:
@@ -502,12 +343,12 @@ def dynamic_reference_rail_indices(table: RailTable, dynamic_bodies: list[dict[s
                 continue
             if 0 <= idx < table.body_count:
                 indices.add(idx)
-        wanted = _normalize_id(tags.get("frame_body_id") or body.get("frame_body_id"))
+        wanted = normalize_id(tags.get("frame_body_id") or body.get("frame_body_id"))
         if wanted:
             for idx, rail_body in enumerate(table.bodies):
                 candidates = {
-                    _normalize_id(rail_body.get("body_id")),
-                    _normalize_id(rail_body.get("display_name")),
+                    normalize_id(rail_body.get("body_id")),
+                    normalize_id(rail_body.get("display_name")),
                 }
                 if wanted in candidates:
                     indices.add(idx)
@@ -597,17 +438,6 @@ def future_worker_count(args: argparse.Namespace, task_count: int) -> int:
     if task_count <= 0:
         return 1
     return min(requested, task_count)
-
-
-def request_future_if_idle(
-    future_worker: FutureTrailWorker | None,
-    t: float,
-    args: argparse.Namespace,
-    dynamic_bodies: list[dict[str, Any]],
-) -> bool:
-    if future_worker is None:
-        return False
-    return future_worker.request(t, args, dynamic_bodies)
 
 
 def split_evenly(items: list[dict[str, Any]], chunk_count: int) -> list[list[dict[str, Any]]]:
@@ -897,89 +727,14 @@ class FutureTrailWorker:
             self._pending = None
 
 
-def _float_setting(value: Any, fallback: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _int_setting(value: Any, fallback: int) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return fallback
-
-
-def default_future_every(args: argparse.Namespace) -> float:
-    horizon = max(0.0, float(getattr(args, "future_horizon", 0.0) or 0.0))
-    if horizon > 0.0:
-        return max(MIN_FUTURE_EVERY, min(horizon / 24.0, 3600.0))
-    return MIN_FUTURE_EVERY
-
-
-def _valid_frame_idx(table: RailTable, dynamic_bodies: list[dict[str, Any]], frame_idx: int) -> bool:
-    if 0 <= frame_idx < table.body_count:
-        return True
-    return any(int(body.get("source_index", -1)) == frame_idx for body in dynamic_bodies)
-
-
-def _frame_idx_by_id(table: RailTable, dynamic_bodies: list[dict[str, Any]], frame_id: Any) -> int:
-    wanted = _normalize_id(frame_id)
-    if not wanted:
-        return -1
-    alias = -1
-    for i, body in enumerate(table.bodies):
-        body_id = body.get("body_id", f"rail_{i}")
-        if body_id == frame_id:
-            return i
-        if alias < 0 and wanted in {_normalize_id(body_id), _normalize_id(body.get("display_name"))}:
-            alias = i
-    for body in dynamic_bodies:
-        idx = int(body.get("source_index", -1))
-        body_id = body.get("body_id", f"dynamic_{idx}")
-        if body_id == frame_id:
-            return idx
-        if alias < 0 and wanted in {_normalize_id(body_id), _normalize_id(body.get("display_name"))}:
-            alias = idx
-    return alias
-
-
-def resolve_command_frame_idx(
-    table: RailTable,
-    dynamic_bodies: list[dict[str, Any]],
-    command: dict[str, Any],
-) -> int:
-    requested = _command_int(command, "frame_idx", -1)
-    by_id = _frame_idx_by_id(table, dynamic_bodies, command.get("frame_body_id"))
-    if by_id >= 0 and (not _valid_frame_idx(table, dynamic_bodies, requested) or requested != by_id):
-        return by_id
-    if _valid_frame_idx(table, dynamic_bodies, requested):
-        return requested
-    return by_id
-
-
-def resolve_command_body_idx(table: RailTable, dynamic_bodies: list[dict[str, Any]], command: dict[str, Any]) -> int:
-    for key in ("idx", "source_index", "frame_idx"):
-        requested = _command_int(command, key, -1)
-        if _valid_frame_idx(table, dynamic_bodies, requested):
-            return requested
-    return _frame_idx_by_id(table, dynamic_bodies, command.get("body_id"))
-
-
-def _frame_state(
-    table: RailTable,
-    states: list[tuple[float, float, float, float, float, float]],
-    dynamic_bodies: list[dict[str, Any]],
-    frame_idx: int,
-    t: float,
-) -> tuple[float, float, float, float, float, float] | None:
-    if 0 <= frame_idx < table.body_count:
-        return tuple(map(float, states[frame_idx]))
-    for body in dynamic_bodies:
-        if int(body.get("source_index", -1)) == frame_idx:
-            return dynamic_state_at(body, t)
-    return None
+def _catalog(table, dynamic_bodies) -> BodyCatalog:
+    def entries():
+        for i, body in enumerate(table.bodies):
+            yield i, body.get("body_id", f"rail_{i}"), body.get("display_name")
+        for body in dynamic_bodies:
+            i = int(body["source_index"])
+            yield i, body.get("body_id", f"dynamic_{i}"), body.get("display_name")
+    return BodyCatalog(entries())
 
 
 def apply_add_body_command(
@@ -993,69 +748,19 @@ def apply_add_body_command(
     if command.get("type") != "command" or command.get("command") != "add_body":
         return False
 
+    def frame_state(i):
+        if i < table.body_count:
+            return states[i]
+        return dynamic_state_at(next(b for b in dynamic_bodies if int(b["source_index"]) == i), t)
+
     index = table.body_count + len(dynamic_bodies)
-    group = str(command.get("group") or "probe").strip().lower()
-    if group not in {"ship", "probe", "debris"}:
-        group = "probe"
-    body_id = _unique_dynamic_body_id(table, dynamic_bodies, str(command.get("body_id") or ""), f"{group}_{index}")
-    display_name = str(command.get("display_name") or body_id).strip() or body_id
-
-    position_scale = float(args.position_scale or 1.0)
-    if position_scale == 0.0:
-        position_scale = 1.0
-    radius_scale = float(args.radius_scale or 1.0)
-    if radius_scale == 0.0:
-        radius_scale = 1.0
-
-    frame_mode = str(command.get("frame_mode") or "").strip().lower()
-    frame_idx = resolve_command_frame_idx(table, dynamic_bodies, command)
-    frame = _frame_state(table, states, dynamic_bodies, frame_idx, t)
-    if frame is None and frame_mode not in ("", "inertial"):
-        print(
-            "[rails_to_jolt] rejected add_body "
-            f"{body_id!r}: frame {command.get('frame_body_id')!r}/{command.get('frame_idx')!r} "
-            f"for mode {frame_mode!r} was not found",
-            file=sys.stderr,
-        )
+    created = _catalog(table, dynamic_bodies).spawn(args, command, index, frame_state)
+    if created is None:
         return False
-    base_x, base_y, base_z, base_vx, base_vy, base_vz = frame or (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    state = (
-        base_x + _command_float(command, "x") / position_scale,
-        base_y + _command_float(command, "y") / position_scale,
-        base_z + _command_float(command, "z") / position_scale,
-        base_vx + _command_float(command, "vx") / position_scale,
-        base_vy + _command_float(command, "vy") / position_scale,
-        base_vz + _command_float(command, "vz") / position_scale,
-    )
-    radius = max(0.0, _command_float(command, "radius", args.default_radius * args.radius_scale)) / radius_scale
-    dynamic_bodies.append(
-        {
-            "source_index": index,
-            "body_id": body_id,
-            "display_name": display_name,
-            "radius": radius,
-            "visual": normalize_visual(command.get("visual"), radius),
-            "t0": float(t),
-            "state": state,
-            "tags": {
-                "group": group,
-                "source": "web",
-                "dynamic": True,
-                "rail_overlay": True,
-                "frame_mode": frame_mode or "inertial",
-                "frame_idx": frame_idx if frame is not None else None,
-                "frame_body_id": command.get("frame_body_id"),
-                "maneuver_dry_mass_kg": max(1.0, _command_float(command, "dry_mass_kg", 850.0)),
-                "maneuver_fuel_mass_kg": max(0.0, _command_float(command, "fuel_mass_kg", 100.0)),
-                "maneuver_generation": 0,
-            },
-        }
-    )
-    print(
-        f"[rails_to_jolt] added dynamic overlay body {body_id!r} at index {index} "
-        f"frame={frame_idx if frame is not None else 'inertial'}",
-        file=sys.stderr,
-    )
+    body, state = created
+    body["tags"].update(rail_overlay=True, maneuver_generation=0)
+    dynamic_bodies.append({**body, "source_index": index, "t0": float(t), "state": state})
+    print(f"[rails_to_jolt] added dynamic overlay body {body['body_id']!r} at index {index}", file=sys.stderr)
     return True
 
 
@@ -1067,432 +772,213 @@ def apply_set_visual_command(
 ) -> dict | None:
     if command.get("type") != "command" or command.get("command") != "set_visual":
         return None
-    idx = (_frame_idx_by_id(table, dynamic_bodies, command["body_id"]) if command.get("body_id")
-           else resolve_command_body_idx(table, dynamic_bodies, command))
-    if 0 <= idx < table.body_count:
-        body = table.bodies[idx]
-        radius = float(body.get("radius", args.default_radius)) * args.radius_scale
-        body["visual"] = normalize_visual(command.get("visual"), radius)
-        print(f"[rails_to_jolt] updated visual for {body.get('body_id', f'rail_{idx}')!r}", file=sys.stderr)
-        return visual_result(command, idx, body.get("body_id", f"rail_{idx}"), body["visual"])
-    for body in dynamic_bodies:
-        if int(body.get("source_index", -1)) == idx:
-            radius = float(body.get("radius", args.default_radius)) * args.radius_scale
-            body["visual"] = normalize_visual(command.get("visual"), radius)
-            print(f"[rails_to_jolt] updated visual for {body.get('body_id', f'dynamic_{idx}')!r}", file=sys.stderr)
-            return visual_result(command, idx, body.get("body_id", f"dynamic_{idx}"), body["visual"])
-    print(
-        f"[rails_to_jolt] rejected set_visual for {command.get('body_id')!r}/{command.get('idx')!r}: body not found",
-        file=sys.stderr,
-    )
-    return visual_result(command)
-
-
-def apply_future_settings(args: argparse.Namespace, command: dict[str, Any]) -> bool:
-    if command.get("type") != "command" or command.get("command") != "future_settings":
-        return False
-    changed = False
-
-    if "future_horizon" in command:
-        value = max(0.0, _float_setting(command.get("future_horizon"), args.future_horizon))
-        if value != args.future_horizon:
-            args.future_horizon = value
-            changed = True
-    if "future_samples" in command:
-        value = max(2, min(8192, _int_setting(command.get("future_samples"), args.future_samples)))
-        if value != args.future_samples:
-            args.future_samples = value
-            changed = True
-    if "future_every" in command:
-        requested = _float_setting(command.get("future_every"), args.future_every)
-        value = default_future_every(args) if requested <= 0.0 else max(MIN_FUTURE_EVERY, requested)
-        if value != args.future_every:
-            args.future_every = value
-            changed = True
-    if "future_max_points" in command:
-        value = max(0, min(500000, _int_setting(command.get("future_max_points"), args.future_max_points)))
-        if value != args.future_max_points:
-            args.future_max_points = value
-            changed = True
-    if "future_priority_indices" in command:
-        value = sorted(_int_set_setting(command.get("future_priority_indices")))
-        if value != list(getattr(args, "future_priority_indices", [])):
-            args.future_priority_indices = value
-            changed = True
-
-    if changed:
-        print(
-            "[rails_to_jolt] future settings: "
-            f"horizon={args.future_horizon:g}, samples={args.future_samples}, "
-            f"every={args.future_every:g}, max_points={args.future_max_points}",
-            file=sys.stderr,
-        )
-    return changed
-
-
-def effective_future_every(args: argparse.Namespace, dt_out: float) -> float:
-    requested = float(args.future_every or 0.0)
-    cadence = default_future_every(args) if requested <= 0.0 else requested
-    return max(MIN_FUTURE_EVERY, cadence, float(dt_out or 0.0))
+    catalog = _catalog(table, dynamic_bodies)
+    idx = catalog.visual_index(command)
+    if idx < 0:
+        return visual_result(command)
+    body = (table.bodies[idx] if idx < table.body_count else
+            next(b for b in dynamic_bodies if int(b["source_index"]) == idx))
+    radius = float(body.get("radius", args.default_radius)) * args.radius_scale
+    body["visual"] = normalize_visual(command.get("visual"), radius)
+    return visual_result(command, idx, catalog.ids[idx], body["visual"])
 
 
 def run(args: argparse.Namespace) -> None:
-    table = RailTable(Path(args.input))
-    args._time_basis = stream_time_basis(table, args)
-    try:
+    with ExitStack() as resources:
+        table = RailTable(Path(args.input))
+        resources.callback(table.close)
+        args._time_basis = time_basis_from_metadata(table.header, override_epoch=args.epoch_utcgregorian, source="rail")
         t_end = args.t_end if args.t_end is not None else float(table.header["duration_seconds"])
         table.require_coverage(0.0, float(t_end))
-        dt_out = args.dt_out if args.dt_out is not None else table.sample_dt
-        timing = RuntimeTimingState(time_scale=args.time_scale, dt_out=dt_out)
-        timing_snapshot = timing.snapshot()
-        args.time_scale = timing_snapshot.time_scale
-        args.dt_out = timing_snapshot.dt_out
-        dt_out = args.dt_out
-        control_server = RuntimeControlServer(args.control_host, args.control_port, timing, name="rails_to_jolt")
-        control_server.start()
-        pacer = RealtimePacer()
-        pacer.reset(0.0, timing_snapshot)
-        trajectory_schedule = TrajectorySchedule(0.0)
+        if args.dt_out is None:
+            args.dt_out = table.sample_dt
+        t = last_dynamic_t = 0.0
+        trajectory_schedule = TrajectorySchedule(t)
         dynamic_bodies: list[dict[str, Any]] = []
         args._maneuver_flight = None
-        maneuver_service = ManeuverService(lambda: args._maneuver_flight, end_time=min(float(t_end), float(table.header["duration_seconds"])),
-                                           snapshot=lambda: rail_snapshot(args, table, dynamic_bodies))
+        maneuver_service = ManeuverService(
+            lambda: args._maneuver_flight, end_time=min(float(t_end), float(table.header["duration_seconds"])),
+            snapshot=lambda: rail_snapshot(args, table, dynamic_bodies),
+        )
         args._maneuver_service = maneuver_service
-        dynamic_runtime = RailDrivenReboundRuntime(table, args, dynamic_bodies, 0.0) if dynamic_backend(args) == "rebound" else None
-        with make_sink(args) as sink, RailFlightContacts(table) as contacts:
-            status_stream = ManeuverStateStream(maneuver_service, sink)
-            maneuver_service.activity = timing.activity
-            def authority_snapshot():
-                flight = args._maneuver_flight
-                at = float(flight.sim.t) if flight is not None else t
-                bodies = dynamic_bodies
-                if flight is not None:
-                    bodies = [{**body, "t0": at, "state": (p.x, p.y, p.z, p.vx, p.vy, p.vz)}
-                              for body, p in zip(dynamic_bodies, flight.sim.particles)]
-                return snapshot_packet(table, table.sample(at), at, args, bodies)
+        resources.callback(maneuver_service.close)
+        dynamic_runtime = RailDrivenReboundRuntime(table, args, dynamic_bodies, t) if dynamic_backend(args) == "rebound" else None
+        sink = resources.enter_context(make_sink(args))
+        contacts = resources.enter_context(RailFlightContacts(table))
+        control = StreamControl(args, maneuver_service, sink, name="rails_to_jolt", start=t, end=t_end)
+        resources.callback(control.server.close)
+        timing, pacer = control.timing, control.pacer
 
-            if isinstance(sink, TCPSink):
-                sink.activity = timing.activity
-                sink.set_baseline(lambda: [
-                    {**create_packet(table, args, dynamic_bodies), **maneuver_service.capabilities()},
-                    authority_snapshot(),
-                    status_stream.reconnect_state(), timing.snapshot().packet(ok=True)])
-            def apply_timing_status(packet: dict[str, Any]) -> bool:
-                nonlocal dt_out
-                sink.write(packet)
-                if not packet.get("ok"):
-                    return False
-                args.time_scale = float(packet.get("time_scale", args.time_scale))
-                args.dt_out = float(packet.get("dt_out", dt_out))
-                dt_out = args.dt_out
-                return True
+        def authority_snapshot():
+            flight = args._maneuver_flight
+            at = float(flight.sim.t) if flight is not None else t
+            bodies = dynamic_bodies
+            if flight is not None:
+                bodies = [{**body, "t0": at, "state": (p.x, p.y, p.z, p.vx, p.vy, p.vz)}
+                          for body, p in zip(dynamic_bodies, flight.sim.particles)]
+            return snapshot_packet(table, table.sample(at), at, args, bodies)
 
-            def drain_control_statuses() -> bool:
-                changed = False
-                for packet in control_server.pop_statuses():
-                    changed = apply_timing_status(packet) or changed
-                return changed
+        def seek_to(seek: RuntimeSeek) -> dict:
+            nonlocal dynamic_runtime, last_dynamic_t, t, states, trajectory_schedule
+            contacts.topology(dynamic_bodies, t, table.sample(t))
+            states = table.sample(seek.target_time)
+            dynamic_runtime = advance_dynamic_bodies(
+                table, args, dynamic_bodies, last_dynamic_t, seek.target_time, dynamic_runtime,
+            )
+            t = last_dynamic_t = seek.target_time
+            contacts.reset(t, states, dynamic_bodies)
+            trajectory_schedule = TrajectorySchedule(t)
+            return snapshot_packet(table, states, t, args, dynamic_bodies)
 
-            def apply_seek_command(command: dict[str, Any], t: float) -> tuple[dict[str, Any] | None, float | None]:
-                nonlocal dynamic_runtime, last_dynamic_t
-                try:
-                    seek = resolve_runtime_seek_command(command, current_time=t, t_end=t_end)
-                except Exception as exc:
-                    packet = runtime_seek_packet(
-                        ok=False,
-                        previous_time=t,
-                        paused=timing.snapshot().paused,
-                        error=str(exc),
-                    )
-                    sink.write(packet)
-                    return packet, None
-                if seek is None:
-                    return None, None
-                contacts.topology(dynamic_bodies, t, table.sample(t))
-                target_states = table.sample(seek.target_time)
+        control.start(lambda: create_packet(table, args, dynamic_bodies), authority_snapshot)
+        control.status.write_topology(create_packet(table, args, dynamic_bodies))
+        contacts.topology(dynamic_bodies, t, table.sample(t))
+        future = FutureSchedule(args, sink, lambda: FutureTrailWorker(args.input),
+                                lambda worker, now: worker.request(now, args, dynamic_bodies))
+        resources.callback(future.close)
+        future.reset(t)
+        lag_warning_count = 0
+
+        def process_commands() -> bool:
+            nonlocal dynamic_runtime
+            changes = control.drain(
+                t, seek_to=seek_to,
+                add_body=lambda command: apply_add_body_command(table, args, command, t, states, dynamic_bodies),
+                set_visual=lambda command: apply_set_visual_command(table, args, command, dynamic_bodies),
+            )
+            # Reconnects, including while paused, require a fresh baseline.
+            # Only a peer that negotiated rolling updates gets incremental tails.
+            epoch = getattr(sink, "rail_window_epoch", None)
+            if epoch != getattr(args, "_rail_window_epoch", None):
+                args._rail_window_epoch = epoch
+                changes.prediction = True
+            args._rail_window_cadence = future.cadence if epoch is not None else 0.0
+
+            if changes.topology:
+                contacts.topology(dynamic_bodies, t, states)
+            if changes.topology or changes.maneuver:
                 dynamic_runtime = advance_dynamic_bodies(
-                    table,
-                    args,
-                    dynamic_bodies,
-                    last_dynamic_t,
-                    seek.target_time,
-                    dynamic_runtime,
+                    table, args, dynamic_bodies, t, t, None if changes.topology else dynamic_runtime,
                 )
-                maneuver_service.invalidate()
-                last_dynamic_t = seek.target_time
-                contacts.reset(seek.target_time, target_states, dynamic_bodies)
-                timing_snapshot = timing.set_paused(True) if seek.pause_after else timing.snapshot()
-                packet = runtime_seek_packet(
-                    ok=True,
-                    previous_time=seek.previous_time,
-                    target_time=seek.target_time,
-                    delta_seconds=seek.delta_seconds,
-                    paused=timing_snapshot.paused,
-                )
-                sink.write({**snapshot_packet(table, target_states, seek.target_time, args, dynamic_bodies),
-                            "trajectory_break": seek.previous_time != seek.target_time})
-                sink.write(packet)
-                status_stream.baseline_after_cut()
-                pacer.reset(seek.target_time, timing_snapshot)
-                return packet, seek.target_time
-
-
-            def process_commands(t: float, states: list[tuple[float, float, float, float, float, float]]) -> tuple[bool, bool, bool, bool, float | None]:
-                settings_changed = False
-                topology_changed = False
-                maneuver_changed = False
-                timing_changed = False
-                seek_target: float | None = None
-                for completed in maneuver_service.poll():
-                    sink.write(completed)
-                    maneuver_changed = maneuver_changed or completed.get("type") == "maneuver_event"
-                pending: list[tuple[dict[str, Any], RuntimeCommandRequest | None]] = [
-                    (command, None) for command in sink.pop_commands()
-                ]
-                pending.extend((request.command, request) for request in control_server.pop_commands())
-                for command, responder in pending:
-                    response: dict[str, Any] | None = None
-                    timing_packet = apply_runtime_timing_command(timing, command)
-                    if timing_packet is not None:
-                        timing_changed = apply_timing_status(timing_packet) or timing_changed
-                        response = timing_packet
-                    else:
-                        seek_packet, command_seek_target = apply_seek_command(command, t)
-                        if seek_packet is not None:
-                            response = seek_packet
-                            if command_seek_target is not None:
-                                seek_target = command_seek_target
-                                t = seek_target
-                                states = table.sample(t)
-                        elif apply_future_settings(args, command):
-                            settings_changed = True
-                        elif apply_add_body_command(table, args, command, t, states, dynamic_bodies):
-                            topology_changed = True
-                            maneuver_service.invalidate()
-                        elif (visual := apply_set_visual_command(table, args, command, dynamic_bodies)) is not None:
-                            response = visual
-                            sink.write(visual)
-                        else:
-                            response = maneuver_service.handle(command, t)
-                            if response is not None:
-                                status_stream.write_result(command, response, from_peer=responder is None)
-                                maneuver_changed = maneuver_changed or (response.get("ok") and command.get("command") in {"maneuver.commit", "maneuver.update", "maneuver.abort"})
-                    if responder is not None:
-                        if response is None:
-                            response = runtime_seek_packet(ok=False, error="unsupported runtime command")
-                        responder.respond(response)
-                if topology_changed:
-                    contacts.topology(dynamic_bodies, t, states)
-                # A TCP reconnect (including while paused) always gets a new
-                # forecast baseline. Only a negotiated display peer gets tails.
-                epoch = getattr(sink, "rail_window_epoch", None)
-                if epoch != getattr(args, "_rail_window_epoch", None):
-                    args._rail_window_epoch = epoch
-                    settings_changed = True
-                args._rail_window_cadence = effective_future_every(args, dt_out) if epoch is not None else 0.
-                return settings_changed, topology_changed, maneuver_changed, timing_changed, seek_target
-
-            apply_timing_status(timing_snapshot.packet(ok=True))
-            status_stream.write_topology(create_packet(table, args, dynamic_bodies))
-            contacts.topology(dynamic_bodies, 0.0, table.sample(0.0))
-            future_worker = FutureTrailWorker(args.input) if args.future_horizon > 0.0 else None
-            next_future_t = 0.0
-            last_dynamic_t = 0.0
-            lag_warning_count = 0
-            if future_worker is not None:
-                request_future_if_idle(future_worker, 0.0, args, dynamic_bodies)
-                next_future_t = effective_future_every(args, dt_out)
-
-            def reset_future(t: float, *, clear=False) -> None:
-                nonlocal future_worker, next_future_t
-                future_worker = refresh_future_worker(future_worker, args.future_horizon, FutureTrailWorker, args.input)
-                if ((clear or future_worker is None) and getattr(args, "_rail_window_cadence", 0)
+                if changes.topology:
+                    control.status.write_topology(create_packet(table, args, dynamic_bodies))
+                sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
+                if timing.snapshot().paused:
+                    control.status.publish()
+            if changes.seek or changes.topology or changes.prediction or changes.maneuver:
+                if ((changes.maneuver or args.future_horizon <= 0) and args._rail_window_cadence
                         and should_write_binary_future(args.mode, args.future_wire_format)):
-                    sink.write_future(encode_future_trails_hermite_arrays(schema=SCHEMA, source="rail",
-                        time_value=t, t0=t, horizon=0., dt=0., trail_arrays=()), args)
-                next_future_t = float("inf")
-                if future_worker is not None:
-                    if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                        next_future_t = t + effective_future_every(args, dt_out)
+                    sink.write_future(encode_future_trails_hermite_arrays(
+                        schema=SCHEMA, source="rail", time_value=t, t0=t, horizon=0., dt=0., trail_arrays=(),
+                    ), args)
+                future.reset(t)
+            elif changes.timing:
+                future.retime(t)
+            return changes.seek
 
-            sampler = None
-            sampler_revision = None
-            try:
-                t = 0.0
-                while t <= t_end + 1.0e-12:
-                    states = table.sample_array(t)
-                    flight = args._maneuver_flight
-                    dense_display = (flight is not None
-                                     and flight.native is not None and dynamic_runtime is not None)
-                    if dense_display:
-                        from cde2.maneuvers.native import NativeSampler
-                        if sampler is None or sampler.flight is not flight or sampler_revision != args._metadata_revision:
-                            sampler = NativeSampler(flight, [str(body["body_id"]) for body in dynamic_bodies])
-                            sampler.meters = 1.0
-                            sampler_revision = args._metadata_revision
+        sampler = None
+        sampler_revision = None
+        while t <= t_end + 1.0e-12:
+            states = table.sample_array(t)
+            flight = args._maneuver_flight
+            dense_display = (flight is not None
+                             and flight.native is not None and dynamic_runtime is not None)
+            if dense_display:
+                from cde2.maneuvers.native import NativeSampler
+                if sampler is None or sampler.flight is not flight or sampler_revision != args._metadata_revision:
+                    sampler = NativeSampler(flight, [str(body["body_id"]) for body in dynamic_bodies])
+                    sampler.meters = 1.0
+                    sampler_revision = args._metadata_revision
 
-                        def emit(sample_t, rows, authority, *, sample_kind, step_hash, event=None):
-                            import numpy as np
-                            header = sample_header(maneuver_service, sampler, rows, sample_t, authority,
-                                                   sample_kind, step_hash, event, args.position_scale)
-                            rail_rows = table.sample_array(sample_t)
-                            if args.realtime:
-                                pacer.wait(sample_t, timing)
-                            if getattr(sink, "kinematics", False) and event is None:
-                                visible = np.concatenate((rail_rows, rows))
-                                sink.write_kinematics(visible, args.position_scale, args._metadata_revision, header)
-                                return
-                            sampled = [{**body, "state": tuple(row), "t0": sample_t}
-                                       for body, row in zip(dynamic_bodies, rows)]
-                            packet = snapshot_packet(table, rail_rows, sample_t, args, sampled)
-                            packet.update(header, type="snapshot", time=sample_t)
-                            sink.write(packet)
-
-                        reached = publish_trajectory(flight, t, trajectory_schedule, sampler, emit, single_window=args.realtime,
-                            on_window=contacts.accepted_window if dynamic_bodies and contacts.process is not None else None,
-                            event_body_ids=[body.get("body_id", f"rail_{i}") for i, body in enumerate(table.bodies)])
-                        if reached != t:
-                            t = reached
-                            states = table.sample_array(t)
-                        dynamic_runtime.write_back(dynamic_bodies, t)
-                    else:
-                        dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, last_dynamic_t, t, dynamic_runtime)
-                    contacts.endpoint(t, states, dynamic_bodies)
-                    last_dynamic_t = t
-                    if not dense_display or t == 0:
-                        if getattr(sink, "kinematics", False):
-                            rows = states
-                            if dynamic_bodies:
-                                import numpy as np
-                                rows = np.concatenate((np.asarray(states).reshape(-1, 6),
-                                                       [dynamic_state_at(body, t) for body in dynamic_bodies]))
-                            sink.write_kinematics(rows, args.position_scale, args._metadata_revision,
-                                {"type": "state", "t": t, "authoritative_time_s": t, "sampling_kind": "exact-output-stops",
-                                 **endpoint_thrust(flight, t, args.position_scale)})
-                        else:
-                            sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                    status_stream.publish()
-                    maneuver_changed = False
-                    timing_changed = drain_control_statuses()
-                    settings_changed, topology_changed, command_maneuver_changed, command_timing_changed, seek_target = process_commands(t, states)
-                    maneuver_changed = maneuver_changed or command_maneuver_changed
-                    timing_changed = timing_changed or command_timing_changed
-                    if timing_changed:
-                        next_future_t = min(next_future_t, t + effective_future_every(args, dt_out))
-                    if seek_target is not None:
-                        t = seek_target
-                        trajectory_schedule = TrajectorySchedule(t)
-                        reset_future(t)
-                        continue
-                    if topology_changed:
-                        dynamic_runtime = None
-                        dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, dynamic_runtime)
-                        status_stream.write_topology(create_packet(table, args, dynamic_bodies))
-                        sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                    if maneuver_changed and not topology_changed:
-                        dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, dynamic_runtime)
-                        sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                    if topology_changed or settings_changed or maneuver_changed:
-                        reset_future(t, clear=maneuver_changed)
-                    if future_worker is not None:
-                        packet = future_worker.pop_ready()
-                        if packet is not None:
-                            sink.write_future(packet, args)
-                        if t + 1.0e-9 >= next_future_t:
-                            if request_future_if_idle(future_worker, t, args, dynamic_bodies):
-                                future_every = effective_future_every(args, dt_out)
-                                next_future_t = t + future_every
+                def emit(sample_t, rows, authority, *, sample_kind, step_hash, event=None):
+                    import numpy as np
+                    header = sample_header(maneuver_service, sampler, rows, sample_t, authority,
+                                           sample_kind, step_hash, event, args.position_scale)
+                    rail_rows = table.sample_array(sample_t)
                     if args.realtime:
-                        lag = pacer.wait(t, timing)
-                        if lag_warning_count < 5 and lag > 1:
-                            print(f"[rails_to_jolt] realtime lag {lag:.2f}s", file=sys.stderr)
-                            lag_warning_count += 1
-                    if t >= t_end:
-                        break
-                    while True:
-                        timing.activity.clear()
-                        timing_changed = drain_control_statuses()
-                        settings_changed, topology_changed, command_maneuver_changed, command_timing_changed, seek_target = process_commands(t, states)
-                        if timing_changed or command_timing_changed:
-                            next_future_t = min(next_future_t, t + effective_future_every(args, dt_out))
-                        if seek_target is not None:
-                            t = seek_target
-                            states = table.sample(t)
-                            trajectory_schedule = TrajectorySchedule(t)
-                            reset_future(t)
-                            continue
-                        if topology_changed or command_maneuver_changed:
-                            dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, t, t, None if topology_changed else dynamic_runtime)
-                            status_stream.write_topology(create_packet(table, args, dynamic_bodies))
-                            sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
-                            status_stream.publish()
-                        if topology_changed or settings_changed or command_maneuver_changed:
-                            reset_future(t)
-                        timing_snapshot = timing.snapshot()
-                        if not timing_snapshot.paused or t >= t_end:
-                            break
-                        if future_worker is not None and (ready := future_worker.pop_ready()) is not None:
-                            sink.write_future(ready, args)
-                        pacer.reset(t, timing_snapshot)
-                        maneuver_service.wait_paused()
-                    if t >= t_end:
-                        break
-                    current_timing = timing.snapshot()
-                    if dense_display:
-                        trajectory_schedule.configure_output(t, current_timing)
-                        t = trajectory_schedule.boundary(t, current_timing, t_end, realtime=args.realtime)
-                    else:
-                        t = min(t + current_timing.dt_out, t_end)
-            finally:
-                drain_control_statuses()
-                maneuver_service.close()
-                if future_worker is not None:
-                    packet = future_worker.pop_ready(wait=True)
-                    if packet is not None:
-                        sink.write_future(packet, args)
-                    future_worker.close(wait=True)
-                control_server.close()
-            sink.write({"type": "end", "schema": SCHEMA, "time": t_end})
-    finally:
-        table.close()
+                        pacer.wait(sample_t, timing)
+                    if getattr(sink, "kinematics", False) and event is None:
+                        visible = np.concatenate((rail_rows, rows))
+                        sink.write_kinematics(visible, args.position_scale, args._metadata_revision, header)
+                        return
+                    sampled = [{**body, "state": tuple(row), "t0": sample_t}
+                               for body, row in zip(dynamic_bodies, rows)]
+                    packet = snapshot_packet(table, rail_rows, sample_t, args, sampled)
+                    packet.update(header, type="snapshot", time=sample_t)
+                    sink.write(packet)
+
+                reached = publish_trajectory(flight, t, trajectory_schedule, sampler, emit, single_window=args.realtime,
+                    on_window=contacts.accepted_window if dynamic_bodies and contacts.process is not None else None,
+                    event_body_ids=[body.get("body_id", f"rail_{i}") for i, body in enumerate(table.bodies)])
+                if reached != t:
+                    t = reached
+                    states = table.sample_array(t)
+                dynamic_runtime.write_back(dynamic_bodies, t)
+            else:
+                dynamic_runtime = advance_dynamic_bodies(table, args, dynamic_bodies, last_dynamic_t, t, dynamic_runtime)
+            contacts.endpoint(t, states, dynamic_bodies)
+            last_dynamic_t = t
+            if not dense_display or t == 0:
+                if getattr(sink, "kinematics", False):
+                    rows = states
+                    if dynamic_bodies:
+                        import numpy as np
+                        rows = np.concatenate((np.asarray(states).reshape(-1, 6),
+                                               [dynamic_state_at(body, t) for body in dynamic_bodies]))
+                    sink.write_kinematics(rows, args.position_scale, args._metadata_revision,
+                        {"type": "state", "t": t, "authoritative_time_s": t, "sampling_kind": "exact-output-stops",
+                         **endpoint_thrust(flight, t, args.position_scale)})
+                else:
+                    sink.write(snapshot_packet(table, states, t, args, dynamic_bodies))
+            control.status.publish()
+            if process_commands():
+                continue
+            future.publish(t)
+            if args.realtime:
+                lag = pacer.wait(t, timing)
+                if lag_warning_count < 5 and lag > 1:
+                    print(f"[rails_to_jolt] realtime lag {lag:.2f}s", file=sys.stderr)
+                    lag_warning_count += 1
+            if t >= t_end:
+                break
+            while True:
+                timing.activity.clear()
+                if process_commands():
+                    continue
+                timing_snapshot = timing.snapshot()
+                if not timing_snapshot.paused or t >= t_end:
+                    break
+                future.publish()
+                pacer.reset(t, timing_snapshot)
+                maneuver_service.wait_paused()
+            if t >= t_end:
+                break
+            current_timing = timing.snapshot()
+            if dense_display:
+                trajectory_schedule.configure_output(t, current_timing)
+                t = trajectory_schedule.boundary(t, current_timing, t_end, realtime=args.realtime)
+            else:
+                t = min(t + current_timing.dt_out, t_end)
+        control.flush_statuses()
+        future.publish(wait=True)
+        sink.write({"type": "end", "schema": SCHEMA, "time": t_end})
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Stream CDE2TRK1 rails as dashboard/Jolt JSONL.")
-    parser.add_argument("--tcp-delivery", choices=("reliable", "display"), default="reliable")
-    parser.add_argument("--input", default=str(DEFAULT_INPUT), help="CDE2TRK1 rail cache.")
-    parser.add_argument("--t-end", type=float, help="End time in rail seconds; default uses rail duration.")
-    parser.add_argument("--dt-out", type=float, help="Output interval in rail seconds; default uses rail sample dt.")
-    parser.add_argument("--position-scale", type=float, default=1.0, help="Position/velocity scale applied to rail units.")
-    parser.add_argument("--radius-scale", type=float, default=1.0, help="Radius scale.")
-    parser.add_argument("--default-radius", type=float, default=1.0, help="Fallback radius.")
-    parser.add_argument("--object-layer", default="MOVING", help="Jolt object layer.")
-    parser.add_argument("--realtime", action="store_true", help="Pace output by wall clock.")
-    parser.add_argument("--time-scale", type=float, default=1.0, help="Rail seconds per wall-clock second.")
-    parser.add_argument("--control-host", default="127.0.0.1", help="Runtime control listen host.")
-    parser.add_argument("--control-port", type=int, default=0, help="Runtime control TCP port; 0 disables.")
-    parser.add_argument("--epoch-utcgregorian", default="", help="Optional rail stream epoch override in UTCGregorian or UTC text.")
-    parser.add_argument("--future-horizon", type=float, default=0.0, help="Future trail horizon in rail seconds; 0 disables.")
-    parser.add_argument("--future-samples", type=int, default=128, help="Samples per future trail packet.")
-    parser.add_argument("--future-every", type=float, default=3600.0, help="Future trail recompute interval in rail seconds.")
-    parser.add_argument("--future-max-points", type=int, default=6000, help="Maximum total points per future trail packet; 0 disables capping.")
-    parser.add_argument("--future-priority-indices", default="", help="Comma-separated source indices that should keep requested future sample density before background rail bodies.")
-    parser.add_argument("--future-workers", type=int, default=1, help="Maximum worker threads for dynamic future trajectory prediction.")
-    parser.add_argument("--future-wire-format", choices=("auto", "json", "binary"), default="json", help="Wire format for future_trails on TCP.")
-    parser.add_argument("--dynamic-backend", choices=("rebound", "rk4", "constant"), default="rebound", help="Backend for web-created dynamic bodies in rail mode.")
-    parser.add_argument("--dynamic-max-step", type=float, default=60.0, help="Maximum integration step for web-created dynamic bodies, in seconds.")
+    parser = argparse.ArgumentParser(description="Stream a CDE2 trajectory rail cache and dynamic bodies.")
+    parser.add_argument("--input", default=str(DEFAULT_INPUT), help="Rail cache.")
+    parser.add_argument("--t-end", type=float, help="End time in rail seconds; defaults to rail duration.")
+    parser.add_argument("--dt-out", type=float, help="Output interval in rail seconds; defaults to rail sample dt.")
+    add_output_options(parser, DEFAULT_OUTPUT, default_radius=1.0)
+    add_telemetry_options(parser, future_every=3600.0)
+    parser.add_argument("--future-workers", type=int, default=1, help="Worker limit for dynamic trajectory prediction.")
+    parser.add_argument("--dynamic-backend", choices=("rebound", "rk4", "constant"), default="rebound", help="Backend for dynamic bodies in rail mode.")
+    parser.add_argument("--dynamic-max-step", type=float, default=60.0, help="Maximum integration step for dynamic bodies, in seconds.")
     parser.add_argument("--dynamic-softening", type=float, default=0.0, help="Gravity softening length for dynamic bodies, in rail distance units.")
     parser.add_argument("--rail-grouping", choices=("single-v1", "rail-dependencies-v1", "rail-packed-v2"), default=None,
                         help="Explicit numerical policy; default CDE2_RAIL_GROUPING or single-v1.")
     parser.add_argument("--rail-group-workers", type=int, choices=range(1, 5), default=None,
                         help="Live numerical lanes, 1..4; preview/future each reserve one separate lane.")
-    parser.add_argument("--no-dynamic-gravity", dest="dynamic_gravity", action="store_false", help="Use constant-velocity overlays for web-created bodies.")
-    parser.add_argument("--input-units", choices=("auto", "cm", "m", "km"), default="auto", help="Physical source units; metadata wins and conflicts are rejected.")
-    parser.set_defaults(dynamic_gravity=True)
-    parser.add_argument("--mode", choices=("stdout", "file", "tcp", "udp"), default="stdout")
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="File output path.")
-    parser.add_argument("--host", default="127.0.0.1", help="TCP/UDP host.")
-    parser.add_argument("--port", type=int, default=7777, help="TCP/UDP port.")
     return parser.parse_args(argv)
 
 

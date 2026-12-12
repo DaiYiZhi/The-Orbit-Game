@@ -94,7 +94,7 @@
               :checked="appearance.refraction === 'on'"
               @change="setRefraction(($event.target as HTMLInputElement).checked ? 'on' : 'off')"
             >
-            <span>Refraction <small>bends and color-splits the scene behind the glass</small></span>
+            <span>Refraction <small>bends light and separates colors behind the glass</small></span>
           </label>
           <div class="glass-popover__modes" role="group" aria-label="Refraction lens" data-testid="glass-mode">
             <button
@@ -165,7 +165,7 @@
               :checked="appearance.panelAberration"
               @change="setPanelAberration(($event.target as HTMLInputElement).checked)"
             >
-            <span>Color split on panels too <small>the dock, HUD and menus always split; large panels cost about twice as much</small></span>
+            <span>Color split on panels too <small>the header and menus already use this effect</small></span>
           </label>
           <div class="glass-popover__row">
             <span>Quality</span>
@@ -181,26 +181,10 @@
               >{{ option.label }}</button>
             </div>
           </div>
-          <p v-if="appearance.glassQuality === 'auto' && glassQualityState.autoLevel !== 'full'" class="glass-popover__note" data-testid="glass-quality-auto-note">
-            {{ autoQualityNote }}
-          </p>
         </template>
-        <label class="glass-popover__row">
-          <span>Elasticity <output>{{ appearance.glassElasticity }}%</output></span>
-          <input
-            type="range"
-            data-testid="glass-elasticity"
-            :min="GLASS_ELASTICITY_RANGE.min"
-            :max="GLASS_ELASTICITY_RANGE.max"
-            :disabled="appearance.transparency === 'reduced'"
-            :value="appearance.glassElasticity"
-            @input="setGlassElasticity(numberFrom($event))"
-          >
-        </label>
         <p v-if="appearance.transparency === 'reduced'" class="glass-popover__note">Solid is on — turn it off to see through the glass.</p>
         <p v-else-if="!refractionSupported" class="glass-popover__note">Refraction needs a Chromium browser (Chrome or Edge).</p>
         <div class="glass-popover__actions"><button type="button" @click="resetGlass">Reset glass</button></div>
-        <slot />
       </div>
     </Teleport>
   </div>
@@ -215,7 +199,6 @@ import {
   GLASS_EDGE_RANGE,
   GLASS_RADIUS_RANGE,
   GLASS_BLUR_RANGE,
-  GLASS_ELASTICITY_RANGE,
   GLASS_OPACITY_RANGE,
   GLASS_REFRACTION_RANGE,
   appearance,
@@ -227,7 +210,6 @@ import {
   setGlassEdge,
   setGlassRadius,
   setGlassBlur,
-  setGlassElasticity,
   setGlassMode,
   setGlassOpacity,
   setPanelAberration,
@@ -240,7 +222,7 @@ import {
   type GlassQuality,
   type ThemeName,
 } from "../appearance";
-import { glassQualityState, vLiquidGlass } from "../domain/liquidGlass";
+import { vLiquidGlass } from "../domain/liquidGlass";
 
 const themes: Array<{ value: ThemeName; label: string }> = [
   { value: "dark", label: "Dark" },
@@ -253,18 +235,10 @@ const modes: Array<{ value: GlassMode; label: string; title: string }> = [
   { value: "prominent", label: "Bold", title: "Strong, uneven lens (liquid-glass-react prominent)" },
 ];
 const qualities: Array<{ value: GlassQuality; label: string; title: string }> = [
-  { value: "auto", label: "Auto", title: "Full refraction, lowered automatically if it slows the scene" },
   { value: "full", label: "Full", title: "Refract on every glass surface" },
-  { value: "chrome", label: "Chrome", title: "Refract on the dock, HUD and menus; panels keep frost" },
+  { value: "chrome", label: "Chrome", title: "Refract on the header and menus" },
   { value: "frost", label: "Frost", title: "Frost and rims only, no refraction" },
 ];
-const autoQualityNote = computed(() => {
-  if (glassQualityState.softwareRenderer && !glassQualityState.lastSlowFrameMs) {
-    return "Refraction is off: this browser renders WebGL in software (no GPU). Choose Full or Chrome to turn it on.";
-  }
-  const where = glassQualityState.autoLevel === "chrome" ? "Panels keep frost; the dock, HUD and menus still refract." : "Refraction is off.";
-  return `Lowered automatically: scene frames took ${Math.round(glassQualityState.lastSlowFrameMs)} ms. ${where}`;
-});
 const refractionEditable = computed(() => appearance.transparency !== "reduced" && appearance.refraction === "on");
 const open = ref(false);
 const trigger = ref<HTMLButtonElement | null>(null);

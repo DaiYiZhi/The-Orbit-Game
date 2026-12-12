@@ -237,7 +237,7 @@ def test_live_spawn_hits_moving_surface_and_spacecraft(tmp_path, monkeypatch, ca
     from cde2.streams import rails
 
     # Two overlapping ephemeris surfaces move together. A created ship crosses
-    # the first one and then a probe between two dashboard output samples.
+    # the first one and then a probe between two gateway output samples.
     frames = [[(100*t, y, 0, 100, 0, 0) for y in (0, 17)] for t in (0, 1)]
     path = write_rail(tmp_path, [10, 10], frames, ships=(), legacy=legacy)
     class Feed(rails.Sink):

@@ -1,5 +1,5 @@
 import type {
-  ActionRequest, ActionResponse, BootstrapResponse, EventEnvelope, FilePickRequest, FilePickResponse,
+  ActionRequest, ActionResponse, BootstrapResponse, EventEnvelope,
   LogEntry, OperatorConfig, PreviewResponse, ProcessSnapshot, ValidationIssue,
 } from "./types";
 
@@ -11,7 +11,6 @@ function tokenFromHash(): string {
   const raw = window.location.hash.slice(1);
   const match = raw.match(/(?:^|[?&])token=([^&]+)/);
   if (match) return decodeURIComponent(match[1] ?? "");
-  if (raw && !["run", "jolt", "ephemeris", "components"].includes(raw) && !raw.includes("=")) return decodeURIComponent(raw);
   return "";
 }
 
@@ -75,10 +74,6 @@ export function saveConfig(revision: number, config: OperatorConfig): Promise<Bo
 
 export function sendAction(body: ActionRequest): Promise<ActionResponse> {
   return request<ActionResponse>("/actions", { method: "POST", body: JSON.stringify(body) });
-}
-
-export function pickFiles(body: FilePickRequest): Promise<FilePickResponse> {
-  return request<FilePickResponse>("/files/pick", { method: "POST", body: JSON.stringify(body) });
 }
 
 export async function getLogs(after?: number): Promise<{ entries: LogEntry[]; nextSeq: number; dropped?: number }> {

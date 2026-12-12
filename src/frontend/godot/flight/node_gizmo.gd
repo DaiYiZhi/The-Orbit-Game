@@ -18,8 +18,8 @@ var drag_direction := Vector2.ZERO
 
 func current() -> bool:
 	return (is_instance_valid(field) and is_instance_valid(panel) and is_instance_valid(controls)
-		and panel.handles==controls and controls.is_visible_in_tree() and field.model.mode==0
-		and panel.pilot==pilot and panel.feed.frame.get("pilot","")==pilot and not panel.quick
+		and panel.handles==controls and controls.is_visible_in_tree() and not field.model.port_view and field.model.review.event_frame.is_empty()
+		and panel.pilot==pilot and panel.controlled_pilot()==pilot and not panel.quick
 		and panel.focus_index>=0 and panel.focus_index<panel.nodes.size()
 		and panel.nodes[panel.focus_index].id==node_id)
 
@@ -88,9 +88,8 @@ func layout(map, planner) -> void:
 	var scale: float = 1. if preview else feed.scale
 	var time: float = panel.node_times.get(node_id,feed.clock+panel.library.delay+node.start_s)
 	var ref: String = map.model.reference
-	var sample := Sampling.relative(tracks,pilot,ref,time,"left",scale,feed.inertial_shift)
-	if sample.is_empty():
-		return
+	var plot = map.model.plot
+	var sample := Sampling.relative(tracks,pilot,plot.anchor if plot.active() else ref,time,"left",scale,feed.inertial_shift)
 	var axes := Basis.IDENTITY
 	if node.direction.mode=="frame":
 		var id: String = node.direction.reference_body_id
@@ -101,14 +100,26 @@ func layout(map, planner) -> void:
 		if not axes.is_finite() or axes.determinant()<.5:
 			return
 	var chart = map.near
-	var point := Sampling.translated(sample,[],1.,chart.reference_shift)
+	var point: Vector3 = chart.sample_point(pilot,time,"left","draft" if preview else "base")
+	if not point.is_finite():
+		return
+	if plot.valid:
+		axes = plot.rotation_at(map.model,time,"left")*axes
+		if not axes.is_finite() or axes.determinant()<.5:
+			return
 	var center: Vector2 = chart.anchor(point)
 	if not map.get_rect_local().has_point(center):
 		return
 	var camera: Basis = chart.view.transposed()
 	var position: Vector3 = camera*chart.camera_position(point)
 	var tangent := Vector2.RIGHT
-	if sample.size()==6:
+	if plot.valid:
+		var next: Vector3 = chart.sample_point(pilot,time+.05,"right","draft" if preview else "base")
+		if next.is_finite() and next.distance_squared_to(point)>.000001:
+			var projected := project(camera,position,next-point)
+			if projected.length()>.0001:
+				tangent = projected.normalized()
+	elif sample.size()==6:
 		var speed := project(camera,position,Vector3(sample[3],sample[4],sample[5]))
 		if speed.length()>.0001:
 			tangent = speed.normalized()
@@ -160,6 +171,8 @@ func paint(map, planner) -> void:
 	if dragging>=0:
 		var amount: float = controls.value(dragging)
 		var label: String = "%s   %s  %+.4f %s"%[node_id,controls.labels[dragging],amount,"s" if dragging==3 else "m/s"]
-		var at := Vector2(clampf(center.x-105.,4.,map.size.x-214.),center.y-96. if center.y>120. else center.y+112.)
-		canvas.draw_string_outline(font,at,label,HORIZONTAL_ALIGNMENT_CENTER,210.,14,4,INK)
-		canvas.draw_string(font,at,label,HORIZONTAL_ALIGNMENT_CENTER,210.,14,Handles.COLORS[dragging])
+		var magnitude: float = planner.nodes[planner.focus_index].delta_v_m_s
+		label += "    Δv  %.3f m/s"%magnitude
+		var at := Vector2(clampf(center.x-152.,4.,map.size.x-308.),center.y-96. if center.y>120. else center.y+112.)
+		canvas.draw_string_outline(font,at,label,HORIZONTAL_ALIGNMENT_CENTER,304.,14,4,INK)
+		canvas.draw_string(font,at,label,HORIZONTAL_ALIGNMENT_CENTER,304.,14,Handles.COLORS[dragging])

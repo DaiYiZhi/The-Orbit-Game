@@ -177,7 +177,7 @@ A 请求 v1，B 协商 v2。下表从 `ManeuverService.handle` 计到首个至�
 独立开启计数器的正式样本两侧均为
 47 个接受步、13 份检查点、65536 个输出状态，计数器耗时单列。
 
-[Dashboard 实测](../tests/frontend/maneuver-runtime.spec.ts)包含输入、绘图路径更新和确认状态变化。
+[Dashboard 实测](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts)包含输入、绘图路径更新和确认状态变化。
 以下为新版完整门禁的两次独立手势，每次拖动至少五秒。每步移动等待 84 ms 后读取 DOM，
 另有浏览器操作与调度开销，首个可见时间是对首次有效预览延迟的上界。
 

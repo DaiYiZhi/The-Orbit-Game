@@ -1,5 +1,5 @@
-import { reactive, watch, type Directive } from "vue";
-import { appearance, refractionSupported, type GlassQualityLevel } from "../appearance";
+import { watch, type Directive } from "vue";
+import { appearance, refractionSupported } from "../appearance";
 import { LENS_DISPLACEMENT_MAPS } from "./liquidGlassMaps";
 
 /**
@@ -8,11 +8,10 @@ import { LENS_DISPLACEMENT_MAPS } from "./liquidGlassMaps";
  *
  * - the liquid-glass-react SVG filter (lens-map displacement, split per color
  *   channel for chromatic aberration) appended to its own backdrop-filter, so
- *   the frosted scene behind it bends while its content stays sharp;
+ *   the frosted background behind it bends while its content stays sharp;
  * - a masked rim whose highlight angle and strength follow the pointer (the
  *   reference's screen + overlay pair, merged into one normal-blend layer);
- * - an inset edge-light layer and, for small interactive chrome, a hover sheen;
- * - optional elastic pull toward the pointer.
+ * - an inset edge-light layer.
  *
  * Differences from the React original: the reference draws the backdrop on a
  * child "warp" layer, but Chromium treats an ancestor with rounded overflow
@@ -25,20 +24,13 @@ import { LENS_DISPLACEMENT_MAPS } from "./liquidGlassMaps";
  */
 
 export interface LiquidGlassOptions {
-  /** Style the first element child (a panel inside a tile or window frame). */
-  child?: boolean;
-  /** Multiplier for the global elasticity; 0 keeps the surface still. */
-  elastic?: number;
-  /** Adds hover and press sheen for small clickable chrome. */
-  interactive?: boolean;
-  /** Small chrome (docks, HUD, popovers, menus) keeps the color split even when panels skip it. */
+  /** Small controls keep the color split even when panels skip it. */
   chrome?: boolean;
   /** Multiplier for refraction strength, e.g. for very wide, short surfaces. */
   refraction?: number;
 }
 
 interface Glass {
-  host: HTMLElement;
   target: HTMLElement;
   options: Required<LiquidGlassOptions>;
   layers: HTMLElement[];
@@ -47,15 +39,12 @@ interface Glass {
   width: number;
   height: number;
   mapTimer: number | null;
-  translate: { x: number; y: number };
   rimKey: number;
   onScroll: () => void;
   addedPosition: boolean;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-// Elastic pull starts this far from a surface's edge (liquid-glass-react activation zone).
-const ACTIVATION_ZONE_PX = 200;
 // Rims track the pointer only within this distance of a surface.
 const RIM_TRACKING_PX = 160;
 // Rim maps are smooth, so half resolution is indistinguishable and 4x cheaper.
@@ -67,91 +56,16 @@ let defs: SVGDefsElement | null = null;
 let nextId = 0;
 let pointer: { x: number; y: number } | null = null;
 let pointerFrame = 0;
-const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function refractionActive(): boolean {
   return refractionSupported && appearance.refraction === "on" && appearance.transparency !== "reduced" && appearance.glassRefraction > 0;
 }
 
-/**
- * The lens is re-filtered on every scene frame for every surface it covers,
- * which a GPU absorbs but a software rasterizer (VMs, remote desktops, missing
- * drivers, headless browsers) cannot. With quality "auto" the level starts at
- * "full" ("frost" on a software WebGL renderer) and steps down one level each
- * time a window of scene frames is measurably slow. It never steps back up by
- * itself; choosing a level in Glass settings overrides it.
- */
-export const glassQualityState = reactive({
-  autoLevel: "full" as GlassQualityLevel,
-  softwareRenderer: false,
-  /** Median scene frame time that caused the last automatic step down. */
-  lastSlowFrameMs: 0,
-});
-
-function qualityLevel(): GlassQualityLevel {
-  return appearance.glassQuality === "auto" ? glassQualityState.autoLevel : appearance.glassQuality;
-}
-
 function lensFor(glass: Glass): boolean {
   if (!refractionActive()) return false;
-  const level = qualityLevel();
+  const level = appearance.glassQuality;
   return level === "full" || (level === "chrome" && glass.options.chrome);
 }
-
-// Frame governor: sample intervals between consecutive scene renders.
-const SLOW_FRAME_MS = 28;
-const GOVERNOR_SAMPLES = 24;
-let lastRenderAt = 0;
-let samples: number[] = [];
-
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? 0;
-}
-
-function publishQuality(): void {
-  document.documentElement.dataset.glassQuality = qualityLevel();
-  for (const glass of glasses) applyRefraction(glass);
-}
-
-function setAutoLevel(level: GlassQualityLevel): void {
-  glassQualityState.autoLevel = level;
-  // Frames from the previous level say nothing about the new one.
-  samples = [];
-  publishQuality();
-}
-
-function resetAutoLevel(): void {
-  glassQualityState.lastSlowFrameMs = 0;
-  setAutoLevel(glassQualityState.softwareRenderer ? "frost" : "full");
-}
-
-/** Called by the orbit view after each WebGL render. */
-export function noteSceneFrame(now = performance.now()): void {
-  const interval = now - lastRenderAt;
-  lastRenderAt = now;
-  if (appearance.glassQuality !== "auto" || glassQualityState.autoLevel === "frost" || !refractionActive()) return;
-  // Gaps between separate interactions are idle time, not frame cost.
-  if (interval < 4 || interval > 750) return;
-  samples.push(interval);
-  if (samples.length < GOVERNOR_SAMPLES) return;
-  const typical = median(samples);
-  samples = [];
-  if (typical <= SLOW_FRAME_MS) return;
-  glassQualityState.lastSlowFrameMs = typical;
-  const next = glassQualityState.autoLevel === "full" ? "chrome" : "frost";
-  console.info(`[cde2] Glass quality lowered to "${next}": scene frames took ${Math.round(typical)} ms. Glass settings → Quality overrides this.`);
-  setAutoLevel(next);
-}
-
-/** The orbit view reports whether WebGL runs on a software rasterizer. */
-export function setSoftwareRenderer(software: boolean): void {
-  if (glassQualityState.softwareRenderer === software) return;
-  glassQualityState.softwareRenderer = software;
-  if (appearance.glassQuality === "auto") resetAutoLevel();
-}
-
-if (typeof document !== "undefined") document.documentElement.dataset.glassQuality = qualityLevel();
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string | number>): SVGElementTagNameMap[K] {
   const element = document.createElementNS(SVG_NS, tag);
@@ -353,54 +267,14 @@ function updateRim(glass: Glass, rect: DOMRect): void {
   style.setProperty("--lg-oa2", (0.6 + Math.abs(x) * 0.012).toFixed(3));
 }
 
-/** Directional stretch and pull toward a nearby pointer (liquid-glass-react elasticity). */
-function updateElastic(glass: Glass, rect: DOMRect): void {
-  const elasticity = (appearance.glassElasticity / 100) * glass.options.elastic;
-  const host = glass.host;
-  if (!pointer || elasticity <= 0 || reducedMotion) {
-    if (glass.translate.x || glass.translate.y || host.style.transform) {
-      glass.translate = { x: 0, y: 0 };
-      host.style.removeProperty("transform");
-    }
-    return;
-  }
-  // Measure from the untransformed position so the pull cannot feed back on itself.
-  const centerX = rect.left + rect.width / 2 - glass.translate.x;
-  const centerY = rect.top + rect.height / 2 - glass.translate.y;
-  const dx = pointer.x - centerX;
-  const dy = pointer.y - centerY;
-  const edgeX = Math.max(0, Math.abs(dx) - host.offsetWidth / 2);
-  const edgeY = Math.max(0, Math.abs(dy) - host.offsetHeight / 2);
-  const edge = Math.hypot(edgeX, edgeY);
-  const distance = Math.hypot(dx, dy);
-  if (edge > ACTIVATION_ZONE_PX || distance === 0) {
-    glass.translate = { x: 0, y: 0 };
-    host.style.removeProperty("transform");
-    return;
-  }
-  const fade = 1 - edge / ACTIVATION_ZONE_PX;
-  const nx = Math.abs(dx / distance);
-  const ny = Math.abs(dy / distance);
-  const stretch = Math.min(distance / 300, 1) * elasticity * fade;
-  const scaleX = Math.max(0.8, 1 + nx * stretch * 0.3 - ny * stretch * 0.15);
-  const scaleY = Math.max(0.8, 1 + ny * stretch * 0.3 - nx * stretch * 0.15);
-  glass.translate = { x: dx * elasticity * 0.1 * fade, y: dy * elasticity * 0.1 * fade };
-  host.style.transform = `translate(${glass.translate.x.toFixed(2)}px, ${glass.translate.y.toFixed(2)}px) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
-}
-
 function onPointerFrame(): void {
   pointerFrame = 0;
   // Read every rectangle before writing any style to avoid layout thrashing.
-  const rects = [...glasses].map((glass) => [glass, glass.host.getBoundingClientRect(), glass.target.getBoundingClientRect()] as const);
-  for (const [glass, hostRect, targetRect] of rects) {
-    updateRim(glass, targetRect);
-    if (glass.options.elastic > 0) updateElastic(glass, hostRect);
-  }
+  const rects = [...glasses].map((glass) => [glass, glass.target.getBoundingClientRect()] as const);
+  for (const [glass, rect] of rects) updateRim(glass, rect);
 }
 
 function onPointerMove(event: PointerEvent): void {
-  // While a button is held the pointer is dragging the camera, a handle or a
-  // window; restyling glass then only costs frames. Resume on release.
   if (event.buttons) return;
   pointer = { x: event.clientX, y: event.clientY };
   if (!pointerFrame) pointerFrame = window.requestAnimationFrame(onPointerFrame);
@@ -408,10 +282,6 @@ function onPointerMove(event: PointerEvent): void {
 
 function onPointerLeave(): void {
   pointer = null;
-  for (const glass of glasses) {
-    glass.translate = { x: 0, y: 0 };
-    if (glass.options.elastic > 0) glass.host.style.removeProperty("transform");
-  }
 }
 
 function listen(active: boolean): void {
@@ -428,29 +298,22 @@ function listen(active: boolean): void {
   }
 }
 
-function attach(host: HTMLElement, value: LiquidGlassOptions = {}): Glass | null {
-  const target = value.child ? host.firstElementChild as HTMLElement | null : host;
-  if (!target) return null;
-  const options: Required<LiquidGlassOptions> = {
-    child: value.child ?? false, chrome: value.chrome ?? false, elastic: value.elastic ?? 0, interactive: value.interactive ?? false, refraction: value.refraction ?? 1,
-  };
+function attach(target: HTMLElement, value: LiquidGlassOptions = {}): Glass {
+  const options = { chrome: value.chrome ?? false, refraction: value.refraction ?? 1 };
   const filter = svg("filter", {
     id: `cde-liquid-glass-${(nextId += 1)}`,
     filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB",
   });
   ensureDefs().append(filter);
   const layers = [layer("lg-edge"), layer("lg-rim")];
-  if (options.interactive) layers.push(layer("lg-hover"));
   target.prepend(...layers);
   target.classList.add("lg-host");
-  if (options.interactive) target.classList.add("lg-interactive");
-  if (options.elastic > 0) host.classList.add("lg-elastic");
   const addedPosition = getComputedStyle(target).position === "static";
   if (addedPosition) target.style.position = "relative";
   const glass: Glass = {
-    host, target, options, layers, filter,
+    target, options, layers, filter,
     observer: new ResizeObserver(() => measure(glass)),
-    width: 0, height: 0, mapTimer: null, translate: { x: 0, y: 0 }, rimKey: Number.NaN,
+    width: 0, height: 0, mapTimer: null, rimKey: Number.NaN,
     // Layers are positioned in the scrolling box; shift them back by the scroll offset.
     onScroll: () => {
       target.style.setProperty("--lg-sx", `${target.scrollLeft}px`);
@@ -472,9 +335,7 @@ function detach(glass: Glass): void {
   glass.observer.disconnect();
   glass.target.removeEventListener("scroll", glass.onScroll);
   for (const element of glass.layers) element.remove();
-  glass.target.classList.remove("lg-host", "lg-interactive");
-  glass.host.classList.remove("lg-elastic");
-  glass.host.style.removeProperty("transform");
+  glass.target.classList.remove("lg-host");
   glass.target.style.removeProperty("-webkit-backdrop-filter");
   glass.target.style.removeProperty("backdrop-filter");
   if (glass.addedPosition) glass.target.style.removeProperty("position");
@@ -484,27 +345,16 @@ function detach(glass: Glass): void {
 }
 
 watch(
-  () => [appearance.refraction, appearance.transparency, appearance.theme, appearance.glassMode, appearance.glassRefraction, appearance.glassAberration, appearance.panelAberration, appearance.glassBevel, appearance.glassCurvature],
+  () => [appearance.refraction, appearance.transparency, appearance.theme, appearance.glassQuality, appearance.glassMode, appearance.glassRefraction, appearance.glassAberration, appearance.panelAberration, appearance.glassBevel, appearance.glassCurvature],
   () => { for (const glass of glasses) applyRefraction(glass); },
 );
 // The rim map follows each surface's corner radius; rebuild once the new radius has been styled.
 watch(() => appearance.glassRadius, () => {
   window.requestAnimationFrame(() => { for (const glass of glasses) buildFilter(glass); });
 });
-watch(() => appearance.glassElasticity, () => {
-  if (pointer && !pointerFrame) pointerFrame = window.requestAnimationFrame(onPointerFrame);
-});
-// Choosing "auto" again starts a fresh measurement from the baseline level.
-watch(() => appearance.glassQuality, (quality) => {
-  if (quality === "auto") resetAutoLevel();
-  else {
-    samples = [];
-    publishQuality();
-  }
-});
 
 const HOST_KEY = Symbol("liquidGlass");
-type GlassHost = HTMLElement & { [HOST_KEY]?: Glass | null };
+type GlassHost = HTMLElement & { [HOST_KEY]?: Glass };
 
 export const vLiquidGlass: Directive<HTMLElement, LiquidGlassOptions | undefined> = {
   mounted(element, binding) {

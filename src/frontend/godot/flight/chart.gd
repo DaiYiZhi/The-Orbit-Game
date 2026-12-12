@@ -8,8 +8,8 @@ const UNIT := 100.0
 const FOV := 40.0
 const DIST := UNIT * .5 / tan(deg_to_rad(FOV*.5))
 const FAR_LAYER := 1800.0
-const BASE := Color("#9ec3d3")
-const PLAN := Color("#ff753d")
+const BASE := Color("#e0e5eb")
+const PLAN := Color("#ff995b")
 const PATH := Color("#566268")
 var worlds := {}
 var spheres := {}
@@ -38,6 +38,10 @@ var model
 var look_at_id := ""
 var origin_id := ""
 var frame_pair := false
+var pair_only := false
+var geometry = preload("res://flight/plot_geometry.gd").new()
+var plot_origin := Vector3.ZERO
+var planner
 var drawing := false
 var pool := []
 var used := 0
@@ -225,6 +229,31 @@ func anchor(world: Vector3) -> Vector2:
 	return screen_point(p) if visible_point(p) else Vector2.INF
 
 
+func track_position(q: Vector3) -> Vector3:
+	if not model.plot.active():
+		return q
+	return plot_origin+model.plot.axes*q if model.plot.valid and q.is_finite() else Vector3.INF
+
+
+func track_anchor(q: Vector3) -> Vector2:
+	var p := track_position(q)
+	return anchor(p) if p.is_finite() else Vector2.INF
+
+
+func sample_point(id: String, time: float, edge: String, branch: String) -> Vector3:
+	var draft := branch=="draft"
+	if model.plot.active():
+		var q: PackedFloat64Array = model.plot.sample(model,id,time,edge,branch)
+		if q.size()<3:
+			return Vector3.INF
+		return track_position(Vector3(q[0],q[1],q[2]))
+	var sample := Sampling.relative(model.review.draft if draft else model.feed.tracks,id,model.reference,time,edge,
+			1. if draft else model.feed.scale,model.feed.inertial_shift)
+	if sample.is_empty():
+		return Vector3.INF
+	return Sampling.translated(sample,[],1.,reference_shift)
+
+
 func make_sphere(key: String) -> MeshInstance3D:
 	var sphere := MeshInstance3D.new()
 	sphere.mesh = globe
@@ -352,11 +381,17 @@ func orbit_parent(id: String) -> String:
 	return parent if parent!=id and f.slots.has(parent) else ""
 
 
+func close_pair() -> bool:
+	# Framing a pair sets only the pivot. Zooming out brings the rest of the
+	# scene back, including in the large fleet scenario.
+	return pair_only or (frame_pair and model.pair_ready() and span<=minf(100000.,pair_extent()*4.))
+
+
 func live_guides() -> void:
 	# Context only. A moon's orbit is relative to its planet, independent of
 	# the selected display reference or the extent of the numerical forecast.
 	var f = model.feed
-	if not f.metric or model.mode!=0:
+	if not f.metric or close_pair() or model.plot.active():
 		return
 	for key in worlds:
 		var watched: bool = model.review.watched.has(key)
@@ -404,29 +439,36 @@ func draw_paths() -> void:
 				ring_screen.append(anchor(v+reference_point))
 	else:
 		live_guides()
+		var plot = model.plot
+		if plot.valid:
+			plot_origin = model.feed.display_relative(plot.anchor,origin_id)
+			geometry.draw(self)
 		for group in model.review.groups:
-			if not model.feed.replay.is_empty():
+			if not model.feed.replay.is_empty() or not model.review.event_frame.is_empty():
 				break
-			if model.mode==2:
+			if plot.active() and not plot.valid:
+				continue
+			if pair_only:
 				continue
 			var live: Vector3 = model.feed.display_relative(group.id,origin_id)
-			var part := Sampling.display_group(group,reference_shift,model.feed.display_clock,live,span,size.y)
+			if plot.valid:
+				live = plot.axes.transposed()*model.feed.display_relative(group.id,plot.anchor)
+			var part := Sampling.display_group(group,plot.zero_shift if plot.valid else reference_shift,model.feed.display_clock,live,span,size.y)
 			if part.is_empty():
 				continue
 			var col := PLAN if group.branch=="draft" else (Color("#748188") if group.branch=="history" else BASE)
-			if model.local() and group.branch=="base":
-				col = Color("#c3edff")
-			path(part.display,Vector3.ZERO,col,group.branch!="base",2.1 if group.id in [model.pilot,model.selected] else 1.15,group.branch=="history")
+			if group.branch=="base":
+				col = model.visual_color(group.id,"orbit_color",Color("#8ad6ff") if group.id==model.partner else BASE)
+			var vertices: PackedVector3Array = part.display
+			var dashed: bool = group.branch!="base"
+			if plot.valid:
+				vertices = Transform3D(plot.axes,plot_origin)*vertices
+				dashed = group.id==model.pilot and group.branch=="base" and model.review.draft.has(group.id)
+				if group.id==model.pilot and group.branch=="base":
+					col = Color("#c0c7ce") if dashed else Color("#ffb483")
+			path(vertices,Vector3.ZERO,col,dashed,2.1 if group.id in [model.pilot,model.selected,model.partner] else 1.15,group.branch=="history")
 			if group.branch!="history":
 				pick_paths.append(part)
-		var legacy: Dictionary = model.review.legacy
-		if model.review.draft.is_empty() and legacy.has(model.pilot) and legacy.has(model.reference):
-			# Older previews have no time grid. Draw their paired samples without
-			# inventing arrival times or allowing a scrub on this branch.
-			var vertices := PackedVector3Array()
-			for i in legacy[model.pilot].size():
-				vertices.append(Sampling.translated(legacy[model.pilot][i],legacy[model.reference][i],1.,reference_shift))
-			path(vertices,Vector3.ZERO,PLAN,true,1.9)
 	if drawing:
 		curves.surface_end()
 
@@ -456,7 +498,7 @@ func place_ships() -> void:
 		node.visible = false
 	var selected: String = model.subject()
 	var keys: Array = model.ship_ids
-	if model.fleet and model.mode==2 and frame_pair and model.pair_ready():
+	if model.fleet and close_pair() and not model.engagement:
 		keys = [selected,model.partner]
 	var projection := view.transposed()
 	var viewport_rect := Rect2(Vector2.ZERO,size)
@@ -465,8 +507,19 @@ func place_ships() -> void:
 	var names: Dictionary = model.titles
 	var attitudes: Dictionary = f.frame.get("attitudes",{})
 	var replay: bool = not model.review.event_frame.is_empty()
+	var preview: bool = model.plot.valid and is_finite(model.review.time())
 	for key in keys:
-		var at := camera_position(f.display_relative(key,origin_id))
+		if preview:
+			# A missing future sample must never leave a live hull at a future time.
+			continue
+		var p: Vector3 = f.display_relative(key,origin_id)
+		if replay:
+			p = model.review.event_position(key,model.plot.anchor if model.plot.valid else origin_id)
+			if model.plot.valid:
+				p += plot_origin
+			if not p.is_finite():
+				continue
+		var at := camera_position(p)
 		var v := projection*at
 		if v.z>=-.05:
 			continue
@@ -517,7 +570,7 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 		align_live()
 	else:
 		align_practice()
-	var port: bool = model.mode==2 and model.port_view and not model.live
+	var port: bool = model.port_view and not model.live
 	if not port and span<2.5 and (not model.live or model.feed.metric):
 		# A narrow lens keeps the eye outside the mating rims during extreme zoom.
 		var ratio := minf(1.0,span/2.5)

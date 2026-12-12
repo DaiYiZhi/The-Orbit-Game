@@ -1,6 +1,6 @@
 # 并行性能代码审查
 
-后续实现已把交会的空间筛选和候选精确查询迁到同一个原生 Jolt 进程，每步用一份二进制帧交换数据。Dashboard 的旧格式输出也改为从 FP64 位姿一次计算引力与轨道，并在 C++ 生成动态 JSON 字段。下文保留迁移前版本及诊断原型的实测数字；当前 C++ 版本尚未重测。[原生空间筛选](../src/native/jolt_consumer/encounter_sweep.h) · [原生显示编码](../src/native/jolt_consumer/flight_core/display_json.cpp)
+后续实现已把交会的空间筛选和候选精确查询迁到同一个原生 Jolt 进程，每步用一份二进制帧交换数据。实况网关的 JSON 输出也改为从 FP64 位姿一次计算引力与轨道，并在 C++ 生成动态 JSON 字段。下文保留迁移前版本及诊断原型的实测数字；当前 C++ 版本尚未重测。[原生空间筛选](../src/native/jolt_consumer/encounter_sweep.h) · [原生显示编码](../src/native/jolt_consumer/flight_core/display_json.cpp)
 
 以下判断针对 Godot 交会、原生轨道与 Web 数据链。表中既有测量来自 `f49940e` 对应的 Release，同一台机器有 16 个可用逻辑 CPU。标为待测的部分是代码级候选。
 
@@ -10,14 +10,13 @@
 |---|---|---|
 | 1．多个独立机动方案 | 同一冻结快照上，每个候选方案独立恢复 IAS15 状态。16 个六小时方案，暖态整批串行 105.80 ms，2/4 进程为 62.20/33.51 ms。当前编辑器的隔离 worker 服务于可取消的单请求。 | 确实有批量需求时复用有上限的进程池。每项返回完整轨迹，按快照和请求代际验收。单开一个进程为 116.69 ms，需分开测冷启动、单请求延迟和批吞吐。[预测 worker](../src/cde2/maneuvers/preview.py) · [取消与请求队列](../src/cde2/maneuvers/service.py) |
 | 2．Rail 外力回调，待测 | 在同一个 IAS15 工作区中，由调用者先执行一次 `rail.sample(sim->t)`。外层粒子循环的每艘船只写自己的加速度，可以按连续粒子区间分块。两条 Rail 力回调都需要覆盖。 | 保留每艘船的内层引力源累加顺序。各块本地记录错误，汇合后由调用者更新错误状态、继续点火回调。按船数×引力源数测启用门槛，使用常驻原生线程。已有外层分组并行时只启用一层，`GroupPool::run` 持锁等待所有任务，嵌套使用同一池会互等。[外力内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [线程池](../src/native/jolt_consumer/flight_core/groups.h) |
-| 3．Web 显示诊断，待测 | 原生 `cde2_fc_display` 按目标天体读同一帧，每个目标独占输出矩阵的一行。先减少数据打包，再测按连续目标区间分片。 | 比较完整的发布到收包延迟，同时计入锁等待、Python/C++ 转换和输出复制。只给原生循环计时无法衡量浏览器收到数据的时间。[原生显示内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [Python 调用边界](../src/cde2/dashboard/native.py) |
+| 3．Web 显示诊断，待测 | 原生 `cde2_fc_display` 按目标天体读同一帧，每个目标独占输出矩阵的一行。先减少数据打包，再测按连续目标区间分片。 | 比较完整的发布到收包延迟，同时计入锁等待、Python/C++ 转换和输出复制。只给原生循环计时无法衡量浏览器收到数据的时间。[原生显示内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [Python 调用边界](../src/cde2/gateway/native.py) |
 | 4．Streamer 采样与 Jolt 传输，待测 | `accepted_window` 须在下次推进前读出当前轨迹；整批 FP64 帧装入独立数组之后，socket 写入可和下一步计算重叠。 | 只有测出写阻塞才引入有界、可靠的单写者队列，保留缓冲区所有权。目录、seek、采样、机动端点、结束帧依序交付，丢连接与队列满须传回生产者。[封存和打包](../src/cde2/streams/jolt_output.py) · [同步套接字写入](../src/cde2/streams/binary.py) |
 
 ## 为什么增加线程有时更慢
 
 - **Rail 拆组放大了每步固定工作。** `GroupSession` 为各组维护独立的 NativeContext 和 Rail 采样状态。每次共同推进前依次保存全部组的事务检查点，Python 层逐船、逐字段经 ctypes 同步父子状态，再逐组匹配点火记录。128 船、单引力源、一小时预测时，检查点 12→1,536，Rail 求值 1,223→140,798；分组的 1/4 线程虽从 51.01 降到 45.47 ms，默认单工作区只用 14.48 ms。优先解决重复采样、按粒子索引反查 ID 和批量状态同步；所有组成功才提交的回滚合同需要保留。[组同步与回写](../src/cde2/maneuvers/groups.py) · [串行事务准备](../src/native/jolt_consumer/flight_core/groups.h)
-- **Dashboard 让所有订阅者等待旧格式转换。** `broadcast` 在共享锁里执行 `legacy_kinematics`。该函数先将 FP64 行转换为列表和字典，再分别请求引力与轨道；原生路径分别打包输入并分配输出。普通富化路径已经支持一次 `compute_frame` 同时返回两项。28 个引力源和 1,024 艘船的真实 TCP→WebSocket 对照中，两现代客户端的主客户端 P95 为 2.52 ms；加入旧格式客户端后为 17.26 ms，锁内整段转换为 14.82 ms。先复用一次批量调用，再评估将兼容转换移出共享锁；需重验目录版本、重连首帧与事件顺序。[锁区](../src/cde2/dashboard/server.py) · [兼容转换](../src/cde2/dashboard/state_wire.py) · [现有批量调用](../src/cde2/dashboard/__main__.py)
-- **浏览器 Worker 仍在重建相同数据。** `updateKinematicDiagnostics` 按主参考计算轨道，`buildDisplayTableMaps` 又按显示参考计算；两者参考和版本相同时可以复用。viewer 帧还会重建 ID、分组和视觉属性，浮点缓冲已可转移，这些普通 JS 对象仍需跨线程克隆。先按目录、视觉和参考系版本缓存，再按表格/导出是否订阅决定何时计算。拆第二个 Worker 还应测克隆字节和落后版本数。这项尚无生产单/双 Worker 的配对实测。[表格与 viewer 发布](../src/frontend/src/workers/streamStore.worker.ts)
+- **Dashboard 让所有订阅者等待旧格式转换。** `broadcast` 在共享锁里执行 `legacy_kinematics`。该函数先将 FP64 行转换为列表和字典，再分别请求引力与轨道；原生路径分别打包输入并分配输出。普通富化路径已经支持一次 `compute_frame` 同时返回两项。28 个引力源和 1,024 艘船的真实 TCP→WebSocket 对照中，两现代客户端的主客户端 P95 为 2.52 ms；加入旧格式客户端后为 17.26 ms，锁内整段转换为 14.82 ms。先复用一次批量调用，再评估将兼容转换移出共享锁；需重验目录版本、重连首帧与事件顺序。[锁区](../src/cde2/gateway/server.py) · [兼容转换](../src/cde2/gateway/state_wire.py) · [现有批量调用](../src/cde2/gateway/__main__.py)
 - **Godot 本机飞行**使用带帧确认的 KIN1 传输，暂停且状态未变时不重复发送位姿。参见[本机会话](../src/cde2/game/flight_session.py)和[客户端接收](../src/frontend/godot/flight/stream.gd)。下文的旧交会客户端数据仅供历史比较。
 - **兼容版 Rail 未来轨迹在每次请求中创建线程池。** 动态体分块各拷一份，Python RK4 路径中，各块还要为同一批时刻重复取步首、中点和步末的 Rail 状态。先共享只读采样并测原生批处理，再决定是否复用线程池。使用原生动态预测进程的默认路径不经过这个兼容分支。[未来轨迹分块与后端选择](../src/cde2/streams/rails.py)
 - **Jolt 只有部分阶段利用工作线程。** TCP 消费者仍在调用线程上写姿态、搜扫掠候选和归并事件。接触回调共用一个受互斥锁保护的容器。千船 128 次接触、384 帧的实测中，后台线程从 1 增至 4，总 CPU 增约 60%，整批墙钟 162.82→169.37 ms。锁竞争在该次总耗时中所占比例尚未分测。应先分段计时；若并行密集窄相，使用不可变端点、块内私有结果和帧末确定性归并。[接触回调和帧循环](../src/native/jolt_consumer/JoltConsumer.cpp)

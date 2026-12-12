@@ -3,14 +3,13 @@ const Geo = preload("res://flight/geometry.gd")
 const Cube = preload("res://flight/cube.gd")
 const Near = preload("res://flight/proximity.gd")
 const CYAN := Color("#edf0ed")
-const AMBER := Color("#ff753d")
-const DIM := Color("#9ec3d3")
+const AMBER := Color("#ff995b")
+const DIM := Color("#bcc6d0")
 const DEG := PI/180
 signal edited
 signal picked(id: String)
 signal actions(ids: Array, at: Vector2, right: bool)
 signal cursor_changed
-signal aimed(direction: Vector3)
 var origin := Vector2.ZERO
 var button_down := 0
 var double_press := false
@@ -22,7 +21,6 @@ var sensitivity := 1.
 var instant := false
 var hovered := ""
 var node_hits := []
-var align_point := Vector2.INF
 const Sampling = preload("res://flight/sampling.gd")
 const Solar = preload("res://flight/solar.gd")
 var model
@@ -30,6 +28,7 @@ var planner
 var gizmo = preload("res://flight/node_gizmo.gd").new()
 var cube = Cube.new()
 var near = preload("res://flight/chart.gd").new()
+var sky = preload("res://flight/sky.gd").new()
 var overlay := Control.new()
 var guide_switch := Button.new()
 var show_guide_switch := true
@@ -44,9 +43,10 @@ var focus := ""
 var hits := {}
 var controls := {}
 var grabbed := ""
-var cameras := {}
+var track_pair := false
+var follow_axes := Basis.IDENTITY
+var follow_origin := ""
 var miniature = Near.new()
-var current_view := ""
 var last_pose := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 var pair_zoom := 1.
 var pick_cells := {}
@@ -58,10 +58,14 @@ const MAX_COUNTS := 32
 func _ready() -> void:
 	clip_contents = true
 	mouse_exited.connect(release_hover)
+	mouse_exited.connect(sky.clear_pointer)
+	get_window().focus_exited.connect(cancel_pointer)
 	mouse_default_cursor_shape = Control.CURSOR_DRAG
 	resized.connect(func(): refresh.call_deferred())
 	add_child(near)
 	near.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(sky)
+	sky.setup(self)
 	add_child(miniature)
 	miniature.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	miniature.offset_left = -188
@@ -90,7 +94,7 @@ func _ready() -> void:
 	guide_switch.offset_bottom = 228
 	guide_switch.focus_mode = Control.FOCUS_NONE
 	set_guides(0)
-	guide_switch.tooltip_text = "按当前状态计算绕主星的瞬时椭圆，切换全部、关注或关闭。\n浅蓝亮线是数值预测，勾选列表中的轨迹可查看时间。"
+	guide_switch.tooltip_text = "按当前状态计算绕主星的瞬时椭圆，切换全部、关注或关闭。\n亮线是数值预测，勾选列表中的轨迹可查看时间。"
 	guide_switch.pressed.connect(cycle_guides)
 	guide_switch.hide()
 
@@ -105,39 +109,16 @@ func cycle_guides() -> void:
 	refresh()
 
 
-func switch_view() -> void:
-	# Preserve the map view when returning from the sky or a close inspection.
-	near.frame_pair = model.mode==2
-	var key := "%s:%s:%s" % [model.live,model.instance,model.mode]
-	if key != current_view:
-		if current_view != "":
-			cameras[current_view] = [camera,zoom,pan,span,focus]
-		current_view = key
-		grabbed = ""
-		if cameras.has(key):
-			var c: Array = cameras[key]
-			camera = c[0]
-			zoom = c[1]
-			pan = c[2]
-			span = c[3]
-			goal = span
-			focus = c[4]
-		else:
-			home()
-	refresh()
-
-
 func home(initial_pair_zoom := 1., redraw := true) -> void:
 	zoom = 1.0
 	pan = Vector2.ZERO
 	focus = ""
+	follow_origin = ""
 	near.model = model
-	near.frame_pair = model.mode==2
+	near.frame_pair = track_pair and model.pair_ready()
 	pair_zoom = initial_pair_zoom
-	if model.mode == 1:
-		camera = model.body() if not model.live or not model.attitude(model.subject()).is_empty() else Geo.pose(model.axes(),-20,5,7)
-	elif model.mode==2 and (not model.live or model.pair_ready()):
-		camera = model.axes()*Geo.look(Vector3(1,.38,.39),Vector3.UP,Vector3.BACK)
+	if near.frame_pair:
+		camera = Geo.look(Vector3(1,.38,.39),Vector3.UP,Vector3.BACK)
 		span = near.pair_extent()*pair_zoom
 	else:
 		camera = Geo.look(Vector3(.68,-.5,.94),Vector3.BACK,Vector3.UP)
@@ -152,9 +133,8 @@ func home(initial_pair_zoom := 1., redraw := true) -> void:
 
 
 func fly(height: float, key := "") -> void:
-	if model.mode==1:
-		return
 	external()
+	follow_origin = ""
 	focus = key
 	pan = Vector2.ZERO
 	goal = maxf(height,minimum())
@@ -170,7 +150,7 @@ func minimum() -> float:
 
 
 func remember_view() -> void:
-	history.append([focus,camera,pan,span])
+	history.append([focus,camera,pan,span,goal,near.frame_pair,follow_origin,follow_axes])
 	if history.size()>16:
 		history.pop_front()
 
@@ -186,8 +166,10 @@ func previous_view() -> void:
 	camera = old[1]
 	pan = old[2]
 	span = old[3]
-	goal = span
-	near.frame_pair = false
+	goal = old[4]
+	near.frame_pair = old[5]
+	follow_origin = old[6]
+	follow_axes = old[7]
 	refresh()
 
 
@@ -216,13 +198,22 @@ func frame_orbit(id: String) -> void:
 
 
 func locate_node() -> void:
-	if not planner.visible or not planner.handles or model.mode!=0:
+	if not planner.visible or not planner.handles or model.port_view:
 		return
 	var node: Dictionary = planner.nodes[planner.focus_index]
 	var feed = model.feed
 	var preview: bool = not planner.draft_tracks.is_empty()
 	var tracks: Dictionary = planner.draft_tracks if preview else feed.tracks
-	var t: float = planner.node_times.get(node.id,feed.clock+node.start_s)
+	var t: float = planner.node_times.get(node.id,feed.clock+planner.library.delay+node.start_s)
+	if model.plot.valid:
+		var q: PackedFloat64Array = model.plot.sample(model,planner.pilot,t,"left","draft" if preview else "base")
+		if q.is_empty() or (planner.focus_index>0 and not planner.node_times.has(node.id)):
+			model.notice.emit("缺少这个时刻的相对轨迹，请先完整预览")
+			return
+		remember_view()
+		near.frame_pair = false
+		fly(maxf(50.,Vector3(q[0],q[1],q[2]).length()*3.6),model.plot.anchor)
+		return
 	var sample := Sampling.relative(tracks,planner.pilot,model.reference,t,"left",
 			1. if preview else feed.scale,feed.inertial_shift)
 	if sample.is_empty() or (planner.focus_index>0 and not planner.node_times.has(node.id)):
@@ -240,14 +231,19 @@ func locate_node() -> void:
 
 func go_to(place: String) -> void:
 	near.model = model
-	near.frame_pair = place=="pair"
+	if place=="pair" and model.live and not model.pair_ready():
+		model.notice.emit("请先选择本船和比较船")
+		return
+	if place in ["all","pair","port"]:
+		remember_view()
+	near.frame_pair = place=="pair" and model.live
 	match place:
 		"all":
-			remember_view()
 			fly(near.full_extent(),"sun" if model.live and model.feed.slots.has("sun") else "")
 		"earth": fly(1.15e9)
 		"orbit": fly(near.local_extent(model.selected if model.live else ""))
-		"pair": fly(near.pair_extent())
+		"pair":
+			fly(near.pair_extent())
 		"port":
 			external()
 			camera = Geo.look(model.port_frame.x,model.port_frame.y,model.port_frame.z)
@@ -255,7 +251,7 @@ func go_to(place: String) -> void:
 
 
 func _process(dt: float) -> void:
-	if model == null or model.mode==1 or span<=0 or goal<=0 or span==goal:
+	if model == null or span<=0 or goal<=0 or span==goal:
 		return
 	var remaining := log(goal/span)
 	var step := minf(absf(remaining),minf(14.0,absf(remaining)*12.0)*dt)
@@ -267,15 +263,7 @@ func _process(dt: float) -> void:
 
 
 func locate() -> void:
-	if model.mode==1:
-		var v: Vector3 = -model.body().z if model.edit_pose else model.burn_world()
-		if not v.is_zero_approx():
-			camera = Geo.look(-v,model.axes().z,model.axes().y)
-	elif model.mode==2 and not model.live:
-		model.port_view = true
-		zoom = 1
-		edited.emit()
-	elif not model.live:
+	if not model.live:
 		go_to("pair")
 	elif model.feed.ready and model.selected!="":
 		focus_on(model.selected)
@@ -283,7 +271,7 @@ func locate() -> void:
 
 
 func external() -> void:
-	if model.mode == 2 and model.port_view:
+	if model.port_view:
 		model.port_view = false
 		camera = exterior_view
 		zoom = 1
@@ -292,7 +280,7 @@ func external() -> void:
 
 func snap(dir: Vector3) -> void:
 	external()
-	var frame: Basis = model.axes()
+	var frame: Basis = model.plot.axes if model.plot.valid else model.axes()
 	var up := frame.y*signf(dir.z) if absf(dir.z)>.999 else frame.z
 	camera = Geo.look(frame*dir,up,frame.x)
 	refresh()
@@ -306,9 +294,9 @@ func turn(delta: Vector2) -> void:
 
 
 func magnify(factor: float) -> void:
-	if model.mode==1 or (model.mode==2 and model.port_view):
+	if model.port_view:
 		zoom = clampf(zoom*factor,.45,7)
-	elif model.fleet and model.mode==2 and near.frame_pair and model.pair_ready():
+	elif track_pair and near.frame_pair and model.pair_ready():
 		pair_zoom = clampf(pair_zoom/factor,.05,50.)
 		goal = near.pair_extent()*pair_zoom
 		if instant:
@@ -327,15 +315,23 @@ func magnify(factor: float) -> void:
 
 
 func refresh() -> void:
-	if not is_node_ready() or model == null:
+	if not is_node_ready() or model == null or not is_visible_in_tree():
 		return
 	var ready: bool = not model.live or model.feed.ready
-	guide_switch.visible = ready and show_guide_switch and model.local() and model.mode==0
-	var port: bool = model.mode==2 and model.port_view and not model.live
+	guide_switch.visible = ready and show_guide_switch and model.local() and not model.plot.active()
+	var port: bool = model.port_view and not model.live
 	near.model = model
-	near.visible = model.mode!=1 and ready
+	near.visible = ready
 	if near.visible:
-		if model.fleet and model.mode==2 and near.frame_pair and model.pair_ready():
+		if model.live:
+			model.plot.sync(model)
+			if follow_origin!="":
+				if model.plot.valid and follow_origin==model.plot.anchor:
+					camera = (model.plot.axes*follow_axes.transposed()*camera).orthonormalized()
+					follow_axes = model.plot.axes
+				else:
+					follow_origin = ""
+		if track_pair and near.frame_pair and model.pair_ready():
 			goal = near.pair_extent()*pair_zoom
 			if span<=0. or instant:
 				span = goal
@@ -347,17 +343,21 @@ func refresh() -> void:
 			camera = model.body()
 		else:
 			exterior_view = camera
+		near.pair_only = track_pair and near.frame_pair
+		near.planner = planner
 		near.present(model,camera,span,pan,focus,zoom)
-	miniature.visible = ready and not port and (not model.live or not model.attitude(model.subject()).is_empty())
+	if sky.visible:
+		sky.refresh()
+	miniature.visible = ready and not port and not (model.plot.active() and is_finite(model.review.time())) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
 	if miniature.visible:
 		var pose: Basis = model.body()
 		if pose != last_pose or last_view != camera:
 			last_pose = pose
 			last_view = camera
 			miniature.show_attitude(pose,pose)
-	cube.axes = model.axes()
+	cube.axes = model.plot.axes if model.plot.valid else model.axes()
 	cube.camera = camera
-	cube.orbital = model.mode!=2 and not model.inertial and model.node_frame().determinant()>.5
+	cube.orbital = model.plot.rotating if model.plot.valid else (not model.port_view and not model.inertial and model.node_frame().determinant()>.5)
 	cube.queue_redraw()
 	queue_redraw()
 	overlay.queue_redraw()
@@ -371,49 +371,6 @@ func caption(p: Vector2, s: String, color := DIM, font_size := 13, centered := f
 	out.draw_string(get_theme_default_font(),p-shift,s,align,300,font_size,color)
 
 
-func focal() -> float:
-	if model.mode==1:
-		return minf(size.y*.78,size.x*.425)*zoom
-	return near.pixels if near.visible else size.y*1.37
-
-
-func sky_point(v: Vector3) -> Vector2:
-	var q := camera.transposed()*v
-	if q.z>=-.035:
-		return Vector2.INF
-	return size*.5+Vector2(q.x,-q.y)*focal()/(-q.z)
-
-
-func sky_ray(p: Vector2) -> Vector3:
-	var q := (p-size*.5)/focal()
-	return camera*Vector3(q.x,-q.y,-1).normalized()
-
-
-func grid_line(frame: Basis, angle: int, longitude: bool) -> void:
-	var limit := 90 if longitude else 180
-	var col := Color("#34546b") if angle%90==0 else Color("#21364e")
-	if not longitude and angle==0:
-		col = Color("#548e9b")
-	if model.mode==0:
-		col.a = .46
-	var line := PackedVector2Array()
-	for i in range(-limit,limit+1,3):
-		var az := (angle if longitude else i)*DEG
-		var el := (i if longitude else angle)*DEG
-		var p := sky_point(frame*Vector3(sin(az)*cos(el),cos(az)*cos(el),sin(el)))
-		if p.is_finite():
-			line.append(p)
-		elif not line.is_empty():
-			if line.size()>1:
-				draw_polyline(line,col,1.,true)
-			line.clear()
-		if longitude and i==0 and model.mode==1 and get_rect_local().has_point(p):
-			caption(p+Vector2(0,21),"%d°"%angle,DIM,11,true)
-
-	if line.size()>1:
-		draw_polyline(line,col,1.,true)
-
-
 func get_rect_local() -> Rect2:
 	return Rect2(Vector2.ZERO,size)
 
@@ -423,21 +380,9 @@ func _draw() -> void:
 	controls.clear()
 	if not model or size.x<2:
 		return
-	draw_rect(get_rect_local(),Color("#090c0e"))
-	if model.grid and model.mode==1:
-		var b: Basis = model.axes()
-		for a in range(-180,180,15):
-			grid_line(b,a,true)
-		for a in range(-75,76,15):
-			grid_line(b,a,false)
+	draw_rect(get_rect_local(),Color("#05070a"))
 	if model.live and not model.feed.ready:
 		caption(size*.5,"正在连接会话…",DIM,17,true)
-		return
-	match model.mode:
-		1: draw_sky()
-		2:
-			if model.live and not model.pair_ready():
-				caption(size*.5,"需要两艘有米制状态的飞船 · 可切换月轨练习",DIM,16,true)
 
 
 func draw_overlay() -> void:
@@ -446,7 +391,14 @@ func draw_overlay() -> void:
 	if miniature.visible:
 		var center: Vector2 = miniature.position+miniature.size*.5
 		caption(center+Vector2(0,75),"尾视   ↑ 舰背    右舷 →",CYAN,13,true,overlay)
-		if model.live and model.pair_ready() and model.review.event_frame.is_empty():
+		var event: Dictionary = model.review.event_frame
+		if event.get("kind","")=="hit" and event.get("body_id","")==model.subject():
+			var faces := {"port":Vector2.LEFT,"starboard":Vector2.RIGHT,"dorsal":Vector2.UP,"ventral":Vector2.DOWN}
+			var face: String = event.get("hit_face","")
+			if faces.has(face):
+				var hit: Vector2 = center+faces[face]*45.
+				overlay.draw_arc(hit,9,0,TAU,5,AMBER,2.,true)
+		if model.live and model.pair_ready() and event.is_empty() and not is_finite(model.review.time()):
 			var local: Vector3 = model.body().transposed()*model.feed.display_relative(model.partner,model.subject()).normalized()
 			var p := center+Vector2(local.x,-local.y)*42.
 			overlay.draw_arc(p,6,0,TAU,5,AMBER,1.8,true)
@@ -454,7 +406,7 @@ func draw_overlay() -> void:
 		return
 	if not model.port_view or model.live:
 		draw_map_labels()
-	if model.mode!=2:
+	if not model.docking:
 		return
 	var mid := size*.5
 	if not model.live and model.port_view:
@@ -472,12 +424,12 @@ func draw_overlay() -> void:
 		caption(Vector2(mid.x,size.y-32),"＋ 本船轴线      ◇ 目标接口中心",DIM,13,true,overlay)
 	if not model.live:
 		var p: Vector3 = model.tip()
-		var center := Vector2(98,size.y-128) if model.port_view else Vector2(size.x-105,size.y-154)
+		var center := Vector2(98,size.y-150)
 		var range_m := maxf(.005,Vector2(p.x,p.y).length()*1.25)
 		range_m = pow(2,ceil(log(range_m)/log(2)))
-		overlay.draw_rect(Rect2(center-Vector2(80,90),Vector2(160,176)),Color("#0c1929dc"))
+		overlay.draw_rect(Rect2(center-Vector2(80,90),Vector2(160,176)),Color("#080c10ed"))
 		for i in range(1,5):
-			overlay.draw_arc(center,i*14,0,TAU,64,Color("#44637c"),1,true)
+			overlay.draw_arc(center,i*14,0,TAU,64,Color("#596270"),1,true)
 		for dir in [Vector2.RIGHT,Vector2.UP]:
 			overlay.draw_line(center-dir*62,center+dir*62,DIM,1)
 		var spot := center+Vector2(p.x,-p.y)*56/range_m
@@ -502,18 +454,17 @@ func draw_map_labels() -> void:
 		draw_scene()
 		return
 	var anchors: Dictionary = near.labels
-	var own_key: String = model.selected if model.live else "@own"
-	var other: String = model.partner if model.live else "@target"
+	var own_key := "@own"
+	var other := "@target"
 	var pin: Vector2 = anchors.get(own_key,{}).get("pos",Vector2.INF)
-	var boxes := [Rect2(0,0,206,196),Rect2(size.x-156,0,156,196)]
-	var m: bool = not model.live or model.feed.metric
+	var boxes := [Rect2(0,0,206,68),Rect2(size.x-156,0,156,196)]
 	var bar := pow(10,floor(log(maxf(1e-24,span*136/size.y))/log(10)))
 	if bar*size.y/span<28.0:
 		bar *= 2
 	var base := Vector2(size.x-150,size.y-22)
 	overlay.draw_line(base,base+Vector2(bar*size.y/span,0),DIM,1.8)
-	caption(base-Vector2(0,7),Solar.distance(bar,m),DIM,12,false,overlay)
-	caption(Vector2(size.x*.5,size.y-21),"视野高度   "+Solar.distance(span,m),DIM,13,true,overlay)
+	caption(base-Vector2(0,7),Solar.distance(bar,true),DIM,12,false,overlay)
+	caption(Vector2(size.x*.5,size.y-21),"视野高度   "+Solar.distance(span,true),DIM,13,true,overlay)
 	for key in anchors:
 		var item: Dictionary = anchors[key]
 		var q: Vector2 = item.pos
@@ -525,7 +476,7 @@ func draw_map_labels() -> void:
 			overlay.draw_circle(q,4 if key=="sun" else 2,c,true,-1,true)
 		if key==own_key or (key==other and pin.distance_to(q)<30):
 			continue
-		if not model.live and not item.ship and not Solar.NAMES.has(key) and span>2e10:
+		if not item.ship and not Solar.NAMES.has(key) and span>2e10:
 			continue
 		var pos := q+Vector2(9,15)
 		if item.radius>36:
@@ -550,8 +501,7 @@ func draw_map_labels() -> void:
 	if near.node_pos.is_finite():
 		var node: Vector2 = near.anchor(near.node_pos)
 		if get_rect_local().has_point(node) and pin.distance_to(node)>12:
-			if not model.live:
-				controls.node = node
+			controls.node = node
 			mark(node,"N01  +%d s"%model.offset,AMBER,Vector2(29,36))
 			var v: Vector3 = camera.transposed()*model.burn_world()
 			var end: Vector2 = node+Vector2(v.x,-v.y)*(.28*model.delta+38)
@@ -563,89 +513,6 @@ func draw_map_labels() -> void:
 					mark(ap,"远月点  %.0f km"%(model.example.ap/1000),AMBER,Vector2(16,-30))
 
 
-func draw_sky() -> void:
-	var frame: Basis = model.axes()
-	var mid := size*.5
-	var names := ["径向外","顺轨","法向","径向内","逆轨","负法向"]
-	var r: Vector3 = model.feed.display_relative(model.subject(),model.reference) if model.live else Geo.orbit(model.offset).x*Geo.RADIUS
-	var radius: float = model.radius(model.reference) if model.live else Geo.MOON
-	if radius>0 and r.length()>radius:
-		var normal := -r.normalized()
-		var side := normal.cross(Vector3.UP if absf(normal.y)<.98 else Vector3.RIGHT).normalized()
-		var edge := normal.rotated(side,asin(radius/r.length()))
-		var last := Vector2.INF
-		for i in 241:
-			var limb := sky_point(edge.rotated(normal,i*TAU/240))
-			if limb.is_finite() and last.is_finite():
-				draw_line(last,limb,Color("#8398b5"),1.2,true)
-			last = limb
-	if model.inertial or model.node_frame().determinant()<.5:
-		names = ["+X","+Y","+Z","−X","−Y","−Z"]
-	for i in 6:
-		var point := sky_point(frame[i%3]*(1 if i<3 else -1))
-		if get_rect_local().has_point(point):
-			draw_arc(point,7,0,TAU,24,DIM,1.1,true)
-			draw_circle(point,2.5,DIM)
-			caption(point+Vector2(14,-12),names[i])
-	align_point = Vector2.INF
-	if model.live:
-		var subject: String = model.subject()
-		var view := camera.transposed()
-		var sky_scale := focal()
-		var rect := get_rect_local()
-		var dots := PackedVector2Array()
-		for id in model.feed.order:
-			if id==subject:
-				continue
-			var direction: Vector3 = view*model.feed.display_relative(id,subject).normalized()
-			if direction.z>=-.035:
-				continue
-			var q := mid+Vector2(direction.x,-direction.y)*sky_scale/(-direction.z)
-			if rect.has_point(q):
-				if model.fleet:
-					dots.append(q-Vector2(1.5,0.))
-					dots.append(q+Vector2(1.5,0.))
-				else:
-					draw_circle(q,2,DIM)
-				if id==model.partner:
-					caption(q+Vector2(6,15),model.label(id))
-		if not dots.is_empty():
-			draw_multiline(dots,DIM,2.)
-		var pair: Dictionary = model.feed.frame.get("proximity",{})
-		if pair.get("compatible",false) and model.partner==model.feed.frame.get("target",""):
-			align_point = sky_point(Vector3(pair.align_direction[0],pair.align_direction[1],pair.align_direction[2]))
-			if get_rect_local().has_point(align_point):
-				draw_arc(align_point,24,0,TAU,36,DIM,2,true)
-				caption(align_point+Vector2(32,5),"接口配平")
-		if model.attitude(model.subject()).is_empty():
-			caption(Vector2(mid.x,size.y-45),"姿态未知 · 观察模式",DIM,15,true)
-			return
-	var body: Basis = model.body()
-	var nose := sky_point(-body.z)
-	var aim := -body.z
-	if model.live:
-		aim = -model.basis_for(model.subject(),"goal").z if model.pending_point=="" else model.pending_direction
-	var goal_point := sky_point(aim)
-	if get_rect_local().has_point(nose):
-		draw_arc(nose,14,0,TAU,5,CYAN,2,true)
-		var up := sky_point(-body.z+body.y*.02)
-		if up.is_finite():
-			draw_line(nose,nose+nose.direction_to(up)*36,CYAN,1.8,true)
-	else:
-		caption(Vector2(mid.x,size.y-68),"舰首在视野外 · F 定位",DIM,14,true)
-	if get_rect_local().has_point(goal_point):
-		for d in [-1,1]:
-			var p := goal_point+Vector2(18*d,0)
-			draw_line(p-Vector2(0,13),p+Vector2(0,13),AMBER,2)
-			for j in [-1,1]:
-				draw_line(p+Vector2(0,13*j),p+Vector2(-7*d,13*j),AMBER,2)
-	var angle := rad_to_deg(aim.angle_to(-body.z))
-	if angle>.01:
-		if nose.is_finite() and goal_point.is_finite():
-			draw_dashed_line(nose,goal_point,DIM,1.3,5,true)
-		caption(Vector2(mid.x,size.y-45),"目标方向   /   剩余 %.2f°"%angle,AMBER,16,true)
-
-
 func draw_scene() -> void:
 	boxes_for_hits.clear()
 	node_hits.clear()
@@ -654,7 +521,7 @@ func draw_scene() -> void:
 	large_disks.clear()
 	var used := {}
 	var dots := PackedVector2Array()
-	var shift: PackedFloat64Array = near.reference_shift
+	var shift: PackedFloat64Array = model.plot.zero_shift if model.plot.active() else near.reference_shift
 	var review = model.review
 	var important := [model.pilot,model.partner,model.selected,hovered,focus]
 	var crowded: bool = model.fleet
@@ -663,11 +530,18 @@ func draw_scene() -> void:
 	var base := Vector2(24,size.y-27)
 	overlay.draw_line(base,base+Vector2(bar*size.y/span,0),DIM,2)
 	caption(base-Vector2(0,9),Solar.distance(bar,model.feed.metric),DIM,13,false,overlay)
+	if model.plot.valid:
+		near.geometry.annotate(self)
 	for key in near.labels:
 		var item: Dictionary = near.labels[key]
 		var p: Vector2 = item.pos
 		var priority: bool = key in important
-		var col := AMBER if key==model.pilot else (CYAN if priority else DIM)
+		var col := AMBER if key==model.pilot else (Color("#8ad6ff") if key==model.partner else CYAN if priority else DIM)
+		var marker := 2.6 if priority else 1.9
+		if not model.local():
+			col = model.visual_color(key,"geometry_color",col)
+			var meta: Dictionary = model.feed.bodies.get(key,{}).get("visual",{})
+			marker = clampf(meta.get("icon_size_px",marker*2.),3.,96.)*.5
 		hits[key] = p
 		var bucket := Vector2i(p/30.)
 		if not pick_cells.has(bucket):
@@ -688,10 +562,10 @@ func draw_scene() -> void:
 			elif reviewing:
 				overlay.draw_rect(Rect2(p-Vector2.ONE*2,Vector2.ONE*4),Color(col,.48))
 			else:
-				overlay.draw_circle(p,2.6 if priority else 1.9,col,true,-1,true)
+				overlay.draw_circle(p,marker,col,true,-1,true)
 		if priority and item.radius<15:
 			overlay.draw_arc(p,9,0,TAU,5,col,1.6,true)
-		if item.ship and (priority or item.radius>2.) and model.mode!=2 and model.attitude(key).has("q"):
+		if item.ship and (priority or item.radius>2.) and not model.docking and model.attitude(key).has("q"):
 			var pose: Basis = model.basis_for(key)
 			var heading: Vector3 = camera.transposed()*-pose.z
 			var end := p+Vector2(heading.x,-heading.y)*maxf(18,item.radius*1.25)
@@ -718,6 +592,9 @@ func draw_scene() -> void:
 			counts += 1
 			if counts>=MAX_COUNTS:
 				break
+	if not review.event_frame.is_empty():
+		gizmo.hits.clear()
+		return
 	for n in review.nodes:
 		if n.get("body_id",model.pilot) != model.pilot:
 			continue
@@ -725,9 +602,9 @@ func draw_scene() -> void:
 			if not n.has("time_s"):
 				continue
 			var t: float = n.time_s+edge
-			var sample := Sampling.relative(review.draft,model.pilot,model.reference,t,"left",1.,model.feed.inertial_shift)
-			if not sample.is_empty():
-				var p: Vector2 = near.anchor(Sampling.translated(sample,[],1.,shift))
+			var point: Vector3 = near.sample_point(model.pilot,t,"left","draft")
+			if point.is_finite():
+				var p: Vector2 = near.anchor(point)
 				if get_rect_local().has_point(p):
 					node_hits.append({"time":t,"point":p,"branch":"draft","id":model.pilot,"lap":0})
 					mark(p,n.get("node_id","节点")+(" 结束" if edge>0 else ""),AMBER,Vector2(-30,35))
@@ -736,13 +613,13 @@ func draw_scene() -> void:
 	if is_finite(review.time()):
 		var samples: Dictionary = review.sample_scene(model,review.branch,review.time(),shift)
 		for id in samples:
-			var p: Vector2 = near.anchor(samples[id].p)
+			var p: Vector2 = near.track_anchor(samples[id].p)
 			if get_rect_local().has_point(p):
 				var big: bool = id in important or review.watched.has(id)
 				overlay.draw_arc(p,7 if big else 3,0,TAU,18,AMBER if big else DIM,1.5,true)
 				if big:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
-		caption(Vector2(size.x*.5,38),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,"草稿" if review.branch=="draft" else "原轨迹","前" if review.side=="left" else "后"],AMBER,15,true,overlay)
+		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,"草稿" if review.branch=="draft" else "原轨迹","前" if review.side=="left" else "后"],AMBER,15,true,overlay)
 	if planner:
 		gizmo.paint(self,planner)
 
@@ -778,14 +655,21 @@ func objects_at(p: Vector2, disk := true) -> Array:
 
 func find_time(p: Vector2, dragging := false) -> bool:
 	var review = model.review
+	if not review.event_frame.is_empty():
+		return false
 	var result := []
 	for node in node_hits:
+		if dragging and (node.id!=review.sticky.get("id") or node.branch!=review.sticky.get("branch")):
+			continue
 		if p.distance_to(node.point)<13.:
 			result.append(node)
 	if result.is_empty():
 		if not dragging and not objects_at(p,false).is_empty():
 			return false
-		result = Sampling.pick(near.pick_paths,p,near.anchor,review.sticky,24. if dragging else 7.)
+		var paths: Array = near.pick_paths
+		if dragging:
+			paths = paths.filter(func(g): return g.id==review.sticky.get("id") and g.branch==review.sticky.get("branch"))
+		result = Sampling.pick(paths,p,near.track_anchor,review.sticky,24. if dragging else 7.)
 	if result.is_empty():
 		return false
 	review.hover = result[0].time
@@ -799,10 +683,30 @@ func find_time(p: Vector2, dragging := false) -> bool:
 
 
 func release_hover() -> void:
-	if model and is_finite(model.review.hover):
+	if model and grabbed!="time" and is_finite(model.review.hover):
 		model.review.leave()
 		cursor_changed.emit()
 		overlay.queue_redraw()
+
+
+func cancel_pointer() -> void:
+	sky.clear_pointer()
+	if grabbed=="handle":
+		gizmo.finish(true)
+	grabbed = ""
+	release_hover()
+
+
+func sky_modifier(held: bool) -> void:
+	if not sky.visible:
+		return
+	if held and grabbed=="":
+		release_hover()
+		if not sky.cursor.is_finite() and get_viewport().gui_get_hovered_control()==self:
+			sky.cursor = get_local_mouse_position()
+	if not held and grabbed=="snap":
+		grabbed = ""
+	sky.preview(sky.cursor,held and grabbed=="")
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -824,14 +728,20 @@ func _gui_input(e: InputEvent) -> void:
 			moved = false
 			button_down = e.button_index
 			double_press = e.double_click
-			grabbed = "rotate" if model.mode==1 or button_down==MOUSE_BUTTON_LEFT else "pan"
-			if model.mode==0 and button_down==MOUSE_BUTTON_LEFT:
+			grabbed = "rotate" if button_down==MOUSE_BUTTON_LEFT else "pan"
+			if button_down==MOUSE_BUTTON_LEFT and (not model.port_view or sky.visible):
 				if model.live and planner and planner.visible and gizmo.start(origin):
 					grabbed = "handle"
+				elif sky.visible and e.alt_pressed:
+					release_hover()
+					grabbed = "snap"
+					sky.preview(origin,true)
 				elif model.live and find_time(origin):
 					grabbed = "time"
 				elif not model.live and controls.has("node") and origin.distance_to(controls.node)<20:
 					grabbed = "node"
+				elif sky.visible:
+					grabbed = "sky"
 			return
 		if grabbed=="" or e.button_index!=button_down:
 			return
@@ -847,18 +757,14 @@ func _gui_input(e: InputEvent) -> void:
 			return
 		if moved or origin.distance_to(e.position)>5 or button_down==MOUSE_BUTTON_MIDDLE:
 			return
-		if model.mode==1:
-			if button_down==MOUSE_BUTTON_LEFT:
-				var v := sky_ray(e.position)
-				var align := align_point.is_finite() and align_point.distance_to(e.position)<24
-				if align:
-					v = sky_ray(align_point)
-				model.command_direction(v,align)
-				aimed.emit(v)
-				edited.emit()
-				refresh()
+		if gesture=="snap":
+			if sky.visible and e.alt_pressed:
+				sky.point(e.position,true)
 			return
 		var ids := objects_at(e.position)
+		if gesture=="sky" and sky.visible and ids.is_empty() and not double_press and sky.can_aim():
+			sky.point(e.position,false)
+			return
 		if model.live and (ids.size()>1 or button_down==MOUSE_BUTTON_RIGHT):
 			actions.emit(ids,e.global_position,button_down==MOUSE_BUTTON_RIGHT)
 		elif double_press and not ids.is_empty():
@@ -878,7 +784,13 @@ func _gui_input(e: InputEvent) -> void:
 			return
 		if e.button_mask==0:
 			grabbed = ""
-			if model.live and model.mode==0:
+			if sky.visible:
+				if e.alt_pressed:
+					release_hover()
+				sky.preview(e.position,e.alt_pressed)
+				if e.alt_pressed:
+					return
+			if model.live:
 				var ids := objects_at(e.position,false)
 				var key := str(ids.front()) if not ids.is_empty() else ""
 				if hovered!=key:
@@ -893,7 +805,11 @@ func _gui_input(e: InputEvent) -> void:
 		if not moved:
 			return
 		match grabbed:
-			"rotate": turn(e.relative)
+			"rotate","sky","snap":
+				if sky.visible:
+					sky.clear_pointer()
+				turn(e.relative)
+				return
 			"pan": pan += e.relative
 			"time":
 				find_time(e.position,true)

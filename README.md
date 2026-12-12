@@ -1,9 +1,8 @@
 # CDE2 Web
 
-CDE2 Web is the Windows + WSL2 workspace for the CDE2 browser dashboard and
-local orbital/physics runtime. It combines a Vue 3/Three.js dashboard, REBOUND
-propagation, a native Jolt collision pipeline, and native maneuver planning
-and execution powered by vendored REBOUND IAS15.
+CDE2 runs a Godot flight interface and a local orbital simulation on Windows
+and WSL2. The Vue launcher starts flight sessions and shared streams on demand.
+REBOUND handles orbital propagation and Jolt handles physical contacts.
 
 ## Operating model
 
@@ -39,7 +38,7 @@ Run the following commands from the repository root in Windows PowerShell:
 | `doctor` | Reports Windows, WSL, Conda, dependency, installation, and port readiness; it remains usable before the project environments exist. |
 | `build` | Checks and compiles first-party code, builds Release JoltConsumer and the native maneuver runtime, then installs an immutable runnable version. It does not run tests or modify tracked source. |
 | `test` | Requires a current matching build and runs the complete release gate. `test -Quick` is only the shorter edit-loop check. |
-| `start` | Opens the installed launcher on 127.0.0.1:8787. Start Godot, shared live data or the browser demo on demand. Keep the foreground session open for cleanup. |
+| `start` | Opens the installed launcher on 127.0.0.1:8787. Start Godot, shared live data or the Jolt physics demo on demand. Keep the foreground session open for cleanup. |
 | `stop` | Idempotently stops only processes proven to belong to this checkout/run; unknown port owners are never killed. |
 | `package` | From a clean checkout at one exact SemVer tag, rebuilds and tests before creating a deterministic local source release. It does not publish remotely. |
 
@@ -56,8 +55,8 @@ and dependency provisioning.
 
 | Path | Ownership |
 |---|---|
-| `src/cde2/` | First-party Python Dashboard, Operator, streams, runtime helpers, and native maneuvers |
-| `src/frontend/` | First-party Vue 3, TypeScript, Pinia, and Three.js frontend |
+| `src/cde2/` | Python stream gateway, Operator, streams, runtime helpers, and native maneuvers |
+| `src/frontend/` | Godot flight project and Vue 3 / TypeScript launcher |
 | `src/native/` | First-party native integration code, including JoltConsumer |
 | `third_party/` | Vendored REBOUND, REBOUNDx, and Jolt source; upstream ephemeris authority |
 | `tests/` | Unit, integration, contract, native, Windows, and frontend tests |

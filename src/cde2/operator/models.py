@@ -71,13 +71,13 @@ class RuntimeConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class DashboardConfig:
+class GatewayConfig:
     source: str = "listen"
     listen_host: str = "127.0.0.1"
     listen_port: int = 7777
     connect_endpoint: str = "127.0.0.1:7777"
-    replay_path: str = "examples/replays/dashboard_sample.jsonl"
-    web_port: int = 8788
+    replay_path: str = "examples/replays/gateway_sample.jsonl"
+    port: int = 8788
     replay_speed: float = 1.0
     gravity_constant: float | None = 1.0
     control_targets: tuple[str, ...] = ("127.0.0.1:7778", "127.0.0.1:7779")
@@ -169,7 +169,7 @@ class EphemerisConfig:
 class OperatorConfig:
     runtime_profile: str = "wsl"
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
-    dashboard: DashboardConfig = field(default_factory=DashboardConfig)
+    gateway: GatewayConfig = field(default_factory=GatewayConfig)
     streamer: StreamerConfig = field(default_factory=StreamerConfig)
     jolt: JoltConfig = field(default_factory=JoltConfig)
     ephemeris: EphemerisConfig = field(default_factory=EphemerisConfig)
@@ -182,16 +182,16 @@ class OperatorConfig:
                 "outputFps": _json_number(self.runtime.output_fps),
                 "paused": self.runtime.paused,
             },
-            "dashboard": {
-                "source": self.dashboard.source,
-                "listenHost": self.dashboard.listen_host,
-                "listenPort": str(self.dashboard.listen_port),
-                "connectEndpoint": self.dashboard.connect_endpoint,
-                "replayPath": self.dashboard.replay_path,
-                "webPort": str(self.dashboard.web_port),
-                "replaySpeed": _json_number(self.dashboard.replay_speed),
-                "gravityConstant": "" if self.dashboard.gravity_constant is None else _json_number(self.dashboard.gravity_constant),
-                "controlTargets": list(self.dashboard.control_targets),
+            "gateway": {
+                "source": self.gateway.source,
+                "listenHost": self.gateway.listen_host,
+                "listenPort": str(self.gateway.listen_port),
+                "connectEndpoint": self.gateway.connect_endpoint,
+                "replayPath": self.gateway.replay_path,
+                "port": str(self.gateway.port),
+                "replaySpeed": _json_number(self.gateway.replay_speed),
+                "gravityConstant": "" if self.gateway.gravity_constant is None else _json_number(self.gateway.gravity_constant),
+                "controlTargets": list(self.gateway.control_targets),
             },
             "streamer": {
                 "source": self.streamer.source,
@@ -287,9 +287,8 @@ def default_config(root: Path) -> OperatorConfig:
 
 
 class _Reader:
-    def __init__(self, value: Any, defaults: OperatorConfig) -> None:
+    def __init__(self, value: Any) -> None:
         self.data = value if isinstance(value, Mapping) else {}
-        self.defaults = defaults
         self.issues: list[ValidationIssue] = []
         if not isinstance(value, Mapping):
             self.issue("config", "type", "config must be an object")
@@ -392,16 +391,11 @@ class _Reader:
 
     def texts(self, section: Mapping[str, Any], key: str, default: tuple[str, ...], path: str) -> tuple[str, ...]:
         value = section.get(key, list(default))
-        if isinstance(value, str):
-            # Accept legacy semicolon/newline lists at the API edge, then normalize.
-            parts = value.replace("\n", ";").split(";")
-        elif isinstance(value, (list, tuple)):
-            parts = value
-        else:
+        if not isinstance(value, (list, tuple)):
             self.issue(path, "type", f"{path} must be an array of text")
             return default
         output: list[str] = []
-        for index, part in enumerate(parts):
+        for index, part in enumerate(value):
             if not isinstance(part, str):
                 self.issue(f"{path}[{index}]", "type", "list item must be text")
                 continue
@@ -412,9 +406,11 @@ class _Reader:
 
 def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[ValidationIssue, ...]]:
     defaults = default_config(root)
-    r = _Reader(value, defaults)
+    r = _Reader(value)
+    if "dashboard" in r.data:
+        r.issue("dashboard", "unknown", "use gateway for live stream settings")
     runtime = r.section("runtime")
-    dashboard = r.section("dashboard")
+    gateway = r.section("gateway")
     streamer = r.section("streamer")
     future = streamer.get("future", {})
     if not isinstance(future, Mapping):
@@ -422,7 +418,6 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
         future = {}
     jolt = r.section("jolt")
     ephemeris = r.section("ephemeris")
-    legacy_ephemeris = bool(ephemeris) and "railInterpolation" not in ephemeris
 
     cfg = OperatorConfig(
         runtime_profile=r.choice(
@@ -437,16 +432,16 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
             output_fps=r.number(runtime, "outputFps", defaults.runtime.output_fps, "runtime.outputFps", positive=True),
             paused=r.boolean(runtime, "paused", defaults.runtime.paused, "runtime.paused"),
         ),
-        dashboard=DashboardConfig(
-            source=r.choice(dashboard, "source", defaults.dashboard.source, "dashboard.source", ("listen", "connect", "replay")),
-            listen_host=r.text(dashboard, "listenHost", defaults.dashboard.listen_host, "dashboard.listenHost"),
-            listen_port=r.integer(dashboard, "listenPort", defaults.dashboard.listen_port, "dashboard.listenPort", minimum=1, maximum=65535),
-            connect_endpoint=r.text(dashboard, "connectEndpoint", defaults.dashboard.connect_endpoint, "dashboard.connectEndpoint"),
-            replay_path=r.text(dashboard, "replayPath", defaults.dashboard.replay_path, "dashboard.replayPath"),
-            web_port=r.integer(dashboard, "webPort", defaults.dashboard.web_port, "dashboard.webPort", minimum=1, maximum=65535),
-            replay_speed=r.number(dashboard, "replaySpeed", defaults.dashboard.replay_speed, "dashboard.replaySpeed", positive=True),
-            gravity_constant=r.optional_number(dashboard, "gravityConstant", defaults.dashboard.gravity_constant, "dashboard.gravityConstant"),
-            control_targets=r.texts(dashboard, "controlTargets", defaults.dashboard.control_targets, "dashboard.controlTargets"),
+        gateway=GatewayConfig(
+            source=r.choice(gateway, "source", defaults.gateway.source, "gateway.source", ("listen", "connect", "replay")),
+            listen_host=r.text(gateway, "listenHost", defaults.gateway.listen_host, "gateway.listenHost"),
+            listen_port=r.integer(gateway, "listenPort", defaults.gateway.listen_port, "gateway.listenPort", minimum=1, maximum=65535),
+            connect_endpoint=r.text(gateway, "connectEndpoint", defaults.gateway.connect_endpoint, "gateway.connectEndpoint"),
+            replay_path=r.text(gateway, "replayPath", defaults.gateway.replay_path, "gateway.replayPath"),
+            port=r.integer(gateway, "port", defaults.gateway.port, "gateway.port", minimum=1, maximum=65535),
+            replay_speed=r.number(gateway, "replaySpeed", defaults.gateway.replay_speed, "gateway.replaySpeed", positive=True),
+            gravity_constant=r.optional_number(gateway, "gravityConstant", defaults.gateway.gravity_constant, "gateway.gravityConstant"),
+            control_targets=r.texts(gateway, "controlTargets", defaults.gateway.control_targets, "gateway.controlTargets"),
         ),
         streamer=StreamerConfig(
             source=r.choice(streamer, "source", defaults.streamer.source, "streamer.source", ("rebound", "rails", "sim_core")),
@@ -516,31 +511,31 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
             rails_output_path=r.text(ephemeris, "railsOutputPath", defaults.ephemeris.rails_output_path, "ephemeris.railsOutputPath"),
             write_rails=r.boolean(ephemeris, "writeRails", defaults.ephemeris.write_rails, "ephemeris.writeRails"),
             duration_days=r.number(ephemeris, "durationDays", defaults.ephemeris.duration_days, "ephemeris.durationDays", minimum=0),
-            sample_dt_hours=r.number(ephemeris, "sampleDtHours", 1.0 if legacy_ephemeris else defaults.ephemeris.sample_dt_hours, "ephemeris.sampleDtHours", positive=True),
+            sample_dt_hours=r.number(ephemeris, "sampleDtHours", defaults.ephemeris.sample_dt_hours, "ephemeris.sampleDtHours", positive=True),
             rails_units=r.choice(ephemeris, "railsUnits", defaults.ephemeris.rails_units, "ephemeris.railsUnits", ("cm", "m", "km")),
             # Pre-P4 saved configurations have no policy field. Preserve their
             # semantics; changing an existing configuration uses the UI preset.
-            rail_interpolation=r.choice(ephemeris, "railInterpolation", "linear-v1" if legacy_ephemeris else defaults.ephemeris.rail_interpolation,
+            rail_interpolation=r.choice(ephemeris, "railInterpolation", defaults.ephemeris.rail_interpolation,
                                         "ephemeris.railInterpolation", ("linear-v1", "hermite-v1")),
             move_to_com=r.boolean(ephemeris, "moveToCom", defaults.ephemeris.move_to_com, "ephemeris.moveToCom"),
         ),
     )
 
-    if cfg.dashboard.source == "listen" and not cfg.dashboard.listen_host:
-        r.issue("dashboard.listenHost", "required", "dashboard.listenHost is required in listen mode")
-    elif cfg.dashboard.source == "listen" and not _is_loopback_host(cfg.dashboard.listen_host):
-        r.issue("dashboard.listenHost", "loopback", "dashboard.listenHost must be loopback-only")
-    if cfg.dashboard.source == "connect" and not _valid_endpoint(cfg.dashboard.connect_endpoint):
-        r.issue("dashboard.connectEndpoint", "endpoint", "dashboard.connectEndpoint must be host:port")
-    elif cfg.dashboard.source == "connect" and not _is_loopback_endpoint(cfg.dashboard.connect_endpoint):
-        r.issue("dashboard.connectEndpoint", "loopback", "dashboard.connectEndpoint must be loopback-only")
-    if cfg.dashboard.source == "replay" and not cfg.dashboard.replay_path:
-        r.issue("dashboard.replayPath", "required", "dashboard.replayPath is required in replay mode")
-    for index, target in enumerate(cfg.dashboard.control_targets):
+    if cfg.gateway.source == "listen" and not cfg.gateway.listen_host:
+        r.issue("gateway.listenHost", "required", "gateway.listenHost is required in listen mode")
+    elif cfg.gateway.source == "listen" and not _is_loopback_host(cfg.gateway.listen_host):
+        r.issue("gateway.listenHost", "loopback", "gateway.listenHost must be loopback-only")
+    if cfg.gateway.source == "connect" and not _valid_endpoint(cfg.gateway.connect_endpoint):
+        r.issue("gateway.connectEndpoint", "endpoint", "gateway.connectEndpoint must be host:port")
+    elif cfg.gateway.source == "connect" and not _is_loopback_endpoint(cfg.gateway.connect_endpoint):
+        r.issue("gateway.connectEndpoint", "loopback", "gateway.connectEndpoint must be loopback-only")
+    if cfg.gateway.source == "replay" and not cfg.gateway.replay_path:
+        r.issue("gateway.replayPath", "required", "gateway.replayPath is required in replay mode")
+    for index, target in enumerate(cfg.gateway.control_targets):
         if not _valid_endpoint(target):
-            r.issue(f"dashboard.controlTargets[{index}]", "endpoint", "control target must be host:port")
+            r.issue(f"gateway.controlTargets[{index}]", "endpoint", "control target must be host:port")
         elif not _is_loopback_endpoint(target):
-            r.issue(f"dashboard.controlTargets[{index}]", "loopback", "control target must be loopback-only")
+            r.issue(f"gateway.controlTargets[{index}]", "loopback", "control target must be loopback-only")
     if cfg.streamer.source == "rebound" and not cfg.streamer.input_path:
         r.issue("streamer.inputPath", "required", "streamer.inputPath is required for REBOUND")
     sim_rail = cfg.streamer.source == "sim_core" and cfg.streamer.sim_use_rails
@@ -564,7 +559,7 @@ def parse_config(value: Any, root: Path) -> tuple[OperatorConfig, tuple[Validati
         r.issue("jolt.railsPath", "required", "jolt.railsPath is required in rails mode")
     if cfg.runtime_profile == "wsl":
         wsl_paths = {
-            "dashboard.replayPath": cfg.dashboard.replay_path,
+            "gateway.replayPath": cfg.gateway.replay_path,
             "streamer.inputPath": cfg.streamer.input_path,
             "streamer.railsPath": cfg.streamer.rails_path,
             "streamer.outputPath": cfg.streamer.output_path,
@@ -634,10 +629,10 @@ def portable_path(value: str, root: Path) -> str:
 
 def portable_config(config: OperatorConfig, root: Path) -> OperatorConfig:
     """Normalize all path-bearing fields for durable config persistence."""
-    s, j, e, d = config.streamer, config.jolt, config.ephemeris, config.dashboard
+    s, j, e, d = config.streamer, config.jolt, config.ephemeris, config.gateway
     return dataclasses.replace(
         config,
-        dashboard=dataclasses.replace(d, replay_path=portable_path(d.replay_path, root)),
+        gateway=dataclasses.replace(d, replay_path=portable_path(d.replay_path, root)),
         streamer=dataclasses.replace(
             s,
             input_path=portable_path(s.input_path, root),

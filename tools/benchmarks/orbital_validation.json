@@ -1,6 +1,6 @@
 {
   "schema": "cde2.orbital-validation-profile.v1",
-  "frozen": "2026-10-13",
+  "frozen": "2026-12-13",
   "policy": {
     "production": "vendored IAS15, unchanged epsilon and default linear-v1 Rail",
     "reference": "independent high precision analytic and heyoka Taylor; no runtime adoption",
@@ -24,8 +24,6 @@
         {"id": "equivalent-coordinates", "kind": "equivalence", "horizon_s": 3600, "transform": "combined"},
         {"id": "joint-128x32", "kind": "capacity", "category": "capacity", "crafts": 128, "sources": 32, "horizon_s": 86400, "samples": 64, "oracle": "heyoka", "reference_crafts": 1, "reference_samples": 33},
         {"id": "display-128x8192", "kind": "capacity", "category": "capacity", "crafts": 128, "sources": 7, "horizon_s": 12000, "samples": 8192, "oracle": "heyoka", "reference_crafts": 1, "reference_samples": 33},
-        {"id": "browser-burst", "kind": "browser_open_loop", "category": "browser", "duration_s": 10, "rate_hz": 10, "horizon_s": 12000, "samples": 8192, "crafts": 2, "rail_sources": 7, "drain_timeout_s": 30},
-        {"id": "browser-stable", "kind": "browser_open_loop", "category": "browser", "duration_s": 10, "rate_hz": 10, "horizon_s": 12000, "samples": 8192, "crafts": 2, "rail_sources": 7, "reconnect": false, "drain_timeout_s": 30},
         {"id": "service-closed-loop", "kind": "service_open_loop", "category": "load", "arrival_mode": "closed_loop", "duration_s": 30, "rate_hz": 10, "horizon_s": 12000, "samples": 8192, "crafts": 2, "rail_sources": 7, "drain_timeout_s": 30},
         {"id": "live-stream-burst", "kind": "live_runtime", "category": "live", "duration_s": 10, "rate_hz": 10, "horizon_s": 12000, "samples": 1024, "crafts": 2, "drain_timeout_s": 30}
       ],

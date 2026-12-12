@@ -247,20 +247,20 @@ def test_adoption_uses_header_and_rejects_running_target(tmp_path,monkeypatch):
     assert controller.revision==1
 
 
-def test_explicit_operator_policy_and_legacy_default():
+def test_api_uses_current_default_and_explicit_operator_policy():
     from cde2.operator.models import default_config,parse_config
     from cde2.operator.commands import CommandFactory
     from tests._support import REPO_ROOT
     original=default_config(REPO_ROOT).to_dict()
     original['ephemeris'].pop('railInterpolation')
     config,issues=parse_config(original,REPO_ROOT)
-    assert not issues and config.ephemeris.rail_interpolation=='linear-v1'
-    original['ephemeris']['railInterpolation']='hermite-v1'
+    assert not issues and config.ephemeris.rail_interpolation=='hermite-v1'
+    original['ephemeris']['railInterpolation']='linear-v1'
     config,issues=parse_config(original,REPO_ROOT)
     assert not issues
     command=CommandFactory(REPO_ROOT).ephemeris(config)
     index=command.argv.index('--rail-interpolation')
-    assert command.argv[index+1]=='hermite-v1'
+    assert command.argv[index+1]=='linear-v1'
 
 
 def test_interrupted_rollback_cleanup_remains_recoverable(tmp_path,monkeypatch):

@@ -47,9 +47,23 @@ export interface ManeuverNode {
   duration_s: number;
   editable: { time: boolean; delta_v: boolean; direction: boolean };
 }
+export type TrajectoryChunk = {
+  times_s: number[];
+  sample_kinds?: number[];
+  tracks_m: Record<string, Vector3[]>;
+  velocities_m_s: Record<string, Vector3[]>;
+};
+export type TrajectoryEvent = {
+  time_s: number;
+  kind: "exact-event";
+  continuous: boolean;
+  left: Record<string, [Vector3, Vector3]>;
+  right: Record<string, [Vector3, Vector3]>;
+};
+
 export interface ManeuverPreview {
-  trajectory_chunks?: import("../domain/trajectoryChunks").TrajectoryChunk[];
-  trajectory_events?: import("../domain/trajectoryChunks").TrajectoryEvent[];
+  trajectory_chunks?: TrajectoryChunk[];
+  trajectory_events?: TrajectoryEvent[];
   sampling_kind?: string;
   authoritative_time_s?: number;
   purpose?: ManeuverPredictionPurpose;
@@ -69,26 +83,6 @@ export interface ManeuverPreview {
   timings_ms?: Record<string, number>;
 }
 export type ManeuverPredictionPurpose = "interactive" | "confirm";
-export interface ManeuverPredictionFeedback {
-  purpose: ManeuverPredictionPurpose | null;
-  phase: "idle" | "queued" | "running" | "progress" | "ready";
-  desiredRevision: number;
-  displayedRevision: number;
-  gestureActive: boolean;
-  inputToResultMs: number | null;
-  requestLatencyMs: number | null;
-}
-export interface ManeuverReference {
-  trajectory_chunks?: import("../domain/trajectoryChunks").TrajectoryChunk[];
-  trajectory_events?: import("../domain/trajectoryChunks").TrajectoryEvent[];
-  time_s: number;
-  times_s: number[];
-  tracks_m: Record<string, Vector3[]>;
-  velocities_m_s: Record<string, Vector3[]>;
-  reference_body_id: string;
-  view_reference_body_id: string;
-  before_segment_id: string;
-}
 export interface CraftManeuverState {
   entity_revision?: number;
   body_id: string;
@@ -101,15 +95,6 @@ export interface CraftManeuverState {
   thrust_n: number;
   pending_revision: number | null;
   error: string;
-}
-export interface ManeuverCapabilities {
-  enabled: boolean;
-  reason: string;
-  scene_frame: string;
-  meters_per_unit: number | null;
-  target_ids: string[];
-  reference_query?: boolean;
-  progress_protocol?: string;
 }
 export interface ManeuverEditorSnapshot {
   schema: "cde2.maneuver-editor.v1";
@@ -140,70 +125,4 @@ export interface ManeuverEditorPort {
   preview(): void;
   confirm(): void;
   abort(): void;
-}
-
-export interface ManeuverInteractionSnapshot extends ManeuverEditorSnapshot {
-  version: number;
-  online: boolean;
-  gestureOwner: string;
-  visual: boolean;
-  placementKind: "burn" | "impulse";
-  mode: "paused" | "scheduled";
-  replaceActive: boolean;
-  referenceBodyId: string;
-  viewReferenceBodyId: string;
-  reference: ManeuverReference | null;
-  referenceFresh: boolean;
-  displayPreview: ManeuverPreview | null;
-  previousDisplayPreview?: ManeuverPreview | null;
-  predictionFeedback?: ManeuverPredictionFeedback;
-  previewStale: boolean;
-  canPreview: boolean;
-  planningReady: boolean;
-  busy: boolean;
-  awaitingPause: boolean;
-  runtimeTime: number;
-  instanceId: string;
-  contextRevision: number;
-  capabilities: ManeuverCapabilities;
-  bodies: Array<{ id: string; label: string }>;
-  targets: Array<{ id: string; label: string }>;
-  currentCraft: CraftManeuverState | null;
-  active: boolean;
-  samples: number;
-  horizon: number;
-  metersToRaw: number;
-  notice: string;
-  savedPlans: Array<{ id: string; name: string; revision: number }>;
-}
-export type ManeuverEditCommand =
-  | { op: "begin" | "end" | "cancel" | "preview" | "confirm" | "abort" | "pause" | "remaining" | "save" | "list" | "focus" | "convert" }
-  | { op: "select" | "remove" | "load"; id: string }
-  | { op: "add"; time: number; kind: "burn" | "impulse" }
-  | { op: "time"; id: string; time: number }
-  | { op: "delta"; id: string; value: Vector3; reference: string }
-  | { op: "direction"; id: string; value: Vector3; reference: string }
-  | { op: "duration"; id: string; duration: number }
-  | { op: "segment"; id: string; patch: Partial<ManeuverSegment> }
-  | { op: "settings"; patch: Partial<{ name: string; body: string; reference: string; placementKind: "burn" | "impulse"; mode: "paused" | "scheduled"; effective: number; samples: number; horizon: number }> }
-  | { op: "visual"; enabled: boolean }
-  | { op: "new"; empty?: boolean }
-  | { op: "import"; plan: unknown };
-/** Async UI facade. An ACK means applied/dispatched by the owning window,
- * not accepted by the flight runtime. Tokens never leave that owner. */
-export interface ManeuverInteractionPort {
-  windowId: string;
-  snapshot(): ManeuverInteractionSnapshot;
-  subscribe(listener: (snapshot: ManeuverInteractionSnapshot) => void): () => void;
-  execute(command: ManeuverEditCommand): Promise<unknown>;
-  beginGesture(): Promise<void>;
-  endGesture(): Promise<void>;
-  cancelGesture(): Promise<void>;
-  addNode(time: number, kind: "burn" | "impulse"): Promise<string>;
-  /** Internal rendering only: large prediction arrays are shared immutable data.
-   * Consumers MUST NOT mutate these snapshots. Public snapshot/subscribe clone. */
-  readonlyState?: {
-    snapshot(): ManeuverInteractionSnapshot;
-    subscribe(listener: (snapshot: ManeuverInteractionSnapshot) => void): () => void;
-  };
 }
