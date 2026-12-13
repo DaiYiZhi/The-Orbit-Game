@@ -62,8 +62,14 @@ class FlightService(ManeuverService):
 
 
 def _requested_tracks(command):
-    return {key for key in (command["body_id"], command.get("target_body_id"), command.get("reference_body_id"),
-                            command.get("view_reference_body_id"), *command.get("watch_ids", [])[:16]) if key}
+    tracks = {key for key in (command["body_id"], command.get("target_body_id"), command.get("reference_body_id"),
+                              command.get("view_reference_body_id"), *command.get("watch_ids", [])[:16]) if key}
+    if command.get("burn_fit"):
+        # The fitted plan stores inertial directions. Keep the original RTN
+        # references for the handle even after the plan has been converted.
+        tracks.update(s["direction"]["reference_body_id"] for s in command["plan"]["segments"]
+                      if s["direction"].get("reference_body_id"))
+    return tracks
 
 
 def _publish_tracks(preview, keep):
@@ -201,6 +207,7 @@ class FlightPlanner:
         if (not self.world.paused or deadline < time.monotonic()
                 or record.get("context_revision") != self.service.context_revision
                 or packet["time_s"] != self.world.time_s
+                or (command.get("burn_fit", {}).get("mode") == "nose" and command["_frame"] != self.world.frame)
                 or (command.get("port_mm_s") and
                     (command["_frame"], command["_ports"]) != (self.world.frame, self.ports))):
             self.ready.pop(token, None)
@@ -274,6 +281,10 @@ class FlightPlanner:
             if command.get("purpose", "confirm") != "confirm" or command.get("progress_protocol"):
                 raise ValueError("本机需要完整确认预览")
             command = deepcopy(command)
+            if "burn_fit" in command:
+                if not isinstance(command["burn_fit"], dict):
+                    raise ValueError("无效点火模式")
+                command["_frame"] = self.world.frame
             if command.get("constraint"):
                 constraint = command["constraint"]
                 if not isinstance(constraint, dict) or constraint.get("target_body_id") != command.get("target_body_id"):
@@ -288,6 +299,8 @@ class FlightPlanner:
                 if command.get("effective_time_s") != self.world.time_s:
                     raise ManeuverError("stale_preview", "接口平移必须使用当前帧")
                 command["_frame"], command["_ports"] = self.world.frame, self.ports
+                if "burn_fit" in command:
+                    command["burn_fit"] = dict(mode="auto", thrust_n=self.world.bodies[body]["thrust_n"])
                 dv = self.world.translation(body, command["target_body_id"], command["port_mm_s"])
                 command["plan"]["segments"] = [impulse("translation", 0., dv, self.world.bodies[body].get("isp_s",1200.))]
             if service is self.cli and (self.cli.context_revision != self.service.context_revision
@@ -305,6 +318,10 @@ class FlightPlanner:
         owner = self.ready[token][0]
         packet = owner.handle(command, self.world.time_s)
         if packet["ok"]:
+            if name == "maneuver.commit":
+                self.world.nose_plans = {entry for entry in self.world.nose_plans if entry[0] != body}
+            if preview["preview"].get("burn_fit", {}).get("mode") == "nose":
+                self.world.nose_plans.add((body, preview["plan_id"], preview["revision"]))
             self._changed(owner)
             packet["accepted_nodes"] = [n["node_id"] for n in preview["preview"]["nodes"]
                                          if n["body_id"] == body and n["plan_id"] == preview["plan_id"]
@@ -356,10 +373,13 @@ class FlightPlanner:
         try:
             report = item.task.result()
             preview = packet["preview"]
-            _publish_tracks(preview, _requested_tracks(command))
+            _publish_tracks(preview, _requested_tracks(item.original))
+            if fit := preview.get("burn_fit"):
+                _publish_tracks(fit["ideal"], _requested_tracks(item.original))
             packet["review"] = report
             if not report["failures"]:
                 if (not self.world.paused or packet["time_s"] != self.world.time_s
+                        or (command.get("burn_fit", {}).get("mode") == "nose" and command["_frame"] != self.world.frame)
                         or (command.get("port_mm_s") and
                             (command["_frame"], command["_ports"]) != (self.world.frame, self.ports))):
                     raise ManeuverError("stale_preview", "预览期间接口或时钟已变化")

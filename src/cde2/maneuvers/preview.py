@@ -807,9 +807,13 @@ def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dic
                 elif future_format is not None and future_format["binary"] and initial.get("rail_future_frames"):
                     value = _adaptive_future(initial, request, cache, check_active)
                 else:
-                    value = calculate(initial, request, cache=cache, array_output=True,
-                                      on_progress=progress if incremental and not review_flight else None, incremental=incremental,
-                                      check_active=check_active if generation is not None else None)
+                    if request.get("burn_fit") and request.get("command") == "maneuver.preview":
+                        from .burn_fit import fit
+                        value = fit(initial, request, cache, check_active)
+                    else:
+                        value = calculate(initial, request, cache=cache, array_output=True,
+                                          on_progress=progress if incremental and not review_flight else None, incremental=incremental,
+                                          check_active=check_active if generation is not None else None)
                     if review_flight:
                         from cde2.game.flight_review import select_review_tracks
                         check_active()

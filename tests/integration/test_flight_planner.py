@@ -2,6 +2,7 @@
 from contextlib import closing
 import time
 
+import numpy as np
 import pytest
 
 from cde2.game.flight_planner import FlightPlanner, sample_preview
@@ -112,6 +113,24 @@ def choose(planner, terminal, clearance):
                 return min((c for c in cells if c["status"] == "estimate"), key=lambda c: c["delta_v_m_s"])
         time.sleep(.002)
     pytest.fail("window scan timeout")
+
+
+def test_powered_flyby_reports_ideal_velocity_error_separately_from_arrival_constraints():
+    with closing(FlightWorld()) as world, closing(FlightPlanner(world)) as planner:
+        chosen = choose(planner, None, 5000.)
+        arrival = chosen["arrival_s"]
+        result = preview(planner, chosen["segments"], constraint=chosen["constraint"],
+                         target_body_id="SC-64", horizon_s=arrival+120.,
+                         burn_fit=dict(mode="auto", thrust_n=120000.))
+        assert result.get("preview_token"), result.get("error", result.get("review"))
+        trajectory = result["preview"]
+        fitted = trajectory["burn_fit"]
+        assert result["review"]["speed_error_m_s"] is None
+        assert fitted["comparison_s"] == arrival
+        difference = np.subtract(sample_preview(trajectory, "SC-37", arrival, "right"),
+                                 sample_preview(fitted["ideal"], "SC-37", arrival, "right"))
+        assert fitted["velocity_error_m_s"] > 0.
+        assert fitted["velocity_error_m_s"] == pytest.approx(np.linalg.norm(difference[3:]), abs=.0001)
 
 
 @pytest.mark.parametrize("velocity,distance", [([0.,0.,0.],1000.), (None,5000.), (None,0.)])

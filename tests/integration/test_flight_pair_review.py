@@ -84,6 +84,33 @@ def _future(world):
 
 
 @pytest.mark.parametrize("own,target", [PAIR, PAIR[::-1]])
+def test_powered_port_translation_carries_both_differential_tracks(formation, own, target):
+    planner, _ = formation
+    world = planner.world
+    result = _preview(planner, "finite", own, [], target_body_id=target, port_mm_s=[0., 0., 1.],
+                      burn_fit=dict(mode="auto", thrust_n=1.))
+    preview = result["preview"]
+    fit = preview["burn_fit"]
+    burn, = fit["plan"]["segments"]
+    assert burn["kind"] == "burn" and burn["id"] == "translation"
+    assert burn["thrust_curve"][0]["thrust_n"] == world.bodies[own]["thrust_n"]
+    assert burn["start_s"] == 0 and burn["duration_s"] == pytest.approx(.0001)
+    assert sample_pair_preview(fit["ideal"], 0., "right")[4] == pytest.approx(.001)
+    assert sample_pair_preview(preview, 0., "right")[4] == 0.
+    assert sample_pair_preview(preview, burn["duration_s"], "right")[4] == pytest.approx(.001)
+    hit = result["review"]["contact"]
+    assert hit["shapes"] == ["A1", "A1"] and hit["time_s"] == pytest.approx(.20005, abs=.0001)
+    _commit(planner, result)
+    with pytest.raises(ValueError, match="translation"):
+        world.arm_lock(own, target)
+    world.step(burn["duration_s"])
+    world.arm_lock(own, target)
+    world.step(.4)
+    assert world.locked[own] == target
+    assert world.events[0]["time_s"] == pytest.approx(hit["time_s"], abs=.0001)
+
+
+@pytest.mark.parametrize("own,target", [PAIR, PAIR[::-1]])
 def test_submillimetre_preview_contact_and_locked_tracks(formation, own, target):
     planner, _ = formation
     world = planner.world

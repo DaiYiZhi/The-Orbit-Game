@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from fractions import Fraction
 import math
 import time
@@ -15,7 +16,7 @@ from cde2.maneuvers.preview import restore
 from cde2.streams.rail_table import RailTable
 from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts
-from .flight_attitude import axes, pointing
+from .flight_attitude import axes, nose_direction, pointing
 from .flight_levels import deploy, level_file, scene_index
 from .flight_planner import FlightService
 
@@ -53,6 +54,7 @@ class FlightWorld:
         self.changed_poses = set()
         self.locked = {}
         self.allowed = set()
+        self.nose_plans = set()
         self._stopped = False
         self.jolt = None
         self._prediction_jolt = None
@@ -62,6 +64,7 @@ class FlightWorld:
         self.session_id = self.service.instance_id
         try:
             self.bodies, ships, self._attitudes = deploy(scene, self.table)
+            self.service.attitude_for_burn = self._attitudes.__getitem__
             self.inertial_origin = self._rail_tangent(scene["primary"], 0., 0)
             args = SimpleNamespace(_maneuver_service=self.service, rail_grouping="single-v1")
             runtime = RailDrivenReboundRuntime(self.table, args, ships, 0., inertial_origin=self.inertial_origin)
@@ -193,14 +196,52 @@ class FlightWorld:
             goal = pointing(pose.q, direction)
         else:
             raise ValueError("Specify one direction or one target quaternion")
+        steered = False
+        if self.nose_plans:
+            updated = deepcopy(pose)
+            updated.command(goal, sequence)
+            steered = self._steer_burn(body_id, updated)
         pose.command(goal, sequence)
-        if self.bodies[body_id]["port"]:
+        if self.bodies[body_id]["port"] or steered:
             # Even an ordinary burn preview reviews the swept docking ports.
             self.service.invalidate()
         self.changed_poses.add(body_id)
         self.frame += 1
         self._emit("point", bodies=[body_id], q=pose.q.tolist(), goal=pose.goal.tolist())
         return pose.packet()
+
+    def _steer_burn(self, body, pose):
+        """Follow manual steering without changing burn timing or fuel."""
+        flight = self.flight
+        execution = flight.executions.get(body)
+        if not execution or execution.status not in ("scheduled", "running"):
+            return
+        changes = []
+        for epoch, plan in [(execution.start_time_s, execution.plan), flight.replacements.get(body, (0., None))]:
+            if plan is None or (body, plan.id, plan.revision) not in self.nose_plans:
+                continue
+            segments = []
+            for s in plan.segments:
+                if epoch+s.end_s > self.time_s:
+                    direction = nose_direction(pose, epoch+s.start_s-self.time_s, s.duration_s, s.direction)
+                    s = replace(s, direction=direction)
+                segments.append(s)
+            revised = replace(plan, segments=tuple(segments))
+            revised.validate_times(epoch)
+            changes.append((epoch, revised))
+        if not changes:
+            return
+        for epoch, plan in changes:
+            if plan.revision == execution.plan.revision:
+                execution.plan = plan
+                if body in flight._forces:
+                    flight._forces[body] = execution.active(self.time_s)
+                    flight._reset_forces = True
+            else:
+                flight.replacements[body] = epoch, plan
+        flight.rebind()
+        self.motion_revision += 1
+        return True
 
     def _ports(self, own, target):
         a, b = self.bodies[own]["port"], self.bodies[target]["port"]

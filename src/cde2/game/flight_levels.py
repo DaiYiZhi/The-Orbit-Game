@@ -304,7 +304,7 @@ def deploy(scene, table):
     if (port["normal"] != [0, 0, -1] or port["up"] != [0, 1, 0] or port["position_m"][:2] != [0, 0]
             or not port["id"] or not -port["position_m"][2] > specs["docking_radius_m"]
             or not all(math.isfinite(n) and n > 0 for n in (
-                specs["turn_deg_s"], specs["isp_s"], specs["radius_m"], specs["docking_radius_m"],
+                specs["turn_deg_s"], specs["isp_s"], specs["thrust_n"], specs["radius_m"], specs["docking_radius_m"],
                 port["radius_m"], -port["position_m"][2], *scene["capture"].values()))):
         raise ValueError("Invalid flight hardware")
     bodies, ships, attitudes = {}, [], {}
@@ -370,7 +370,8 @@ def deploy(scene, table):
             q = product(rotation([0., 0., 1.], math.radians(pair["tilt_deg"])), q)
         attitudes[key] = Attitude(q, specs["turn_deg_s"])
         bodies[key] = dict(id=key, name=name, radius=radius, extent=extent, primary=primary,
-                           mu=0., ship=True, port=ship_port, index=len(bodies), isp_s=specs["isp_s"])
+                           mu=0., ship=True, port=ship_port, index=len(bodies), isp_s=specs["isp_s"],
+                           thrust_n=specs["thrust_n"])
         ships.append(dict(body_id=key, source_index=bodies[key]["index"], state=state, t0=0,
                           tags=dict(maneuver_dry_mass_kg=specs["dry_mass_kg"],
                                     maneuver_fuel_mass_kg=specs["fuel_mass_kg"], primary=primary)))

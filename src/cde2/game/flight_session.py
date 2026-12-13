@@ -152,7 +152,7 @@ class FlightSession:
             bodies.append(dict(idx=idx, body_id=key, id=item["name"],
                                r=item["radius"], m=item["mu"]/6.67430e-11,
                                tags=dict(dynamic=item["ship"], primary=item.get("primary"),
-                                         port=item.get("port"), isp_s=item.get("isp_s"))))
+                                         port=item.get("port"), isp_s=item.get("isp_s"), thrust_n=item.get("thrust_n"))))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
                     axes=w.axes, inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
                     metadata_revision=1, position_scale=1., G=6.67430e-11,

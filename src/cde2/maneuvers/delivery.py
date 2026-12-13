@@ -78,7 +78,7 @@ def _write_frame(connection, payload, timeout):
 def row_metadata(value):
     """Keep the row shape stable. The v2 manifest owns the complete metadata."""
     return {**{k: v for k, v in value.items() if k not in (
-        "nodes", "crafts", "final_states", "trajectory_events", "diagnostics")},
+        "nodes", "crafts", "final_states", "trajectory_events", "diagnostics", "burn_fit")},
         "nodes": [], "crafts": [], "final_states": {}, "trajectory_events": []}
 
 

@@ -157,6 +157,8 @@ def review(world, preview, command):
     final = next(c for c in preview["crafts"] if c["body_id"] == player)
     report = dict(delta_v_m_s=sum(n["delta_v_m_s"] for n in nodes),
                   fuel_kg=craft.fuel_mass_kg-final["fuel_mass_kg"], contact=None, failures=[])
+    if "burn_fit" in preview:
+        report["delta_v_m_s"] = preview["burn_fit"]["delivered_delta_v_m_s"]
     participants = preview.pop("reviewed_body_ids", None)
     if participants is not None:
         if set(participants) != set(world.bodies):

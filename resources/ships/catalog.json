@@ -4,6 +4,7 @@
     "dry_mass_kg": 4000,
     "fuel_mass_kg": 8000,
     "isp_s": 1200,
+    "thrust_n": 120000,
     "turn_deg_s": 30,
     "radius_m": 5,
     "docking_radius_m": 14.5,

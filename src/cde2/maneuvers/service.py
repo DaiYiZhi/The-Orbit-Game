@@ -56,6 +56,7 @@ class ManeuverService:
         self.outbox: list[dict] = []
         self.event_sequence = 0
         self.event_state_update: Callable[[], dict | None] | None = None
+        self.attitude_for_burn = None
         # One wire delivery at a time: (chunk generator, command, context).
         self.delivery: tuple[Any, dict, int] | None = None
 
@@ -71,6 +72,7 @@ class ManeuverService:
                                           "target_ids": list(flight.crafts) if flight else [],
                                           "reference_query": True,
                                           "interactive_preview": True,
+                                          "burn_fit": ["auto", "nose"] if self.attitude_for_burn else ["auto"],
                                           "progress_protocol": MANIFEST_SCHEMA,
                                           "direction_modes": ["frame", "vector", "target", "curve"],
                                           "orbital_frames": ["RTN", "VNB"], "visual_nodes_schema": "cde2.maneuver-nodes.v1"}}
@@ -279,6 +281,18 @@ class ManeuverService:
                 request["work_budget_ms"] = number(command.get("work_budget_ms", 150), "work_budget_ms", minimum=1)
             if not reference and plan:
                 request["plan"] = plan.to_dict()
+                if "burn_fit" in command:
+                    options = command["burn_fit"]
+                    if (not isinstance(options, dict) or interactive or command.get("progress_protocol")
+                            or any(s.kind != "impulse" or s.delta_v_m_s <= 0 for s in plan.segments)):
+                        raise ManeuverError("invalid_plan", "轨道拟合需要完整预览和非零的脉冲节点")
+                    thrust = number(options.get("thrust_n"), "thrust_n", minimum=1.e-12)
+                    mode = options.get("mode")
+                    request["burn_fit"] = dict(mode=mode, thrust_n=thrust)
+                    if mode == "nose" and self.attitude_for_burn is not None:
+                        request["burn_fit"]["attitude"] = copy.deepcopy(self.attitude_for_burn(plan.body_id))
+                    elif mode != "auto":
+                        raise ManeuverError("invalid_plan", "当前场景不支持该点火模式")
             if reference and (self.pending or self.delivery is not None):
                 if self.waiting_reference:
                     _, _, previous, _ = self.waiting_reference
@@ -389,6 +403,15 @@ class ManeuverService:
         if (packet["ok"] and command["command"] == "maneuver.preview"
                 and job.request["purpose"] == "confirm" and packet["preview"].get("complete")):
             plan = job.request["plan"]
+            if job.request.get("burn_fit"):
+                # Never authorize the instantaneous reference. The normal
+                # review, receipt and commit all see the same powered plan.
+                fitted = packet["preview"]["burn_fit"]["plan"]
+                if (any(fitted[k] != plan[k] for k in ("body_id", "id", "revision", "scene_frame"))
+                        or [s["id"] for s in fitted["segments"]] != [s["id"] for s in plan["segments"]]
+                        or any(s["kind"] != "burn" for s in fitted["segments"])):
+                    raise ValueError("Unexpected fitted maneuver identity")
+                plan = fitted
             normalized = {**command, "plan": plan, "effective_time_s": job.request["effective_time_s"]}
             packet.update(preview_token=uuid.uuid4().hex, effective_time_s=normalized["effective_time_s"],
                           plan_id=plan["id"], revision=plan["revision"])
