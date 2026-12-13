@@ -32,6 +32,8 @@ var manual_button: Button
 var stack := VBoxContainer.new()
 var side: PanelContainer
 var nav: PanelContainer
+var point_system := OptionButton.new()
+var overview: Button
 var create_button: Button
 var pause_menu := AcceptDialog.new()
 var local_buttons := []
@@ -148,7 +150,19 @@ func _ready() -> void:
 	var views := row(navigation,4)
 	expand(button(views,"全景 H",func(): travel("all")))
 	expand(button(views,"定位 F",field.locate))
+	navigation.add_child(field.integrated_switch)
 	navigation.add_child(field.guide_switch)
+	field.integrated_switch.visibility_changed.connect(nav.reset_size)
+	navigation.add_child(point_system)
+	point_system.focus_mode = Control.FOCUS_NONE
+	point_system.fit_to_longest_item = false
+	point_system.clip_text = true
+	point_system.tooltip_text = "拉格朗日点 · 选择天体对后可在主图或名册中聚焦、设为参考系"
+	point_system.item_selected.connect(func(i): show_points(point_system.get_item_metadata(i)))
+	point_system.hide()
+	overview = button(navigation,"天体对取景",field.frame_system)
+	overview.hide()
+	feed.catalog.connect(list_systems)
 	field.guide_switch.visibility_changed.connect(nav.reset_size)
 	nav.reset_size()
 	toast = label(field,"",AMBER,14)
@@ -215,6 +229,14 @@ func _ready() -> void:
 	rail.add_child(planner)
 	frost(planner,12)
 	planner.setup(feed,func(): return model.pilot)
+	planner.preview_watch = func():
+		# A comparison or frame can be chosen after opening the editor.
+		# Reserve slots in the same preview instead of mixing forecasts.
+		var ids := []
+		for id in reference_members()+[model.partner,model.plot.anchor,model.plot.primary]+model.forecast_ids(field.focus):
+			if id!="" and id!=model.pilot and not ids.has(id) and ids.size()<16:
+				ids.append(id)
+		return ids
 	planner.take_control.connect(func(id): action("pilot",id))
 	planner.handles_changed.connect(node_edited)
 	planner.locate_node.connect(field.locate_node)
@@ -259,6 +281,7 @@ func _ready() -> void:
 
 
 func return_menu() -> void:
+	timeline.dismiss_forecast()
 	steps.reset()
 	benchmark.reset()
 	stack.hide()
@@ -300,7 +323,10 @@ func enter(id: String, run_trial := false, shared_port := 0) -> void:
 	if run_trial:
 		benchmark.begin(scene)
 	field.show_guide_switch = not run_trial
-	field.set_guides(0)
+	field.set_guides(0 if run_trial else 2)
+	field.set_context(not run_trial)
+	point_system.hide()
+	overview.hide()
 	header.visible = not benchmark.visible
 	header.get_parent().custom_minimum_size.y = 56 if benchmark.visible else 0
 	footer.get_parent().visible = not benchmark.visible
@@ -401,7 +427,7 @@ func live_update() -> void:
 			field.near.pick_paths.clear()
 			if field.grabbed=="time":
 				field.grabbed = ""
-		if feed.ready and field.focus!="" and not feed.slots.has(field.focus):
+		if feed.ready and field.focus!="" and not model.known(field.focus):
 			field.home()
 			notify("原聚焦对象已离开本局")
 		if session.first_snapshot():
@@ -488,6 +514,9 @@ func update_layers() -> void:
 	engagement.visible = model.engagement
 	lanes.visible = model.engagement
 	sky.visible = model.sky_open
+	point_system.visible = model.live and not model.engagement and not benchmark.visible and not feed.lagrange.systems.is_empty()
+	overview.visible = point_system.visible and feed.lagrange.visible_pair!=""
+	nav.reset_size()
 	dock_box.visible = model.docking and model.live
 	side.visible = not model.live or model.docking or model.engagement
 	tools.visible = not model.live
@@ -595,19 +624,60 @@ func toggle_list() -> void:
 		roster.refresh()
 
 
+func list_systems() -> void:
+	var lagrange = feed.lagrange
+	point_system.clear()
+	point_system.add_item("拉格朗日点")
+	point_system.set_item_metadata(0,"")
+	for pair in lagrange.systems:
+		var i := point_system.item_count
+		point_system.add_item(lagrange.systems[pair].name)
+		point_system.set_item_metadata(i,pair)
+		if pair==lagrange.visible_pair:
+			point_system.select(i)
+	point_system.visible = not benchmark.visible and not lagrange.systems.is_empty() and not model.engagement
+	overview.visible = point_system.visible and lagrange.systems.has(lagrange.visible_pair)
+	nav.reset_size()
+
+
+func show_points(pair: String) -> void:
+	feed.lagrange.visible_pair = pair
+	overview.visible = point_system.visible and pair!=""
+	nav.reset_size()
+	for i in point_system.item_count:
+		if point_system.get_item_metadata(i)==pair:
+			point_system.select(i)
+			break
+	if roster.visible:
+		roster.refresh()
+	field.refresh()
+	if pair!="":
+		notify(feed.lagrange.systems[pair].name+" L1–L5 · 按 Tab 可聚焦或设为参考系")
+
+
+func reference_members() -> Array:
+	var spec: Dictionary = feed.lagrange.points.get(model.reference,{})
+	return [spec.a,spec.b] if not spec.is_empty() else []
+
+
 func action(kind: String,id: String) -> void:
 	sky.queue_redraw()
-	if id!="" and not feed.slots.has(id):
+	if id!="" and not model.known(id):
 		notify("对象已离开本局")
 		return
 	if benchmark.visible:
 		model.role(kind,id)
 		display_dirty = true
 		return
+	if kind=="basis" and not model.engagement:
+		kind = "reference"
+	if feed.lagrange.points.has(id) and kind not in ["reference","focus","select"]:
+		notify("拉格朗日点可聚焦或设为显示参考系")
+		return
 	if kind=="focus":
 		field.focus_on(id)
+		timeline.update()
 	elif kind=="basis":
-		set_layer("engage",true)
 		engagement.choose(id,true)
 	elif kind=="visual":
 		edit_visual(id)
@@ -625,7 +695,7 @@ func action(kind: String,id: String) -> void:
 			engagement.roles_changed()
 		timeline.update()
 		if kind=="reference":
-			planner.set_view_reference(id)
+			planner.set_view_reference(model.physical_ref())
 		roster.update_details()
 		context_console()
 	field.refresh()
@@ -633,8 +703,8 @@ func action(kind: String,id: String) -> void:
 
 func context_console() -> void:
 	if model.local() and feed.ready:
-		var id: String = model.selected if model.selected!="" else model.pilot
-		console.context(feed.order,id,model.pilot,model.reference,model.primary(id))
+		var id: String = model.selected if feed.slots.has(model.selected) else model.pilot
+		console.context(feed.order,id,model.pilot,model.physical_ref(),model.primary(id))
 
 
 func toggle_pro() -> void:
@@ -663,8 +733,7 @@ func open_quick(other := "") -> void:
 		target = other
 	elif target=="" and model.selected!=source:
 		target = model.selected
-	planner.watch_ids = model.forecast_ids(field.focus)
-	planner.open_quick(source,target,model.reference,model.review.pinned)
+	planner.open_quick(source if feed.slots.has(source) else "",target if feed.slots.has(target) else "",model.physical_ref(),model.review.pinned)
 
 
 func open_plan() -> void:
@@ -681,8 +750,7 @@ func open_plan() -> void:
 			toggle_list()
 		return
 	roster.hide()
-	planner.watch_ids = model.forecast_ids(field.focus)
-	planner.open_manual(id,model.primary(id),model.reference,model.review.pinned)
+	planner.open_manual(id,model.primary(id),model.physical_ref(),model.review.pinned)
 
 
 func node_edited() -> void:
@@ -708,9 +776,9 @@ func cursor_changed() -> void:
 	sky.queue_redraw()
 	timeline.update()
 	if model.engagement:
+		field.refresh()
 		engagement.update()
 		lanes.queue_redraw()
-		field.refresh()
 	field.overlay.queue_redraw()
 	if model.local():
 		var id: String = planner.preview_id if model.review.branch=="draft" else ""
@@ -976,15 +1044,15 @@ func forecast() -> void:
 		notify("请先连接实况")
 		return
 	var ids: Array = model.review.watched.keys()
-	for id in [model.selected,model.reference,model.pilot,model.partner]:
+	for id in reference_members()+[model.orbit_window.body,model.orbit_window.primary,model.selected,model.reference,model.pilot,model.partner]:
 		if feed.slots.has(id) and not ids.has(id):
 			ids.append(id)
 	var params := {"future_horizon":model.horizon,"future_samples":720,
 		"future_every":maxf(1,model.horizon/24.0),"future_max_points":24000,
 		"future_priority_indices":ids.map(func(k): return int(feed.bodies[k].idx))}
 	if feed.info.has("sim_core_protocol"):
-		params.merge({"future_mode":"adaptive_turns","future_turns":1.25,
-			"future_priority_body_ids":ids,"reference_body_id":model.reference})
+		params.merge({"future_mode":"adaptive_horizon",
+			"future_priority_body_ids":ids,"reference_body_id":model.physical_ref()})
 	feed.command("future_settings",params)
 	notify("已请求所选对象的预测 · 影响所有实况订阅者")
 
@@ -1049,6 +1117,11 @@ func help() -> void:
 
 
 func _input(e: InputEvent) -> void:
+	if is_instance_valid(timeline.forecast_panel):
+		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
+			timeline.dismiss_forecast()
+			get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and e.keycode==KEY_ALT and not e.echo and not menu.visible:
 		field.sky_modifier(e.pressed and not steps.visible)
 		return
@@ -1109,7 +1182,7 @@ func _input(e: InputEvent) -> void:
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
-	if benchmark.state!="idle":
+	if benchmark.state!="idle" or is_instance_valid(timeline.forecast_panel):
 		return
 	if not e is InputEventKey or not e.pressed:
 		return

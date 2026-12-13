@@ -176,6 +176,7 @@ func begin() -> void:
 	ui.toast.hide()
 	ui.nav.hide()
 	ui.field.guide_switch.hide()
+	ui.field.integrated_switch.hide()
 	ui.field.release_hover()
 	ui.field.show_guide_switch = false
 	ui.footer.get_parent().hide()
@@ -283,6 +284,7 @@ func show_time(offset: float) -> void:
 	line.text = "回放    T+%.2f s    /    结果 T+%.2f s     ·     空格暂停，拖动查看"%[feed.display_clock,end_s]
 	ui.field.refresh()
 	ui.field.guide_switch.hide()
+	ui.field.integrated_switch.hide()
 
 
 func advance(delta: float) -> void:

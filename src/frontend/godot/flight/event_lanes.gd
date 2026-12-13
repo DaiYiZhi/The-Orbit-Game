@@ -21,7 +21,7 @@ func setup(parent) -> void:
 	backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	backdrop.show_behind_parent = true
 	backdrop.mouse_filter = MOUSE_FILTER_IGNORE
-	custom_minimum_size.y = 101.
+	custom_minimum_size.y = 120.
 	tooltip_text = "拖动当前节点调整时间 · 点记录回看 · 点未来时间预览"
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
@@ -65,15 +65,15 @@ func _draw() -> void:
 			stop = maxf(stop,time)
 	items.clear()
 	var font := get_theme_default_font()
-	for i in 4:
+	for i in 5:
 		var y := ROW*(i+.7)
-		draw_string(font,Vector2(19,y+4),["机动","射击","停火","受击"][i],HORIZONTAL_ALIGNMENT_LEFT,54.,13,ui.TEXT if i==0 else ui.DIM)
+		draw_string(font,Vector2(19,y+4),["机动","射击","停火","受击","轨迹"][i],HORIZONTAL_ALIGNMENT_LEFT,54.,13,ui.TEXT if i==0 else ui.DIM)
 		draw_line(Vector2(LEFT,y),Vector2(size.x-RIGHT,y),ui.EDGE,1.)
 	for i in 9:
 		var t := lerpf(start,stop,i/8.)
 		var x := pixel(t)
-		draw_line(Vector2(x,6.),Vector2(x,79.),Color(ui.DIM,.18))
-		draw_string(font,Vector2(x-42,94),"%.0f s"%t,HORIZONTAL_ALIGNMENT_CENTER,84.,12,ui.DIM)
+		draw_line(Vector2(x,6.),Vector2(x,98.),Color(ui.DIM,.18))
+		draw_string(font,Vector2(x-42,113),"%.0f s"%t,HORIZONTAL_ALIGNMENT_CENTER,84.,12,ui.DIM)
 	if p.visible and not p.quick and p.pilot==m.pilot:
 		for i in p.nodes.size():
 			var n: Dictionary = p.nodes[i]
@@ -87,9 +87,32 @@ func _draw() -> void:
 	for event in m.event_log:
 		if LANES.has(event.kind):
 			marker(event.time_s,LANES[event.kind],ui.AMBER if event.kind=="hit" else ui.CYAN,event)
-	draw_line(Vector2(pixel(now),3),Vector2(pixel(now),78),ui.TEXT,1.5)
+	draw_line(Vector2(pixel(now),3),Vector2(pixel(now),97),ui.TEXT,1.5)
 	if is_finite(time):
-		draw_line(Vector2(pixel(time),3),Vector2(pixel(time),78),ui.AMBER,1.6)
+		draw_line(Vector2(pixel(time),3),Vector2(pixel(time),97),ui.AMBER,1.6)
+	if m.plot.valid and ui.feed.replay.is_empty() and m.review.event_frame.is_empty():
+		var data = ui.field.near.geometry.profile
+		var y := ROW*4.7
+		if m.plot.proximity:
+			data.draw_band(self,y)
+			if not data.closest.is_empty():
+				forecast_mark(data.closest,y,data.NEAR if data.varied() else data.FAR)
+		if m.plot.crossings:
+			for hit in data.crossings:
+				forecast_mark(hit,y,ui.CYAN if hit.rising else Color("#dcbbff"))
+
+
+func forecast_mark(hit: Dictionary, y: float, color: Color) -> void:
+	if hit.time<start or hit.time>stop:
+		return
+	var at := Vector2(pixel(hit.time),y)
+	if hit.has("distance"):
+		draw_circle(at,6.,Color("#101820"))
+		draw_arc(at,5.,0.,TAU,24,color,2.,true)
+	else:
+		var d := -1. if hit.rising else 1.
+		draw_polyline(PackedVector2Array([at+Vector2(-5,-5*d),at+Vector2(0,6*d),at+Vector2(5,-5*d)]),color,2.,true)
+	items.append({"at":at,"t":hit.time,"event":{},"editable":false,"forecast":hit})
 
 
 func finish(cancel: bool) -> void:
@@ -126,7 +149,9 @@ func _gui_input(e: InputEvent) -> void:
 		if d<best:
 			hit = item
 			best = d
-	if not hit.is_empty() and not hit.event.is_empty():
+	if hit.has("forecast"):
+		ui.timeline.pin(hit.t,hit.forecast.side,hit.forecast.branch)
+	elif not hit.is_empty() and not hit.event.is_empty():
 		ui.timeline.recall(hit.event)
 	elif hit.get("editable",false) and is_instance_valid(ui.planner.handles) and ui.planner.handles.begin_drag(3):
 		held = ui.planner.handles

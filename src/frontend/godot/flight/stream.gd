@@ -9,6 +9,7 @@ signal step_sample(header: Dictionary, state: PackedFloat64Array)
 
 const Sampling = preload("res://flight/sampling.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
+var lagrange = preload("res://flight/lagrange.gd").new()
 var scene := ""
 var frame := {}
 var craft_status := {}
@@ -60,6 +61,8 @@ var sequence := 0
 
 
 func clear_state() -> void:
+	lagrange.points.clear()
+	lagrange.systems.clear()
 	craft_status.clear()
 	replay = {}
 	ready = false
@@ -512,6 +515,11 @@ func display_relative(a: String, b: String, velocity := false) -> Vector3:
 
 
 func displacement(a: String, b: String, velocity := false, display := false) -> PackedFloat64Array:
+	if lagrange.points.has(a) or lagrange.points.has(b):
+		var data := display_rows if display else rows
+		var dt := display_clock if display else clock
+		var frame_shift: PackedFloat64Array = replay.shift if display and not replay.is_empty() else inertial_shift
+		return Coordinates.virtual_displacement(data,slots,a,b,scale,frame_shift,dt,lagrange.points,velocity)
 	if display and not replay.is_empty():
 		return Coordinates.displacement(replay.rows,slots,a,b,scale,replay.shift,replay.t,
 				replay.ids,replay.delta,velocity)
@@ -521,6 +529,9 @@ func displacement(a: String, b: String, velocity := false, display := false) -> 
 
 
 func _relative(a: String, b: String, velocity: bool, display: bool) -> Vector3:
+	if ready and (lagrange.points.has(a) or lagrange.points.has(b)):
+		var offset := displacement(a,b,velocity,display)
+		return Vector3(offset[0],offset[1],offset[2]) if not offset.is_empty() else Vector3.INF
 	if not ready or not slots.has(a):
 		return Vector3.ZERO
 	if (b!="" or (inertial_shift.is_empty() and replay.is_empty())) and not Coordinates.pair_sign(pair_ids,a,b):

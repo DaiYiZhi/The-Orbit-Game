@@ -123,6 +123,80 @@ func press(panel: Control, prefix: String) -> bool:
 	return fail("Missing active button "+prefix)
 
 
+func integrated_views() -> bool:
+	var m = win.model
+	var f = win.field
+	var feed = win.feed
+	var old := [f.focus,f.camera,f.span,f.goal,f.pan]
+	win.toast.hide()
+	win.action("select","SC-37")
+	win.action("reference","SC-64")
+	if m.engagement or win.side.visible or old!=[f.focus,f.camera,f.span,f.goal,f.pan]:
+		return fail("Reference hijacked the main camera")
+	if not await capture("reference-ship"):
+		return false
+	win.action("reference","earth")
+	win.timeline.forecast()
+	await process_frame
+	win.parts.forecast_mode.select(1)
+	win.parts.forecast_mode.item_selected.emit(1)
+	win.parts.forecast_turns.value = 2
+	if not await capture("orbit-duration"):
+		return false
+	var old_revision: int = feed.forecast_revision
+	win.timeline.apply_button.pressed.emit()
+	if not await wait_for(func(): return feed.forecast_revision>old_revision and m.orbit_window.completed>1.9999,"No two-turn forecast",60000):
+		return false
+	var paths: Array = chart.pick_paths.filter(func(p): return p.id=="SC-37")
+	if paths.is_empty() or absf(paths.back().times[-1]-m.orbit_window.end)>.01 or chart.guides.visible_count or not chart.context_paths.visible:
+		return fail("Displayed integration and time picking disagree")
+	result.orbits = {"seconds":m.orbit_window.end,"turns":m.orbit_window.completed,"requested":m.horizon,
+			"context":chart.context_paths.count,"samples":paths.back().times.size()}
+	if not await capture("orbit-integrated"):
+		return false
+	f.integrated_switch.pressed.emit()
+	if not await capture("orbit-selected"):
+		return false
+	f.integrated_switch.pressed.emit()
+	old_revision = feed.forecast_revision
+	win.timeline.apply_forecast("",0,7200.)
+	if not await wait_for(func(): return feed.forecast_revision>old_revision,"Missing restored forecasts"):
+		return false
+	win.action("track","SC-37")
+	win.action("select","")
+	win.show_points("earth/moon")
+	f.frame_system()
+	win.toast.hide()
+	if not await capture("lagrange-earth-moon"):
+		return false
+	var ids: Array = feed.lagrange.visible_ids()
+	if ids.size()!=5 or not ids.all(func(id): return chart.labels.has(id) and f.objects_at(chart.labels[id].pos).has(id)):
+		return fail("Missing Lagrange label or click target")
+	win.action("reference",ids[0])
+	win.action("select",ids[0])
+	win.action("focus",ids[0])
+	if not await capture("lagrange-l1"):
+		return false
+	if chart.labels[ids[0]].pos.distance_to(f.size*.5)>1. or m.engagement:
+		return fail("L1 is not the main-view centre")
+	win.toggle_list()
+	if not await capture("lagrange-list"):
+		return false
+	win.toggle_list()
+	win.action("reference","earth")
+	win.action("select","")
+	win.show_points("sun/earth")
+	f.frame_system()
+	win.toast.hide()
+	if not await capture("lagrange-sun-earth"):
+		return false
+	f.previous_view()
+	win.show_points("")
+	f.previous_view()
+	f.previous_view()
+	return true
+
+
 func preview_sky() -> bool:
 	var f = win.field
 	var before := [f.camera,f.focus,f.span,f.goal,f.pan,f.size]
@@ -212,7 +286,82 @@ func layer_views() -> bool:
 	planner.hide()
 	if not await capture("layers-three-dimensional"):
 		return false
+	var panel = win.engagement
+	var profile = chart.geometry.profile
+	panel.set_plane(100.)
+	if not profile.varied() or profile.closest.is_empty():
+		return fail("Missing orbital distance range")
+	result.approach = {"distance_m":profile.closest.distance,"time_s":profile.closest.time,
+		"farthest_m":profile.farthest,"crossings":profile.crossings.size()}
+	root.size = Vector2i(2560,1440)
+	await create_timer(.2).timeout
+	var span: float = f.span
+	# Fit the complete relative pass in this diagnostic view. The camera
+	# in the game still changes only on explicit framing input.
+	f.span = profile.farthest*2.35
+	f.goal = f.span
+	f.refresh()
+	if not await capture("approach-100m"):
+		return false
+	if not profile.crossings.is_empty():
+		panel.crossing.pressed.emit()
+		if win.model.review.pinned!=profile.crossings.front().time:
+			return fail("Plane crossing did not pin the forecast")
+		if not await capture("approach-crossing"):
+			return false
+	panel.nearest.pressed.emit()
+	if win.model.review.pinned!=profile.closest.time or not await capture("approach-nearest"):
+		return fail("Closest approach did not pin the forecast")
+	win.timeline.current()
+	panel.set_plane(0.)
+	f.span = span
+	f.goal = span
 	planner.show()
+	f.refresh()
+	panel.update()
+	var estimate = chart.geometry.estimate
+	if not chart.geometry.envelope or not estimate.corrected:
+		return fail("Missing acceleration estimate: "+estimate.caption)
+	result.burn = {"acceleration":estimate.accel,"initial_node":{"duration_s":estimate.burn_s,"extent_m":estimate.extent}}
+	if not await capture("approach-burn"):
+		return false
+	# A longer isolated burn makes acceleration, coast and the projected
+	# envelope legible at the scale of this pair. Discard the edit below.
+	var before: float = planner.handles.value(1)
+	if not planner.handles.begin_drag(1):
+		return fail("Missing along-track handle")
+	planner.handles.set_value(180.)
+	planner.handles.finish_drag()
+	planner.request_preview()
+	if not await wait_for(func(): return not planner.pending,"No burn preview"):
+		return false
+	panel.burn_mid.pressed.emit()
+	if not chart.geometry.envelope or not is_finite(estimate.preview_offset) or win.model.review.branch!="draft" or profile.closest.is_empty():
+		return fail("Missing mid-burn comparison: "+estimate.caption)
+	result.burn.duration_s = estimate.burn_s
+	result.burn.delta_v_m_s = planner.nodes[0].delta_v_m_s
+	if estimate.elapsed<=0. or estimate.elapsed>=estimate.burn_s or absf(estimate.extent-estimate.preview_offset)>1.:
+		return fail("Mid-burn estimate disagrees with reference preview")
+	result.burn.midpoint = {"elapsed_s":estimate.elapsed,"estimate_m":estimate.extent,"preview_m":estimate.preview_offset}
+	if not await capture("approach-midburn"):
+		return false
+	panel.jump_burn(0.)
+	result.burn.coast = {"elapsed_s":estimate.elapsed,"estimate_m":estimate.extent,"preview_m":estimate.preview_offset}
+	if not await capture("approach-coast"):
+		return false
+	panel.frame_section()
+	if not await capture("approach-section"):
+		return false
+	if chart.anchor(estimate.center).distance_to(f.size*.5)>1. or absf(estimate.extent-result.burn.coast.estimate_m)>.01:
+		return fail("Section framing moved the estimate")
+	f.previous_view()
+	win.timeline.current()
+	if not planner.handles.begin_drag(1):
+		return fail("Cannot restore the temporary burn")
+	planner.handles.set_value(before)
+	planner.handles.finish_drag()
+	root.size = deployment
+	await create_timer(.2).timeout
 	win.engagement.orient(1)
 	if not await capture("layers-orbit"):
 		return false
@@ -480,6 +629,9 @@ func run() -> void:
 	if not await capture("04-moon-orbit"):
 		return
 	result.moon_span_m = win.field.span
+	win.field.home()
+	if not await integrated_views():
+		return
 	win.field.home()
 	if not await preview():
 		return

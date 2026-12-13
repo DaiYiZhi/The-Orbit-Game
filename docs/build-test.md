@@ -313,6 +313,10 @@ $burnArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 
 #### 其他飞行诊断
 
+下方的 `--controls` 也会在交战视角记录 +100 m 基准面、穿面和最近点、分色时间轴、首段持续点火中点与关机后滑行、放大位移截面的窗口截图。`frames.json` 中的 `approach` 使用原轨同刻中心距，`burn` 对照临时草稿的估算与完整预览。脚本不会确认该机动。
+
+主图还会检查选中其他航天器作为参考系时保留原相机和图层、按 SC-37 的积分轨迹截取两圈、地月与日地拉格朗日点取景，以及 L1 的名册选择和居中。`frames.json` 的 `orbits` 记录请求时长、实际截止时间、圈数、交互样本数和背景轨迹数。
+
 **2000 船拟合对照**复用上面的 `$runner`、`$installation` 和 `$reports`。将 `$baseline` 设为之前已验证的 Release 安装记录中的 `wsl.payloadRoot`。两个版本都需要支持 stress 关卡的持续点火拟合。
 
 ```powershell

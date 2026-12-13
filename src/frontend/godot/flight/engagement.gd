@@ -18,6 +18,23 @@ var condensed := false
 var compare: Button
 var take: Button
 var pick: Button
+const OFFSETS := [0.,100.,-100.,1000.,-1000.]
+var planes: OptionButton
+var offset: SpinBox
+var axis: Label
+var range_key: HBoxContainer
+var gradient := TextureRect.new()
+var minimum: Label
+var maximum: Label
+var nearest: Button
+var crossing: Button
+var previous: Button
+var following: Button
+var crossing_row: HBoxContainer
+var burn_row: HBoxContainer
+var burn_mid: Button
+var cutoff: Button
+var index := 0
 
 
 func setup(parent) -> void:
@@ -41,20 +58,163 @@ func setup(parent) -> void:
 	frame_toggle = ui.expand(ui.button(r,"固定轴",toggle_axes))
 	restore_button = ui.expand(ui.button(r,"还原视角",restore_view))
 	ui.divider(self)
+	setup_profile()
+	ui.divider(self)
 	r = ui.row(self,4)
 	take = ui.expand(ui.button(r,"接管所选",func(): ui.action("pilot",model.selected)))
 	compare = ui.expand(ui.button(r,"比较所选",func(): ui.action("target",model.selected)))
 	pick = ui.expand(ui.button(r,"设为基准",func(): choose(model.selected,true)))
 	status = line(ui.DIM,13)
 	r = ui.row(self)
-	for key in ["grid","sphere","cone"]:
-		var caption: String = {"grid":"网格","sphere":"射程球","cone":"可达锥"}[key]
+	for key in ["sphere","cone"]:
+		var caption: String = "射程球" if key=="sphere" else "位移估算"
 		switches[key] = ui.expand(ui.button(r,caption,toggle_geometry.bind(key)))
 	advice = line(ui.DIM,13)
+	burn_row = ui.row(self,4)
+	burn_mid = ui.expand(ui.button(burn_row,"燃烧中点",jump_burn.bind(.5)))
+	cutoff = ui.expand(ui.button(burn_row,"关机",jump_burn.bind(1.)))
+	ui.expand(ui.button(burn_row,"估算末端",jump_burn.bind(0.)))
+	ui.expand(ui.button(burn_row,"取景",frame_section)).tooltip_text = "在主图放大当前位移截面，可用还原视角返回"
 	r = ui.row(self)
 	ui.expand(ui.button(r,"手动机动",ui.open_plan))
 	ui.expand(ui.button(r,"事件记录",ui.show_events))
 	hide()
+
+
+func setup_profile() -> void:
+	var r = ui.row(self,5)
+	axis = ui.label(r,"基准面  N",ui.TEXT,14)
+	planes = ui.options(r,"planes",["过基准","上方 100","下方 100","上方 1000","下方 1000","自定义"],0,func(i):
+		if i<OFFSETS.size():
+			set_plane(OFFSETS[i])
+		else:
+			offset.get_line_edit().grab_focus()
+			offset.get_line_edit().select_all())
+	offset = ui.spin(r,"plane_offset",0.,-1.e12,1.e12,.01,set_plane)
+	offset.custom_minimum_size.x = 106
+	r = ui.row(self,4)
+	for key in ["grid","crossings","proximity"]:
+		var caption: String = {"grid":"网格","crossings":"穿面点","proximity":"距离分色"}[key]
+		switches[key] = ui.expand(ui.button(r,caption,toggle_geometry.bind(key)))
+	range_key = ui.row(self,6)
+	var profile = field.near.geometry.profile
+	minimum = ui.label(range_key,"",profile.NEAR,13)
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = Gradient.new()
+	ramp.gradient.offsets = PackedFloat32Array([0.,.04,.18,.58,1.])
+	ramp.gradient.colors = PackedColorArray([profile.NEAR,profile.NEAR,profile.WARM,profile.FAR,profile.FAR])
+	gradient.texture = ramp
+	gradient.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	gradient.custom_minimum_size = Vector2(32.,4.)
+	gradient.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	range_key.add_child(ui.expand(gradient))
+	maximum = ui.label(range_key,"",profile.FAR,13)
+	nearest = ui.button(self,"最近点",jump_nearest)
+	nearest.clip_text = true
+	crossing_row = ui.row(self,4)
+	previous = ui.button(crossing_row,"‹",step_crossing.bind(-1))
+	crossing = ui.expand(ui.button(crossing_row,"穿面点",step_crossing.bind(0)))
+	crossing.clip_text = true
+	following = ui.button(crossing_row,"›",step_crossing.bind(1))
+
+
+func set_plane(value: float) -> void:
+	if not is_finite(value):
+		return
+	model.plot.plane_offset = value
+	index = 0
+	field.refresh()
+	ui.lanes.queue_redraw()
+	update()
+
+
+func jump_nearest() -> void:
+	var hit: Dictionary = field.near.geometry.profile.closest
+	if not hit.is_empty():
+		ui.timeline.pin(hit.time,hit.side,hit.branch)
+
+
+func frame_section() -> void:
+	var geometry = field.near.geometry
+	var estimate = geometry.estimate
+	if not geometry.envelope or estimate.elapsed<=0.:
+		return
+	var point: PackedFloat64Array = model.plot.sample(model,model.pilot,estimate.start+estimate.elapsed,"left","base")
+	if point.is_empty():
+		return
+	if saved.is_empty():
+		saved = [field.focus,field.camera,field.pan,field.span,field.goal,field.near.frame_pair]
+	field.remember_view()
+	field.near.frame_pair = false
+	field.follow_origin = model.plot.anchor
+	field.follow_axes = model.plot.axes
+	field.focus = model.plot.anchor
+	model.plot.section_focus = Vector3(point[0],point[1],point[2])
+	field.pan = Vector2.ZERO
+	field.goal = maxf(5.,estimate.radius*4.5)
+	field.span = field.goal
+	field.refresh()
+	update()
+
+
+func jump_burn(fraction: float) -> void:
+	var geometry = field.near.geometry
+	if not geometry.envelope:
+		return
+	var estimate = geometry.estimate
+	var dt: float = estimate.burn_s*fraction if fraction>0. else estimate.duration
+	var t: float = estimate.start+dt
+	var preview: bool = not ui.planner.burn_fit.is_empty() and not model.plot.sample(model,model.pilot,t,"left","draft").is_empty()
+	ui.timeline.pin(t,"left","draft" if preview else "base")
+
+
+func step_crossing(step: int) -> void:
+	var hits: Array = field.near.geometry.profile.crossings
+	if not hits.is_empty():
+		index = posmod(index+step,hits.size())
+		var hit: Dictionary = hits[index]
+		ui.timeline.pin(hit.time,hit.side,hit.branch)
+
+
+func update_profile() -> void:
+	var plot = model.plot
+	var data = field.near.geometry.profile
+	var active: bool = plot.valid and model.review.event_frame.is_empty() and model.feed.replay.is_empty()
+	var unit := "m" if model.feed.metric else "u"
+	axis.text = "基准面  "+("N" if plot.rotating else "Z")
+	planes.tooltip_text = "相对 "+plot.anchor+" 沿"+("轨道法向 N" if plot.rotating else "固定 Z 轴")+"偏移，正值向上。只移动网格和穿面判据。"
+	offset.tooltip_text = planes.tooltip_text
+	offset.suffix = unit
+	planes.disabled = not plot.valid
+	offset.editable = plot.valid
+	if not offset.get_line_edit().has_focus():
+		offset.set_value_no_signal(plot.plane_offset)
+		planes.select(OFFSETS.find(plot.plane_offset) if OFFSETS.has(plot.plane_offset) else OFFSETS.size())
+	var valid: bool = active and not data.closest.is_empty()
+	var title := "预览" if data.branch=="draft" else "原轨"
+	range_key.visible = valid and plot.proximity and data.varied()
+	if range_key.visible:
+		minimum.text = ui.distance_text(data.closest.distance)
+		maximum.text = ui.distance_text(data.farthest)
+		gradient.tooltip_text = "剩余预测中 "+data.subject+" 与 "+data.reference+" 的同刻三维中心距。红近、橙中、白远，颜色随预测范围变化。"
+	nearest.visible = active and plot.proximity
+	nearest.disabled = not valid
+	nearest.text = "请重新预览以包含比较船" if data.branch=="draft" and model.partner!="" and not model.review.draft.has(model.partner) else "暂无同刻距离样本"
+	if valid:
+		var hit: Dictionary = data.closest
+		nearest.text = "%s最近  %s    T+%.2f s"%[title,ui.distance_text(hit.distance),hit.time]
+		nearest.tooltip_text = data.subject+" 与 "+data.reference+" 的预测最近点，单击定位到该时刻"
+	crossing_row.visible = active and plot.crossings
+	var n: int = data.crossings.size()
+	previous.disabled = n<2
+	following.disabled = n<2
+	crossing.disabled = n==0
+	crossing.text = "当前预测内无穿面点" if data.has_track else "等待相对轨迹"
+	if n>0:
+		index = mini(index,n-1)
+		var hit: Dictionary = data.crossings[index]
+		crossing.text = "%s  %s  T+%.2f s   %d/%d"%[data.subject,"↑ 上穿" if hit.rising else "↓ 下穿",hit.time,index+1,n]
+		crossing.tooltip_text = title+"穿过当前基准面，单击定位，左右切换穿面点"
 
 
 func line(col: Color, px: int) -> Label:
@@ -74,6 +234,7 @@ func compact(on: bool) -> void:
 
 func reset() -> void:
 	saved = []
+	index = 0
 	hide()
 
 
@@ -102,6 +263,7 @@ func choose(id: String, frame: bool) -> void:
 		ui.notify("请先从名册或图中选择基准对象")
 		return
 	model.plot.choose(model,id)
+	index = 0
 	refresh()
 	if frame:
 		orient(0)
@@ -111,10 +273,13 @@ func refresh() -> void:
 	model.tracks_dirty = true
 	model.refresh_track()
 	field.refresh()
+	ui.lanes.queue_redraw()
 	update()
 
 
 func toggle_axes() -> void:
+	index = 0
+	model.plot.section_focus = Vector3.ZERO
 	model.plot.rotating = not model.plot.rotating
 	field.follow_origin = ""
 	model.plot.sync(model)
@@ -124,6 +289,7 @@ func toggle_axes() -> void:
 func toggle_geometry(key: String) -> void:
 	model.plot.set(key,not model.plot.get(key))
 	field.refresh()
+	ui.lanes.queue_redraw()
 	update()
 
 
@@ -137,7 +303,7 @@ func orient(index: int) -> void:
 			Basis(Vector3.UP,Vector3.LEFT,Vector3.BACK),Basis(Vector3.UP,Vector3.BACK,Vector3.RIGHT)][index]
 	field.camera = plot.axes*rotation
 	# Reorienting a framed map must not reset its zoom or pan.
-	if field.follow_origin!=plot.anchor:
+	if field.follow_origin!=plot.anchor or not plot.section_focus.is_zero_approx():
 		var span: float = 50. if model.feed.metric else field.span
 		for id in [model.pilot,model.partner]:
 			if model.feed.slots.has(id) and id!=plot.anchor:
@@ -156,7 +322,8 @@ func restore_view() -> void:
 	if saved.is_empty():
 		return
 	field.follow_origin = ""
-	if saved[0]!="" and not model.feed.slots.has(saved[0]):
+	model.plot.section_focus = Vector3.ZERO
+	if saved[0]!="" and not model.known(saved[0]):
 		field.home()
 	else:
 		field.focus = saved[0]
@@ -173,10 +340,11 @@ func restore_view() -> void:
 func update() -> void:
 	var plot = model.plot
 	var f = model.feed
+	update_profile()
 	roles.text = "%s    /    %s"%[model.pilot if model.pilot!="" else "未接管",model.partner if model.partner!="" else "未比较"]
 	roles.tooltip_text = "本舰 / 比较对象   "+roles.text
 	take.disabled = not model.controllable.has(model.selected) or model.pilot==model.selected
-	compare.disabled = model.selected=="" or model.selected in [model.partner,model.pilot]
+	compare.disabled = not f.slots.has(model.selected) or model.selected in [model.partner,model.pilot]
 	pick.disabled = not f.slots.has(model.selected)
 	pick.tooltip_text = "以所选对象为绘图基准，并居中取景"
 	var state: Dictionary = f.frame.get("engagement",{})
@@ -200,7 +368,7 @@ func update() -> void:
 		frame_label.text = "在名册接管本舰并选择比较对象，或选中任一对象设为基准。"
 	for key in switches:
 		var b: Button = switches[key]
-		b.disabled = not plot.valid or (key=="sphere" and not field.near.geometry.radius>0.)
+		b.disabled = not plot.valid or (key=="sphere" and not field.near.geometry.radius>0.) or (key=="cone" and not f.metric)
 		var enabled: bool = not b.disabled and plot.get(key)
 		if not b.has_meta("lit") or b.get_meta("lit")!=enabled:
 			ui.paint(b,enabled,ui.TEXT)
@@ -210,13 +378,16 @@ func update() -> void:
 		hints.append("无主星预测，切到固定轴可查看已有轨迹")
 	elif plot.valid and not f.tracks.has(plot.anchor):
 		hints.append("等待基准轨迹")
-	if switches.sphere.disabled:
-		hints.append("未提供射程")
-	if field.near.geometry.envelope and plot.cone and ui.planner.visible:
-		hints.append("锥面为 Δv × 时间估算")
-	elif plot.cone:
-		hints.append("有效脉冲节点可显示估算锥")
-	advice.text = "  ·  ".join(hints)
+	switches.sphere.tooltip_text = "未提供射程" if switches.sphere.disabled else "显示当前场景提供的范围"
+	var estimate = field.near.geometry.estimate
+	burn_row.visible = plot.valid and plot.cone and field.near.geometry.envelope
+	burn_mid.disabled = estimate.burn_s*.5>estimate.duration
+	cutoff.disabled = estimate.burn_s>estimate.duration
+	if plot.valid and plot.cone and not estimate.caption.is_empty():
+		hints.append(estimate.caption)
+	advice.text = "\n".join(hints)
+	advice.tooltip_text = estimate.tooltip
+	switches.cone.tooltip_text = estimate.tooltip
 	var r = model.review
 	if not r.event_frame.is_empty():
 		values.text = "事件回看   T+%.3f s  /  %s"%[r.event_frame.time_s,r.event_frame.kind]

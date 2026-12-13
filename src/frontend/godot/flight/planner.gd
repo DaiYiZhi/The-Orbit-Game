@@ -22,7 +22,7 @@ var shared_pilot: Callable
 var submitted := {}
 var execution := []
 var library = preload("res://flight/plan_library.gd").new()
-var watch_ids := []
+var preview_watch: Callable
 var preview_id := ""
 var token := ""
 var commit_id := ""
@@ -842,7 +842,7 @@ func show_execution_mode() -> void:
 			_invalidate()
 			engine_thrust = _num("engine_thrust")
 			_note("推力已改变，请重新预览"))
-		var tip := "手柄指定瞬时 Δv。紫色虚线是理想轨道，橙线是持续点火预览。"
+		var tip := "手柄指定瞬时 Δv。紫色虚线是理想轨道，实线是持续点火预览，交战视角可按距离分色。"
 		if burn_mode=="nose":
 			tip = "手柄给出目标与耗油量。按实际船头推进，可在天球转向，航迹会随之改变。"
 		_write(draft,tip,BLUE).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1182,7 +1182,7 @@ func request_preview() -> void:
 		duration = maxf(horizon,minf(remaining,previous+60.))
 	var request := {"body_id":pilot,"plan":plan,"reference_body_id":primary,"view_reference_body_id":view_ref,
 			"effective_time_s":epoch+library.delay,"samples":clampi(ceili(duration/12.)+1,121,1024),"horizon_s":duration,
-			"edit_revision":revision,"watch_ids":watch_ids}
+			"edit_revision":revision,"watch_ids":preview_watch.call() if preview_watch.is_valid() else []}
 	if not library.revision_of.is_empty():
 		request.replace_active = true
 	if not target.is_empty():

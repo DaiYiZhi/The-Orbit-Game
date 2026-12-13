@@ -1,5 +1,6 @@
 extends RefCounted
 const Coordinates = preload("res://flight/coordinates.gd")
+const Lagrange = preload("res://flight/lagrange.gd")
 ## Keep packed doubles through both reference and camera subtraction. Equal-time
 ## knots represent left and right states. A gap is an open interval (t0,t1).
 static func bind_events(tracks: Dictionary, events: Array) -> void:
@@ -123,6 +124,8 @@ static func sample(track: Dictionary, t: float, side := "left") -> PackedFloat64
 	var empty := PackedFloat64Array()
 	if track.is_empty() or not is_finite(t):
 		return empty
+	if track.has("lagrange"):
+		return Lagrange.state(track.lagrange,sample(track.first,t,side),sample(track.second,t,side))
 	var a: PackedFloat64Array = track.a
 	var s := int(track.stride)
 	if track.has("event_aliases"):
@@ -161,6 +164,23 @@ static func sample(track: Dictionary, t: float, side := "left") -> PackedFloat64
 	return p
 
 
+static func with_point(tracks: Dictionary, id: String, points: Dictionary) -> Dictionary:
+	if not points.has(id) or tracks.has(id):
+		return tracks
+	var spec: Dictionary = points[id]
+	var first: Dictionary = tracks.get(spec.a,{})
+	var second: Dictionary = tracks.get(spec.b,{})
+	if first.is_empty() or second.is_empty() or not same_generation(first,second):
+		return tracks
+	var result := tracks.duplicate()
+	var virtual := first.duplicate()
+	virtual.erase("pair")
+	virtual.merge({"lagrange":spec,"first":first,"second":second})
+	virtual.stride = mini(first.stride,second.stride)
+	result[id] = virtual
+	return result
+
+
 static func _basis(tracks: Dictionary, id: String, ref: String, scale: float, frame: PackedFloat64Array) -> Dictionary:
 	if not tracks.has(id) or (ref!="" and not tracks.has(ref)):
 		return {}
@@ -170,7 +190,15 @@ static func _basis(tracks: Dictionary, id: String, ref: String, scale: float, fr
 		return {}
 	if track.has("pair") and track.pair.other==ref:
 		return {"track":track.pair.track,"origin":{},"scale":track.pair.factor,"frame":PackedFloat64Array()}
-	return {"track":track,"origin":origin,"scale":scale,"frame":frame if ref=="" else PackedFloat64Array()}
+	var group := {"track":track,"origin":origin,"scale":scale,"frame":frame if ref=="" else PackedFloat64Array()}
+	if track.has("lagrange") or origin.has("lagrange"):
+		group.supports = []
+		for item in [track,origin]:
+			if item.has("lagrange"):
+				group.supports.append_array([item.first,item.second])
+			else:
+				group.supports.append(item)
+	return group
 
 
 static func relative(tracks: Dictionary, id: String, ref: String, t: float, side: String,

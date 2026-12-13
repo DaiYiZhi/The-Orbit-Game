@@ -14,6 +14,10 @@ var spacing := 0.
 var grid := true
 var sphere := true
 var cone := true
+var plane_offset := 0.
+var crossings := true
+var proximity := true
+var section_focus := Vector3.ZERO
 
 
 func reset() -> void:
@@ -27,6 +31,10 @@ func reset() -> void:
 	grid = true
 	sphere = true
 	cone = true
+	plane_offset = 0.
+	crossings = true
+	proximity = true
+	section_focus = Vector3.ZERO
 
 
 func active() -> bool:
@@ -34,6 +42,7 @@ func active() -> bool:
 
 
 func choose(model, id: String) -> void:
+	section_focus = Vector3.ZERO
 	anchor = id
 	primary = model.primary(id) if model.is_ship(id) else model.feed.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
 	if primary==anchor or not model.feed.slots.has(primary):

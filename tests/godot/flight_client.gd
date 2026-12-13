@@ -170,6 +170,8 @@ func check_stress_catalogue():
 	chart.size = Vector2(1280.,720.)
 	chart.frame_pair = true
 	chart.model = model
+	check(chart.guides.display==chart.guides.Display.OFF,"osculating ellipses enabled by default")
+	chart.guides.display = chart.guides.Display.ALL
 	chart.present(model,Basis.IDENTITY,chart.pair_extent(),Vector2.ZERO,"",1.)
 	check(chart.own.visible and chart.target.visible and chart.pool.is_empty(),"200 m pair not framed")
 	check(chart.guides.visible_count==0,"orbital guides intruded into docking")
@@ -358,8 +360,113 @@ func check_rotating_frame():
 	check(q[0]==0. and q[1]==0. and q[2]==12000.,"projection overlap lost height")
 
 
+func check_burn_displacement():
+	var estimate = preload("res://flight/impulse_envelope.gd").new()
+	check(estimate.configure(1000.,200.,1000./9.80665,1000.,10.,10.),"finite burn configuration")
+	# Exhaust speed 1000 m/s, one kilogram per second. Validate by
+	# independent midpoint quadrature of the time-weighted acceleration.
+	for t in [0.,.001,5.,10.,20.,600.]:
+		var dt: float = minf(t,10.)/1000.
+		var expected := 0.
+		for i in 1000:
+			var u := (i+.5)*dt
+			expected += (t-u)*dt*1000./(1000.-u)
+		check(absf(estimate.radius_at(t)-expected)<1.e-6,"wrong accelerating or coasting displacement")
+	check(estimate.radius_at(5.)<13. and estimate.radius_at(5.)>12.5,"acceleration changed too early or stayed constant")
+	check(not estimate.configure(1000.,.1,1000./9.80665,1000.,10.),"fuel overrun accepted")
+	check(estimate.configure(1000.,200.,1000./9.80665,1000.,10.),"unfitted burn")
+	check(absf(estimate.radius_at(80.)-estimate.radius_at(70.)-100.)<1.e-7,"wrong cutoff speed")
+	var tide = estimate.tide
+	var matrix: Basis = tide.gradient(Vector3(2.,0.,0.),8.)
+	check(matrix.x==Vector3(2,0,0) and matrix.y==-Vector3.UP and matrix.z==-Vector3.BACK,"wrong tidal axes")
+
+
+func check_approach_profile():
+	# P defines the plane. B travels beside A on a different time grid.
+	# A reaches Z = 0 at 4.5 s, when B is 3 m away and P is over 22 m away.
+	var m = preload("res://flight/model.gd").new()
+	m.pilot = "A"
+	m.partner = "B"
+	m.ships = {"A":true,"B":true}
+	m.feed.ready = true
+	m.feed.metric = true
+	m.feed.slots = {"P":0,"A":1,"B":2}
+	m.feed.tracks = {
+		"P":{"stride":4,"a":PackedFloat64Array([0,0,0,0, 10,0,0,0])},
+		"A":{"stride":4,"a":PackedFloat64Array([0,0,3,-180, 2,10,3,-100, 10,50,3,220])},
+		"B":{"stride":4,"a":PackedFloat64Array([0,0,0,0, 6,30,0,0, 10,50,0,0])},
+	}
+	m.plot.choose(m,"P")
+	m.plot.plane_offset = 100.
+	var profile = preload("res://flight/approach_profile.gd").new()
+	m.review.rebuild(m)
+	profile.rebuild(m)
+	profile.slice_from(0.)
+	var near: Dictionary = profile.closest
+	check(not near.is_empty() and absf(near.time-4.5)<.001 and absf(near.distance-3.)<.001,
+			"closest approach must use the simultaneous A/B positions between knots")
+	check(profile.tint(3.)==profile.NEAR and profile.tint(profile.farthest)==profile.FAR and
+			profile.tint(lerpf(3.,profile.farthest,.18)).is_equal_approx(profile.WARM),"distance colours out of order")
+	check(profile.crossings.size()==1 and profile.crossings[0].rising and absf(profile.crossings[0].time-7.)<.001
+			and profile.crossings[0].point.distance_to(Vector3(35,3,100))<.001,"wrong +100 m crossing")
+	profile.slice_from(8.)
+	check(profile.crossings.is_empty() and not profile.closest.is_empty() and profile.closest.time>=8.,
+			"elapsed crossings or minimum retained")
+	m.plot.plane_offset = -100.
+	profile.rebuild(m)
+	profile.slice_from(0.)
+	check(profile.crossings.size()==1 and absf(profile.crossings[0].time-2.)<.001,"duplicate or missing crossing exactly at a knot")
+	m.review.draft = m.feed.tracks.duplicate(true)
+	m.review.draft.A.a = PackedFloat64Array([0,0,5,180, 10,50,5,-220])
+	m.review.rebuild(m)
+	profile.rebuild(m)
+	profile.slice_from(0.)
+	check(profile.crossings.size()==1 and not profile.crossings[0].rising and profile.crossings[0].branch=="draft"
+			and absf(profile.crossings[0].time-7.)<.001,"draft descent mixed with original ascent")
+	check(profile.closest.get("branch")=="draft" and absf(profile.closest.distance-5.)<.001,"draft used the original minimum")
+	m.review.draft = {}
+	m.plot.plane_offset = 0.
+	# Touch Z = 0 at a knot, then change sides only across a missing interval.
+	m.feed.tracks.A.a = PackedFloat64Array([0,0,3,10, 2,10,3,0, 4,20,3,10, 6,30,3,-10, 10,50,3,-20])
+	m.feed.tracks.A.gaps = [[4.,6.]]
+	m.review.rebuild(m)
+	profile.rebuild(m)
+	profile.slice_from(0.)
+	check(profile.crossings.is_empty(),"a tangency or a gap created a false crossing")
+
+
+func check_period_display():
+	var f = preload("res://flight/stream.gd").new()
+	var window = preload("res://flight/orbit_window.gd").new()
+	var times := PackedFloat64Array()
+	var reference := PackedFloat64Array()
+	for i in 81:
+		var angle := i*TAU/32.
+		var dt := float(i*i)
+		var radius := 100.+i*.15
+		times.append_array(PackedFloat64Array([dt,radius*cos(angle),radius*sin(angle),0]))
+		reference.append_array(PackedFloat64Array([dt,0,0,0]))
+	f.tracks = {"A":{"a":times,"stride":4},"P":{"a":reference,"stride":4}}
+	window.configure("A","P",2)
+	window.sync(f)
+	check(absf(window.end-4096.)<.002,"period window ignored time-varying angular speed")
+	f.clock = 25.
+	window.sync(f)
+	check(absf(window.end-4761.)<.002,"period window did not follow the clock")
+	f.tracks.P.gaps = [[1024.,1089.]]
+	f.forecast_revision += 1
+	window.sync(f)
+	check(window.completed<1. and window.end<=1024.,"period window crossed a forecast gap")
+	var spec := {"a":"P","b":"A","x":.5,"y":sqrt(.75)}
+	var virtual := preload("res://flight/sampling.gd").with_point(f.tracks,"L4",{"L4":spec})
+	check(preload("res://flight/sampling.gd").sample(virtual.L4,5.).is_empty(),"invented orbital plane without velocities")
+
+
 func test():
+	check_period_display()
+	check_burn_displacement()
 	check_rotating_frame()
+	check_approach_profile()
 	check_motion()
 	check_stress_catalogue()
 	check_practice()

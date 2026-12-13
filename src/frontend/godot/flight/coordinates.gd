@@ -1,4 +1,5 @@
 extends RefCounted
+const Lagrange = preload("res://flight/lagrange.gd")
 ## The empty display reference is always the session's initial inertial frame.
 ## A physical rebase is a translation with constant relative velocity.
 static func transform(initial: Dictionary, active: Dictionary) -> PackedFloat64Array:
@@ -25,6 +26,30 @@ static func pair_sign(ids: Array, a: String, b: String) -> int:
 		if ids[0]==b and ids[1]==a:
 			return -1
 	return 0
+
+
+static func virtual_displacement(rows: PackedFloat64Array, slots: Dictionary, a: String, b: String,
+		scale: float, frame: PackedFloat64Array, t: float, points: Dictionary, velocity := false) -> PackedFloat64Array:
+	var delta := PackedFloat64Array([0.,0.,0.])
+	if a==b:
+		return delta
+	for id in [a,b]:
+		if id=="":
+			continue
+		var k: int = slots.get(id,-1)*6
+		if k<0 and not points.has(id):
+			return PackedFloat64Array()
+		var state := Lagrange.from_rows(points[id],rows,slots) if points.has(id) else rows.slice(k,k+6)
+		if state.size()!=6:
+			return PackedFloat64Array()
+		for i in 3:
+			var d := i+3 if velocity else i
+			delta[i] += (1. if id==a else -1.)*state[d]
+	for i in 3:
+		delta[i] *= scale
+		if a=="" or b=="":
+			delta[i] += (-1. if a=="" else 1.)*offset(frame,t,i+3 if velocity else i)
+	return delta
 
 
 static func displacement(rows: PackedFloat64Array, slots: Dictionary, a: String, b: String,

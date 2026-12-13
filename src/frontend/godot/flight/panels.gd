@@ -83,7 +83,9 @@ func frost(p: PanelContainer, pad: int, floating := false) -> void:
 	glass.shader = Frost
 	glass.set_shader_parameter("blur_px",3.2 if floating else 1.7)
 	p.material = null if reduced_transparency else glass
-	transparency_changed.connect(func(reduced): p.material = null if reduced else glass)
+	var apply_material := func(reduced): p.material = null if reduced else glass
+	transparency_changed.connect(apply_material)
+	p.tree_exiting.connect(func(): transparency_changed.disconnect(apply_material),CONNECT_ONE_SHOT)
 
 
 func surface(parent: Node, pad := 12, floating := false) -> PanelContainer:

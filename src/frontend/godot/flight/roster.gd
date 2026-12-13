@@ -113,21 +113,21 @@ func refresh(turn_page := false) -> void:
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
 	var query := search.text.strip_edges().to_lower()
 	var ordering := {}
-	var state := [model.instance,query,near_first,ports_only]
+	var state := [model.instance,query,near_first,ports_only,feed.lagrange.visible_pair]
 	if filters!=state:
 		filters = state
 		page = 0
 		turn_page = true
-	for id in feed.order:
+	for id in feed.lagrange.visible_ids()+feed.order:
 		if not query.is_empty() and not query in (id+" "+model.label(id)).to_lower():
 			continue
-		if ports_only and not feed.bodies[id].get("tags",{}).get("port"):
+		if ports_only and not feed.bodies.get(id,{}).get("tags",{}).get("port"):
 			continue
 		keys.append(id)
 		if near_first:
 			distances[id] = feed.relative(id,anchor).length()
 		else:
-			ordering[id] = str(model.is_ship(id))+str(model.primary(id))+id
+			ordering[id] = "0"+id if feed.lagrange.points.has(id) else str(model.is_ship(id))+str(model.primary(id))+id
 	if near_first:
 		keys.sort_custom(func(a,b): return distances[a]<distances[b])
 	else:
@@ -153,9 +153,13 @@ func refresh(turn_page := false) -> void:
 	var root := tree.create_item()
 	for id in keys.slice(start,stop):
 		var item := tree.create_item(root)
-		item.set_cell_mode(0,TreeItem.CELL_MODE_CHECK)
-		item.set_editable(0,true)
-		item.set_checked(0,model.review.watched.has(id))
+		if feed.lagrange.points.has(id):
+			item.set_text(0,"◇")
+			item.set_custom_color(1,Color("#95f2d4"))
+		else:
+			item.set_cell_mode(0,TreeItem.CELL_MODE_CHECK)
+			item.set_editable(0,true)
+			item.set_checked(0,model.review.watched.has(id))
 		item.set_metadata(1,id)
 		item.set_text(1,model.label(id))
 		item.set_tooltip_text(1,id)
@@ -172,8 +176,10 @@ func refresh(turn_page := false) -> void:
 func verbs(id: String) -> Array:
 	var model = ui.model
 	var result := [["聚焦","focus",id],["设为参考系","reference",id],["取消比较","target",""] if id==model.partner else ["比较","target",id]]
-	if model.is_ship(id) or model.world_ids.has(id):
-		result.append(["以此为基准","basis",id])
+	if model.feed.lagrange.points.has(id):
+		return result.slice(0,2)
+	if model.engagement and (model.is_ship(id) or model.world_ids.has(id)):
+		result.append(["交战基准","basis",id])
 	if model.controllable.has(id):
 		result.append(["解除接管","pilot",""] if model.pilot==id else ["接管航天器","pilot",id])
 	if model.local() and model.controllable.has(id):
@@ -193,16 +199,16 @@ func update_details() -> void:
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
 	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,
 		model.review.watched.keys(),model.review.time() if is_finite(model.review.time()) else -INF,
-		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision]
+		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
 	if model.fleet and stamp==last_update:
 		return
 	last_update = stamp
 	changing = true
 	for key in entries:
 		var node: TreeItem = entries[key]
-		if not ui.feed.slots.has(key):
+		if not model.known(key):
 			continue
-		if node.is_checked(0)!=model.review.watched.has(key):
+		if not ui.feed.lagrange.points.has(key) and node.is_checked(0)!=model.review.watched.has(key):
 			node.set_checked(0,model.review.watched.has(key))
 		if id==key and not node.is_selected(1):
 			node.select(1)
@@ -211,18 +217,19 @@ func update_details() -> void:
 			var row: Dictionary = model.review.relative(model,key,anchor,model.review.branch)
 			text = ui.distance_text(row.p.length()) if row else "—"
 		else:
-			text = ui.distance_text(ui.feed.relative(key,anchor).length())
+			var distance: float = ui.feed.relative(key,anchor).length()
+			text = ui.distance_text(distance) if is_finite(distance) else "—"
 		if node.get_text(2)!=text:
 			node.set_text(2,text)
 	changing = false
-	var state := "%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.watched.has(id)]
+	var state := "%s/%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.watched.has(id),model.engagement]
 	if state==active_id:
 		detail.text = ui.readout(id,anchor)
 		return
 	active_id = state
 	ui.clear(action_bar)
 	detail.text = ""
-	if id=="" or not ui.feed.slots.has(id):
+	if id=="" or not model.known(id):
 		return
 	var bar
 	var col := 0

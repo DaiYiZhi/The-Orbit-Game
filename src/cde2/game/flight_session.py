@@ -165,7 +165,9 @@ class FlightSession:
             bodies.append(dict(idx=idx, body_id=key, id=item["name"],
                                r=item["radius"], m=item["mu"]/6.67430e-11,
                                tags=dict(dynamic=item["ship"], primary=item.get("primary"),
-                                         port=item.get("port"), isp_s=item.get("isp_s"), thrust_n=item.get("thrust_n"))))
+                                         port=item.get("port"), isp_s=item.get("isp_s"), thrust_n=item.get("thrust_n"),
+                                         dry_mass_kg=w.flight.crafts[key].dry_mass_kg
+                                         if key in w.flight.crafts else None)))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
                     axes=w.axes, inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
                     metadata_revision=1, position_scale=1., G=6.67430e-11,
@@ -504,7 +506,10 @@ class FlightSession:
                 step.report_at = now+.5
             return
         if self.predict_at <= w.time_s < w.end_s and not self.future.job:
-            args = SimpleNamespace(future_samples=361, future_max_points=262144,
+            # Keep long multi-orbit arcs adequately sampled. Preserve the
+            # ordinary two-hour grid and leave room for every required body.
+            samples = max(361, min(1441, int(self.horizon / 30.) + 1))
+            args = SimpleNamespace(future_samples=samples, future_max_points=262144,
                                    future_horizon=min(self.horizon, w.end_s-w.time_s),
                                    mode="tcp", position_scale=1.)
             if self.fleet:

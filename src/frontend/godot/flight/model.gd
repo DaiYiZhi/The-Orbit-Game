@@ -36,6 +36,7 @@ var port_origin: Vector3
 
 var example := {}
 var horizon := 7200.0
+var orbit_window = preload("res://flight/orbit_window.gd").new()
 var last_history := -INF
 var last_future := -INF
 var forecast_dirty := false
@@ -137,6 +138,8 @@ func reset_practice() -> void:
 
 
 func label(key: String) -> String:
+	if feed.lagrange.points.has(key):
+		return feed.lagrange.points[key].name
 	if titles.has(key):
 		return titles[key]
 	var title := str(feed.bodies.get(key,{}).get("id",key))
@@ -169,6 +172,8 @@ func reset_geometry() -> void:
 
 
 func on_loss() -> void:
+	orbit_window.reset()
+	feed.lagrange.visible_pair = ""
 	subscribed_ids = []
 	tracks_dirty = true
 	subscribed_focus = ""
@@ -220,31 +225,55 @@ func on_catalog() -> void:
 			world_ids.append(key)
 	for key in feed.order:
 		titles[key] = label(key)
+	feed.lagrange.configure(self)
+	if not feed.slots.has(orbit_window.body) or not feed.slots.has(orbit_window.primary):
+		orbit_window.reset()
 	if fresh:
 		reference = str(feed.info.get("scene",{}).get("reference","earth"))
 	for role in ["selected","pilot","partner","reference"]:
-		if get(role)!="" and not feed.bodies.has(get(role)):
+		if get(role)!="" and not known(get(role)):
 			if not fresh:
 				notice.emit("对象已离开本局 · "+get(role))
 			set(role,"")
 	for key in review.watched.keys():
 		if not feed.slots.has(key):
 			review.watched.erase(key)
-	if not fleet or review.selection_track!=selected or not ships.has(selected):
+	if review.selection_track!=selected or not ships.has(selected):
 		review.selection_track = ""
 	reset_geometry()
 	changed.emit()
 
 
+func known(id: String) -> bool:
+	return feed.slots.has(id) or feed.lagrange.points.has(id)
+
+
+func physical_ref() -> String:
+	return feed.lagrange.points[reference].a if feed.lagrange.points.has(reference) else reference
+
+
+func parent_body(id: String) -> String:
+	if is_ship(id):
+		return primary(id)
+	var tags: Dictionary = feed.bodies.get(id,{}).get("tags",{})
+	var key = tags.get("parent_body_id",tags.get("primary",""))
+	var parent := str(key) if key else ""
+	if id=="moon" and feed.slots.has("earth"):
+		parent = "earth"
+	elif parent=="" and solar.NAMES.has(id):
+		parent = "sun"
+	return parent if parent!=id and feed.slots.has(parent) else ""
+
+
 func role(kind: String, id: String) -> void:
-	if id!="" and not feed.slots.has(id):
+	if id!="" and (not known(id) or (feed.lagrange.points.has(id) and kind not in ["select","reference"])):
 		return
 	match kind:
 		"select":
 			if fleet and selected==id:
 				return
 			selected = id
-			review.selection_track = id if fleet and ships.has(id) else ""
+			review.selection_track = id if local() and ships.has(id) else ""
 		"reference":
 			reference = id
 		"target": partner = id
@@ -268,7 +297,7 @@ func role(kind: String, id: String) -> void:
 	if kind in ["pilot","target"] and local():
 		feed.command("flight.roles",{"pilot":pilot,"target_id":partner})
 	tracks_dirty = true
-	if kind in ["reference","pilot","track"] or (engagement and kind=="target") or (fleet and kind=="select"):
+	if kind in ["reference","pilot","track","select"] or (engagement and kind=="target"):
 		refresh_track()
 
 
@@ -294,7 +323,7 @@ func forecast_ids(focus := "") -> Array:
 					ids.append(id)
 		return ids
 	var result: Array[String] = []
-	for id in [pilot,partner,plot.anchor,plot.primary,reference,selected,focus]:
+	for id in [pilot,partner,plot.anchor,plot.primary,reference,orbit_window.body,selected,focus]:
 		if id!="" and is_ship(id) and not result.has(id):
 			result.append(id)
 	var watched: Array = review.watched.keys()

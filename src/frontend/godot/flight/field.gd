@@ -31,6 +31,7 @@ var near = preload("res://flight/chart.gd").new()
 var sky = preload("res://flight/sky.gd").new()
 var overlay := Control.new()
 var guide_switch := Button.new()
+var integrated_switch := Button.new()
 var show_guide_switch := true
 var camera := Basis.IDENTITY
 var zoom := 1.0
@@ -89,15 +90,27 @@ func _ready() -> void:
 	cube.dragged.connect(turn)
 	cube.turned.connect(func(i,angle): external(); camera = Basis(camera[1-i],angle)*camera; refresh())
 	guide_switch.focus_mode = Control.FOCUS_NONE
-	set_guides(0)
-	guide_switch.tooltip_text = "按当前状态计算绕主星的瞬时椭圆，切换全部、关注或关闭。\n亮线是数值预测，勾选列表中的轨迹可查看时间。"
+	set_guides(2)
+	guide_switch.tooltip_text = "默认只看数值积分预测。可额外显示全部或关注对象的瞬时二体椭圆作对照。"
 	guide_switch.pressed.connect(cycle_guides)
 	guide_switch.hide()
+	integrated_switch.focus_mode = Control.FOCUS_NONE
+	integrated_switch.tooltip_text = "显示以当前主星为参考的积分预测。关注只保留勾选、选中或接管的轨迹。"
+	integrated_switch.pressed.connect(func():
+		set_context(not near.context_paths.enabled)
+		refresh())
+	set_context(true)
+	integrated_switch.hide()
+
+
+func set_context(enabled: bool) -> void:
+	near.context_paths.enabled = enabled
+	integrated_switch.text = "积分轨迹 · "+("全部" if enabled else "关注")
 
 
 func set_guides(index: int) -> void:
 	near.guides.display = index
-	guide_switch.text = "参考轨道 · "+["全部","关注","关闭"][index]
+	guide_switch.text = "瞬时椭圆 · "+["全部","关注","关"][index]
 
 
 func cycle_guides() -> void:
@@ -106,6 +119,7 @@ func cycle_guides() -> void:
 
 
 func home(initial_pair_zoom := 1., redraw := true) -> void:
+	model.plot.section_focus = Vector3.ZERO
 	zoom = 1.0
 	pan = Vector2.ZERO
 	focus = ""
@@ -130,6 +144,7 @@ func home(initial_pair_zoom := 1., redraw := true) -> void:
 
 func fly(height: float, key := "") -> void:
 	external()
+	model.plot.section_focus = Vector3.ZERO
 	follow_origin = ""
 	focus = key
 	pan = Vector2.ZERO
@@ -146,7 +161,7 @@ func minimum() -> float:
 
 
 func remember_view() -> void:
-	history.append([focus,camera,pan,span,goal,near.frame_pair,follow_origin,follow_axes])
+	history.append([focus,camera,pan,span,goal,near.frame_pair,follow_origin,follow_axes,model.plot.section_focus])
 	if history.size()>16:
 		history.pop_front()
 
@@ -154,8 +169,9 @@ func remember_view() -> void:
 func previous_view() -> void:
 	if history.is_empty():
 		return
+	model.plot.section_focus = Vector3.ZERO
 	var old: Array = history.pop_back()
-	if model.live and old[0]!="" and not model.feed.slots.has(old[0]):
+	if model.live and old[0]!="" and not model.known(old[0]):
 		model.notice.emit("原对象已离开本局")
 		return
 	focus = old[0]
@@ -166,6 +182,8 @@ func previous_view() -> void:
 	near.frame_pair = old[5]
 	follow_origin = old[6]
 	follow_axes = old[7]
+	if model.plot.active() and model.plot.anchor==follow_origin:
+		model.plot.section_focus = old[8]
 	refresh()
 
 
@@ -187,10 +205,28 @@ func frame_orbit(id: String) -> void:
 		remember_view()
 		near.frame_pair = false
 		fly(height,parent)
-	var hint: String = model.label(id)+"绕"+model.label(parent)+"的瞬时轨道"
+	var hint: String = model.label(id)+"的预测轨迹，显示至同刻样本末端"
 	if model.reference==id:
 		hint += " · 当前参考系与对象相同，按 R 切到其他参考体后可查看预测"
 	model.notice.emit(hint)
+
+
+func frame_system() -> void:
+	var f = model.feed
+	var points: Array = f.lagrange.visible_ids()
+	if points.is_empty() or not f.ready:
+		return
+	var spec: Dictionary = f.lagrange.points[points[0]]
+	var r: Vector3 = f.display_relative(spec.b,spec.a)
+	var v: Vector3 = f.display_relative(spec.b,spec.a,true)
+	if r.is_zero_approx() or r.cross(v).is_zero_approx():
+		model.notice.emit("缺少有效的相对轨道平面")
+		return
+	remember_view()
+	near.frame_pair = false
+	camera = Geo.rtn(r,v)
+	fly(r.length()*maxf(2.55,3.15*size.y/maxf(size.x,1.)),spec.a)
+	cursor_changed.emit()
 
 
 func locate_node() -> void:
@@ -200,7 +236,7 @@ func locate_node() -> void:
 	var feed = model.feed
 	var preview: bool = not planner.draft_tracks.is_empty()
 	var branch: String = planner.handle_branch()
-	var tracks: Dictionary = model.review.tracks_for(feed,branch)
+	var tracks: Dictionary = model.review.tracks_for(feed,branch,model.reference)
 	var t: float = planner.node_times.get(node.id,feed.clock+planner.library.delay+node.start_s)
 	if model.plot.valid:
 		var q: PackedFloat64Array = model.plot.sample(model,planner.pilot,t,"left",branch)
@@ -316,6 +352,9 @@ func refresh() -> void:
 		return
 	var ready: bool = not model.live or model.feed.ready
 	guide_switch.visible = ready and show_guide_switch and model.local() and not model.plot.active()
+	integrated_switch.visible = guide_switch.visible and model.world_ids.has(model.reference)
+	if integrated_switch.visible and near.context_paths.enabled:
+		integrated_switch.text = "积分轨迹 · "+("已订阅" if model.fleet else "全部")
 	var port: bool = model.port_view and not model.live
 	near.model = model
 	near.visible = ready
@@ -538,6 +577,8 @@ func draw_scene() -> void:
 	caption(base-Vector2(0,9),Solar.distance(bar,model.feed.metric),DIM,13,false,overlay)
 	if model.plot.valid:
 		near.geometry.annotate(self)
+	elif model.orbit_window.turns and model.feed.replay.is_empty():
+		caption(Vector2(24,size.y-63),model.orbit_window.caption(),DIM,13,false,overlay)
 	for key in near.labels:
 		var item: Dictionary = near.labels[key]
 		var p: Vector2 = item.pos
@@ -565,6 +606,25 @@ func draw_scene() -> void:
 					used[cell].append(key)
 					continue
 				used[cell] = [key]
+		if item.has("lagrange"):
+			var ink := Color("#95f2d4") if key!=model.reference else Color("#ffd78c")
+			var center := p
+			if item.crowded and key!=focus:
+				center += Vector2(-32,-36) if item.lagrange==1 else Vector2(32,36)
+				overlay.draw_line(p,center,Color(ink,.65),1.,true)
+				if exposed:
+					boxes_for_hits[key] = Rect2(center-Vector2(13,21),Vector2(54,36))
+			for j in 4:
+				var dir := Vector2.RIGHT.rotated(j*PI*.5)
+				overlay.draw_line(center+dir*6.,center+dir*13.,ink,1.5,true)
+				overlay.draw_line(center+dir*6.,center+dir.orthogonal()*6.,ink,1.6,true)
+			if priority or key==model.reference:
+				overlay.draw_arc(center,16.,0,TAU,40,ink,1.,true)
+			var pos := center+Vector2(15,-9)
+			caption(pos,"L%d"%item.lagrange,ink,15,false,overlay)
+			if exposed and center==p:
+				boxes_for_hits[key] = Rect2(pos-Vector2(0,16),Vector2(28,20))
+			continue
 		if item.radius<2 or priority:
 			if crowded and item.ship and not priority:
 				dots.append(p-Vector2(1.5,0.))
@@ -583,7 +643,8 @@ func draw_scene() -> void:
 			overlay.draw_circle(end,2,col)
 			if priority:
 				var v: Vector3 = camera.transposed()*model.feed.display_relative(key,model.reference,true).normalized() if model.review.event_frame.is_empty() else Vector3.ZERO
-				overlay.draw_dashed_line(p,p+Vector2(v.x,-v.y)*maxf(40,item.radius*1.5),DIM,1.2,5,true)
+				if v.is_finite():
+					overlay.draw_dashed_line(p,p+Vector2(v.x,-v.y)*maxf(40,item.radius*1.5),DIM,1.2,5,true)
 		if not exposed or (item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES)):
 			continue
 		var pos := p+Vector2(12,27 if key==model.pilot else -20 if priority else 18)
@@ -686,7 +747,7 @@ func find_time(p: Vector2, dragging := false) -> bool:
 	if result.is_empty():
 		return false
 	review.hover = result[0].time
-	review.side = "left"
+	review.side = result[0].get("side","left")
 	review.branch = result[0].branch
 	review.sticky = result[0]
 	review.candidates = result

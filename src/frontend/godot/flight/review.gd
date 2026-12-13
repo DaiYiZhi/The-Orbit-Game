@@ -72,12 +72,12 @@ func _flush_history(id: String, xyz: PackedFloat64Array, times: PackedFloat64Arr
 		groups.append({"xyz":xyz,"times":times,"id":id,"branch":"history","ongoing":ongoing})
 
 
-func _history(id: String, ref: String) -> void:
+func _history(id: String, ref: String, points: Dictionary) -> void:
 	var xyz := PackedFloat64Array()
 	var times := PackedFloat64Array()
 	var prior := -INF
 	for snap in frames:
-		var known: bool = snap.slots.has(id) and (ref=="" or snap.slots.has(ref))
+		var known: bool = snap.slots.has(id) and (ref=="" or snap.slots.has(ref) or points.has(ref))
 		if snap.cut or not known:
 			_flush_history(id,xyz,times)
 			xyz = PackedFloat64Array()
@@ -100,6 +100,17 @@ func _history(id: String, ref: String) -> void:
 						var origin := float(states[ref][0][d]) if ref != "" else 0.
 						var offset := Coordinates.offset(snap.frame,event.time_s,d) if ref=="" else 0.
 						xyz.append((states[id][0][d]-origin)*snap.scale+offset)
+		if points.has(ref):
+			var delta := Coordinates.virtual_displacement(snap.rows,snap.slots,id,ref,snap.scale,snap.frame,snap.time,points)
+			if not delta.is_empty():
+				times.append(snap.time)
+				xyz.append_array(delta)
+			else:
+				_flush_history(id,xyz,times)
+				times = PackedFloat64Array()
+				xyz = PackedFloat64Array()
+			prior = snap.time
+			continue
 		times.append(snap.time)
 		xyz.append_array(Coordinates.displacement(snap.rows,snap.slots,id,ref,snap.scale,
 				snap.frame,snap.time,snap.pair,snap.delta))
@@ -133,15 +144,16 @@ func rebuild(model) -> void:
 				add_relative(model,model.pilot,"ideal")
 			add_relative(model,model.pilot,"draft")
 		return
+	var tracks := tracks_for(feed,"base",ref)
 	for id in _visible_ids():
 		if not feed.slots.has(id):
 			continue
-		_history(id,ref)
-		add_path(feed.tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
+		_history(id,ref,feed.lagrange.points)
+		add_path(tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
 	if not draft.is_empty() and model.pilot!="":
 		if not ideal.is_empty():
-			add_path(ideal,model.pilot,ref,1.,feed.clock,"ideal",feed.inertial_shift)
-		add_path(draft,model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
+			add_path(tracks_for(feed,"ideal",ref),model.pilot,ref,1.,feed.clock,"ideal",feed.inertial_shift)
+		add_path(tracks_for(feed,"draft",ref),model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
 
 
 func add_relative(model, id: String, path: String) -> void:
@@ -162,7 +174,7 @@ func refresh_history(model) -> void:
 	groups.clear()
 	for id in _visible_ids():
 		if model.feed.slots.has(id):
-			_history(id,model.reference)
+			_history(id,model.reference,model.feed.lagrange.points)
 	groups.append_array(predictions)
 
 
@@ -175,19 +187,20 @@ func add_path(tracks: Dictionary, id: String, ref: String, scale: float, since: 
 		groups.append(part)
 
 
-func tracks_for(feed, path: String) -> Dictionary:
-	if path=="ideal":
-		return ideal
-	return draft if path=="draft" else feed.tracks
+func tracks_for(feed, path: String, ref := "") -> Dictionary:
+	var tracks: Dictionary = ideal if path=="ideal" else draft if path=="draft" else feed.tracks
+	return Sampling.with_point(tracks,ref,feed.lagrange.points)
 
 
 func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.,0.,0.])) -> Dictionary:
 	var feed = model.feed
-	var tracks := tracks_for(feed,path)
+	var tracks := tracks_for(feed,path,model.reference)
 	var factor: float = 1. if path in ["ideal","draft"] else feed.scale
 	var ref: String = model.reference
 	var result := {}
 	for id in tracks:
+		if feed.lagrange.points.has(id):
+			continue
 		var a: PackedFloat64Array
 		if model.get("plot") and model.plot.active():
 			a = model.plot.sample(model,id,t,side,path)
@@ -205,10 +218,11 @@ func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.
 func relative(model, first: String, second: String, path: String) -> Dictionary:
 	var feed = model.feed
 	if not is_finite(time()):
-		if not feed.slots.has(first) or (second!="" and not feed.slots.has(second)):
+		if not (feed.slots.has(first) or feed.lagrange.points.has(first)) or (second!="" and not (feed.slots.has(second) or feed.lagrange.points.has(second))):
 			return {}
-		return {"p":feed.relative(first,second),"v":feed.relative(first,second,true)}
-	var tracks := tracks_for(feed,path)
+		var p: Vector3 = feed.relative(first,second)
+		return {"p":p,"v":feed.relative(first,second,true)} if p.is_finite() else {}
+	var tracks := Sampling.with_point(tracks_for(feed,path,second),first,feed.lagrange.points)
 	var scale: float = 1. if path in ["ideal","draft"] else feed.scale
 	var a := Sampling.relative(tracks,first,second,time(),side,scale,feed.inertial_shift)
 	if a.is_empty():

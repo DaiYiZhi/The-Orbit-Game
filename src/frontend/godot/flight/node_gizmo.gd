@@ -85,7 +85,7 @@ func layout(map, planner) -> void:
 	if panel.focus_index>0 and (not preview or not panel.node_times.has(node_id)):
 		return
 	var branch: String = panel.handle_branch()
-	var tracks: Dictionary = map.model.review.tracks_for(feed,branch)
+	var tracks: Dictionary = map.model.review.tracks_for(feed,branch,map.model.reference)
 	var scale: float = 1. if preview else feed.scale
 	var time: float = panel.node_times.get(node_id,feed.clock+panel.library.delay+node.start_s)
 	var ref: String = map.model.reference

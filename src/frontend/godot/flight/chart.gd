@@ -17,6 +17,7 @@ var shapes := {}
 var labels := {}
 var curves := ImmediateMesh.new()
 var guides = preload("res://flight/orbit_guides.gd").new()
+var context_paths = preload("res://flight/forecast_context.gd").new()
 var pick_paths := []
 var stroke := StandardMaterial3D.new()
 var globe := SphereMesh.new()
@@ -94,6 +95,7 @@ func _ready() -> void:
 	lines.custom_aabb = AABB(Vector3.ONE*-4000,Vector3.ONE*8000)
 	viewport.add_child(lines)
 	viewport.add_child(guides)
+	viewport.add_child(context_paths)
 
 
 func full_extent() -> float:
@@ -117,6 +119,9 @@ func full_extent() -> float:
 
 func local_extent(key: String) -> float:
 	if model.live:
+		if model.feed.lagrange.points.has(key):
+			var point: Dictionary = model.feed.lagrange.points[key]
+			return maxf(1.,model.feed.display_relative(point.b,point.a).length()*.35)
 		if model.is_ship(key):
 			return maxf(model.radius(key)*14.,50.)
 		return maxf(model.radius(key)*3.4,1.)
@@ -171,9 +176,13 @@ func align_live() -> void:
 	var key: String = model.subject()
 	origin_id = look_at_id
 	pivot = Vector3.ZERO
+	if f.lagrange.points.has(origin_id) and not f.display_relative(origin_id,f.lagrange.points[origin_id].a).is_finite():
+		origin_id = f.lagrange.points[look_at_id].a
 	if frame_pair and model.pair_ready() and origin_id=="":
 		origin_id = key
 		pivot = f.display_relative(model.partner,key)*.5
+	elif model.plot.valid and model.plot.anchor==origin_id:
+		pivot = model.plot.axes*model.plot.section_focus
 	self_point = f.display_relative(key,origin_id)
 	other_point = f.display_relative(model.partner,origin_id)
 	worlds = {}
@@ -183,6 +192,8 @@ func align_live() -> void:
 	# Recompute this translation on each display tick, independent of forecast
 	# cadence. An empty key denotes the inertial origin, never the first body.
 	reference_shift = f.displacement(model.reference,origin_id,false,true)
+	if reference_shift.is_empty():
+		reference_shift = PackedFloat64Array([0.,0.,0.])
 	reference_point = Vector3(reference_shift[0],reference_shift[1],reference_shift[2])
 
 
@@ -254,7 +265,7 @@ func sample_point(id: String, time: float, edge: String, branch: String) -> Vect
 		if q.size()<3:
 			return Vector3.INF
 		return track_position(Vector3(q[0],q[1],q[2]))
-	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch),id,model.reference,time,edge,
+	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch,model.reference),id,model.reference,time,edge,
 			1. if draft else model.feed.scale,model.feed.inertial_shift)
 	if sample.is_empty():
 		return Vector3.INF
@@ -349,7 +360,8 @@ func place_spheres() -> void:
 			labels[key] = {"pos":q,"name":item.label,"radius":r,"ship":false}
 
 
-func path(points: PackedVector3Array, origin: Vector3, color: Color, dashed := false, thick := 2.0, tail := false) -> void:
+func path(points: PackedVector3Array, origin: Vector3, color: Color, dashed := false, thick := 2.0, tail := false,
+		palette := PackedColorArray()) -> void:
 	if points.size()<2:
 		return
 	var a := camera_position(points[0]+origin)
@@ -370,22 +382,22 @@ func path(points: PackedVector3Array, origin: Vector3, color: Color, dashed := f
 					var unit := axis.normalized()*(thick*.5/pixels)
 					var l := unit*maxf(.2,z1)
 					var r := unit*maxf(.2,z2)
-					curves.surface_set_color(color)
+					curves.surface_set_color(color if palette.is_empty() else palette[i-1])
 					curves.surface_add_vertex(start+l)
 					curves.surface_add_vertex(start-l)
+					if not palette.is_empty():
+						curves.surface_set_color(palette[i])
 					curves.surface_add_vertex(end+r)
 					curves.surface_add_vertex(end+r)
-					curves.surface_add_vertex(start-l)
 					curves.surface_add_vertex(end-r)
+					if not palette.is_empty():
+						curves.surface_set_color(palette[i-1])
+					curves.surface_add_vertex(start-l)
 		a = b
 
 
 func orbit_parent(id: String) -> String:
-	var f = model.feed
-	var parent: String = f.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
-	if parent=="" and preload("res://flight/solar.gd").NAMES.has(id):
-		parent = "earth" if id=="moon" else "sun"
-	return parent if parent!=id and f.slots.has(parent) else ""
+	return model.parent_body(id)
 
 
 func close_pair() -> bool:
@@ -398,10 +410,12 @@ func live_guides() -> void:
 	# Context only. A moon's orbit is relative to its planet, independent of
 	# the selected display reference or the extent of the numerical forecast.
 	var f = model.feed
-	if not f.metric or close_pair() or model.plot.active():
+	if guides.display==guides.Display.OFF or not f.metric or close_pair() or model.plot.active():
 		return
 	for key in worlds:
 		var watched: bool = model.review.watched.has(key)
+		if guides.display==guides.Display.FOCUS and not watched and model.selected!=key:
+			continue
 		if not watched and (key=="moon" or span<1e9):
 			continue
 		var parent := orbit_parent(key)
@@ -447,6 +461,8 @@ func draw_paths() -> void:
 	else:
 		live_guides()
 		var plot = model.plot
+		if not plot.active() and model.feed.replay.is_empty():
+			model.orbit_window.sync(model.feed)
 		if plot.valid:
 			plot_origin = model.feed.display_relative(plot.anchor,origin_id)
 			geometry.draw(self)
@@ -458,9 +474,13 @@ func draw_paths() -> void:
 			if pair_only:
 				continue
 			var live: Vector3 = model.feed.display_relative(group.id,origin_id)
+			if not live.is_finite():
+				continue
 			if plot.valid:
 				live = plot.axes.transposed()*model.feed.display_relative(group.id,plot.anchor)
 			var part := Sampling.display_group(group,plot.zero_shift if plot.valid else reference_shift,model.feed.display_clock,live,span,size.y)
+			if not part.is_empty() and not plot.active():
+				part = model.orbit_window.trim(part)
 			if part.is_empty():
 				continue
 			var col := PLAN if group.branch=="draft" else (Color("#748188") if group.branch=="history" else BASE)
@@ -482,7 +502,12 @@ func draw_paths() -> void:
 				dashed = true
 			elif group.branch=="draft" and not model.review.ideal.is_empty():
 				dashed = false
-			path(vertices,Vector3.ZERO,col,dashed,width,group.branch=="history")
+			var palette := PackedColorArray()
+			if plot.valid and plot.proximity:
+				palette = geometry.profile.palette(part,col)
+				if not palette.is_empty():
+					width = 2.7
+			path(vertices,Vector3.ZERO,col,dashed,width,group.branch=="history",palette)
 			if group.branch!="history":
 				pick_paths.append(part)
 	if drawing:
@@ -613,8 +638,43 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 	place_spheres()
 	guides.present(self)
 	draw_paths()
+	context_paths.present(self)
 	place_ships()
+	if model.live and not model.plot.active() and model.review.event_frame.is_empty():
+		place_points()
 	if port:
 		own.visible = false
 		labels.clear()
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func place_points() -> void:
+	var f = model.feed
+	var lagrange = f.lagrange
+	var ids: Array = lagrange.visible_ids().duplicate()
+	for key in [look_at_id,model.reference,model.selected]:
+		if lagrange.points.has(key) and not ids.has(key):
+			ids.append(key)
+	for id in ids:
+		var point: Dictionary = lagrange.points[id]
+		var p: Vector3 = f.display_relative(id,origin_id)
+		var review = model.review
+		if is_finite(review.time()):
+			var tracks: Dictionary = review.tracks_for(f,review.branch,model.reference)
+			tracks = Sampling.with_point(tracks,id,lagrange.points)
+			var scale: float = f.scale if review.branch=="base" else 1.
+			var state := Sampling.relative(tracks,id,model.reference,review.time(),review.side,scale,f.inertial_shift)
+			if state.is_empty():
+				continue
+			p = Sampling.translated(state,[],1.,reference_shift)
+		if not p.is_finite():
+			continue
+		var at := anchor(p)
+		if not Rect2(Vector2.ZERO,size).has_point(at):
+			continue
+		var priority: bool = id in [look_at_id,model.reference,model.selected]
+		if not priority and f.display_relative(point.a,point.b).length()*size.y/span<78.:
+			continue
+		var secondary := anchor(worlds[point.b].p)
+		var crowded: bool = point.n<=2 and at.distance_to(secondary)<35.
+		labels[id] = {"pos":at,"name":point.name,"radius":0.,"ship":false,"lagrange":point.n,"crowded":crowded}

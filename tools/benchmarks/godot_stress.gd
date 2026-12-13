@@ -108,7 +108,7 @@ func check_controls() -> bool:
 		return false
 	if not await capture("stress-10-free-flight"):
 		return false
-	for count in [3,0,500]:
+	for count in [500,3,0]:
 		win.field.guide_switch.pressed.emit()
 		if win.field.near.guides.visible_count!=count or win.field.near.pick_paths.is_empty():
 			fail("Guide filter changed the forecast or omitted orbits")

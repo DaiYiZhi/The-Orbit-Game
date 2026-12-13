@@ -192,6 +192,48 @@ func check_layers() -> void:
 		check(f.near.screen_point(-f.camera.z).is_equal_approx(origin),"panel mode shifted the chart")
 		check(f.near.project(-f.camera.z*f.near.DIST).distance_to(origin)<1.,"camera and marker disagree under panels")
 	check(m.plot.anchor==m.partner and m.plot.primary=="earth","wrong automatic comparison frame")
+	var closest: Dictionary = f.near.geometry.profile.closest.duplicate()
+	check(closest.get("branch")=="draft","no simultaneous approach on the active preview")
+	var estimate = f.near.geometry.estimate
+	check(f.near.geometry.envelope and estimate.corrected and estimate.burn_s>0.,"missing finite burn estimate "+estimate.caption)
+	if f.near.geometry.envelope:
+		win.engagement.burn_mid.pressed.emit()
+		check(absf(estimate.elapsed-estimate.burn_s*.5)<1.e-6 and estimate.radius>0. and is_finite(estimate.preview_offset),"no midburn comparison")
+		var duration: float = estimate.duration
+		var radius: float = estimate.radius
+		f.span = 120.
+		f.refresh()
+		check(estimate.radius==radius and duration==estimate.duration,"zoom changed burn timing")
+		win.engagement.cutoff.pressed.emit()
+		check(absf(estimate.elapsed-estimate.burn_s)<1.e-6 and m.review.branch=="draft","wrong fitted cutoff time")
+		f.span = start[2]
+		win.timeline.current()
+	if not closest.is_empty():
+		win.engagement.nearest.pressed.emit()
+		check(m.review.pinned==closest.time and m.review.branch=="draft","recentre failed to pin the closest draft time")
+		win.timeline.current()
+		var hits: Array = win.lanes.items.filter(func(item): return item.has("forecast") and item.forecast.has("distance"))
+		check(not hits.is_empty(),"no approach on the timeline")
+		if not hits.is_empty():
+			var click := InputEventMouseButton.new()
+			click.position = hits[0].at
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = true
+			win.lanes._gui_input(click)
+			check(m.review.pinned==closest.time and m.review.branch=="draft","timeline did not pin the preview")
+			win.timeline.current()
+	win.engagement.set_plane(100.)
+	check(m.plot.plane_offset==100. and m.plot.anchor==m.partner,"plane offset changed the reference object")
+	var shifted: Dictionary = f.near.geometry.profile.closest
+	check(shifted.get("time")==closest.get("time") and shifted.get("distance")==closest.get("distance"),
+			"moving only the plane changed closest approach")
+	win.engagement.toggle_geometry("proximity")
+	check(not m.plot.proximity and m.plot.crossings,"distance colours and plane markers are coupled")
+	win.engagement.toggle_geometry("crossings")
+	check(not m.plot.crossings and m.plot.grid,"crossing toggle removed the reference grid")
+	win.engagement.toggle_geometry("proximity")
+	win.engagement.toggle_geometry("crossings")
+	win.engagement.set_plane(0.)
 	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"enabling layers moved the observer")
 	win.engagement.orient(0)
 	f.instant = true
@@ -337,6 +379,64 @@ func check_sky() -> bool:
 	return await until(func(): return m.pending_point=="","body direction ack")
 
 
+func check_display_origins() -> void:
+	var m = win.model
+	var feed = win.feed
+	var f = win.field
+	var old := [f.focus,f.camera,f.pan,f.span,f.goal]
+	var seq: int = feed.sequence
+	win.action("basis","SC-64")
+	check(m.reference=="SC-64" and not m.engagement and not m.plot.active() and not win.side.visible,"reference enabled engagement")
+	check(not win.roster.verbs("SC-64").any(func(v): return v[1]=="basis"),"hidden combat menu still takes the camera")
+	check(old==[f.focus,f.camera,f.pan,f.span,f.goal],"reference reframed the map")
+	check(feed.lagrange.systems.has("earth/moon") and feed.lagrange.systems.has("sun/earth"),"missing physical system")
+	win.timeline.forecast()
+	win.timeline.dismiss_forecast()
+	await process_frame
+	win.reduced_transparency = true
+	win.reduced_transparency = false
+	win.show_points("earth/moon")
+	var ids: Array = feed.lagrange.visible_ids()
+	check(ids.size()==5 and not feed.slots.has("L1/earth/moon"),"L points polluted physical state")
+	if ids.size()!=5:
+		return
+	f.frame_system()
+	await process_frame
+	await process_frame
+	var r: Vector3 = feed.relative("moon","earth")
+	for i in 5:
+		var p: Vector3 = feed.relative(ids[i],"earth")
+		check(f.near.labels.has(ids[i]) and f.near.labels[ids[i]].get("lagrange")==i+1,"missing L marker "+ids[i])
+		if f.near.labels.has(ids[i]):
+			check(f.objects_at(f.near.labels[ids[i]].pos).has(ids[i]),"L point not pickable")
+		if i>=3:
+			check(absf(p.length()-r.length())<200. and absf(p.distance_to(r)-r.length())<200.,"triangular point is not equilateral")
+		else:
+			var x := p.dot(r)/r.length_squared()
+			check((i==0 and x>.8 and x<1.) or (i==1 and x>1.) or (i==2 and x<0.),"wrong collinear point order")
+	var id: String = ids[0]
+	win.action("select",id)
+	win.action("focus",id)
+	win.action("reference",id)
+	await process_frame
+	check(f.near.labels.has(id) and f.near.labels[id].pos.distance_to(f.size*.5)<1.,"L1 focus not centred")
+	check(m.reference==id and not m.engagement and m.pilot=="" and feed.sequence==seq,"virtual reference issued a physical command")
+	check(win.roster.verbs(id).size()==2 and feed.relative(id,id)==Vector3.ZERO,"unexpected L point controls or position")
+	win.action("select","SC-37")
+	f.refresh()
+	if feed.tracks.has("moon"):
+		check(f.near.pick_paths.any(func(p): return p.id=="SC-37"),"no integrated ship path about L1")
+		win.timeline.pin(100.,"left","base")
+		var scene: Dictionary = m.review.sample_scene(m,"base",100.)
+		check(scene.has("moon") and scene.has("earth") and scene.moon.p.length()<r.length()*.21,"virtual reference did not move with time")
+		win.timeline.current()
+	win.action("select","")
+	win.action("reference","earth")
+	win.show_points("")
+	f.previous_view()
+	f.previous_view()
+
+
 func test():
 	win = load("res://flight/main.tscn").instantiate()
 	root.add_child(win)
@@ -357,6 +457,9 @@ func test():
 			await process_frame
 	check_surfaces(m)
 	win.field.instant = true
+	if not await until(func(): return f.tracks.size()==110,"integrated tracks"):
+		return
+	await check_display_origins()
 	win.action("track","moon")
 	check(win.field.focus=="earth" and win.field.goal>9e8 and m.reference=="earth","lunar orbit framing")
 	win.action("track","moon")

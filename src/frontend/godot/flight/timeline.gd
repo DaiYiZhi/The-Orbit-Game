@@ -15,6 +15,8 @@ var lock: Button
 var preview: Button
 var compatible := false
 var prior := []
+var forecast_panel: CenterContainer
+var apply_button: Button
 
 
 func setup(parent) -> void:
@@ -92,27 +94,118 @@ func draw_ruler() -> void:
 
 
 func forecast() -> void:
-	var panel := ConfirmationDialog.new()
-	ui.add_child(panel)
-	panel.title = "本局预测" if model.local() else "更改共享实况预测"
+	if is_instance_valid(forecast_panel):
+		return
+	forecast_panel = CenterContainer.new()
+	ui.add_child(forecast_panel)
+	forecast_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	forecast_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	forecast_panel.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+			dismiss_forecast())
+	var panel = ui.surface(forecast_panel,18,true)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation",10)
 	panel.add_child(box)
+	var heading = ui.row(box)
+	ui.expand(ui.label(heading,"积分轨迹   /   预测范围",ui.TEXT,18))
+	ui.button(heading,"×",dismiss_forecast)
 	var scope := "本局所有对象" if model.local() else "更改会影响所有实况订阅者"
 	if model.fleet:
 		scope = "天体、最多 16 艘关注船"
 		if feed.info.scene.has("pair"):
 			scope += "和预设双船"
-	ui.label(box,"时长 / 秒   ·   "+scope)
-	var value = ui.spin(box,"forecast_s",model.horizon,1,86400,1,func(_x): pass)
-	panel.confirmed.connect(func():
-		model.horizon = value.value
-		if model.local():
-			feed.command("future_settings",{"future_horizon":model.horizon})
+	ui.label(box,scope,ui.DIM,13)
+	ui.divider(box)
+	var id: String = model.selected
+	if not feed.slots.has(id) or model.parent_body(id)=="":
+		id = model.pilot if model.pilot!="" else model.orbit_window.body
+	var window = model.orbit_window
+	var period: float = window.period(model,id)
+	var valid := is_finite(period) and period>0.
+	var mode = ui.options(box,"forecast_mode",["自定秒数","按周期 · "+model.label(id) if valid else "按周期 · 请先选择对象"],1 if valid and window.turns and window.body==id else 0,func(_i): pass)
+	mode.set_item_disabled(1,not valid)
+	var value = ui.spin(box,"forecast_s",model.horizon,1,maxf(1.,horizon_limit()),1,func(_x): pass)
+	value.suffix = "s"
+	var cycles = ui.spin(box,"forecast_turns",maxi(window.turns,1),1,20,1,func(_x): pass)
+	cycles.suffix = "圈"
+	var shortcuts = ui.row(box)
+	shortcuts.visible = valid
+	for count in [1,2,3,5,10]:
+		ui.expand(ui.button(shortcuts,str(count)+" 圈",func():
+			mode.select(1)
+			cycles.value = count
+			mode.item_selected.emit(1)))
+	var note = ui.label(box,"",ui.DIM,13)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(374,54)
+	var explain := func():
+		cycles.visible = mode.selected==1
+		value.visible = mode.selected==0
+		if not valid:
+			note.text = "选中有主星的束缚轨道对象后可按周期显示。无周期或逃逸轨道请用秒数。"
+		elif mode.selected==1:
+			var limit := horizon_limit()
+			note.text = "%s 绕 %s   ·   估计每圈 %.1f 秒\n主图按积分轨迹实际转角截取。"%[id,model.label(model.parent_body(id)),period]
+			if period*cycles.value>limit:
+				note.text += " 预计超过可用的 %.0f 秒，仅显示已覆盖部分。"%limit
 		else:
-			ui.forecast()
-		panel.queue_free())
-	panel.canceled.connect(panel.queue_free)
-	panel.popup_centered(Vector2i(380,180))
+			note.text = "也可按 "+id+" 的轨道周期显示。只改变预测范围，保留机动草稿。"
+	mode.item_selected.connect(func(_i): explain.call())
+	cycles.value_changed.connect(func(_x): explain.call())
+	explain.call()
+	var row = ui.row(box)
+	ui.expand(ui.button(row,"取消",dismiss_forecast))
+	apply_button = ui.expand(ui.button(row,"应用到本局" if model.local() else "更改共享预测",func():
+		if mode.selected==1:
+			cycles.apply()
+			apply_forecast(id,int(cycles.value),period)
+		else:
+			value.apply()
+			apply_forecast("",0,value.value)
+		dismiss_forecast(),true))
+
+
+func dismiss_forecast() -> void:
+	if is_instance_valid(forecast_panel):
+		forecast_panel.queue_free()
+		forecast_panel = null
+		apply_button = null
+		for key in ["forecast_mode","forecast_s","forecast_turns"]:
+			ui.parts.erase(key)
+
+
+func horizon_limit() -> float:
+	var maximum := 604800. if feed.info.has("sim_core_protocol") else 86400.
+	if model.local():
+		maximum = minf(maximum,float(feed.info.get("scene",{}).get("coverage_s",INF))-feed.clock)
+	return maximum
+
+
+func apply_forecast(id: String, turns: int, seconds: float) -> void:
+	if not feed.ready or not is_finite(seconds) or seconds<=0. or horizon_limit()<1.:
+		ui.notify("当前场景没有可用的预测时长")
+		return
+	var parent: String = model.parent_body(id) if turns else ""
+	if turns and (not feed.slots.has(id) or parent==""):
+		ui.notify("选中的周期参考对象已离开")
+		return
+	# Reserve a little extra integration time for secular changes and the
+	# interval before the next forecast packet. Never fabricate a closed arc.
+	var requested := seconds*turns*1.08+60. if turns else seconds
+	model.horizon = clampf(requested,1.,horizon_limit())
+	model.orbit_window.configure(id,parent,turns)
+	if turns:
+		model._watch(id)
+		model.tracks_dirty = true
+		model.refresh_track()
+	if model.local():
+		feed.command("future_settings",{"future_horizon":model.horizon})
+	else:
+		ui.forecast()
+	ui.field.refresh()
+	update()
 
 
 func pin(t: float, side: String, path: String) -> void:
@@ -132,6 +225,10 @@ func current() -> void:
 	ui.field.refresh()
 
 
+func display_name(id: String) -> String:
+	return model.label(id) if feed.lagrange.points.has(id) else id
+
+
 func readout(id: String,anchor: String) -> String:
 	if not id or not feed.ready:
 		return ""
@@ -140,6 +237,10 @@ func readout(id: String,anchor: String) -> String:
 	var paths := ["base","draft"] if is_finite(review.time()) and not review.draft.is_empty() else ["base"]
 	if paths.size()>1 and review.ideal.has(id):
 		paths = ["base","ideal","draft"]
+	if model.engagement and is_finite(review.time()) and paths.has(review.branch):
+		# The comparison drawer and mark use this branch. Keep the active
+		# prediction visible even beside the manual editor on a narrow map.
+		paths = [review.branch]
 	for path in paths:
 		var row: Dictionary = review.relative(model,id,anchor,path)
 		var name := "草稿" if path=="draft" else "原轨迹" if is_finite(review.time()) else "当前"
@@ -156,13 +257,13 @@ func readout(id: String,anchor: String) -> String:
 			if row.p.dot(row.v)!=0:
 				speed += " 接近" if row.p.dot(row.v)<0 else " 远离"
 		parts.append(name+"  "+ui.distance_text(row.p.length())+"  "+speed)
-	return "%s / %s    "%[id,anchor if anchor!="" else "惯性系"]+"    ".join(parts)
+	return "%s / %s    "%[display_name(id),display_name(anchor) if anchor!="" else "惯性系"]+"    ".join(parts)
 
 
 func update() -> void:
 	if not model.live or (not ui.benchmark.visible and not is_instance_valid(slider)):
 		return
-	ui.role_line.text = "聚焦  %s      参考  %s      %s      比较  %s"%[ui.field.focus if ui.field.focus!="" else "—",model.reference if model.reference!="" else "惯性系","接管  "+model.pilot if model.pilot!="" else "观察",model.partner if model.partner!="" else "—"]
+	ui.role_line.text = "聚焦  %s      参考  %s      %s      比较  %s"%[display_name(ui.field.focus) if ui.field.focus!="" else "—",display_name(model.reference) if model.reference!="" else "惯性系","接管  "+model.pilot if model.pilot!="" else "观察",model.partner if model.partner!="" else "—"]
 	var id: String = model.subject()
 	var other: String = model.partner if model.partner!="" else model.reference
 	ui.read_line.text = readout(id,other)
@@ -179,7 +280,8 @@ func update() -> void:
 	if not dragging:
 		slider_epoch = feed.clock
 		slider.set_block_signals(true)
-		slider.max_value = model.horizon
+		var stop: float = model.orbit_window.end if not model.plot.active() and r.draft.is_empty() else INF
+		slider.max_value = maxf(1.,minf(model.horizon,stop-feed.clock))
 		slider.value = t-slider_epoch if is_finite(t) else 0.
 		slider.set_block_signals(false)
 	if not instant.has_focus():
@@ -235,7 +337,7 @@ func dock(box) -> void:
 	ui.button(box,"填入当前建议",suggest)
 	preview = ui.button(box,"预览平移修正…",func():
 		var values: Array = corrections.map(func(c): return c.value)
-		ui.planner.open_translation(model.pilot,model.partner,model.primary(model.pilot),model.reference,values))
+		ui.planner.open_translation(model.pilot,model.partner,model.primary(model.pilot),model.physical_ref(),values))
 	lock = ui.button(box,"允许锁定",func():
 		feed.command("flight.lock",{"body_id":model.pilot,"target_id":model.partner,
 			"allowed":not feed.frame.get("proximity",{}).get("allowed",false)}))

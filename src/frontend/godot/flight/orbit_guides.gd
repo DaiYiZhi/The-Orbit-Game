@@ -3,7 +3,7 @@ extends Node3D
 ## of a shared unit circle. FT2 alone owns future samples and time picking.
 
 enum Display { ALL, FOCUS, OFF }
-var display := Display.ALL
+var display := Display.OFF
 var visible_count := 0
 var session := ""
 var batches := {}
