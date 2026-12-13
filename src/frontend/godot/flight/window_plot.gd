@@ -11,6 +11,10 @@ var x_values := []
 var y_values := []
 var cells := []
 var chosen := {}
+var recommendation := {}:
+	set(value):
+		recommendation = value
+		queue_redraw()
 var hover := Vector2i(-1,-1)
 var low := INF
 var high := 0.0
@@ -29,6 +33,8 @@ func configure(x: Array, y: Array) -> void:
 	x_values = x
 	y_values = y
 	chosen = {}
+	recommendation = {}
+	hover = Vector2i(-1,-1)
 	cells.clear()
 	low = INF
 	high = 0.
@@ -70,11 +76,30 @@ func _cell(x: int, y: int) -> Rect2:
 	return Rect2(area.position+Vector2(x,y_values.size()-1-y)*step,step)
 
 
+func recommendation_position() -> Vector2:
+	# Refinement can return a time between two grid centres. A locked
+	# endpoint still occupies a full column or row.
+	var first := _cell(0,0).get_center()
+	var last := _cell(x_values.size()-1,y_values.size()-1).get_center()
+	var x := 0. if x_values.size()==1 else inverse_lerp(x_values.front(),x_values.back(),recommendation.departure_s)
+	var y := 0. if y_values.size()==1 else inverse_lerp(y_values.front(),y_values.back(),recommendation.arrival_s)
+	return Vector2(lerpf(first.x,last.x,x),lerpf(first.y,last.y,y))
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseMotion or event is InputEventMouseButton):
 		return
 	var pos: Vector2 = event.position
-	if not _plot().has_point(pos):
+	if x_values.is_empty() or y_values.is_empty() or not _plot().has_point(pos):
+		return
+	if not recommendation.is_empty() and pos.distance_to(recommendation_position())<=6.:
+		if event is InputEventMouseMotion:
+			hover = Vector2i(-1,-1)
+			inspect.emit(recommendation)
+			queue_redraw()
+		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			choose.emit(recommendation)
+			accept_event()
 		return
 	var index := Vector2i((pos-_plot().position)/_step())
 	index.y = y_values.size()-1-index.y
@@ -136,6 +161,14 @@ func _draw() -> void:
 	if is_finite(low) and contour_step > .01:
 		for k in range(1,5):
 			_contours(low+k*contour_step)
+	if not recommendation.is_empty():
+		var point := recommendation_position()
+		var diamond := PackedVector2Array([point+Vector2.UP*6.,point+Vector2.RIGHT*6.,
+				point+Vector2.DOWN*6.,point+Vector2.LEFT*6.,point+Vector2.UP*6.])
+		if is_same(chosen,recommendation):
+			draw_arc(point,9.,0.,TAU,32,ORANGE,2.,true)
+		draw_polyline(diamond,Color("#081620"),5.,true)
+		draw_polyline(diamond,Color("#70ead1"),2.,true)
 	draw_string(font,Vector2(0,size.y-6),"出发 s →",HORIZONTAL_ALIGNMENT_LEFT,-1,13,GRAY)
 	for x in x_values.size():
 		if x == 0 or x == x_values.size()-1 or x == x_values.size()/2:

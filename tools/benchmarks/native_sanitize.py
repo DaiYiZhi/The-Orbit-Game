@@ -26,7 +26,8 @@ def main():
                     "tests/native/test_flight_hot_paths.py",
                     "tests/native/test_flight_geometry.py", "tests/native/test_forecast_kernel.py",
                     "tests/native/test_burn_fit_kernel.py", "tests/native/test_flight_window_kernel.py",
-                    "tests/native/test_relative_review_kernel.py",
+                    "tests/native/test_relative_review_kernel.py", "tests/native/test_tradeoff.py",
+                    "tests/native/test_lambert_one_revolution.py",
                     "tests/native/test_gateway_numeric.py"], cwd=root, env=env, check=True)
 
 

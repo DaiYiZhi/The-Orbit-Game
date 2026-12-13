@@ -263,12 +263,123 @@ func check_picker() -> void:
 	feed.snapshot.emit()
 	assert(panel.selected_cell.is_empty() and panel.preview_candidate.disabled)
 	assert(not feed.sent.any(func(packet): return packet.command=="maneuver.commit"))
+	check_recommendation(panel,feed,cell)
 	panel.reset()
 	assert(panel.handles==null)
 	panel.open_manual("a","earth","earth",60.)
 	check_handles(panel,feed)
 	panel.reset()
 	panel.queue_free()
+
+
+func check_recommendation(panel,feed,cell: Dictionary) -> void:
+	panel.reset()
+	feed.frame.pilot = ""
+	panel.open_quick("a","b","earth")
+	panel.fields.reserve.text = "80"
+	panel.request_window()
+	var count: int = feed.sent.size()
+	assert(feed.sent.back().optimizer=={"time_weight":.5,"reserve_kg":80.})
+	assert(panel.route_button.disabled and panel.preview_candidate.disabled)
+	var candidate := cell.duplicate(true)
+	candidate.departure_s = 120.
+	candidate.segments[0].start_s = 120.
+	candidate.constraint.reserve_kg = 80.
+	candidate.revolutions = 1
+	candidate.lambert_branch = 0
+	var answer := {"status":"recommended","candidate":candidate,"time_weight":.5,"reserve_kg":80.,
+		"remaining_kg":135.25,"saved_vs_earliest_kg":3.5,"earlier_vs_cheapest_s":100.}
+	var spare := candidate.duplicate(true)
+	spare.departure_s = 600.
+	spare.segments[0].start_s = 600.
+	answer.alternatives = [{"candidate":spare,"remaining_kg":130.}]
+	var row := []
+	for i in panel.plot.x_values.size():
+		row.append(cell if i==0 else {"status":"budget"})
+	feed.control({"request_id":panel.window_id,"progress":true,"cells":row})
+	assert(panel.selected_cell.is_empty())
+	feed.control({"request_id":panel.window_id,"complete":true,"optimization":answer})
+	assert(panel.selected_cell==candidate and panel.plot.best(false)==cell)
+	assert(not panel.route_button.disabled and panel.preview_candidate.disabled and panel.adopt_button.disabled)
+	assert(panel.route_summary.text.contains("135.25") and panel.route_summary.text.contains("3.50"))
+	assert(panel.route_summary.text.contains("绕行一圈"))
+	assert(feed.sent.size()==count and not panel.pending and panel.token.is_empty())
+	panel.plot.size = Vector2(480.,220.)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = panel.plot.recommendation_position()
+	var left: Vector2 = panel.plot._cell(0,0).get_center()
+	var right: Vector2 = panel.plot._cell(1,0).get_center()
+	assert(click.position.is_equal_approx((left+right)*.5))
+	panel._choose(cell)
+	panel.plot._gui_input(click)
+	assert(panel.selected_cell==candidate and not cell.constraint.has("reserve_kg"))
+
+	# Manual choices made during the scan survive the final recommendation.
+	feed.frame.pilot = "a"
+	feed.frame.frame_sequence += 1
+	feed.snapshot.emit()
+	assert(panel.selected_cell.is_empty() and panel.route_button.disabled)
+	panel.request_window()
+	feed.control({"request_id":panel.window_id,"progress":true,"cells":row})
+	panel._choose(cell)
+	feed.control({"request_id":panel.window_id,"complete":true,"optimization":answer})
+	assert(panel.selected_cell==cell and not panel.route_button.disabled)
+	assert(panel._adopt() and not panel.constraint.has("reserve_kg"))
+	panel._reopen_window()
+	panel.route_button.pressed.emit()
+	assert(panel._adopt() and panel.constraint.reserve_kg==80. and panel.nodes[0].start_s==120.)
+	panel.request_preview()
+	assert(feed.sent.back().command=="maneuver.preview" and feed.sent.back().constraint.reserve_kg==80.)
+	panel.last_review = {"failures":["到达位置超差"]}
+	panel._reopen_window()
+	assert(panel.selected_cell.is_empty() and panel.plot.recommendation==spare and panel.token.is_empty())
+	assert(panel.preview_candidate.disabled and not panel.route_button.disabled and not panel.pending)
+	panel.route_button.pressed.emit()
+	assert(panel._adopt() and panel.constraint.reserve_kg==80. and panel.nodes[0].start_s==600.)
+	panel.last_review = {"failures":["到达位置超差"]}
+	panel._reopen_window()
+	assert(panel.selected_cell.is_empty() and panel.plot.recommendation.is_empty() and panel.route_button.disabled)
+	panel.request_window()
+	var stale: String = panel.window_id
+	feed.frame.frame_sequence += 1
+	feed.control({"request_id":stale,"complete":true,"optimization":answer})
+	assert(panel.selected_cell.is_empty() and panel.plot.recommendation.is_empty())
+	panel.request_window()
+	feed.control({"request_id":stale,"complete":true,"optimization":answer})
+	assert(panel.selected_cell.is_empty() and panel.route_button.disabled)
+	feed.control({"request_id":panel.window_id,"complete":true,"optimization":{
+		"status":"no_feasible","reason":"reserve","time_weight":.5,"reserve_kg":80.,"candidate":null}})
+	assert(panel.route_summary.text.contains("保留量") and panel.route_button.disabled and panel.adopt_button.disabled)
+	panel.request_window()
+	feed.timing.paused = false
+	feed.control({"request_id":panel.window_id,"complete":true,"optimization":answer})
+	assert(panel.selected_cell.is_empty() and panel.route_button.disabled and not panel.route_summary.visible)
+	feed.timing.paused = true
+	panel.fields.reserve.text = "-1"
+	count = feed.sent.size()
+	panel.request_window()
+	assert(feed.sent.size()==count and panel.status.text.contains("保留燃料"))
+	panel.fields.reserve.text = "0"
+	for choice in [1,2,3]:
+		panel.preference.select(choice)
+		panel.preference.item_selected.emit(choice)
+		panel.request_window()
+		if choice==3:
+			assert(not feed.sent.back().has("optimizer"))
+		else:
+			assert(feed.sent.back().optimizer.time_weight==float(choice-1))
+	panel.preference.select(0)
+	panel.fields.vx.text = "1"
+	panel._conditions_changed()
+	panel.request_window()
+	assert(not panel.route_row.visible and not feed.sent.back().has("optimizer"))
+	for spec in [[5000.,false],[0.,true],[0.,false]]:
+		panel._preset(spec[0],spec[1])
+		panel.request_window()
+		assert(not panel.route_row.visible and not feed.sent.back().has("optimizer"))
+	assert(not feed.sent.any(func(packet): return packet.command=="maneuver.commit"))
 
 
 func check_handles(panel, feed) -> void:

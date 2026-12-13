@@ -10,7 +10,7 @@ file(SHA256 "${REBOUND_SOURCE}/rebound.h" REBOUND_HEADER_SHA256)
 file(STRINGS "${REBOUND_SOURCE}/rebound.c" REBOUND_VERSION_LINE REGEX "^const char\\* reb_version_str =")
 string(REGEX MATCH "\"([^\"]+)\"" REBOUND_VERSION_MATCH "${REBOUND_VERSION_LINE}")
 set(REBOUND_VERSION "${CMAKE_MATCH_1}")
-add_library(cde2_flight_core SHARED flight_core.cpp display_json.cpp lambert.cpp review.cpp
+add_library(cde2_flight_core SHARED flight_core.cpp display_json.cpp lambert.cpp review.cpp tradeoff.cpp
     burn_fit.cpp forecast.cpp flight_geometry.cpp maneuver_session.h event_queue.h work_pool.h)
 find_package(Threads REQUIRED)
 target_link_libraries(cde2_flight_core PRIVATE Threads::Threads)

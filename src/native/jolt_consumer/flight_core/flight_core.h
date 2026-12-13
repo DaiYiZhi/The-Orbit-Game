@@ -164,10 +164,23 @@ CDE2_API int cde2_fc_lambert_row(const double*, size_t count, double mu, double 
  * nine physical parameters and the 15 output columns per cell. */
 CDE2_API int cde2_fc_window_row(const double* departures, size_t count, const double* arrival,
     const double* params, const double* terminal, double* output, size_t capacity, int32_t* status);
+/* Positive-clearance, matched-speed transfers only. Two one-turn estimates
+ * per departure, sorted by eccentric anomaly change. A double root uses the
+ * first slot. Same 15 SI columns and per-arc statuses as cde2_fc_window_row.
+ * Capacities are in doubles and int32_t entries respectively. */
+CDE2_API int cde2_fc_window_one_rev(const double* departures, size_t count, const double* arrival,
+    const double* params, double* output, size_t capacity, int32_t* status, size_t status_capacity);
 /* One plan's right-hand event states in SI, [count][ship,primary][position,velocity][3].
  * Return the smallest osculating periapsis altitude only if every row is valid. */
 CDE2_API int cde2_fc_min_periapsis(const double* states, size_t count, double mu,
     double primary_radius, double* minimum);
+
+/* Minimize two nonnegative costs. Input is 1..1024 pairs [resource, time].
+ * Writes four size_t values on success: chosen, cheapest and earliest input
+ * indices (zero-based), then the number of distinct nondominated pairs.
+ * The weight is in [0,1]. Equal scores prefer resource, time, then index. */
+CDE2_API int cde2_fc_tradeoff(const double* costs, size_t count, double time_weight,
+    size_t* output, size_t capacity);
 
 /* The caller pins one immutable display mapping per validated descriptor.
  * Reads may run concurrently. Free it after the last read has returned. */

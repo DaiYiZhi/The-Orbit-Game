@@ -1,7 +1,8 @@
 """Read-only transfer estimates and continuous relative-trajectory queries.
 
-Each cell solves a zero-revolution Lambert boundary problem in primary-relative
-coordinates. Only the separate IAS15 preview and Jolt review can authorize it.
+The manual grid keeps its zero-revolution Lambert estimates. Matched transport
+suggestions can compare an extra turn. Only the separate IAS15 preview and
+Jolt review can authorize a plan.
 """
 from __future__ import annotations
 
@@ -211,7 +212,25 @@ def estimate_row(inputs, physical, clearance, terminal):
     return zip(status, result, strict=True)
 
 
-def scan_rows(preview, spec, physical):
+def scan_rows(preview, spec, physical, *, preference=None):
+    """Stream the original grid, then optionally refine without adding plot rows."""
+    grid = []
+    samples = {}
+    for row, alternatives in _evaluate_rows(preview, spec, physical, samples, preference is not None):
+        if preference is not None:
+            grid.append(alternatives)
+        yield row
+    if preference is not None:
+        from .flight_advisor import suggest
+
+        def evaluate(departures, arrival):
+            subgrid = dict(spec, departures_s=departures, arrivals_s=[arrival])
+            return next(_evaluate_rows(preview, subgrid, physical, samples, True))[1]
+
+        return (yield from suggest(preference, physical["fuel"], grid, evaluate))
+
+
+def _evaluate_rows(preview, spec, physical, samples, compare_turn):
     """One row per yield. Cache the authoritative samples across the grid."""
     import ctypes as ct
     from cde2.maneuvers.native import library, NativeContext
@@ -221,7 +240,6 @@ def scan_rows(preview, spec, physical):
     mode = boundary(clearance, terminal)
     primary = spec["reference_body_id"]
     now = preview["times_s"][0]
-    samples = {}
     pair = preview.get("pair_delta", {}).get("ids")
 
     def relative(key, t):
@@ -270,30 +288,54 @@ def scan_rows(preview, spec, physical):
     velocity = None if terminal is None else (ct.c_double*3)(*terminal)
     statuses = ("estimate", "no_solution", "failed", "surface", "budget", "order", "coverage")
     scan = library().cde2_fc_window_row
+    if compare_turn:
+        if clearance <= 0. or tuple(terminal or ()) != (0., 0., 0.):
+            raise ValueError("Extra turns require a positive-clearance, matched-speed transfer")
+        solve_turn = library().cde2_fc_window_one_rev
+        arcs = np.empty((count, 2, 15))
+        arc_data = arcs.ctypes.data_as(pointer)
+        arc_codes = (ct.c_int32*(count*2))()
+
+    def decode(departure, arrival, code, values):
+        status = statuses[code]
+        cell = dict(departure_s=departure, arrival_s=arrival, status=status)
+        if surface and status in ("surface", "estimate", "budget"):
+            cell["periapsis_altitude_m"] = values[12]
+        if status not in ("estimate", "budget"):
+            return cell
+        nodes = [_impulse("N01", departure-now, values[:3], isp, values[10])]
+        if terminal is not None:
+            nodes.append(_impulse("N02", arrival-now, values[3:6], isp, values[11]))
+        cell.update(delta_v_m_s=values[13], fuel_kg=values[14],
+                    speed_m_s=values[9], segments=nodes,
+                    constraint=dict(mode=mode, departure_s=departure, arrival_s=arrival,
+                        epoch_s=now, context_revision=physical.get("context_revision", 0),
+                        target_body_id=spec["target_body_id"], offset_m=values[6:9],
+                        relative_velocity_m_s=terminal, clearance_m=clearance,
+                        position_tolerance_m=spec["position_tolerance_m"],
+                        speed_tolerance_m_s=spec["speed_tolerance_m_s"], budget_m_s=spec["budget_m_s"]))
+        return cell
+
     for arrival in spec["arrivals_s"]:
         endpoint(spec["target_body_id"], arrival, end)
         NativeContext.check(scan(first, count, last, params, velocity, output, result.size, codes))
-        row = []
-        for departure, code, values in zip(epochs, codes, result.tolist(), strict=True):
-            status = statuses[code]
-            cell = dict(departure_s=departure, arrival_s=arrival, status=status)
-            row.append(cell)
-            if surface and status in ("surface", "estimate", "budget"):
-                cell["periapsis_altitude_m"] = values[12]
-            if status not in ("estimate", "budget"):
-                continue
-            nodes = [_impulse("N01", departure-now, values[:3], isp, values[10])]
-            if terminal is not None:
-                nodes.append(_impulse("N02", arrival-now, values[3:6], isp, values[11]))
-            cell.update(delta_v_m_s=values[13], fuel_kg=values[14],
-                        speed_m_s=values[9], segments=nodes,
-                        constraint=dict(mode=mode, departure_s=departure, arrival_s=arrival,
-                            epoch_s=now, context_revision=physical.get("context_revision", 0),
-                            target_body_id=spec["target_body_id"], offset_m=values[6:9],
-                            relative_velocity_m_s=terminal, clearance_m=clearance,
-                            position_tolerance_m=spec["position_tolerance_m"],
-                            speed_tolerance_m_s=spec["speed_tolerance_m_s"], budget_m_s=spec["budget_m_s"]))
-        yield row
+        row = [decode(t, arrival, code, values)
+               for t, code, values in zip(epochs, codes, result.tolist(), strict=True)]
+        if not compare_turn:
+            yield row, None
+            continue
+        NativeContext.check(solve_turn(first, count, last, params, arc_data, arcs.size, arc_codes, len(arc_codes)))
+        # With the same arrival time the cheaper feasible arc dominates.
+        # Break ties in favor of the original grid, then the first root.
+        alternatives = row.copy()
+        for i, cell in enumerate(row):
+            cost = cell["fuel_kg"] if cell["status"] == "estimate" else math.inf
+            for j in range(2):
+                if arc_codes[2*i+j] == 0 and arcs[i, j, 14] < cost:
+                    best = decode(epochs[i], arrival, 0, arcs[i, j].tolist())
+                    best.update(revolutions=1, lambert_branch=j)
+                    alternatives[i], cost = best, best["fuel_kg"]
+        yield row, alternatives
 
 
 def window_spec(cmd, world):

@@ -1,6 +1,7 @@
 #include "flight_core.h"
 #include "inertial_frame.h"
 #include "plan.h"
+#include "lambert_one_rev.h"
 
 namespace {
 double norm(Vec a) noexcept { return std::hypot(a[0],a[1],a[2]); }
@@ -45,6 +46,14 @@ int solve(Vec r,Vec target,Vec normal,double dt,double mu,Vec& departure,Vec& ar
     return std::isfinite(norm(departure)) && std::isfinite(norm(arrival)) ? 0 : 2;
 }
 Vec read3(const double* row) noexcept { return {row[0],row[1],row[2]}; }
+void write_transfer(double* out,const Vec& first,const Vec& second,const Vec& offset,double speed) noexcept {
+    for (size_t k=0;k<3;++k) {
+        out[k]=first[k];
+        out[k+3]=second[k];
+        out[k+6]=offset[k];
+    }
+    out[9]=speed;
+}
 int estimate(const double* initial,const double* final,double seconds,double mu,double radius,
              double clearance,const double* terminal,double* out) noexcept {
     const Vec r=read3(initial), v=read3(initial+3), target=read3(final), speed=read3(final+3);
@@ -65,10 +74,7 @@ int estimate(const double* initial,const double* final,double seconds,double mu,
     if (int code=solve(r,plus(target,offset),normal,seconds,mu,a,b)) return code;
     const auto rel=minus(b,speed);
     const auto first=minus(a,v), second=terminal ? minus(read3(terminal),rel) : Vec{};
-    std::copy(first.begin(),first.end(),out);
-    std::copy(second.begin(),second.end(),out+3);
-    std::copy(offset.begin(),offset.end(),out+6);
-    out[9]=norm(rel);
+    write_transfer(out,first,second,offset,norm(rel));
     return 0;
 }
 
@@ -93,15 +99,8 @@ double periapsis_altitude(Vec r,Vec v,double mu,double primary_radius) noexcept 
 enum WindowStatus : int32_t { Estimate=0, NoSolution=1, Failed=2, Surface=3, Budget=4, Order=5, Coverage=6 };
 enum WindowParameter { Mu, Radius, Clearance, PrimaryRadius, Extent, Isp, Mass, Fuel, Limit, ParameterCount };
 
-int32_t window_cell(const double* start,const double* end,const double* params,
-                    const double* terminal,double* out) noexcept {
-    if (end[0]<=start[0]) return Order;
-    if (!start[1] || !end[1]) return Coverage;
-    const double* initial=start+2;
-    const double* final=end+2;
-    const int code=estimate(initial,final,end[0]-start[0],params[Mu],params[Radius],
-                            params[Clearance],terminal,out);
-    if (code) return code==1 ? NoSolution : Failed;
+int32_t assess(const double* initial,const double* final,const double* params,
+               const double* terminal,double* out) noexcept {
     const Vec first=read3(out),second=read3(out+3);
     // A point primary and point craft preserve the original budget-only scan.
     if (params[PrimaryRadius]>0. || params[Extent]>0.) {
@@ -131,6 +130,18 @@ bool valid_endpoint(const double* row) noexcept {
     if (!std::isfinite(row[0]) || (row[1]!=0. && row[1]!=1.)) return false;
     if (row[1]) for (int j=2;j<8;++j) if (!std::isfinite(row[j])) return false;
     return true;
+}
+
+bool valid_window(const double* departures,size_t count,const double* arrival,const double* params) noexcept {
+    if (!count || count>21 || !departures || !arrival || !params || !valid_endpoint(arrival)) return false;
+    for (size_t i=0;i<count;++i) if (!valid_endpoint(departures+8*i)) return false;
+    for (int k=0;k<ParameterCount;++k) if (!std::isfinite(params[k]) || params[k]<0.) return false;
+    return params[Mu]>0. && params[Isp]>0. && params[Mass]>0.;
+}
+
+int32_t availability(const double* start,const double* end) noexcept {
+    if (end[0]<=start[0]) return Order;
+    return (!start[1] || !end[1]) ? Coverage : Estimate;
 }
 }
 
@@ -173,16 +184,50 @@ int cde2_fc_min_periapsis(const double* states,size_t count,double mu,double pri
 // periapsis altitude, total delta-v and fuel. Status has count entries.
 int cde2_fc_window_row(const double* departures,size_t count,const double* arrival,const double* params,
                        const double* terminal,double* output,size_t capacity,int32_t* status) {
-    if (!count || count>21 || !departures || !arrival || !params || !output || !status ||
-        capacity<15*count || !valid_endpoint(arrival)) return 1;
-    for (size_t i=0;i<count;++i) if (!valid_endpoint(departures+8*i)) return 1;
-    for (int k=0;k<ParameterCount;++k) if (!std::isfinite(params[k]) || params[k]<0.) return 1;
-    if (!params[Mu] || !params[Isp] || !params[Mass]) return 1;
+    if (!valid_window(departures,count,arrival,params) || !output || !status || capacity<15*count) return 1;
     if (terminal) for (int k=0;k<3;++k) if (!std::isfinite(terminal[k])) return 1;
     for (size_t i=0;i<count;++i) {
         double* cell=output+15*i;
         std::fill_n(cell,15,0.);
-        status[i]=window_cell(departures+8*i,arrival,params,terminal,cell);
+        const auto* start=departures+8*i;
+        status[i]=availability(start,arrival);
+        if (status[i]!=Estimate) continue;
+        const int code=estimate(start+2,arrival+2,arrival[0]-start[0],params[Mu],params[Radius],
+                                params[Clearance],terminal,cell);
+        status[i]=code ? (code==1 ? NoSolution : Failed) : assess(start+2,arrival+2,params,terminal,cell);
+    }
+    return 0;
+}
+
+int cde2_fc_window_one_rev(const double* departures,size_t count,const double* arrival,const double* params,
+                           double* output,size_t capacity,int32_t* status,size_t status_capacity) {
+    if (!valid_window(departures,count,arrival,params) || !(params[Clearance]>0.) ||
+        !output || !status || capacity<30*count || status_capacity<2*count) return 1;
+    constexpr double matched[3]={};
+    const Vec target=arrival[1] ? read3(arrival+2) : Vec{};
+    const Vec speed=arrival[1] ? read3(arrival+5) : Vec{};
+    Vec radial=target;
+    const bool usable=normalize(radial);
+    const Vec offset=times(radial,params[Radius]+params[Clearance]);
+    const Vec end=plus(target,offset);
+    std::fill_n(output,30*count,0.);
+    for (size_t i=0;i<count;++i) {
+        const double* start=departures+8*i;
+        const auto check=availability(start,arrival);
+        int32_t* codes=status+2*i;
+        codes[0]=codes[1]=check==Estimate ? NoSolution : check;
+        if (check!=Estimate || !usable) continue;
+        const Vec r=read3(start+2), v=read3(start+5);
+        std::array<cde2_lambert::Arc,2> arcs{};
+        const int n=cde2_lambert::one_revolution(r,end,cross(r,v),arrival[0]-start[0],params[Mu],arcs);
+        if (n<0) { codes[0]=codes[1]=Failed; continue; }
+        for (int j=0;j<n;++j) {
+            if (!arcs[j].valid) { codes[j]=Failed; continue; }
+            double* cell=output+15*(2*i+j);
+            const Vec a=minus(arcs[j].departure,v), b=minus(speed,arcs[j].arrival);
+            write_transfer(cell,a,b,offset,norm(b));
+            codes[j]=assess(start+2,arrival+2,params,matched,cell);
+        }
     }
     return 0;
 }

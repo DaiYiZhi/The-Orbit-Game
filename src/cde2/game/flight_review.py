@@ -200,6 +200,11 @@ def review(world, preview, command):
     hit = report["contact"]
     failures = report["failures"]
     if constraint:
+        if "reserve_kg" in constraint:
+            reserve = number(constraint["reserve_kg"], "reserve_kg", minimum=0.)
+            report.update(reserve_kg=reserve, remaining_kg=final["fuel_mass_kg"])
+            if final["fuel_mass_kg"] < reserve:
+                failures.append("实际点火后余油低于保留量")
         if "mode" in constraint:
             if primary_path is None:
                 raise ValueError("缺少主星相对轨迹，无法核对近心点")

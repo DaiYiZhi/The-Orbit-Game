@@ -164,6 +164,8 @@ def library():
     signatures.update(
         window_row=(ct.c_int, [doubles, ct.c_size_t, doubles, doubles, doubles, doubles,
                                ct.c_size_t, ct.POINTER(ct.c_int32)]),
+        window_one_rev=(ct.c_int, [doubles, ct.c_size_t, doubles, doubles, doubles, ct.c_size_t,
+                                   ct.POINTER(ct.c_int32), ct.c_size_t]),
         min_periapsis=(ct.c_int, [doubles, ct.c_size_t, ct.c_double, ct.c_double, doubles]),
         forecast_open=(ct.c_int, [ct.c_int, ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_double, ct.c_int,
                                   ct.c_double, ct.c_double, ct.POINTER(ct.c_void_p)]),

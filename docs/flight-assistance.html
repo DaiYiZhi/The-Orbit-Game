@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>造船和临场指挥，分开选 · CDE2 交互原型</title>
+<style>
+:root{color-scheme:dark;--bg:#0b141f;--card:#111f2e;--border:#2c4055;--ink:#eef5f9;--soft:#a4b9ce;--ice:#91dafe;--warm:#ffb16e;--mint:#89e1c4}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 68% 0%,#193049,transparent 65%),var(--bg);min-height:100vh}
+main{max-width:1180px;padding:0 28px 32px;margin:auto}
+header,.line,.controls,.segment,.pairs,.readings,.tabs,.actions{display:flex;align-items:center;gap:10px}
+header{height:61px;border-bottom:1px solid var(--border);font-size:13px;color:var(--soft)}
+header b,.code,#score,#energy{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+header b{letter-spacing:.13em;color:var(--ice);font-size:16px}
+.spacer{flex:1}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,3vw,34px);line-height:1.28;margin:22px 0 7px;letter-spacing:.02em}
+h2{font-size:19px;font-weight:600}h3{font-size:16px;font-weight:600}
+small,.muted,footer{color:var(--soft)}small,footer{font-size:13px}b{font-weight:600}
+button,select{cursor:pointer;background:#16293b;border:1px solid #354d63;color:var(--ink);font:inherit;border-radius:8px;padding:8px 13px;transition:background .12s,border-color .12s}
+button:hover:enabled,select:hover:enabled{border-color:var(--ice);background:#213c53}
+button:disabled,select:disabled{opacity:.52;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--warm);outline-offset:3px}
+button[aria-pressed=true]{color:var(--ice);border-color:#6fb8dc;background:#19394f}
+button small{display:block;color:var(--soft);margin-top:3px}
+.ghost{color:var(--soft);background:transparent;padding:6px 12px;font-size:13px}
+.presets{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:17px 0}
+.presets button{display:flex;align-items:center;gap:13px;text-align:left;padding:13px 15px;background:#102031}
+.presets button[aria-pressed=true]{border-color:var(--warm);background:#2b292a;color:var(--warm)}
+.presets svg{width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.presets b{font-size:16px}
+.layout{display:grid;grid-template-columns:minmax(0, .89fr) minmax(0,1.31fr);gap:16px}
+.panel{min-width:0;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:19px;display:flex;flex-direction:column;gap:14px}
+.code{letter-spacing:.08em;font-size:13px;color:var(--ice)}
+.segment{gap:4px;padding:4px;background:#0b1724;border-radius:9px}
+.segment button{flex:1;white-space:nowrap;border-color:transparent;background:transparent;color:var(--soft);font-size:14px;padding:6px 9px}
+.segment button[aria-pressed=true]{background:#24465f;color:var(--ink)}
+.blueprint{position:relative;border-radius:10px;overflow:hidden;border:1px solid #2a4357;background:linear-gradient(90deg,#253a4b66 1px,transparent 1px),linear-gradient(#253a4b66 1px,transparent 1px),#0b1724;background-size:22px 22px}
+.blueprint svg{display:block;width:100%;height:174px}
+.blueprint .code{position:absolute;top:10px;left:13px}
+.blueprint small{position:absolute;bottom:9px;right:13px}
+#ship[data-part=battery] .battery,#ship[data-part=crew] .crew,#ship[data-part=relay] .relay{fill:#67402a;stroke:var(--warm)}
+.modules,.cards{display:grid;gap:7px;grid-template-columns:repeat(3,1fr)}
+.modules button,.cards button{padding:10px 4px;line-height:1.5}
+.modules button[aria-pressed=true]{border-color:var(--warm);color:var(--warm);background:#362c28;opacity:1}
+.summary{font-size:14px;color:var(--soft);border-left:2px solid var(--warm);padding-left:12px}
+.readings{gap:18px;border-radius:10px;background:#0b1724;padding:12px 15px}
+.meter{flex:1}.meter progress{width:100%;height:8px;display:block;margin:6px 0 2px;accent-color:var(--ice)}
+.meter:last-child progress{accent-color:var(--mint)}
+#score,#energy{font-size:21px;line-height:1.2;color:var(--ice)}#score{color:var(--mint)}
+.controls{flex-wrap:wrap;font-size:14px;gap:8px 15px}
+label{display:flex;align-items:center;gap:6px;color:var(--soft)}
+select{padding:5px 8px}input{width:16px;height:16px;accent-color:var(--ice)}
+.tabs{gap:5px}
+.tabs span{flex:1;padding:7px 1px;text-align:center;border-bottom:2px solid var(--border);color:var(--soft);font-size:14px}
+.tabs .past{color:var(--mint);border-color:var(--mint)}
+.tabs .active{color:var(--warm);border-color:var(--warm)}
+.cards button{position:relative;text-align:left;padding:11px 12px}
+.cards button span{display:block;font-weight:600;color:var(--mint);margin-top:6px}
+.cards button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--ice)}
+#verdict{min-height:47px;font-size:14px;color:var(--ice)}
+#verdict.warn{color:var(--warm)}
+.actions{margin-top:auto;flex-wrap:wrap;gap:8px}
+.primary{background:var(--warm);color:#18202a;font-weight:650;border-color:transparent;flex:1;padding:10px}
+.primary:hover:enabled{background:#ffca98;border-color:transparent}
+.logbox{margin-top:16px}
+#log{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;list-style:none;padding:0;margin:0}
+#log li{border-left:2px solid #37526a;padding:0 12px;font-size:14px}
+#log li small{display:block;margin-top:3px}
+.logbox p,details{font-size:14px;color:var(--soft)}
+summary{cursor:pointer;color:var(--ice)}details p{margin:8px 0}
+footer{margin-top:16px;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:950px){
+  main{padding:0 14px 24px}.layout{grid-template-columns:1fr 1.24fr;gap:10px}.panel{padding:13px;gap:11px}
+  .presets{gap:7px}.presets button{padding:12px 10px;gap:7px}.presets svg{width:24px}
+  .segment button{padding:6px 4px}.cards button{padding:9px 5px}.actions button{font-size:14px}
+}
+@media(max-width:770px){
+  .layout{display:flex;flex-direction:column}.panel{padding:15px}.presets button{display:block;text-align:center}
+  .presets svg,.presets small{display:none}.presets b{font-size:14px}.presets button{padding:8px 4px}
+  .blueprint svg{height:135px}.line{flex-wrap:wrap;gap:6px}.line h2{flex:1}
+  #log{grid-template-columns:1fr}.cards button{text-align:center}.intro{font-size:14px}header{height:48px}
+}
+@media(max-width:420px){
+  main{padding:0 10px 22px}.panel{padding:12px}.segment{width:100%}.segment button{font-size:13px}
+  .modules button,.cards button{font-size:14px}.cards small,.modules small{font-size:12px}.actions button{padding:8px 10px}
+  .blueprint svg{height:118px}header span:not(.spacer){font-size:12px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="7" stroke="#91dafe" fill="none"/><ellipse cx="14" cy="14" rx="14" ry="4" transform="rotate(-32 14 14)" fill="none" stroke="#ffb16e" stroke-width="1.5"/></svg>
+  <b>CDE2</b><span>舰队协作 · 离线原型</span><span class="spacer"></span><button id="reset" class="ghost">重新试玩</button>
+</header>
+<h1>造船和临场指挥，分开选</h1>
+<p class="muted intro">三轮中继赛，和队友一起拿到 14 分，留足返航能量。选一种开局，随时改变分工。</p>
+<nav class="presets" aria-label="开局预设">
+  <button data-preset="builder"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 28 10 16 17 4 10Z M4 16 16 23 28 16 M4 22 16 29 28 22"/></svg><span><b>我造船，舰员代管</b><small>搭配模块，观察舰员怎么用</small></span></button>
+  <button data-preset="captain"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><path d="M11 21 15 13 23 9 19 17Z M15 13 19 17"/></svg><span><b>给我现成船，我来指挥</b><small>拿到成船，直接选行动</small></span></button>
+  <button data-preset="both"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 8H27M5 16H27M5 24H27"/><g fill="#132233"><circle cx="12" cy="8" r="3"/><circle cx="20" cy="16" r="3"/><circle cx="14" cy="24" r="3"/></g></svg><span><b>两边都自己来</b><small>从船体配置到每一轮决策</small></span></button>
+</nav>
+<div class="layout">
+<section class="panel" aria-labelledby="bay">
+  <div class="line"><span class="code">01</span><h2 id="bay">船坞</h2><span class="spacer"></span>
+    <div class="segment" role="group" aria-label="造船分工"><button data-build="custom">自己装配</button><button data-build="stock">现成船</button></div>
+  </div>
+  <div class="blueprint">
+    <span class="code">SC-03　/　星槎</span>
+    <svg id="ship" viewBox="0 0 430 185" role="img" aria-label="星槎号模块示意图，橙色代表选中的模块">
+      <defs>
+        <pattern id="cells" width="13" height="11" patternUnits="userSpaceOnUse"><rect width="13" height="11" fill="#204766" stroke="#6b9bbc" stroke-width=".8"/></pattern>
+        <linearGradient id="titanium" x1="0" x2="0" y1="0" y2="100%"><stop stop-color="#6486a0"/><stop offset="1" stop-color="#182e45"/></linearGradient>
+        <g id="wing"><path d="M157 85V16H181V85" fill="none"/><rect x="106" y="12" width="126" height="49" fill="url(#cells)"/><path d="M169 12V61" stroke-width="3"/></g>
+      </defs>
+      <g transform="rotate(-9 215 92)" fill="url(#titanium)" stroke="#98cce8" stroke-linejoin="round" stroke-width="1.35">
+        <use href="#wing"/><use href="#wing" transform="translate(0 185) scale(1 -1)"/>
+        <path d="M102 80 75 74V91L102 89ZM102 96 75 94V111L102 105Z"/>
+        <path d="M95 74H135L142 66H258L267 74H303L342 88V97L303 111H267L258 119H142L135 111H95Z"/>
+        <path d="M102 74V111M110 74V111M128 74V111M136 74V111M262 72V113M286 74V111M294 74V111M309 78V106M318 81V104" fill="none"/>
+        <path class="battery" d="M146 72H190V113H146Z"/><path d="M153 82H183M153 92H183M153 102H183" stroke="#bbd7e8"/>
+        <rect class="crew" x="198" y="72" width="55" height="41" rx="13"/><circle cx="218" cy="92" r="6" fill="#0c1d32"/><circle cx="234" cy="92" r="6" fill="#0c1d32"/>
+        <path d="M275 74V53M270 63H280"/><path class="relay" d="M253 42Q275 68 297 42Z"/><path d="M275 35V51M264 41 275 35 286 41"/>
+        <path d="M342 92H369M360 87V97"/>
+      </g>
+    </svg>
+    <small>橙色为选装模块</small>
+  </div>
+  <div class="line"><h3 id="partTitle">选择 1 个模块</h3><span class="spacer"></span><small id="partState"></small></div>
+  <div class="modules" role="group" aria-label="选装模块">
+    <button data-module="battery">电池仓<small>容量 +2</small></button>
+    <button data-module="relay">中继阵列<small>上传 +2 分</small></button>
+    <button data-module="crew">协作舱<small>接力 +1 分</small></button>
+  </div>
+  <p class="summary" id="partHelp"></p>
+  <details><summary>装配规则和开局说明</summary>
+    <p>星槎号基础容量为 8。选装模块只占一个槽位，各有侧重。现成船采用电池仓。切换回自己装配会找回之前的选择。</p>
+    <p>开局预设只在出发前可换。开始后可更换指挥方式、调整偏好或退回上一轮。重新试玩会保留当前配置。</p>
+  </details>
+</section>
+<section class="panel" aria-labelledby="bridge">
+  <div class="line"><span class="code">02</span><h2 id="bridge">临场指挥</h2><span class="spacer"></span>
+    <div class="segment" role="group" aria-label="临场指挥方式"><button data-mode="auto">舰员代管</button><button data-mode="hint">只给建议</button><button data-mode="manual">自己指挥</button></div>
+  </div>
+  <div class="readings">
+    <div class="meter"><div class="line"><small>可用能量</small><span class="spacer"></span><b id="energy"></b></div><progress id="powerBar" aria-label="能量"></progress></div>
+    <div class="meter"><div class="line"><small>中继积分</small><span class="spacer"></span><b id="score"></b></div><progress id="scoreBar" max="14" aria-label="积分"></progress></div>
+  </div>
+  <div class="controls">
+    <label>返航保留<select id="reserve"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+    <label>舰员偏好<select id="priority"><option value="points">多拿积分</option><option value="save">达标后省电</option><option value="team">优先接力</option></select></label>
+    <label><input id="pause" type="checkbox" checked>检修时暂停</label>
+  </div>
+  <div class="tabs" id="rounds"><span>① 晨光</span><span>② 检修</span><span>③ 归港</span></div>
+  <div><h3 id="event"></h3><p class="muted" id="story"></p></div>
+  <div class="cards" role="group" aria-label="本轮行动">
+    <button data-action="send"></button><button data-action="link"></button><button data-action="charge"></button>
+  </div>
+  <div id="verdict" aria-live="polite"></div>
+  <div class="actions">
+    <button id="play" class="primary"></button>
+    <button id="take">接手这一轮</button>
+    <button id="undo" class="ghost">退一轮</button>
+  </div>
+</section>
+</div>
+<section class="panel logbox" aria-label="回合记录">
+  <div class="line"><h3>回合记录</h3><span class="spacer"></span><small id="count"></small></div>
+  <p id="empty">试试让舰员先走一轮。到了检修回合，你可以接手，也可以继续交给舰员。</p>
+  <ol id="log"></ol>
+  <details><summary>舰员怎么选？</summary>
+    <p>舰员会试算所有剩余的出牌顺序，排除任何一轮动用返航保留的路线。能达标的路线优先。没有路线能达标时，先争取最高积分。</p>
+    <p>多拿积分优先比较总分。达标后省电优先比较剩余能量。优先接力会尽量多和队友合作。仍然相同时按积分、余电和卡片顺序决定。手动选择只受能量限制。</p>
+  </details>
+</section>
+<footer>交互设计原型 · 本页使用虚构的卡牌数值，不连接游戏或物理引擎。所有选择只在此页生效，刷新后重置。</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const buttons = key => [...document.querySelectorAll('[data-' + key + ']')];
+const target = 14;
+const rounds = [
+  ['晨光 · 第一批数据','先抢积分，还是留出能量给下一轮的高分任务？',3,4,3],
+  ['检修 · 中继站短暂停机','本轮上传要多花 1 点能量，队友仍然可以接力。',4,7,4],
+  ['归港 · 最后一次传输','最后一轮。结算时，保留的能量必须足够返航。',3,5,4]
+];
+const profiles = {builder:['custom','auto'], captain:['stock','manual'], both:['custom','manual']};
+const parts = {
+  battery:'电池仓让星槎号满电出发时有 10 点能量，能承接更费电的任务。',
+  relay:'中继阵列提升每次上传的积分。容量只有 8，留意检修轮的额外开销。',
+  crew:'协作舱每次接力多得 1 分，三轮都和队友配合也有机会达标。'
+};
+const state = {build:'custom',part:'relay',mode:'auto',take:false,choice:null,history:[]};
+const part = () => state.build === 'stock' ? 'battery' : state.part;
+const capacity = () => part() === 'battery' ? 10 : 8;
+const reserve = () => Number($('reserve').value);
+const now = () => state.history.at(-1) || {energy:capacity(),score:0};
+const manual = () => state.mode === 'manual' || state.take;
+function moves(round, energy) {
+  const [, , cost, send, link] = rounds[round];
+  return [
+    {key:'send',title:'独立上传',delta:-cost,points:send+(part()==='relay'?2:0)},
+    {key:'link',title:'队友接力',delta:-2,points:link+(part()==='crew'?1:0)},
+    {key:'charge',title:'回收能量',delta:Math.min(3,capacity()-energy),points:1}
+  ].map(m => ({...m,valid:energy+m.delta >= reserve()}));
+}
+function compare(a,b) {
+  const success = a.score >= target, other = b.score >= target;
+  if (success !== other) return success ? -1 : 1;
+  if (success && $('priority').value==='save' && a.energy!==b.energy) return b.energy-a.energy;
+  if (success && $('priority').value==='team' && a.links!==b.links) return b.links-a.links;
+  return b.score-a.score || b.energy-a.energy;
+}
+function best(round, energy, score) {
+  if (round === rounds.length) return {score,energy,links:0,route:[]};
+  return moves(round,energy).filter(m => m.valid).map(m => {
+    const tail = best(round+1,energy+m.delta,score+m.points);
+    return {...tail,links:tail.links+Number(m.key==='link'),route:[m,...tail.route]};
+  }).sort(compare)[0];
+}
+function reason(plan) {
+  const lead = plan.score < target ? '最高可得' : '预计拿到';
+  return plan.route.map(m=>m.title).join(' → ')+'。'+lead+' '+plan.score+' 分，返航余电 '+plan.energy+'。';
+}
+function mark(key,active,disabled) {
+  buttons(key).forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset[key] === active));
+    b.disabled=disabled;
+  });
+}
+function render() {
+  const i=state.history.length, done=i===rounds.length, {energy,score}=now();
+  const paused=i===1 && $('pause').checked && state.mode==='auto' && !state.take;
+  const plan=done?null:best(i,energy,score);
+  const offer=plan?.route[0];
+  const chosen=state.choice || (!manual() ? offer?.key : null);
+  mark('preset',Object.keys(profiles).find(k=>profiles[k][0]===state.build && profiles[k][1]===state.mode),i>0);
+  mark('build',state.build,i>0);
+  mark('module',part(),i>0 || state.build==='stock');
+  mark('mode',state.mode,done);
+  $('partTitle').textContent=state.build==='stock'?'现成船 · 长航型':'选择 1 个模块';
+  $('partState').textContent=i?'本局已锁定':state.build==='stock'?'已配好':'出发前可换';
+  $('partHelp').textContent=parts[part()];
+  $('ship').dataset.part=part();
+  $('energy').textContent=energy+' / '+capacity();
+  $('powerBar').max=capacity();
+  $('powerBar').value=energy;
+  $('score').textContent=score+' / '+target;
+  $('scoreBar').value=score;
+  $('reserve').disabled=done;
+  for(const opt of $('reserve').options) opt.disabled=Number(opt.value)>energy;
+  $('priority').disabled=done || manual();
+  $('pause').disabled=done || state.mode!=='auto';
+  [...$('rounds').children].forEach((tab,k)=>tab.className=k<i?'past':k===i?'active':'');
+  $('event').textContent=done?(score>=target?'中继赛达标，安全返航':'安全返航，还差 '+(target-score)+' 分'):rounds[i][0];
+  $('story').textContent=done?'回看下方记录，退一轮试试别的选择。':rounds[i][1];
+  const actions=done?[]:moves(i,energy);
+  for(const b of buttons('action')){
+    b.hidden=done;
+    if(done) continue;
+    const m=actions.find(a=>a.key===b.dataset.action);
+    b.disabled=!m.valid;
+    b.setAttribute('aria-pressed',String(m.key===chosen));
+    b.innerHTML='<b>'+m.title+'</b><small>'+(m.valid?'能量 '+(m.delta>=0?'+':'')+m.delta:'触及返航保留')+'</small><span>+'+m.points+' 分</span>';
+  }
+  const verdict=$('verdict');
+  verdict.classList.toggle('warn',paused || (!done && !manual() && plan.score<target));
+  if(done) verdict.textContent='总分 '+score+'，实际余电 '+energy+'，返航保留 '+reserve()+'。';
+  else if(state.choice){
+    const m=actions.find(a=>a.key===state.choice);
+    verdict.textContent='你选了'+m.title+'。本轮结束将有 '+(score+m.points)+' 分，余电 '+(energy+m.delta)+'。';
+  } else if(manual()) verdict.textContent=(state.take?'本轮由你接手，下一轮恢复原分工。':'自行指挥。')+'选择一张行动卡，再确认本轮。';
+  else verdict.textContent=(paused?'检修暂停。':'')+'舰员建议'+reason(plan);
+  $('play').disabled=!done && !chosen;
+  if(done) $('play').textContent='再玩一局';
+  else if(manual()) $('play').textContent=state.choice?'确认本轮':'请先选行动';
+  else if(state.mode==='hint') $('play').textContent=state.choice?'确认本轮':'采纳本轮建议';
+  else $('play').textContent=paused?'继续代管':i===0 && $('pause').checked?'代管到检修':'交给舰员完成';
+  $('take').hidden=done || manual();
+  $('undo').disabled=i===0;
+  $('count').textContent=i+' / 3 轮';
+  $('empty').hidden=i>0;
+  $('empty').textContent=state.mode==='auto'?'可以直接交给舰员，或点击行动卡只接手本轮。':'每轮结束会在这里记录由谁选择、为什么选，以及得分和余电。';
+  $('log').replaceChildren(...state.history.map((h,k)=>{
+    const li=document.createElement('li');
+    li.innerHTML='<b>第 '+(k+1)+' 轮 · '+h.actor+'</b><div>'+h.move.title+'　+'+h.move.points+' 分　余电 '+h.energy+'</div><small>'+h.why+'</small>';
+    return li;
+  }));
+}
+function refresh(){state.choice=null;render()}
+function restart(){state.take=false;state.history=[];refresh()}
+for(const b of buttons('preset')) b.onclick=()=>{
+  [state.build,state.mode]=profiles[b.dataset.preset];
+  $('reserve').value='2';$('priority').value='points';$('pause').checked=true;
+  restart();
+};
+for(const b of buttons('module')) b.onclick=()=>{state.part=b.dataset.module;refresh()};
+for(const b of buttons('build')) b.onclick=()=>{state.build=b.dataset.build;refresh()};
+for(const b of buttons('mode')) b.onclick=()=>{state.mode=b.dataset.mode;state.take=false;refresh()};
+for(const b of buttons('action')) b.onclick=()=>{
+  if(state.mode==='auto') state.take=true;
+  state.choice=b.dataset.action;
+  render();
+};
+$('reserve').onchange=refresh;
+$('priority').onchange=refresh;
+$('pause').onchange=render;
+$('take').onclick=()=>{state.take=true;refresh()};
+$('reset').onclick=restart;
+$('undo').onclick=()=>{state.history.pop();state.take=false;refresh()};
+$('play').onclick=()=>{
+  if(state.history.length===rounds.length){restart();return}
+  const delegated=state.mode==='auto' && !state.take;
+  do {
+    const i=state.history.length,{energy,score}=now(),plan=best(i,energy,score);
+    const m=state.choice?moves(i,energy).find(a=>a.key===state.choice):plan.route[0];
+    if(!m || !m.valid || (manual() && !state.choice)) return;
+    const actor=state.choice?'玩家':delegated?'舰员':'玩家采纳';
+    const why=state.choice?'手动选择，保留 '+reserve()+' 点返航能量。':$('priority').selectedOptions[0].text+'，'+reason(plan);
+    state.history.push({move:m,actor,why,energy:energy+m.delta,score:score+m.points});
+    state.take=false;state.choice=null;
+    if(state.history.length===1 && $('pause').checked) break;
+  } while(delegated && state.history.length<rounds.length);
+  render();
+};
+render();
+</script>
+</body>
+</html>

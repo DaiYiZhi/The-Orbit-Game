@@ -14,6 +14,7 @@ from cde2.maneuvers.model import ManeuverError, identifier, number
 from cde2.maneuvers.preview import PredictionWorker, trajectory_lists
 from cde2.maneuvers.service import ManeuverService, resident_bytes
 from cde2.runtime.future_wire import index_trajectory_events
+from .flight_advisor import Preference
 from .flight_review import review
 from .flight_window import impulse, sample_preview, scan_rows, window_spec
 
@@ -153,18 +154,25 @@ class FlightPlanner:
             self.job.close()
         self.job = self.scan = self.answer = None
 
+    def _window_basis(self):
+        w = self.world
+        return (w.session_id, self.service.context_revision, w.time_s, w.frame,
+                w.origin_revision, w.motion_revision, w.paused)
+
     def _window(self, command):
-        self.cancel_window()
         spec, physical = window_spec(command, self.world)
+        preference = Preference.from_window(spec)
+        if preference is not None and not self.world.paused:
+            raise ValueError("请暂停仿真后重新请求航线建议")
         now = self.world.time_s
         stop = min(self.world.end_s, max(spec["arrivals_s"]))
         if stop <= now:
             raise ValueError("到达时刻不在可预测范围内")
+        self.cancel_window()
         ids = [spec[k] for k in ("body_id", "target_body_id", "reference_body_id")]
-        stamp = (self.service.context_revision, now, *ids)
-        self.answer = (spec, physical, stamp)
+        stamp = (self._window_basis(), *ids)
         if self.cached and stamp == self.cached[0] and stop <= self.cached[1]["times_s"][-1]:
-            self.scan = scan_rows(self.cached[1], spec, physical)
+            self.scan = scan_rows(self.cached[1], spec, physical, preference=preference)
         else:
             if not self.worker or self.worker.closed:
                 self.worker = PredictionWorker(name="flight-window")
@@ -178,11 +186,12 @@ class FlightPlanner:
             self.job = self.worker.submit(snapshot, dict(required_body_ids=ids, horizon_s=stop-now,
                     samples=min(8192, max(65, math.ceil((stop-now)/8)+1))))
             self.job.pair = pair if PAIR_DELTA in ids else None
+        self.answer = (spec, physical, stamp, preference)
         return self.service._packet(command, queued=True)
 
     def _row(self):
-        spec, physical, stamp = self.answer
-        if (self.service.context_revision, self.world.time_s) != stamp[:2]:
+        spec, physical, stamp, preference = self.answer
+        if self._window_basis() != stamp[0]:
             self.cancel_window()
             return self.service._packet(spec, ok=False, error="时钟或预测已更新，请重新计算", code="stale_preview")
         if self.job:
@@ -197,13 +206,16 @@ class FlightPlanner:
             self.cached = stamp, trajectory_lists(result["preview"])
             if pair:
                 self.cached[1]["pair_delta"] = {"ids": pair}
-            self.scan = scan_rows(self.cached[1], spec, physical)
+            self.scan = scan_rows(self.cached[1], spec, physical, preference=preference)
         try:
             row = next(self.scan)
+            if row is None:  # Bounded refinement. Preserve the original progress grid.
+                return None
             return self.service._packet(spec, progress=True, cells=row)
-        except StopIteration:
+        except StopIteration as done:
             self.cancel_window()
-            return self.service._packet(spec, complete=True)
+            extra = {"optimization": done.value} if done.value is not None else {}
+            return self.service._packet(spec, complete=True, **extra)
 
     def lookup_request(self, request_id):
         for token, (_, packet, _) in self.ready.items():
@@ -306,6 +318,8 @@ class FlightPlanner:
                 if (constraint.get("epoch_s") != self.world.time_s or
                         constraint.get("context_revision") != self.service.context_revision):
                     raise ManeuverError("stale_preview", "候选依据已更新，需重新选窗")
+                if "reserve_kg" in constraint:
+                    constraint["reserve_kg"] = number(constraint["reserve_kg"], "reserve_kg", minimum=0.)
                 if "mode" in constraint:
                     # Keep the actual primary on both trajectory branches,
                     # including when fleet output is culled to watched bodies.
@@ -429,7 +443,7 @@ class FlightPlanner:
                 row = self._row()
                 if row:
                     output.append(row)
-            except (KeyError, ValueError, ArithmeticError, TypeError) as exc:
+            except (KeyError, ValueError, ArithmeticError, TypeError, RuntimeError) as exc:
                 output.append(self.service._packet(self.answer[0], ok=False, error=str(exc)))
                 self.cancel_window()
         for service in (self.service, self.cli):

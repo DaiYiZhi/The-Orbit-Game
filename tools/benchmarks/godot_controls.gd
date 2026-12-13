@@ -430,6 +430,9 @@ func preview() -> bool:
 		return false
 	if not await wait_for(completed_window,"No read-only estimate"):
 		return false
+	if (planner.plot.recommendation.is_empty() or planner.selected_cell!=planner.plot.recommendation
+			or not planner.preview_candidate.disabled or planner.pending or not planner.token.is_empty()):
+		return fail("Missing read-only route recommendation before taking control")
 	if not await capture("07-estimates"):
 		return false
 	if planner.pilot!="SC-37" or planner.target!="SC-64" or win.model.pilot!="" or planner.control_button.disabled:

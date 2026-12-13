@@ -86,6 +86,14 @@ var adopt_button: Button
 var preview_candidate: Button
 var quick_actions: HBoxContainer
 var advanced := VBoxContainer.new()
+var route_row: HBoxContainer
+var reserve_row: HBoxContainer
+var preference := OptionButton.new()
+var route_button: Button
+var route_summary: Label
+var window_optimizer := {}
+var route_alternatives := []
+var picked_during_scan := false
 var waiting_for_pilot := false
 var control_deadline := 0
 var node_selector: OptionButton
@@ -229,6 +237,15 @@ func _build_window() -> void:
 	distance.add_child(preset_name)
 	var more := _button(distance,"时间与预算 ▾",func(): advanced.visible = not advanced.visible)
 	more.toggle_mode = true
+	route_row = _row(plate)
+	_write(route_row,"航线建议",BLUE)
+	for choice in ["均衡","省油","早到","手选"]:
+		preference.add_item(choice)
+	preference.item_selected.connect(func(_i): _conditions_changed())
+	route_row.add_child(_fill(preference))
+	route_button = _button(route_row,"选中推荐",func(): _choose(plot.recommendation))
+	route_button.add_theme_color_override("font_color",Color("#70ead1"))
+	route_button.tooltip_text = "选择图中菱形标记的粗估方案，不执行机动"
 	plate.add_child(advanced)
 	advanced.hide()
 	for mode in ["dep","arr"]:
@@ -252,6 +269,10 @@ func _build_window() -> void:
 	_write(terminal,"末端相对速度 XYZ  m/s",GRAY)
 	for key in ["vx","vy","vz"]:
 		_numeric_input(terminal,key,0.,_conditions_changed)
+	reserve_row = _row(advanced)
+	_write(reserve_row,"保留燃料 kg",GRAY)
+	_numeric_input(reserve_row,"reserve",0.,_conditions_changed)
+	_write(reserve_row,"只约束推荐及其草稿，手选格点不受限",BLUE,13)
 	var endpoints := _row(advanced)
 	_fill(_button(endpoints,"以游标到达",_arrive_at_cursor))
 	_fill(_button(endpoints,"定位出发",func(): _jump("departure_s")))
@@ -262,6 +283,9 @@ func _build_window() -> void:
 	_fill(_button(shortcuts,"最低 Δv",func(): _choose(plot.best(false))))
 	_fill(_button(shortcuts,"最早到达",func(): _choose(plot.best(true))))
 	_button(shortcuts,"停止",_cancel_window)
+	route_summary = _write(plate,"",Color("#70ead1"))
+	route_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	route_summary.hide()
 	plate.add_child(plot)
 	plot.inspect.connect(_inspect)
 	plot.choose.connect(_choose)
@@ -351,6 +375,11 @@ func _refresh_pair() -> void:
 	scan_button.disabled = not _can_scan() or not paused
 	adopt_button.disabled = not controlled or not paused or locked or selected_cell.is_empty()
 	preview_candidate.disabled = adopt_button.disabled
+	route_row.visible = _transport()
+	reserve_row.visible = route_row.visible and preference.selected!=3
+	route_button.visible = reserve_row.visible
+	route_button.disabled = plot.recommendation.is_empty() or not paused or not _can_scan()
+	adopt_button.text = "编辑推荐节点" if is_same(selected_cell,plot.recommendation) and not selected_cell.is_empty() else "生成节点草稿"
 
 
 func _take_control() -> void:
@@ -391,6 +420,7 @@ func _snapshot() -> void:
 		return
 	if feed.frame.get("origin_changed",false):
 		_cancel_window()
+		_clear_recommendation()
 		selected_cell = {}
 		plot.configure([],[])
 		_invalidate()
@@ -486,6 +516,9 @@ func reset() -> void:
 	constraint = {}
 	commit_id = ""
 	selected_cell = {}
+	preference.select(0)
+	fields.reserve.text = "0"
+	_clear_recommendation()
 	status.text = ""
 	execution = []
 	horizon = 7200.
@@ -601,8 +634,24 @@ func _preset(clearance: float, match_velocity: bool) -> void:
 	_conditions_changed()
 
 
+func _transport() -> bool:
+	var distance := _num("clearance")
+	return (not feed.scene.is_empty() and is_finite(distance) and distance>0. and match_speed.button_pressed
+			and _num("vx")==0. and _num("vy")==0. and _num("vz")==0.)
+
+
+func _clear_recommendation() -> void:
+	window_optimizer = {}
+	route_alternatives.clear()
+	picked_during_scan = false
+	plot.recommendation = {}
+	route_button.disabled = true
+	route_summary.hide()
+
+
 func _conditions_changed() -> void:
 	_cancel_window()
+	_clear_recommendation()
 	selected_cell = {}
 	plot.configure([],[])
 	_refresh_pair()
@@ -646,6 +695,10 @@ func _axis(name_: String, locked: bool) -> Array:
 
 func request_window() -> void:
 	_cancel_window()
+	_clear_recommendation()
+	selected_cell = {}
+	plot.configure([],[])
+	_refresh_pair()
 	if not quick or not _can_scan() or not _eligible(pilot) or not _eligible(target):
 		_note("请选择同一主星下不同的本船和目标")
 		return
@@ -661,9 +714,13 @@ func request_window() -> void:
 	if not feed.ready or not feed.timing.get("paused",false):
 		_note("请暂停仿真后重算窗口")
 		return
+	if _transport() and preference.selected!=3:
+		var reserve := _num("reserve")
+		if not is_finite(reserve) or reserve<0.:
+			_note("请在时间与预算中输入非负的保留燃料量")
+			return
+		window_optimizer = {"time_weight":[.5,0.,1.][preference.selected],"reserve_kg":reserve}
 	plot.configure(x,y)
-	selected_cell = {}
-	_refresh_pair()
 	window_epoch = feed.clock
 	window_basis = feed.request_basis()
 	var params := {"body_id":pilot,"target_body_id":target,"reference_body_id":primary,
@@ -671,8 +728,57 @@ func request_window() -> void:
 			"position_tolerance_m":_num("epsilon"),"speed_tolerance_m_s":_num("speed")}
 	if match_speed.button_pressed:
 		params.relative_velocity_m_s = [_num("vx"),_num("vy"),_num("vz")]
+	if not window_optimizer.is_empty():
+		params.optimizer = window_optimizer
 	window_id = feed.command("flight.window",params)
 	_note("计算中 · 单击格点保留候选，斜线表示不可选" if window_id!="" else "连接不可用，请重试")
+
+
+func _finish_window(packet: Dictionary) -> void:
+	window_id = ""
+	_inspect(selected_cell)
+	if window_optimizer.is_empty() or not packet.get("optimization") is Dictionary:
+		_note("单击格点选取方案，或选择最低 Δv、最早到达" if not plot.best(false).is_empty() else "无可选方案，悬停查看每个格点原因")
+		return
+	var result: Dictionary = packet.optimization
+	if (result.get("reserve_kg")!=window_optimizer.reserve_kg
+			or result.get("time_weight")!=window_optimizer.time_weight):
+		_note("航线建议与本次条件不符，请重新计算")
+		return
+	route_summary.show()
+	if result.get("status")=="no_feasible":
+		route_summary.text = ("无推荐 · 预计余油不满足保留量，可调整时间与预算。手选格点不受此限制。"
+				if result.get("reason")=="reserve" else "无可行航线 · 请扩大出发或到达时间范围，或调整预算。")
+		_note("保留手选方案" if not selected_cell.is_empty() else "悬停格点可查看粗估详情")
+		return
+	var candidate = result.get("candidate")
+	if (result.get("status")!="recommended" or not candidate is Dictionary
+			or candidate.get("status")!="estimate" or candidate.get("segments",[]).is_empty()
+			or candidate.get("constraint",{}).get("target_body_id")!=target
+			or candidate.constraint.get("reserve_kg")!=window_optimizer.reserve_kg):
+		route_summary.text = "推荐方案不完整，请重算或手选格点"
+		return
+	# Keep the refined solution separate even when its times coincide with
+	# a grid cell. Only this copy carries the minimum fuel constraint.
+	plot.recommendation = candidate.duplicate(true)
+	route_alternatives = result.get("alternatives",[]).duplicate(true)
+	var reason: String = ["兼顾耗油和到达时间","优先节省燃料","优先提早到达"][preference.selected]
+	var arc := "绕行一圈 · 网格显示零圈" if candidate.get("revolutions",0)==1 else "零圈转移"
+	route_summary.text = "◇ 推荐粗估 · %s    %s    预计剩余 %.2f kg"%[reason,arc,result.remaining_kg]
+	var gain := PackedStringArray()
+	if result.saved_vs_earliest_kg>0.:
+		gain.append("比最早方案省 %.2f kg"%result.saved_vs_earliest_kg)
+	if result.earlier_vs_cheapest_s>0.:
+		gain.append("比最省油方案早 %.1f s"%result.earlier_vs_cheapest_s)
+	if not gain.is_empty():
+		route_summary.text += "\n"+"    ".join(gain)
+	else:
+		route_summary.text += "\n与最省油、最早到达的方案持平"
+	if not picked_during_scan and selected_cell.is_empty():
+		_choose(plot.recommendation)
+	else:
+		_refresh_pair()
+		_note("保留手选结果 · 点击菱形或「选中推荐」可切换，手选不受保留燃料限制")
 
 
 func _inspect(cell: Dictionary) -> void:
@@ -695,6 +801,8 @@ func _inspect(cell: Dictionary) -> void:
 
 
 func _choose(cell: Dictionary) -> void:
+	if not window_id.is_empty():
+		picked_during_scan = true
 	if cell.is_empty():
 		_note("当前已算范围内无可选方案")
 		return
@@ -712,6 +820,10 @@ func _choose(cell: Dictionary) -> void:
 	_refresh_pair()
 	if controlled_pilot()!=pilot:
 		_note("只读估算 · 接管本船后将按新帧重算，再选取候选预览")
+	elif is_same(cell,plot.recommendation):
+		_note("已选推荐 · 请完整预览，核对实际耗油与到达误差")
+	elif window_optimizer.get("reserve_kg",0.)>0.:
+		_note("已手选格点 · 不应用推荐方案的保留燃料限制")
 	else:
 		_note("已选候选 · 可编辑节点或直接完整预览，预览不会执行")
 
@@ -897,6 +1009,8 @@ func _show_draft() -> void:
 	if not constraint.is_empty():
 		var summary := _write(draft,"%s    %s    净距 %.6f m    Δv 上限 %.1f m/s" % [
 				preset_name.text,target,constraint.clearance_m,constraint.budget_m_s],BLUE)
+		if constraint.has("reserve_kg"):
+			summary.text += "    保留燃料 %s kg"%String.num(constraint.reserve_kg)
 		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not port_mm_s.is_empty():
 		_write(draft,"接口平移    %s   →   %s" % [pilot,target],BLUE)
@@ -1033,16 +1147,40 @@ func _change_kind(index: int) -> void:
 	_show_draft()
 
 
+func _offer_alternative() -> void:
+	plot.recommendation = {}
+	while not route_alternatives.is_empty():
+		var option: Dictionary = route_alternatives.pop_front()
+		var candidate: Dictionary = option.get("candidate",{})
+		var limits: Dictionary = candidate.get("constraint",{})
+		if (candidate.get("status")!="estimate" or candidate.get("segments",[]).is_empty()
+				or limits.get("target_body_id")!=target or limits.get("reserve_kg")!=window_optimizer.get("reserve_kg")
+				or option.get("remaining_kg",-1.)<limits.get("reserve_kg",0.)):
+			continue
+		plot.recommendation = candidate
+		var arc := "绕行一圈" if candidate.get("revolutions",0)==1 else "零圈转移"
+		route_summary.text = "上次未通过复核 · 备选粗估 · %s    预计剩余 %.2f kg\nT+%.1f → %.1f s    点「选中推荐」后重新预览"%[
+				arc,option.remaining_kg,candidate.departure_s,candidate.arrival_s]
+		return
+	route_summary.text = "推荐未通过复核，暂无其他备选。请调整时间或手选格点。"
+
+
 func _reopen_window() -> void:
 	# Retire only the unedited transfer at the thrust used for this grid.
 	# A manual edit must not disqualify the original Lambert candidate.
 	var changed_engine := burn_mode!="auto" or (engine_thrust>0. and engine_thrust!=default_thrust())
-	if (not changed_engine and not selected_cell.is_empty() and nodes==selected_cell.get("segments")
-			and last_review.get("surface_clearance_m",INF)<=0. and not constraint.is_empty()
-			and horizon==minf(float(feed.info.get("scene",{}).get("coverage_s",INF)),constraint.arrival_s+120.)-window_epoch):
-		selected_cell.status = "surface_review"
-		selected_cell.surface_clearance_m = last_review.surface_clearance_m
-		selected_cell.periapsis_altitude_m = last_review.periapsis_altitude_m
+	var original: bool = (not changed_engine and not selected_cell.is_empty() and nodes==selected_cell.get("segments")
+			and not constraint.is_empty() and window_basis==feed.request_basis() and window_epoch==feed.clock
+			and horizon==minf(float(feed.info.get("scene",{}).get("coverage_s",INF)),constraint.arrival_s+120.)-window_epoch)
+	var failed_route: bool = (original and is_same(selected_cell,plot.recommendation)
+			and not last_review.get("failures",[]).is_empty())
+	if original and (failed_route or last_review.get("surface_clearance_m",INF)<=0.):
+		if failed_route:
+			_offer_alternative()
+		else:
+			selected_cell.status = "surface_review"
+			selected_cell.surface_clearance_m = last_review.surface_clearance_m
+			selected_cell.periapsis_altitude_m = last_review.periapsis_altitude_m
 		selected_cell = {}
 		plot.chosen = {}
 		plot.queue_redraw()
@@ -1062,7 +1200,7 @@ func _reopen_window() -> void:
 	else:
 		_refresh_pair()
 		_inspect(selected_cell)
-		_note("可改选格点或修改条件重算")
+		_note("备选尚未复核，请重新选择并预览" if failed_route and not plot.recommendation.is_empty() else "可改选格点或修改条件重算")
 
 
 func _edit_horizon() -> void:
@@ -1228,6 +1366,7 @@ func _message(packet: Dictionary) -> void:
 		var updated := int(packet.get("context_revision",-1))
 		if generation >= 0 and generation != updated:
 			_cancel_window()
+			_clear_recommendation()
 			selected_cell = {}
 			plot.configure([],[])
 			_invalidate()
@@ -1246,16 +1385,18 @@ func _message(packet: Dictionary) -> void:
 	if id == library.request_id:
 		library.receive(packet)
 	elif id == window_id:
-		if not packet.get("ok",true):
+		if (not quick or not feed.ready or not feed.timing.get("paused",false)
+				or window_epoch!=feed.clock or window_basis!=feed.request_basis()):
+			window_id = ""
+			_conditions_changed()
+		elif not packet.get("ok",true):
 			window_id = ""
 			_note(str(packet.get("error","选窗失败")))
 		elif packet.get("progress",false):
 			plot.add_cells(packet.cells)
 			_note("当前已算范围    %d / %d 行" % [plot.cells.size(),plot.y_values.size()])
 		elif packet.get("complete",false):
-			window_id = ""
-			_note("单击格点选取方案，或选择最低 Δv、最早到达" if not plot.best(false).is_empty() else "无可选方案，悬停查看每个格点原因")
-			_inspect(selected_cell)
+			_finish_window(packet)
 	elif id == preview_id and pending and not packet.get("progress",false):
 		pending = false
 		if not packet.get("ok",false):
@@ -1291,6 +1432,8 @@ func _message(packet: Dictionary) -> void:
 			details = shared_summary(result)
 		else:
 			details = "%s   预计耗油 %.4f kg" % [pilot,report.get("fuel_kg",0.)]
+			if report.has("reserve_kg"):
+				details += "\n预览剩余 %.4f kg    要求保留 %s kg"%[report.remaining_kg,String.num(report.reserve_kg)]
 			if burn_fit.is_empty() and report.get("delta_v_m_s",0.)>0.:
 				details += "   脉冲 Δv %.4f m/s"%report.delta_v_m_s
 		if not burn_fit.is_empty():

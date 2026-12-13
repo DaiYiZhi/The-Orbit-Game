@@ -522,7 +522,13 @@ func test():
 	win.planner.request_window()
 	if not await until(func(): return win.planner.window_id.is_empty() and not win.planner.plot.best(false).is_empty(),"quick scan"):
 		return
+	var advice: Dictionary = win.planner.plot.recommendation
+	check(not advice.is_empty() and advice==win.planner.selected_cell and not win.planner.route_button.disabled,
+		"no recommendation for a completed transfer window")
+	check(win.planner.route_summary.text.contains("预计剩余") and not win.planner.pending and win.planner.token=="",
+		"recommendation issued an unrequested preview")
 	win.planner._choose(win.planner.plot.best(false))
+	check(not win.planner.selected_cell.constraint.has("reserve_kg"),"manual window cell inherited recommended reserve")
 	win.planner.preview_candidate.pressed.emit()
 	if not await until(func(): return not win.planner.pending,"quick preview"):
 		return
