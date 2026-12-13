@@ -155,6 +155,38 @@ CDE2_API int cde2_fc_review_candidates(size_t count, size_t pilot, size_t interv
  * and flight seconds. Each accepted output is two impulses, offset and speed. */
 CDE2_API int cde2_fc_lambert_row(const double*, size_t count, double mu, double radius,
     double clearance, const double* terminal, double*, size_t capacity, int32_t* status);
+/* Flight estimates with coverage, periapsis and budget checks. Input rows
+ * contain time, coverage flag and SI six-vector. See lambert.cpp for the
+ * nine physical parameters and the 15 output columns per cell. */
+CDE2_API int cde2_fc_window_row(const double* departures, size_t count, const double* arrival,
+    const double* params, const double* terminal, double* output, size_t capacity, int32_t* status);
+
+/* The caller pins one immutable display mapping per validated descriptor.
+ * Reads may run concurrently. Free it after the last read has returned. */
+CDE2_API int cde2_fc_forecast_open(int fd, size_t offset, size_t frames, size_t bodies,
+    double dt, int hermite, double start, double end, void** handle);
+CDE2_API void cde2_fc_forecast_free(void* handle);
+/* [column][epoch][7] (FT2 / FT3) or [epoch][column][6] (reference states).
+ * Output remains private until success. */
+CDE2_API int cde2_fc_forecast_rail(const void* handle, const double* times, size_t epochs,
+    const int32_t* columns, size_t count, double scale, int tracks, double* out, size_t capacity);
+/* Time-major SI (or consistent source-unit) six-vectors. Each pair names a
+ * craft in states and a reference in centers, which may alias states. */
+CDE2_API int cde2_fc_forecast_refine(const double* times, size_t epochs,
+    const double* states, size_t bodies, const double* centers, size_t references,
+    const int32_t* pairs, size_t count, double* out, size_t limit, size_t* written);
+
+/* Prepare a single Jolt query. No contact decision is made here. Each port
+ * descriptor holds a shape slot, local lever arm, XYZW attitude and goal,
+ * body angular velocity, angle remaining and rate. Positions are in metres. */
+CDE2_API int cde2_fc_sweep_rows(const double* before, const double* after, size_t bodies,
+    size_t stride, const int32_t* indices, const double* radii, size_t count,
+    const double* ports, size_t port_count, double start, double end, double* out, size_t capacity);
+/* Port telemetry from a short, already relative SI six-vector. Each port
+ * is [local arm (3), body-to-inertial XYZW (4), body angular velocity (3)].
+ * Writes target-frame p,v, angle/roll in degrees, alignment and suggested mm/s. */
+CDE2_API int cde2_fc_port_state(const double* delta, const double* own, const double* target,
+    double approach_speed, double* out, size_t capacity);
 /* P5 extension. Distinct Rail contexts, common initial/target time, stable
  * caller order. All integrator states and trajectory caches commit together.
  * Total staged trajectory <=16 MiB, 1..256 groups, 1..4 execution lanes.

@@ -13,6 +13,7 @@ from uuid import uuid4
 import numpy as np
 
 from cde2.runtime.future_wire import encode_future_trails_hermite_arrays
+from .rail_future_sampling import forecast_rows
 
 # A forecast can arrive a wall second late even while live states keep arriving.
 # This is paid on the first snapshot, not again on every tail.
@@ -76,11 +77,7 @@ class RailWindow:
         fixed = [(bid, idx) for bid, idx in indices.items() if idx < table.body_count]
         columns = [index for _, index in fixed]
         times = np.minimum(self.limit, np.arange(self.append, self.stop, dtype=np.float64) * self.step)
-        tail = np.empty((len(fixed), len(times), 7), dtype="<f8")
-        tail[:, :, 0] = times
-        for i, at in enumerate(times):
-            rows = table.sample_selected(at, columns)
-            np.multiply(rows, scale, out=tail[:, i, 1:])
+        tail = forecast_rows(table, times, columns, scale, tracks=True)
         window = {"generation": self.generation, "first": self.first, "stop": self.stop,
                   "append": self.append, "capacity": self.capacity, "limit": self.limit}
         meta = {"sampling_kind": "rail-hermite-v2", "rail_window": window}

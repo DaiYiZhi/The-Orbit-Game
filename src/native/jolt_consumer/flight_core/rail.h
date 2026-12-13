@@ -71,8 +71,6 @@ public:
             indices.push_back(sources[i]);
             mu.push_back(g*weights[i]);
         }
-        states.resize(bodies*6);
-        if(hermite_) coefficients_.resize(bodies*12);
         struct stat metadata {};
         bytes_ = offset+frames*bodies*48;
         if (offset<12 || fstat(fd, &metadata) || metadata.st_size<0 ||
@@ -100,6 +98,8 @@ public:
                 local_=true;
             }
         }
+        states.resize(bodies*6);
+        if(hermite_) coefficients_.resize(bodies*12);
     }
     // A retained trajectory keeps its original Rail and frame. Only the
     // read-only mapping is shared. Both interpolation caches start empty.
@@ -115,10 +115,15 @@ public:
     const InertialFrame& frame() const noexcept { return origin_; }
     size_t bodies() const noexcept { return bodies_; }
     // Display queries never alter the force callback's cache or diagnostics.
+    bool interval(double t, cde2_rail::Interval& q) const noexcept {
+        return cde2_rail::interval(t,frames_,dt_,hermite_,start_,end_,q);
+    }
     bool selected(double t, size_t body, double* out) const noexcept {
-        if (!std::isfinite(t) || body>=bodies_) return false;
         cde2_rail::Interval q;
-        if (!cde2_rail::interval(t,frames_,dt_,hermite_,start_,end_,q)) return false;
+        return interval(t,q) && selected(q,body,out);
+    }
+    bool selected(const cde2_rail::Interval& q, size_t body, double* out) const noexcept {
+        if (body>=bodies_ || q.left>=frames_) return false;
         if (!hermite_ && (q.left==frames_-1 || dt_<=0)) {
             for(size_t j=0;j<6;++j) { out[j]=read(q.left,body*6+j); if(!std::isfinite(out[j])) return false; }
             return true;

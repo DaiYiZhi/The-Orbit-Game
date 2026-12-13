@@ -13,11 +13,15 @@ import numpy as np
 
 from .dynamics import PAIR_DELTA
 from .model import Direction, G0, ManeuverError, Segment, number, parse_plan, unit, vec
+from .native import enabled
 from .preview import budgeted_samples, calculate, restore
 
 
 def burn_timing(mass, isp, thrust, dv):
     """Duration and acceleration-weighted mean time at constant thrust."""
+    if enabled():
+        from .native_fit import timing
+        return timing(mass, isp, thrust, dv)
     exhaust = isp*G0
     ratio = dv/exhaust
     fraction = -math.expm1(-ratio)
@@ -31,6 +35,7 @@ def burn_timing(mass, isp, thrust, dv):
 
 
 def _powered(plan, vectors, mass, dry, thrust, limit, shift, nose=None):
+    """Reference schedule for the explicit Python diagnostics backend."""
     timings = []
     for node, vector in zip(plan.segments, vectors, strict=True):
         dv = math.hypot(*vector)
@@ -65,6 +70,9 @@ def _powered(plan, vectors, mass, dry, thrust, limit, shift, nose=None):
 
 def _solve(seed, build, residual, scale, timing, match_velocity):
     """Small, bounded least-squares correction against actual IAS15 states."""
+    if enabled():
+        from .native_fit import solve
+        return solve(seed, build, residual, scale, timing, match_velocity)
     x = seed.ravel()
     if timing:
         x = np.append(x, 0.)
@@ -168,8 +176,15 @@ def fit(snapshot, request, cache, check_active):
     limit = arrival-epoch
     # The timing seed only needs the magnitudes. Cover the same time range
     # on both branches even when the burn extends past the requested horizon.
-    seed = _powered(plan, [(n.delta_v_m_s, 0., 0.) for n in plan.segments], mass, craft.dry_mass_kg,
-                    thrust, limit, 0.)
+    impulses = [(n.delta_v_m_s, 0., 0.) for n in plan.segments]
+    schedule = None
+    if enabled():
+        from .native_fit import BurnSchedule
+        schedule = BurnSchedule(plan, mass, craft.dry_mass_kg, thrust)
+        schedule.vectors[:] = impulses
+        seed = schedule.build(limit, 0.)
+    else:
+        seed = _powered(plan, impulses, mass, craft.dry_mass_kg, thrust, limit, 0.)
     scale = max(1., seed.segments[-1].duration_s)
     when = arrival if constraint else min(arrival, epoch+max(plan.duration_s, seed.duration_s)+scale)
     limit = when-epoch
@@ -203,11 +218,15 @@ def fit(snapshot, request, cache, check_active):
     # Keep the propagation count bounded for long plans. Each earlier node
     # keeps its own impulse direction and acceleration-weighted timing.
     tail = vectors[-2:]
+    if schedule is not None:
+        schedule.vectors[:] = vectors
 
     def build(x):
-        trial = vectors.copy()
+        trial = schedule.vectors if schedule is not None else vectors.copy()
         trial[-len(tail):] = x[:tail.size].reshape(tail.shape)
         shift = float(x[-1]) if len(x) > tail.size else 0.
+        if schedule is not None:
+            return schedule.build(limit, shift, nose)
         return _powered(plan, trial, mass, craft.dry_mass_kg,
                         thrust, limit, shift, nose)
 

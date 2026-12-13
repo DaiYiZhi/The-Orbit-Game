@@ -9,13 +9,14 @@ import numpy as np
 from cde2.maneuvers.dynamics import PAIR_DELTA
 from cde2.maneuvers.model import number, vec
 from .flight_window import boundary, sample_pair_preview, sample_preview
+from .native_review import ReviewGrid, chords, closest
 
 
 def select_review_tracks(preview, request, snapshot):
     """Cull only provably separated Hermite curves before crossing worker IPC.
 
     Every physical participant was propagated. Test the same four Bezier
-    controls as _curves, with both event limits and the complete port extents.
+    controls as ReviewGrid, with both event limits and the complete port extents.
     The retained set is a superset of the candidates for isolated Jolt casts.
     """
     ids, required, rows = preview["_trajectory"]
@@ -54,22 +55,6 @@ def select_review_tracks(preview, request, snapshot):
         node["reference_states"] = {key: state for key, state in node["reference_states"].items() if key in requested}
 
 
-def _curves(preview, key, times):
-    """One cubic Bezier segment per continuous interval, with both event sides."""
-    p = preview["tracks_m"][key]
-    v = preview["velocities_m_s"][key]
-    states = {t: (r, speed) for t, r, speed in zip(preview["times_s"], p, v, strict=True)}
-    left, right = states.copy(), states.copy()
-    for event in preview.get("trajectory_events", []):
-        t = event["time_s"]
-        left[t] = event["left"][key]
-        right[t] = event["right"][key]
-    a = np.array([right[t] for t in times[:-1]])
-    b = np.array([left[t] for t in times[1:]])
-    h = np.diff(times)[:, None]/3.
-    return np.stack((a[:, 0], a[:, 0]+a[:, 1]*h, b[:, 0]-b[:, 1]*h, b[:, 0]), axis=1)
-
-
 def _lower_bounds(curves):
     # The cubic stays inside the convex hull. This is only a conservative
     # rejection test. A chord intersection is never converted to an event.
@@ -77,52 +62,15 @@ def _lower_bounds(curves):
     return np.linalg.norm(low, axis=1)
 
 
-def closest(curves, times, start, stop):
-    """Find all stationary distances of the relative cubic, plus endpoints."""
-    best = math.inf
-    when = None
-    bounds = _lower_bounds(curves)
-    for i in np.argsort(bounds):
-        if bounds[i] > best:
-            break
-        if times[i+1] < start or times[i] > stop:
-            continue
-        h = times[i+1]-times[i]
-        lo, hi = max(0., (start-times[i])/h), min(1., (stop-times[i])/h)
-        a, b, c, d = curves[i]
-        coeff = np.stack((a, 3*(b-a), 3*(a-2*b+c), d-a+3*(b-c)))
-        derivative = sum(np.convolve(col, col[1:]*[1.,2.,3.]) for col in coeff.T)
-        roots = np.polynomial.polynomial.polyroots(derivative)
-        for u in [lo, hi, *(float(r.real) for r in roots if abs(r.imag) < 1.e-9 and lo < r.real < hi)]:
-            distance = math.hypot(*np.polynomial.polynomial.polyval(u, coeff))
-            if distance < best:
-                best, when = distance, times[i]+h*u
-    if when is None:
-        raise ValueError("未覆盖相遇区间")
-    return best, when
-
-
-def _halves(p):
-    a, b, c = (p[1:]+p[:-1])*.5
-    d, e = (a+b)*.5, (b+c)*.5
-    m = (d+e)*.5
-    return np.array([p[0],a,d,m]), np.array([m,e,c,p[3]])
-
-
-def _sweep(world, pair, t0, t1, delta, radius, depth=0):
-    """Subdivide the relative curve, then cast both shapes in a common frame."""
-    if _lower_bounds(delta[None])[0] > radius:
-        return None
-    deviation = delta[1:3]-(delta[0]+(delta[3]-delta[0])*np.array([[1/3], [2/3]]))
-    if depth < 20 and np.max(np.abs(deviation)) > .00002 and t1-t0 > .00001:
-        a, b = _halves(delta)
-        mid = (t0+t1)*.5
-        return (_sweep(world, pair, t0, mid, a, radius, depth+1)
-                or _sweep(world, pair, mid, t1, b, radius, depth+1))
+def _sweep(world, pair, times, relative, radius, until):
+    """Only the isolated Jolt query can turn a candidate chord into a hit."""
     origin = np.zeros(3)
-    hits = world.query_contacts(t0, t1, {pair[0]: delta[0], pair[1]: origin},
-                                {pair[0]: delta[3], pair[1]: origin})
-    return min(hits, key=lambda hit: hit["time_s"], default=None)
+    for row in chords(relative, times, radius, until):
+        hits = world.query_contacts(float(row[0]), float(row[1]), {pair[0]: row[2:5], pair[1]: origin},
+                                    {pair[0]: row[5:], pair[1]: origin})
+        if hits:
+            return min(hits, key=lambda hit: hit["time_s"])
+    return None
 
 
 def _trim(preview, t):
@@ -148,9 +96,8 @@ def review(world, preview, command):
              and n["revision"] == plan["revision"]]
     if not preview["complete"] or [n["node_id"] for n in nodes] != [s["id"] for s in plan["segments"]]:
         raise ValueError("机动节点覆盖不完整")
-    times = sorted(set(preview["times_s"]) | {e["time_s"] for e in preview["trajectory_events"]})
-    if len(times) < 2:
-        raise ValueError("预测覆盖不足")
+    grid = ReviewGrid(preview)
+    times = grid.times
     constraint = command.get("constraint") or {}
     target = constraint.get("target_body_id", command.get("target_body_id"))
     craft = world.flight.crafts[player]
@@ -164,7 +111,7 @@ def review(world, preview, command):
         if set(participants) != set(world.bodies):
             raise ValueError("接触审核场景已更新")
         report["reviewed_bodies"] = len(participants)
-    own = _curves(preview, player, times)
+    own = grid.curves(player)
     pair = preview.get("pair_delta", {}).get("ids", ())
     pair_curves = None
     for body, item in world.bodies.items():
@@ -173,23 +120,20 @@ def review(world, preview, command):
         if player in pair and body in pair:
             # Submillimetre gaps can be smaller than one ULP of either ship's
             # inertial position. Preserve the IAS15 differential through Jolt.
-            relative = _curves(preview, PAIR_DELTA, times)
+            relative = grid.curves(PAIR_DELTA)
             if player != pair[0]:
                 relative *= -1.
         else:
-            relative = own-_curves(preview, body, times)
+            relative = own-grid.curves(body)
         radius = world.bodies[player]["radius"]+item["radius"]
         if body == target:
             pair_curves, target_radius = relative, radius
         # Only Jolt may report a hit. Pad the broad phase for local port shapes.
         bound = sum(world.bodies[b].get("extent", world.bodies[b]["radius"]) for b in (player, body))+.01
-        for i in np.flatnonzero(_lower_bounds(relative) <= bound):
-            if report["contact"] and times[i] >= report["contact"]["time_s"]:
-                break
-            hit = _sweep(world, (player,body), times[i], times[i+1], relative[i], bound)
-            if hit and (not report["contact"] or hit["time_s"] < report["contact"]["time_s"]):
-                report["contact"] = hit
-                break
+        until = report["contact"]["time_s"] if report["contact"] else None
+        hit = _sweep(world, (player, body), times, relative, bound, until)
+        if hit and (until is None or hit["time_s"] < until):
+            report["contact"] = hit
     hit = report["contact"]
     failures = report["failures"]
     if constraint:

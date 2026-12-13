@@ -85,6 +85,7 @@ class RailTable:
         self.path = Path(path)
         self._file = self.path.open('rb')
         self._frame_cache = OrderedDict()
+        self._forecast_reader = None
         self._read_lock = Lock()
         try:
             before = os.fstat(self._file.fileno())
@@ -191,6 +192,7 @@ class RailTable:
 
     def close(self):
         with self._read_lock:
+            self._forecast_reader = None
             self._frame_cache.clear()
             self._file.close()
 

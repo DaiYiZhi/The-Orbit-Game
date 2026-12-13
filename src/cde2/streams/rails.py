@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from array import array
 import os
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -27,7 +26,7 @@ from cde2.streams.output import SCHEMA, Sink, make_sink
 from cde2.streams.prediction import FutureSchedule, prioritized_future_sample_counts, priority_indices
 from cde2.streams.rail_contacts import RailFlightContacts
 from cde2.streams.rail_dynamics import RailDrivenReboundRuntime, dynamic_state_at
-from cde2.streams.rail_future_sampling import reference_indices, refined_times
+from cde2.streams.rail_future_sampling import forecast_rows, reference_indices, refine_columns
 from cde2.streams.rail_gravity import dynamic_acceleration, gravity_sources, source_gravity_constant
 from cde2.streams.rail_table import RailTable
 from cde2.streams.rail_window import RailWindow
@@ -398,21 +397,17 @@ def rail_future_arrays_for_indices(
     if samples < 2 or not indices:
         return []
     dt = horizon / (samples - 1)
-    values_by_index = {i: array("d") for i in indices}
-    for step in range(samples):
-        sample_t = t + step * dt
-        states = table.sample_selected(sample_t, indices)
-        for values, state in zip(values_by_index.values(), states):
-            values.append(sample_t)
-            values.extend(value * scale for value in state)
+    import numpy as np
+    grid = t + np.arange(samples, dtype=np.float64)*dt
+    values = forecast_rows(table, grid, indices, scale, tracks=True)
     return [
         {
             "idx": i,
             "id": table.bodies[i].get("body_id", f"rail_{i}"),
             "kind": "rail",
-            "values": values_by_index[i],
+            "values": values[j],
         }
-        for i in indices
+        for j, i in enumerate(indices)
     ]
 
 
@@ -480,9 +475,10 @@ def dynamic_future_trails_for_bodies(
         if depth == 6 or not refs or len(times) >= hermite_limit:
             break
         indices = list(dict.fromkeys(refs.values()))
-        centers = np.asarray([table.sample_selected(at, indices) for at in times])
-        new_times = refined_times(times, (rows[:, i] - centers[:, indices.index(refs[body["body_id"]])]
-                                  for i, body in enumerate(dynamic_prediction) if body["body_id"] in refs), hermite_limit)
+        centers = forecast_rows(table, times, indices)
+        slots = {key: i for i, key in enumerate(indices)}
+        pairs = [(i, slots[refs[b["body_id"]]]) for i, b in enumerate(dynamic_prediction) if b["body_id"] in refs]
+        new_times = refine_columns(times, rows, centers, pairs, hermite_limit)
         if new_times is None:
             break
         times = new_times

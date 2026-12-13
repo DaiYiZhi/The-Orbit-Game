@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.model import G0, ManeuverError, number, vec
+from cde2.maneuvers.model import ManeuverError, number, vec
 
 
 def boundary(clearance, velocity=None):
@@ -125,9 +125,13 @@ def lambert(start, end, normal, seconds, mu):
 
 
 def impulse(node, offset, dv, isp):
-    magnitude = math.hypot(*dv)
+    vector = list(map(float, dv))
+    return _impulse(node, offset, vector, isp, math.hypot(*vector))
+
+
+def _impulse(node, offset, vector, isp, magnitude):
     return dict(id=node, kind="impulse", start_s=offset, duration_s=0, isp_s=isp,
-                delta_v_m_s=magnitude, direction=dict(mode="vector", vector=list(map(float, dv))
+                delta_v_m_s=magnitude, direction=dict(mode="vector", vector=vector
                                                      if magnitude > 1e-14 else [1., 0., 0.]))
 
 
@@ -177,6 +181,9 @@ def estimate_row(inputs, physical, clearance, terminal):
 
 def scan_rows(preview, spec, physical):
     """One row per yield. Cache the authoritative samples across the grid."""
+    import ctypes as ct
+    from cde2.maneuvers.native import library, NativeContext
+
     clearance = spec["clearance_m"]
     terminal = spec.get("relative_velocity_m_s")
     mode = boundary(clearance, terminal)
@@ -199,39 +206,58 @@ def scan_rows(preview, spec, physical):
                 samples[key, t] = np.subtract(p, q) if p and q and len(p) == len(q) == 6 else None
         return samples[key, t]
 
+    def endpoint(key, epoch, record):
+        state = relative(key, epoch)
+        record[0] = epoch
+        record[1] = state is not None
+        if state is not None:
+            record[2:] = state
+
+    # Pack each departure once. Keep the ctypes pointers and their owners
+    # local to this generator, and detach every row before yielding it.
+    epochs = spec["departures_s"]
+    count = len(epochs)
+    if not 1 <= count <= 21:
+        raise ValueError("Invalid transfer grid")
+    starts = np.zeros((count, 8))
+    for departure, record in zip(epochs, starts, strict=True):
+        endpoint(spec["body_id"], departure, record)
+    end = np.zeros(8)
+    result = np.empty((count, 15))
+    pointer = ct.POINTER(ct.c_double)
+    first, last, output = (a.ctypes.data_as(pointer) for a in (starts, end, result))
+    codes = (ct.c_int32*count)()
+    isp = physical["isp"]
+    # Older callers have no surface model. Never treat a partial one as complete.
+    if ("primary_radius" in physical) != ("ship_extent" in physical):
+        raise ValueError("Incomplete transfer geometry")
+    radius, extent = physical.get("primary_radius", 0.), physical.get("ship_extent", 0.)
+    surface = radius > 0. or extent > 0.
+    params = (ct.c_double*9)(physical["mu"], physical["radius"], clearance, radius, extent,
+                              isp, physical["mass"], physical["fuel"], spec["budget_m_s"])
+    velocity = None if terminal is None else (ct.c_double*3)(*terminal)
+    statuses = ("estimate", "no_solution", "failed", "surface", "budget", "order", "coverage")
+    scan = library().cde2_fc_window_row
     for arrival in spec["arrivals_s"]:
+        endpoint(spec["target_body_id"], arrival, end)
+        NativeContext.check(scan(first, count, last, params, velocity, output, result.size, codes))
         row = []
-        valid, inputs = [], []
-        for departure in spec["departures_s"]:
-            cell = dict(departure_s=departure, arrival_s=arrival, status="order")
+        for departure, code, values in zip(epochs, codes, result.tolist(), strict=True):
+            status = statuses[code]
+            cell = dict(departure_s=departure, arrival_s=arrival, status=status)
             row.append(cell)
-            if arrival <= departure:
+            if surface and status in ("surface", "estimate", "budget"):
+                cell["periapsis_altitude_m"] = values[12]
+            if status not in ("estimate", "budget"):
                 continue
-            initial = relative(spec["body_id"], departure)
-            final = relative(spec["target_body_id"], arrival)
-            if initial is None or final is None:
-                cell["status"] = "coverage"
-                continue
-            valid.append(cell)
-            inputs.append([*initial, *final, arrival-departure])
-        estimates = estimate_row(inputs, physical, clearance, terminal) if inputs else ()
-        for cell, (status, values) in zip(valid, estimates, strict=True):
-            if status:
-                cell["status"] = "no_solution" if status == 1 else "failed"
-                continue
-            departure = cell["departure_s"]
-            dvs = [values[:3]] if terminal is None else [values[:3], values[3:6]]
-            offset, speed = values[6:9].tolist(), float(values[9])
-            total = sum(math.hypot(*dv) for dv in dvs)
-            isp = physical["isp"]
-            fuel = -math.expm1(-total/(isp*G0))*physical["mass"]
-            status = "budget" if total > spec["budget_m_s"] or fuel > physical["fuel"] else "estimate"
-            nodes = [impulse(f"N{i+1:02d}", t-now, dv, isp)
-                     for i, (t, dv) in enumerate(zip((departure, arrival), dvs))]
-            cell.update(status=status, delta_v_m_s=total, fuel_kg=fuel, speed_m_s=speed, segments=nodes,
+            nodes = [_impulse("N01", departure-now, values[:3], isp, values[10])]
+            if terminal is not None:
+                nodes.append(_impulse("N02", arrival-now, values[3:6], isp, values[11]))
+            cell.update(delta_v_m_s=values[13], fuel_kg=values[14],
+                        speed_m_s=values[9], segments=nodes,
                         constraint=dict(mode=mode, departure_s=departure, arrival_s=arrival,
                             epoch_s=now, context_revision=physical.get("context_revision", 0),
-                            target_body_id=spec["target_body_id"], offset_m=offset,
+                            target_body_id=spec["target_body_id"], offset_m=values[6:9],
                             relative_velocity_m_s=terminal, clearance_m=clearance,
                             position_tolerance_m=spec["position_tolerance_m"],
                             speed_tolerance_m_s=spec["speed_tolerance_m_s"], budget_m_s=spec["budget_m_s"]))

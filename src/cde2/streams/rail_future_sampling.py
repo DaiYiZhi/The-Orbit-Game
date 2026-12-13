@@ -1,7 +1,94 @@
-"""Select display times from rail-relative motion; integrations stay in their own backend."""
+"""Select display times from rail-relative motion. The physical grid is independent."""
+import ctypes as ct
+import math
+import os
+import weakref
+
 import numpy as np
 
 from .rail_gravity import gravity_sources
+
+
+_Doubles = ct.POINTER(ct.c_double)
+_Indices = ct.POINTER(ct.c_int32)
+
+
+class _ForecastReader:
+    """One immutable native mapping per open table. Never share force caches."""
+
+    def __init__(self, lib, table, fd):
+        self.handle = ct.c_void_p()
+        self.sample = lib.cde2_fc_forecast_rail
+        code = lib.cde2_fc_forecast_open(fd, table.data_offset, table.frame_count, table.body_count,
+            table.sample_dt, table.hermite, table.start, table.end, ct.byref(self.handle))
+        if code:
+            raise ValueError(f"Invalid Rail forecast mapping (code {code})")
+        self._finalizer = weakref.finalize(self, lib.cde2_fc_forecast_free, self.handle)
+
+
+def forecast_rows(table, times, columns, scale=1., *, tracks=False):
+    """Borrow the verified descriptor while building a private forecast batch."""
+    from cde2.maneuvers.native import enabled, library
+    from .rail_table import RailTable
+
+    grid = np.require(times, dtype=np.float64, requirements=["C", "A"])
+    count = len(columns)
+    if (grid.ndim != 1 or not math.isfinite(scale) or count*len(grid) > 262144
+            or any(type(i) is not int or not 0 <= i < min(table.body_count, 2**31) for i in columns)):
+        raise ValueError("Invalid Rail forecast request")
+    shape = (count, len(grid), 7) if tracks else (len(grid), count, 6)
+    result = np.empty(shape, dtype="<f8")
+    if not result.size:
+        return result
+    if not isinstance(table, RailTable) or not enabled():
+        # Explicit diagnostic backend and protocol-only table adapters.
+        if tracks:
+            result[:, :, 0] = grid
+        for i, at in enumerate(grid):
+            dest = result[:, i, 1:] if tracks else result[i]
+            np.multiply(table.sample_selected(at, columns), scale, out=dest)
+        return result
+    ids = np.asarray(columns, dtype=np.int32)
+    with table._read_lock:
+        fd = table._file.fileno()
+        if table._stat_key(os.fstat(fd)) != table.file_stat:
+            raise ValueError("Rail changed after validation")
+        reader = table._forecast_reader
+        if reader is None:
+            table._forecast_reader = reader = _ForecastReader(library(), table, fd)
+    # A local reference pins the mapping even if the table closes during
+    # a GIL-free read. Other callers may sample it into their own arrays.
+    code = reader.sample(reader.handle, grid.ctypes.data_as(_Doubles), len(grid),
+                         ids.ctypes.data_as(_Indices), count, scale, tracks,
+                         result.ctypes.data_as(_Doubles), result.size)
+    if code:
+        raise ValueError(f"Invalid Rail forecast data or coverage (code {code})")
+    return result
+
+
+def refine_columns(times, states, centers, pairs, limit):
+    """Score selected pairs without materialising one relative array per craft."""
+    from cde2.maneuvers.native import enabled, library
+
+    if len(times) < 2 or len(times) >= limit or not pairs:
+        return None
+    if not enabled():
+        return refined_times(times, (states[:, i]-centers[:, j] for i, j in pairs), limit)
+    grid, values, refs = (np.require(a, dtype=np.float64, requirements=["C", "A"])
+                          for a in (times, states, centers))
+    indices = np.require(pairs, dtype=np.int32, requirements=["C", "A"])
+    if (grid.ndim != 1 or limit > 8192 or indices.shape != (len(pairs), 2)
+            or any(a.ndim != 3 or a.shape[0] != len(grid) or a.shape[2] != 6 for a in (values, refs))):
+        raise ValueError("Invalid refinement grid")
+    result = np.empty(limit, dtype=np.float64)
+    written = ct.c_size_t()
+    code = library().cde2_fc_forecast_refine(
+        grid.ctypes.data_as(_Doubles), len(grid), values.ctypes.data_as(_Doubles), values.shape[1],
+        refs.ctypes.data_as(_Doubles), refs.shape[1], indices.ctypes.data_as(_Indices), len(pairs),
+        result.ctypes.data_as(_Doubles), limit, ct.byref(written))
+    if code:
+        raise ValueError(f"Invalid trajectory refinement (code {code})")
+    return result[:written.value].tolist() if written.value else None
 
 
 def reference_indices(table, bodies, time_s):
@@ -71,13 +158,18 @@ def refined_prediction_times(prediction, frames, snapshot, table, budget):
     slots = {bid: i for i, bid in enumerate(ids)}
     # A craft can be admitted without its parent in a tight wire budget.
     # Read the parent from the same validated Rail used by the integration.
-    centers = {}
-    for ref in set(frames.values()):
-        if ref in slots:
-            centers[ref] = states[:, slots[ref]]
-        else:
-            index = next(i for i, body in enumerate(table.bodies) if body.get("body_id", f"rail_{i}") == ref)
-            rows = [table.sample_selected(t, [index])[0] for t in times]
-            centers[ref] = np.asarray(rows)*snapshot["units"].meters_per_unit
-    return refined_times(times, (states[:, slots[bid]] - centers[ref] for bid, ref in frames.items() if bid in slots),
-                         limit)
+    included = [(slots[bid], ref) for bid, ref in frames.items() if bid in slots]
+    refs = list(dict.fromkeys(ref for _, ref in included))
+    missing = [ref for ref in refs if ref not in slots]
+    if not missing:
+        return refine_columns(times, states, states, [(i, slots[ref]) for i, ref in included], limit)
+    if (snapshot.get("rail") or {}).get("inertial_origin") is not None:
+        raise ValueError("Translated Rail forecasts require their local reference columns")
+    by_name = {body.get("body_id", f"rail_{i}"): i for i, body in enumerate(table.bodies)}
+    columns = [by_name[ref] for ref in missing]
+    centers = forecast_rows(table, times, columns, snapshot["units"].meters_per_unit)
+    present = [ref for ref in refs if ref in slots]
+    if present:
+        centers = np.concatenate((centers, states[:, [slots[k] for k in present]]), axis=1)
+    indices = {key: i for i, key in enumerate(missing+present)}
+    return refine_columns(times, states, centers, [(i, indices[ref]) for i, ref in included], limit)

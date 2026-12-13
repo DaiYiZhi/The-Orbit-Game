@@ -1,4 +1,5 @@
 #include "flight_core.h"
+#include "inertial_frame.h"
 #include "plan.h"
 
 namespace {
@@ -44,14 +45,15 @@ int solve(Vec r,Vec target,Vec normal,double dt,double mu,Vec& departure,Vec& ar
     return std::isfinite(norm(departure)) && std::isfinite(norm(arrival)) ? 0 : 2;
 }
 Vec read3(const double* row) noexcept { return {row[0],row[1],row[2]}; }
-int estimate(const double* row,double mu,double radius,double clearance,const double* terminal,double* out) noexcept {
-    const Vec r=read3(row), v=read3(row+3), target=read3(row+6), speed=read3(row+9);
+int estimate(const double* initial,const double* final,double seconds,double mu,double radius,
+             double clearance,const double* terminal,double* out) noexcept {
+    const Vec r=read3(initial), v=read3(initial+3), target=read3(final), speed=read3(final+3);
     const auto normal=cross(r,v);
     Vec radial=target;
     if (!normalize(radial)) return 1;
     Vec offset=times(radial,radius+clearance), a{}, b{};
     if (!terminal) for (int i=0;i<3;++i) {
-        if (int code=solve(r,plus(target,offset),normal,row[12],mu,a,b)) return code;
+        if (int code=solve(r,plus(target,offset),normal,seconds,mu,a,b)) return code;
         Vec rel=minus(b,speed);
         if (norm(rel)<1.e-8) break;
         normalize(rel);
@@ -60,7 +62,7 @@ int estimate(const double* row,double mu,double radius,double clearance,const do
         if (!normalize(axis)) return 1;
         offset=times(axis,radius+clearance);
     }
-    if (int code=solve(r,plus(target,offset),normal,row[12],mu,a,b)) return code;
+    if (int code=solve(r,plus(target,offset),normal,seconds,mu,a,b)) return code;
     const auto rel=minus(b,speed);
     const auto first=minus(a,v), second=terminal ? minus(read3(terminal),rel) : Vec{};
     std::copy(first.begin(),first.end(),out);
@@ -69,6 +71,67 @@ int estimate(const double* row,double mu,double radius,double clearance,const do
     out[9]=norm(rel);
     return 0;
 }
+
+// Match the high-accuracy norm used by the editor's math.hypot. Keep the
+// existing Lambert solve and all orbital states in binary64.
+double magnitude(Vec v) noexcept {
+    return static_cast<double>(std::hypot(static_cast<long double>(v[0]),v[1],v[2]));
+}
+
+double periapsis_altitude(Vec r,Vec v,double mu,double primary_radius) noexcept {
+    const double distance=magnitude(r);
+    if (!distance) return -primary_radius;
+    const double h=magnitude(cross(r,v));
+    const double p=h*(h/mu);
+    // Compensate the sum of the three rounded products on near-circular
+    // orbits. This form is well-defined for both radial and parabolic arcs.
+    const double radial=FrameScalar::sum(r[0]*v[0],r[1]*v[1]).add({r[2]*v[2],0.}).hi/distance;
+    const double e=std::hypot(p/distance-1.,radial*(h/mu));
+    return p/(1.+e)-primary_radius;
+}
+
+enum WindowStatus : int32_t { Estimate=0, NoSolution=1, Failed=2, Surface=3, Budget=4, Order=5, Coverage=6 };
+enum WindowParameter { Mu, Radius, Clearance, PrimaryRadius, Extent, Isp, Mass, Fuel, Limit, ParameterCount };
+
+int32_t window_cell(const double* start,const double* end,const double* params,
+                    const double* terminal,double* out) noexcept {
+    if (end[0]<=start[0]) return Order;
+    if (!start[1] || !end[1]) return Coverage;
+    const double* initial=start+2;
+    const double* final=end+2;
+    const int code=estimate(initial,final,end[0]-start[0],params[Mu],params[Radius],
+                            params[Clearance],terminal,out);
+    if (code) return code==1 ? NoSolution : Failed;
+    const Vec first=read3(out),second=read3(out+3);
+    // A point primary and point craft preserve the original budget-only scan.
+    if (params[PrimaryRadius]>0. || params[Extent]>0.) {
+        double altitude=periapsis_altitude(read3(initial),plus(read3(initial+3),first),
+                                          params[Mu],params[PrimaryRadius]);
+        if (!std::isfinite(altitude)) return Failed;
+        if (terminal) {
+            // Matching velocity may put the destination orbit below the surface
+            // even when the entire transfer conic passes the clearance criterion.
+            const double after=periapsis_altitude(plus(read3(final),read3(out+6)),
+                              plus(read3(final+3),read3(terminal)),params[Mu],params[PrimaryRadius]);
+            if (!std::isfinite(after)) return Failed;
+            altitude=std::min(altitude,after);
+        }
+        out[12]=altitude;
+        if (altitude<=params[Extent]) return Surface;
+    }
+    out[10]=magnitude(first);
+    out[11]=terminal ? magnitude(second) : 0.;
+    out[13]=out[10]+out[11];
+    out[14]=-std::expm1(-out[13]/(params[Isp]*Plan::g0))*params[Mass];
+    if (!std::isfinite(out[9]) || !std::isfinite(out[13]) || !std::isfinite(out[14])) return Failed;
+    return out[13]>params[Limit] || out[14]>params[Fuel] ? Budget : Estimate;
+}
+
+bool valid_endpoint(const double* row) noexcept {
+    if (!std::isfinite(row[0]) || (row[1]!=0. && row[1]!=1.)) return false;
+    if (row[1]) for (int j=2;j<8;++j) if (!std::isfinite(row[j])) return false;
+    return true;
+}
 }
 
 int cde2_fc_lambert_row(const double* states,size_t count,double mu,double radius,double clearance,
@@ -76,7 +139,32 @@ int cde2_fc_lambert_row(const double* states,size_t count,double mu,double radiu
     if (count>21 || !states || !output || !status || capacity<10*count ||
         !std::isfinite(mu) || !std::isfinite(radius) || !std::isfinite(clearance)) return 1;
     if (terminal) for (size_t j=0;j<3;++j) if (!std::isfinite(terminal[j])) return 1;
-    for (size_t i=0;i<count;++i)
-        status[i]=estimate(states+13*i,mu,radius,clearance,terminal,output+10*i);
+    for (size_t i=0;i<count;++i) {
+        const double* row=states+13*i;
+        status[i]=estimate(row,row+6,row[12],mu,radius,clearance,terminal,output+10*i);
+    }
+    return 0;
+}
+
+// Read-only window, in SI. Departures[count] and arrival are rows of eight
+// doubles: epoch, covered (0/1), position[3], velocity[3]. Parameters are
+// mu, combined hull radii, requested clearance, primary radius, ship extent,
+// Isp, wet mass, available fuel and delta-v limit. A null terminal is a flyby
+// or first contact. A non-null vector specifies the final relative velocity.
+// Per-cell output is the ten Lambert fields plus two magnitudes, minimum
+// periapsis altitude, total delta-v and fuel. Status has count entries.
+int cde2_fc_window_row(const double* departures,size_t count,const double* arrival,const double* params,
+                       const double* terminal,double* output,size_t capacity,int32_t* status) {
+    if (!count || count>21 || !departures || !arrival || !params || !output || !status ||
+        capacity<15*count || !valid_endpoint(arrival)) return 1;
+    for (size_t i=0;i<count;++i) if (!valid_endpoint(departures+8*i)) return 1;
+    for (int k=0;k<ParameterCount;++k) if (!std::isfinite(params[k]) || params[k]<0.) return 1;
+    if (!params[Mu] || !params[Isp] || !params[Mass]) return 1;
+    if (terminal) for (int k=0;k<3;++k) if (!std::isfinite(terminal[k])) return 1;
+    for (size_t i=0;i<count;++i) {
+        double* cell=output+15*i;
+        std::fill_n(cell,15,0.);
+        status[i]=window_cell(departures+8*i,arrival,params,terminal,cell);
+    }
     return 0;
 }

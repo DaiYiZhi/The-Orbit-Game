@@ -162,6 +162,18 @@ def library():
     sim = ct.POINTER(rebound.Simulation)
     doubles = ct.POINTER(ct.c_double)
     signatures.update(
+        window_row=(ct.c_int, [doubles, ct.c_size_t, doubles, doubles, doubles, doubles,
+                               ct.c_size_t, ct.POINTER(ct.c_int32)]),
+        forecast_open=(ct.c_int, [ct.c_int, ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_double, ct.c_int,
+                                  ct.c_double, ct.c_double, ct.POINTER(ct.c_void_p)]),
+        forecast_free=(None, [ct.c_void_p]),
+        forecast_rail=(ct.c_int, [ct.c_void_p, doubles, ct.c_size_t, ct.POINTER(ct.c_int32),
+                                  ct.c_size_t, ct.c_double, ct.c_int, doubles, ct.c_size_t]),
+        forecast_refine=(ct.c_int, [doubles, ct.c_size_t, doubles, ct.c_size_t, doubles, ct.c_size_t,
+                                    ct.POINTER(ct.c_int32), ct.c_size_t, doubles, ct.c_size_t, ct.POINTER(ct.c_size_t)]),
+        sweep_rows=(ct.c_int, [doubles, doubles, ct.c_size_t, ct.c_size_t, ct.POINTER(ct.c_int32),
+                               doubles, ct.c_size_t, doubles, ct.c_size_t, ct.c_double, ct.c_double, doubles, ct.c_size_t]),
+        port_state=(ct.c_int, [doubles, doubles, doubles, ct.c_double, doubles, ct.c_size_t]),
         sample_thrust=(ct.c_int, [sim, ct.POINTER(BurnInput), ct.c_size_t, doubles, ct.c_size_t,
                                   ct.c_double, ct.c_double, doubles, ct.c_size_t]),
         trajectory_fill=(ct.c_int, [sim, ct.c_void_p, doubles, ct.c_size_t, ct.POINTER(ct.c_int32),

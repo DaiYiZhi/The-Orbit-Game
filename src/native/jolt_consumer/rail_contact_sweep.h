@@ -28,6 +28,23 @@ struct RelativeCurve {
     Point end, end_velocity;
     bool linear = true;
 
+    // An isolated preview supplies four already-relative Bézier controls.
+    // Reconstruct derivatives in normalized time, retaining the exact knots.
+    explicit RelativeCurve(const double* controls)
+    {
+        for (size_t i = 0; i < 3; ++i) {
+            c[0][i] = controls[i];
+            end[i] = controls[9+i];
+            c[1][i] = 3 * (controls[3+i] - c[0][i]);
+            end_velocity[i] = 3 * (end[i] - controls[6+i]);
+            const long double delta = end[i] - c[0][i];
+            const long double left = c[1][i] - delta, right = end_velocity[i] - delta;
+            c[2][i] = -2*left - right;
+            c[3][i] = left + right;
+            linear &= c[2][i] == 0 && c[3][i] == 0;
+        }
+    }
+
     RelativeCurve(const RailState &a0, const RailState &b0, const RailState &a1,
                   const RailState &b1, long double h, bool hermite_a, bool hermite_b)
     {

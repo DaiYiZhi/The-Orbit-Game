@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
+from functools import lru_cache
 import math
 import time
 from threading import Lock
@@ -17,6 +18,7 @@ from cde2.streams.rail_table import RailTable
 from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts
 from .flight_attitude import axes, nose_direction, pointing
+from .flight_geometry import SweepLayout, port_state
 from .flight_levels import deploy, level_file, scene_index
 from .flight_planner import FlightService
 
@@ -283,13 +285,6 @@ class FlightWorld:
         self.frame += 1
         self.service.invalidate()
 
-    def _port_state(self, key, port):
-        pose = self._attitudes[key]
-        basis = axes(pose.q)
-        arm = basis @ port["position_m"]
-        speed = np.cross(basis @ pose.omega, arm)
-        return basis, arm, speed
-
     def translation(self, body_id, target_id, port_mm_s):
         """Transform a proposed local mm/s correction without moving either body."""
         self._ports(body_id, target_id)
@@ -312,8 +307,9 @@ class FlightWorld:
             delta = np.zeros(6)
             delta[:3] = np.subtract(offsets[body_id], offsets[target_id])
         else:
-            rows = self.state_rows()
-            delta = rows[self.bodies[body_id]["index"]] - rows[self.bodies[target_id]["index"]]
+            # Unrelated ships need only two rows, even in a large fleet.
+            rows = NativeSampler(self.flight, (body_id, target_id)).sample()
+            delta = rows[0] - rows[1]
         return delta
 
     def pair_delta(self):
@@ -328,24 +324,11 @@ class FlightWorld:
             a, b = self._ports(body_id, target_id)
         except ValueError:
             return dict(distance_m=distance, compatible=False)
-        a_basis, pa, va = self._port_state(body_id, a)
-        b_basis, pb, vb = self._port_state(target_id, b)
-        # Apply the body-local offsets to the relative state.
-        p = b_basis.T @ (delta[:3] + pa - pb)
-        v = b_basis.T @ (delta[3:] + va - vb)
-        gap = float(-p[2])
-        rel = b_basis.T @ a_basis
-        angle = math.degrees(math.acos(float(np.clip(-rel[2, 2], -1., 1.))))
-        roll = math.degrees(math.atan2(rel[0, 1], rel[1, 1]))
-        speed = .6 * self.scene["capture"]["closing_m_s"]
-        # First-order aid only. The isolated IAS15 preview still owns the path.
-        suggested = -p / max(.1, gap/speed) - v
-        suggested[2] = speed - v[2]
-        return dict(distance_m=distance, compatible=True, gap_m=gap, closing_m_s=float(v[2]),
-                    offset_m=p[:2].tolist(), drift_m_s=v[:2].tolist(), angle_deg=angle, roll_deg=roll,
+        reading = port_state(delta, a, self._attitudes[body_id], b, self._attitudes[target_id],
+                             .6 * self.scene["capture"]["closing_m_s"])
+        return dict(distance_m=distance, compatible=True, **reading,
                     allowed=frozenset((body_id, target_id)) in self.allowed,
-                    locked=self.locked.get(body_id) == target_id, align_direction=b_basis[:, 2].tolist(),
-                    suggested_mm_s=(1000*suggested).tolist())
+                    locked=self.locked.get(body_id) == target_id)
 
     def _layout(self, ids, locked=None):
         if locked is None:
@@ -370,25 +353,12 @@ class FlightWorld:
                 indices.append(i)
                 owners.append(owner)
                 radii.append(port["radius_m"])
-        return keys, np.asarray(indices, dtype=np.intp), np.asarray(owners, dtype="<u4"), np.asarray(radii), ports
+        return keys, SweepLayout(indices, radii), np.asarray(owners, dtype="<u4"), ports
 
     def _contacts(self, layout, start, end, before, after, *, epoch=0., poses=None, engine=None):
-        keys, indices, owners, radii, ports = layout
-        frame = np.empty((len(keys), 7), dtype="<f8")
-        frame[:, 0] = radii
-        frame[:, 1:4] = before[indices, :3]
-        frame[:, 4:] = after[indices, :3]
-        if ports:
-            # The same translation for every shape at each endpoint leaves
-            # every relative sweep unchanged. Apply the arms only after the
-            # subtraction, just as in proximity(), even in isolated previews.
-            anchor = indices[ports[0][0]]
-            frame[:, 1:4] -= before[anchor, :3]
-            frame[:, 4:] -= after[anchor, :3]
-        for i, key, center in ports:
-            pose = (self._attitudes if poses is None else poses)[key]
-            frame[i, 1:4] += axes(pose.at(start-epoch)) @ center
-            frame[i, 4:] += axes(pose.at(end-epoch)) @ center
+        keys, geometry, owners, ports = layout
+        frame = geometry.rows(before, after, ports, self._attitudes if poses is None else poses,
+                              start-epoch, end-epoch)
         return (engine or self.jolt).shapes(keys, owners, frame, start, end)
 
     def contact_snapshot(self):
@@ -401,6 +371,12 @@ class FlightWorld:
         locked = self.locked.copy()
         poses = {k: deepcopy(self._attitudes[k]) for _, k, _ in self._shapes[-1]}
 
+        @lru_cache(maxsize=1)
+        def layout_for(ids):
+            # Adjacent chords share the ordered pair and the frozen owners.
+            # The positions and sweep rows stay private to each call.
+            return self._layout(ids, locked)
+
         def query(start_s, end_s, before, after):
             if set(before) != set(after) or not epoch <= start_s <= end_s <= self.end_s:
                 raise ValueError("Invalid prediction interval")
@@ -410,7 +386,7 @@ class FlightWorld:
                 engine = self._prediction_jolt
             first = np.array(list(before.values()))
             last = np.array([after[k] for k in before])
-            layout = self._layout(before, locked)
+            layout = layout_for(tuple(before))
             # Split the short centre-line chord again if port rotation is
             # significant. A turn can finish inside this interval.
             times = {start_s, end_s}
