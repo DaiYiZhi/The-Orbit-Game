@@ -8,6 +8,9 @@ from cde2.maneuvers.model import number
 from cde2.maneuvers.tradeoff import select
 
 
+_REFINEMENTS_PER_ROUND = 24
+
+
 @dataclass(frozen=True)
 class Preference:
     time_weight: float
@@ -39,13 +42,21 @@ def _shortlist(pool, costs, weight, chosen, cheap, early, span):
     """Keep distinct time neighborhoods in case a finite burn fails review.
 
     An impulse-dominated option can be feasible with finite burns when the
-    preferred one is not. Keep both extremes and then re-rank the remainder.
+    preferred one is not. After both extremes try one distant departure
+    at the same arrival, then re-rank the remainder.
     """
     available = list(range(len(pool)))
     picks = []
     preferred = iter(dict.fromkeys((chosen, cheap, early)))
+    primary = pool[chosen]
+    seek_departure = span[0] > 0.
     while available and len(picks) < 4:
         seed = next(preferred, None)
+        if seed is None and seek_departure:
+            seek_departure = False
+            seed = min((i for i in available if pool[i]["arrival_s"] == primary["arrival_s"]),
+                       key=lambda i: (-abs(pool[i]["departure_s"]-primary["departure_s"]), pool[i]["fuel_kg"]),
+                       default=None)
         if seed is None:
             local = select([costs[i] for i in available], weight)[0]
             seed = available[local]
@@ -106,10 +117,11 @@ def suggest(preference, fuel_kg, rows, evaluate):
         chosen, cheap, early, frontier = select(costs, preference.time_weight if allowed else 0.)
         if depth == 3:
             break
-        # At most three seeds, three rounds and nine evaluations per seed.
-        # Even the largest 21x21 scan therefore fits the native 1024-row bound.
+        # Three seeds, at most eight new neighbors each. Spend only unused
+        # slots on distant departures for the preferred arrival neighborhood.
         xs, ys = sorted(departures), sorted(arrivals)
         before = len(points)
+        preferred_times = _neighbors(ys, pool[chosen]["arrival_s"])
         for index in dict.fromkeys((chosen, cheap, early)):
             x = _neighbors(xs, pool[index]["departure_s"])
             y = _neighbors(ys, pool[index]["arrival_s"])
@@ -117,6 +129,14 @@ def suggest(preference, fuel_kg, rows, evaluate):
                 missing = [t for t in x if (t, at) not in points]
                 if missing:
                     collect(evaluate(missing, at))
+        # A newly bisected arrival often has estimates only for nearby
+        # departures. Keep both ends of the original axis in play.
+        edges = sorted({xs[0], xs[-1]}, key=lambda t: (-abs(t-pool[chosen]["departure_s"]), t))
+        for at in preferred_times:
+            slots = _REFINEMENTS_PER_ROUND-(len(points)-before)
+            missing = [t for t in edges if (t, at) not in points][:slots]
+            if missing:
+                collect(evaluate(missing, at))
         if len(points) == before:
             break
         yield None

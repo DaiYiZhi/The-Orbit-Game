@@ -80,6 +80,38 @@ def test_shortlist_keeps_distinct_times_and_never_relaxes_reserve():
     assert not any(c["constraint"] for r in grid for c in r)
 
 
+@pytest.mark.parametrize("locked", [False, True])
+def test_alternative_departure_keeps_selected_arrival_within_refinement_budget(locked):
+    visited = set()
+
+    def row(xs, t):
+        assert len(xs) <= 21 and not visited.intersection((x, t) for x in xs)
+        visited.update((x, t) for x in xs)
+        return [dict(departure_s=x, arrival_s=t, constraint={}, status="estimate",
+                     fuel_kg=10.+(t-14.)**2+x/10.) for x in xs]
+
+    grid = [row([0., 2., 4., 6., 8.], at) for at in ([14.] if locked else [10., 18.])]
+    previous = len(visited)
+    it = suggest(Preference(0., 85.), 100., grid, row)
+    for _ in range(4):
+        try:
+            next(it)
+        except StopIteration as done:
+            result = done.value
+            break
+        assert 0 < len(visited)-previous <= 24
+        previous = len(visited)
+    else:
+        pytest.fail("Exceeded three rounds")
+    assert result["considered"] == len(visited)
+    assert result["candidate"]["departure_s"] == 0. and result["candidate"]["arrival_s"] == 14.
+    alt = next(item["candidate"] for item in result["alternatives"] if item["candidate"]["arrival_s"] == 14.)
+    assert alt["departure_s"] == 8.
+    assert alt["constraint"]["reserve_kg"] == 85.
+    if locked:
+        assert {y for _, y in visited} == {14.}
+
+
 def window_args():
     return dict(target_body_id="SC-64", reference_body_id="earth", clearance_m=1000.,
                 relative_velocity_m_s=[0., 0., 0.], departures_s=[60.+120.*i for i in range(11)],

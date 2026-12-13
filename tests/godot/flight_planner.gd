@@ -269,7 +269,39 @@ func check_picker() -> void:
 	panel.open_manual("a","earth","earth",60.)
 	check_handles(panel,feed)
 	panel.reset()
+	check_curve_confirmation(panel,feed)
+	panel.reset()
 	panel.queue_free()
+
+
+func check_curve_confirmation(panel, feed) -> void:
+	feed.timing.paused = true
+	feed.info.maneuver_capabilities.burn_fit = ["auto"]
+	panel.open_manual("a","earth","earth",60.)
+	panel._append_node()
+	panel.request_preview()
+	assert(panel.pending and feed.sent.back().burn_fit.mode=="auto")
+	var positions := [[0,0,0],[0,0,0]]
+	var ideal := {"times_s":[0.,7200.],"tracks_m":{"a":positions,"earth":positions},"nodes":[]}
+	var burns := []
+	for node in panel.nodes:
+		ideal.nodes.append({"node_id":node.id,"time_s":node.start_s,"body_id":"a",
+			"plan_id":panel.submitted.id,"revision":panel.submitted.revision})
+		burns.append({"id":node.id,"start_s":node.start_s-1.,"duration_s":2.,"isp_s":1200.,
+			"thrust_curve":[{"thrust_n":120000.}],"direction":{"mode":"curve","vector":[1,0,0],
+				"keys":[{"t_s":0.,"vector":[0,0,1]},{"t_s":2.,"vector":[0,-1,0]}]}})
+	var fit := {"mode":"auto","plan":{"segments":burns},"ideal":ideal,"curve_iterations":3,
+		"target_delta_v_m_s":2.,"delivered_delta_v_m_s":2.,"comparison_s":7200.,
+		"position_error_m":0.,"velocity_error_m_s":0.}
+	var result := {"complete":true,"times_s":ideal.times_s,"tracks_m":ideal.tracks_m,"nodes":[],"burn_fit":fit}
+	panel._message({"request_id":panel.preview_id,"ok":true,"body_id":"a","edit_revision":panel.revision,
+		"context_revision":panel.generation,"preview_token":"curve","preview":result})
+	assert(panel.status.text.contains("余油或 Δv 预算") and panel.token=="curve")
+	panel.ask_confirm()
+	var shown: String = panel.confirmation.text
+	assert(shown.count("点火 [0, 0, 1] → 关机 [0, -1, 0]")==2)
+	assert(not shown.contains("惯性方向 [1, 0, 0]") and panel.commit_id.is_empty())
+	panel.dialog.hide()
 
 
 func check_recommendation(panel,feed,cell: Dictionary) -> void:
@@ -485,6 +517,8 @@ func check_plan_library() -> void:
 	panel.library.ask_abort()
 	panel.library.confirm_abort()
 	assert(feed.sent.back().command=="maneuver.abort" and feed.sent.back().confirmed and feed.sent.back().basis_frame_sequence==2)
+	# Calling the handler directly skips the real dialog's automatic hide.
+	panel.library.abort_prompt.hide()
 	panel.queue_free()
 
 

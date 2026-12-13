@@ -6,6 +6,7 @@ import ctypes as ct
 import numpy as np
 
 from cde2.maneuvers.native import NativeContext, library
+from .flight_attitude import axes
 
 
 _Doubles = ct.POINTER(ct.c_double)
@@ -43,13 +44,25 @@ class SweepLayout:
         if before.ndim != 2 or before.shape != after.shape or before.shape[1] not in (3, 6):
             raise ValueError("Invalid sweep endpoints")
         packed = None
+        programmed = []
         if ports:
             packed = (ct.c_double*(17*len(ports)))()
             for j, (slot, key, center) in enumerate(ports):
                 pose = poses[key]
+                if pose.program is not None:
+                    # The native constant-rate shortcut cannot span a timed
+                    # multi-arc attitude. Add the arm to the relative row below.
+                    programmed.append((slot, pose, center))
+                    center = (0., 0., 0.)
+                    packed[17*j:17*(j+1)] = (slot, *center, *pose.q, *pose.q, 0., 0., 0., 0., pose.rate)
+                    continue
                 packed[17*j:17*(j+1)] = (slot, *center, *pose.q, *pose.goal, *pose.omega, pose.remaining, pose.rate)
         result = np.empty((self.count, 7), dtype="<f8")
         NativeContext.check(self.fill(before.ctypes.data_as(_Doubles), after.ctypes.data_as(_Doubles),
             *before.shape, self.indices, self.radii, self.count, packed, len(ports), start, end,
             result.ctypes.data_as(_Doubles), result.size))
+        for slot, pose, center in programmed:
+            # The leading column is the Jolt sphere radius.
+            result[slot, 1:4] += axes(pose.at(start)) @ center
+            result[slot, 4:7] += axes(pose.at(end)) @ center
         return result

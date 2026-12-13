@@ -23,6 +23,19 @@ CDE2_API int cde2_fc_states(const struct reb_simulation* sim, const int32_t* ind
                           size_t count, double* output, size_t capacity);
 CDE2_API uint64_t cde2_fc_contexts(void);
 CDE2_API uint64_t cde2_fc_calls(const struct reb_simulation* sim);
+/* Private single-owner IAS15 fit only. Scratch is a fresh simulation with
+ * one physical body and six test-particle variations. Never reuse scratch.
+ * The source's Rail and initial state are read-only. Parameters are from
+ * cde2_fc_burn_parameters. Output is SI state[6], then row-major dstate/dv. */
+CDE2_API int cde2_fc_variation_api(void* reset);
+CDE2_API int cde2_fc_burn_variation(const struct reb_simulation* source, struct reb_simulation* scratch,
+    const double* params, size_t count, double* output, size_t capacity);
+/* Identical ownership for a two-key direction curve. The scratch simulation
+ * has one physical body and nine test-particle variations. Each parameter
+ * block holds Isp, start, end, both directions and their 8x9 derivatives.
+ * Output[60] contains the SI state followed by a row-major 6x9 Jacobian. */
+CDE2_API int cde2_fc_curve_variation(const struct reb_simulation* source, struct reb_simulation* scratch,
+    const double* params, size_t count, double* output, size_t capacity);
 /* Diagnostics v1, opt-in per context, reset on enable; never serialized.
  * All outputs are uint64: accepted, rejected, checkpoints, checkpoint_bytes,
  * force_calls, rail_queries, rail_evaluations, advances, samples, sampled_rows,

@@ -166,6 +166,14 @@ Intermediate KIN1 samples have `step_id`, full FP64 state rows and metadata delt
 
 Commands carry a request ID and stream instance ID. The routing field `target` remains `streamer`. `flight.roles` uses `pilot` and `target_id`. `flight.point` carries the piloted `body_id`, a monotone sequence and either an inertial direction or `align_to`. `flight.lock` requires the current pair and a Boolean `allowed`. Authority validates the pilot and session for each physical action. See [window and preview semantics](native-maneuvers.md).
 
+**Local ship performance and steering**
+
+The local `init.ship_types` map carries one hardware summary per deployed [ship type](../resources/ships/README.md). Each dynamic body's `tags.ship_type` selects its entry. Each KIN1 frame with a pilot includes a complete `pilot_performance`, including on metadata deltas. The read-only `flight.performance` command accepts a dynamic `body_id` or defaults to the current pilot. Its `command_ack` contains `frame_sequence`, relative `t` and `performance`. It does not change the pilot, plan or simulation time.
+
+Performance uses the individual craft's current dry and fuel masses in kg. Fields include `mass_kg`, `max_acceleration_m_s2`, `mass_flow_kg_s`, `full_thrust_duration_s`, `remaining_delta_v_m_s` and `turn_deg_s`. Empty tanks give zero propulsion capacity. The nullable `inertia_kg_m2` and `angular_acceleration_rad_s2` require torque and inertia inputs. `can_maneuver` reflects world state and docking eligibility. Check fuel separately.
+
+An automatic main-engine preview includes `burn_fit.steering` with the ship's turn and nozzle limits and per-burn slew time, tracking rate and nozzle deflection. It remains provisional through Jolt review and requires explicit confirmation. Attitude samples can include `automatic` and `nozzle_deg`. A change in the frame used for steering invalidates the preview. During an automatic maneuver the pilot must abort or let it finish before changing the pointing command.
+
 The shared live source subscribes directly to the gateway loopback WebSocket, including JSON, POS1, KIN1 and FT1/FT2/FT3. Conversion to meters requires metadata. The shared Godot creation dialog accepts a circular orbit or a relative Cartesian state (km and m/s). It serializes position, velocity and radius in stream units. Dry mass and fuel stay in kg, independent of the REBOUND particle mass. Maneuvers require a paused capable stream, fresh preview and explicit confirmation in Godot. Center distance cannot produce contact events. Missing attitude is unknown. The separate lunar tutorial uses a static DE440 background and an analytic local exercise. It does not send physical commands.
 
 **Impulse handles and powered execution**

@@ -110,6 +110,63 @@ def test_zero_correction_skips_repeated_propagation():
     np.testing.assert_array_equal(last, first)
 
 
+@pytest.mark.parametrize("component,tolerances,expected", [
+    (0, None, 5), (0, (50., .1), 5), (0, (1., .1), 10), (3, (50., .1), 10)
+])
+def test_velocity_match_continuation_reuses_the_last_accepted_state(component, tolerances, expected):
+    # A quadratic residual halves the active parameter at each correction.
+    # After five steps the error is about 16, with further improvements possible.
+    seed = np.zeros(6)
+    seed[component] = 128.
+    probes = []
+
+    def residual(x):
+        probes.append(x.copy())
+        return x*x
+
+    result, first, last, rounds = native_fit.solve(seed, lambda x: x, residual, 1., False, True,
+                                                   continuation=tolerances)
+    assert rounds == expected
+    assert len(probes) == 1+7*rounds  # no repeated initial evaluation at the boundary
+    np.testing.assert_array_equal(first, seed*seed)
+    np.testing.assert_array_equal(result, probes[-1])
+    np.testing.assert_array_equal(last, result*result)
+    assert last[component] < 1. if expected == 10 else 15. < last[component] < 17.
+
+
+@pytest.mark.parametrize("component, value", [(0, .0005), (3, 5.e-7)])
+@pytest.mark.parametrize("native", [False, True])
+def test_tight_match_limits_override_default_early_exit(monkeypatch, component, value, native):
+    monkeypatch.setattr(burn_fit, "enabled", lambda: native)
+    seed = np.zeros(6)
+    seed[component] = value
+    _, _, last, steps = burn_fit._solve(seed, lambda x: x, lambda x: x, 1., False, True, (.0001, 1.e-7))
+    assert steps == 1 and np.linalg.norm(last) < 1.e-12
+
+
+def test_velocity_match_continuation_honours_cancellation_on_first_extra_probe():
+    calls = 0
+
+    def residual(x):
+        nonlocal calls
+        calls += 1
+        if calls == 1+5*7+1:
+            raise InterruptedError("superseded")
+        return x*x
+
+    with pytest.raises(InterruptedError, match="superseded"):
+        native_fit.solve(np.full(6, 128.), lambda x: x, residual, 1., False, True,
+                         continuation=(50., .1))
+    assert calls == 37
+
+
+@pytest.mark.parametrize("tolerances", [(-1., .1), (50., math.nan), (math.inf, .1)])
+def test_velocity_match_rejects_invalid_tolerances_before_propagation(tolerances):
+    with pytest.raises(ManeuverError):
+        native_fit.solve(np.zeros(6), lambda x: x, lambda x: pytest.fail("unexpected propagation"),
+                         1., False, True, continuation=tolerances)
+
+
 def test_abort_crosses_callback_boundary_without_more_probes():
     probes = []
 

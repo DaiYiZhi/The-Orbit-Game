@@ -10,12 +10,13 @@ import time
 
 from cde2.maneuvers.dynamics import PAIR_DELTA
 from cde2.maneuvers.future import prediction_pair, prediction_revisions
-from cde2.maneuvers.model import ManeuverError, identifier, number
+from cde2.maneuvers.model import ManeuverError, identifier, number, parse_plan
 from cde2.maneuvers.preview import PredictionWorker, trajectory_lists
 from cde2.maneuvers.service import ManeuverService, resident_bytes
 from cde2.runtime.future_wire import index_trajectory_events
 from .flight_advisor import Preference
 from .flight_review import review
+from .flight_steering import Steering
 from .flight_window import impulse, sample_preview, scan_rows, window_spec
 
 
@@ -28,6 +29,28 @@ class FlightService(ManeuverService):
             request["required_body_ids"] = list(dict.fromkeys([
                 *scene.get("render_indices", scene["body_indices"]), *request["required_body_ids"]]))
             request["_flight"] = prediction_revisions(scene)
+            options = request.get("burn_fit", {})
+            if options.get("mode") == "auto" and not request.get("port_mm_s"):
+                # This input comes from the runtime's own hardware and pose,
+                # after the service has normalized the user-supplied options.
+                options["steering"] = self.steering_for_burn(request["body_id"], request["effective_time_s"])
+            elif (options.get("mode") == "nose" and request.get("replace_active")
+                  and options["attitude"].program is not None and options["attitude"].program.automatic):
+                body, epoch = request["body_id"], request["effective_time_s"]
+                initial = self.steering_for_burn(body, epoch)
+                fuel = scene["executions"][body].committed_fuel_at(epoch, scene["crafts"][body].dry_mass_kg)
+                release = Steering(initial, None, fuel)
+                options["attitude"].follow(release, 0.)
+                options["attitude"].advance(release.end)
+                options["handover_s"] = release.end
+            if request.get("replace_active") and not request.get("burn_fit"):
+                body = request["body_id"]
+                old = scene["executions"].get(body)
+                if old is not None:
+                    # Use the sealed request's left limit, including only the
+                    # portion of any running burn before the revision takes over.
+                    request["_flight"]["_replacement_fuel_kg"] = old.committed_fuel_at(
+                        request["effective_time_s"], scene["crafts"][body].dry_mass_kg)
             if scene.get("fleet"):
                 requested = _requested_tracks(command)
                 request["review_ids"] = [key for key in request["required_body_ids"] if key in requested]
@@ -97,6 +120,7 @@ class FlightPlanner:
         self.world = world
         self.service = world.service
         self.cli = FlightService(lambda: world.flight, end_time=world.end_s, snapshot=self.service.snapshot)
+        self.cli.steering_for_burn = world.steering_initial
         self.cli.instance_id = self.service.instance_id
         self.cli.context_revision = self.service.context_revision
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flight-review")
@@ -233,7 +257,7 @@ class FlightPlanner:
         if (not self.world.paused or deadline < time.monotonic()
                 or record.get("context_revision") != self.service.context_revision
                 or packet["time_s"] != self.world.time_s
-                or (command.get("burn_fit", {}).get("mode") == "nose" and command["_frame"] != self.world.frame)
+                or ((command.get("burn_fit") or record.get("steering_pose")) and command["_frame"] != self.world.frame)
                 or (command.get("port_mm_s") and
                     (command["_frame"], command["_ports"]) != (self.world.frame, self.ports))):
             self.ready.pop(token, None)
@@ -297,6 +321,11 @@ class FlightPlanner:
                 raise ManeuverError("revision_conflict", "请核对当前机动后再确认中止")
             packet = service.handle(command, self.world.time_s)
             if packet["ok"]:
+                pose = self.world._attitudes[body]
+                if pose.program is not None and pose.program.automatic:
+                    initial = self.world.steering_initial(body, self.world.time_s)
+                    pose.follow(Steering(initial, None, self.world.flight.crafts[body].fuel_mass_kg), 0.)
+                    self.world.changed_poses.add(body)
                 self._changed(service)
             return packet
         if name == "maneuver.preview":
@@ -307,10 +336,15 @@ class FlightPlanner:
             if command.get("purpose", "confirm") != "confirm" or command.get("progress_protocol"):
                 raise ValueError("本机需要完整确认预览")
             command = deepcopy(command)
+            if "burn_fit" in command or command.get("replace_active"):
+                command["_frame"] = self.world.frame
             if "burn_fit" in command:
                 if not isinstance(command["burn_fit"], dict):
                     raise ValueError("无效点火模式")
-                command["_frame"] = self.world.frame
+                if command.get("port_mm_s") is None:
+                    engine = self.world.bodies[body]["thrust_n"]
+                    if number(command["burn_fit"].get("thrust_n"), "thrust_n") > engine:
+                        raise ManeuverError("thrust_limit", "拟合推力超过当前船型的主发动机上限")
             if command.get("constraint"):
                 constraint = command["constraint"]
                 if not isinstance(constraint, dict) or constraint.get("target_body_id") != command.get("target_body_id"):
@@ -348,8 +382,12 @@ class FlightPlanner:
         if not preview or preview["body_id"] != body:
             raise ManeuverError("stale_preview", "预览已失效，请重新核对")
         owner = self.ready[token][0]
+        steering = owner.previews[token].get("steering_pose")
         packet = owner.handle(command, self.world.time_s)
         if packet["ok"]:
+            if steering is not None:
+                self.world._attitudes[body] = steering
+                self.world.changed_poses.add(body)
             if name == "maneuver.commit":
                 self.world.nose_plans = {entry for entry in self.world.nose_plans if entry[0] != body}
             if preview["preview"].get("burn_fit", {}).get("mode") == "nose":
@@ -393,11 +431,34 @@ class FlightPlanner:
             service._remember(original, failure)
             return failure
         body = command["body_id"]
-        frozen = SimpleNamespace(bodies=self.world.bodies, query_contacts=self.world.contact_snapshot(),
+        steering = None
+        automatic = "steering" in packet["preview"].get("burn_fit", {})
+        current = self.world._attitudes[body].program
+        if automatic or (command.get("replace_active") and current is not None and current.automatic):
+            if command["_frame"] != self.world.frame or packet["time_s"] != self.world.time_s:
+                stale = service._packet(original, ok=False, code="stale_preview", error="预览期间姿态已变化")
+                service._remember(original, stale)
+                return stale
+            epoch = command["effective_time_s"]
+            try:
+                initial = self.world.steering_initial(body, epoch)
+                craft = self.world.flight.crafts[body]
+                fuel = craft.fuel_mass_kg
+                if command.get("replace_active"):
+                    fuel = self.world.flight.executions[body].committed_fuel_at(epoch, craft.dry_mass_kg)
+                guide = Steering(initial, parse_plan(command["plan"]) if automatic else None, fuel)
+                steering = deepcopy(self.world._attitudes[body])
+                steering.follow(guide, epoch-self.world.time_s)
+            except (ValueError, KeyError, ArithmeticError) as exc:
+                failure = service._packet(original, ok=False, code=getattr(exc, "code", "turn_time"), error=str(exc))
+                service._remember(original, failure)
+                return failure
+        poses = (body, steering) if steering is not None else None
+        frozen = SimpleNamespace(bodies=self.world.bodies, query_contacts=self.world.contact_snapshot(poses),
             flight=SimpleNamespace(crafts={body: deepcopy(self.world.flight.crafts[body])}))
         task = self.pool.submit(review, frozen, packet["preview"], command)
         self.reviews[key] = SimpleNamespace(task=task, service=service, packet=packet, size=size, deadline=deadline,
-                                            command=command, original=original, cancelled=False)
+                                            command=command, original=original, steering=steering, cancelled=False)
         self.review_bytes += size
         self.review_high_water = max(self.review_high_water, self.review_bytes)
 
@@ -412,12 +473,14 @@ class FlightPlanner:
             packet["review"] = report
             if not report["failures"]:
                 if (not self.world.paused or packet["time_s"] != self.world.time_s
-                        or (command.get("burn_fit", {}).get("mode") == "nose" and command["_frame"] != self.world.frame)
+                        or ((command.get("burn_fit") or item.steering) and command["_frame"] != self.world.frame)
                         or (command.get("port_mm_s") and
                             (command["_frame"], command["_ports"]) != (self.world.frame, self.ports))):
                     raise ManeuverError("stale_preview", "预览期间接口或时钟已变化")
                 packet["preview_token"] = token
                 ManeuverService._publish_confirmation(service, packet, command, item.original)
+                if item.steering is not None:
+                    service.previews[token]["steering_pose"] = item.steering
                 self.ready[token] = service, packet, time.monotonic()+120
                 while len(self.ready) > 8:
                     old, (owner, _, _) = self.ready.popitem(last=False)

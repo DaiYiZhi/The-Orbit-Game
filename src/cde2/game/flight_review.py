@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.model import number, vec
+from cde2.maneuvers.model import number, parse_plan, vec
 from .flight_window import boundary, minimum_periapsis, sample_pair_preview, sample_preview
 from .native_review import ReviewGrid, chords, closest
 
@@ -161,10 +161,15 @@ def review(world, preview, command):
     target = constraint.get("target_body_id", command.get("target_body_id"))
     craft = world.flight.crafts[player]
     final = next(c for c in preview["crafts"] if c["body_id"] == player)
-    report = dict(delta_v_m_s=sum(n["delta_v_m_s"] for n in nodes),
-                  fuel_kg=craft.fuel_mass_kg-final["fuel_mass_kg"], contact=None, failures=[])
     if "burn_fit" in preview:
-        report["delta_v_m_s"] = preview["burn_fit"]["delivered_delta_v_m_s"]
+        delivered = preview["burn_fit"]["delivered_delta_v_m_s"]
+    else:
+        # Burn nodes carry an optional editor field. Only the actual thrust
+        # curve and the mass at the start of this revision determine their Δv.
+        fuel = preview.pop("_replacement_fuel_kg") if command.get("replace_active") else craft.fuel_mass_kg
+        delivered = parse_plan(plan).delivered_delta_v_m_s(craft.dry_mass_kg + fuel)
+    report = dict(delta_v_m_s=delivered, fuel_kg=craft.fuel_mass_kg-final["fuel_mass_kg"],
+                  contact=None, failures=[])
     participants = preview.pop("reviewed_body_ids", None)
     if participants is not None:
         if set(participants) != set(world.bodies):

@@ -4,11 +4,13 @@ from contextlib import closing
 import numpy as np
 import pytest
 
+from cde2.game.flight_planner import FlightPlanner
 from cde2.game.flight_world import FlightWorld
 from cde2.maneuvers import burn_fit
 from cde2.maneuvers.dynamics import PAIR_DELTA
 from cde2.maneuvers.model import parse_plan
 from cde2.maneuvers.preview import PredictionCache, budgeted_samples
+from tests.integration.test_flight_advisor import scan
 from tests.integration.test_flight_burn_fit import BODY, draft, lab
 
 
@@ -21,6 +23,85 @@ def _request(world, snapshot):
     req["samples"] = budgeted_samples(snapshot, len(snapshot["render_indices"]), req["samples"],
                                       0., req["horizon_s"], (0., parse_plan(req["plan"])))
     return req
+
+
+def test_solar_fit_projects_only_probes_and_keeps_the_full_preview(monkeypatch):
+    with (closing(FlightWorld("solar", seed=20261623)) as world, closing(FlightPlanner(world)) as planner,
+          closing(PredictionCache()) as cache):
+        snapshot = world.service.snapshot()
+        assert len(snapshot["crafts"]) == 100 and not snapshot.get("fleet")
+        _, suggestions = scan(planner, "solar", target_body_id="SC-70", optimizer=dict(time_weight=0., reserve_kg=1000.),
+                              departures_s=[60.+100.*i for i in range(21)], arrivals_s=[9600.+100.*i for i in range(21)])
+        arrival = suggestions["candidate"]["arrival_s"]
+        cell = next(item["candidate"] for item in suggestions["alternatives"]
+                    if item["candidate"]["arrival_s"] == arrival and item["candidate"]["departure_s"] == 2060.)
+        req = _request(world, snapshot)
+        req.update(body_id="SC-37", target_body_id="SC-70", constraint=cell["constraint"],
+                   horizon_s=arrival+120., review_ids=["SC-37", "earth"])
+        req["plan"].update(body_id="SC-37", segments=cell["segments"])
+        req["burn_fit"]["thrust_n"] = 120000.
+        before = world.state_rows().copy()
+        sizes = []
+        restore = burn_fit.restore
+
+        def traced(source, cache):
+            f, table = restore(source, cache)
+            sizes.append(f.sim.N)
+            if f.sim.N < 100:
+                assert set(f.crafts) == {"SC-37", "SC-70"}
+                assert f.native.rail_indices == world.flight.native.rail_indices
+            return f, table
+
+        monkeypatch.setattr(burn_fit, "restore", traced)
+        result = burn_fit.fit(snapshot, req, cache, lambda: None)
+        assert sizes.count(2) >= 5 and sizes[-1] == 100
+        ids, _, states = result["_trajectory"]
+        assert len(world.bodies) == 110 and states.shape[1] == 111
+        assert set(ids) == set(world.bodies) | {PAIR_DELTA}
+        assert len(result["crafts"]) == 100
+        assert not snapshot.get("fleet") and not world.flight.executions
+        np.testing.assert_array_equal(world.state_rows(), before)
+        assert not burn_fit._try_projection(dict(snapshot, rail_grouping="grouped"))
+        assert not burn_fit._try_projection(dict(snapshot, rigid_pair=(BODY, "SC-04")))
+        assert not burn_fit._try_projection(dict(snapshot, replacements={BODY: object()}))
+        world.flight.schedule(parse_plan(req["plan"]), 0.)
+        assert not burn_fit._try_projection(world.service.snapshot())
+
+
+def test_small_ordinary_scene_keeps_full_solve():
+    with lab() as (world, _):
+        assert not burn_fit._try_projection(world.service.snapshot())
+
+
+def test_submillimetre_difference_crossing_requested_limit_retries_full_solve(monkeypatch):
+    with (closing(FlightWorld("solar", seed=20261623)) as world, closing(FlightPlanner(world)) as planner,
+          closing(PredictionCache()) as cache):
+        _, result = scan(planner, "tight", departures_s=[110.], arrivals_s=[7200.],
+                         position_tolerance_m=.0001, speed_tolerance_m_s=.1, optimizer={})
+        cell = result["candidate"]
+        snapshot = world.service.snapshot()
+        req = _request(world, snapshot)
+        req.update(body_id="SC-37", target_body_id="SC-64", constraint=cell["constraint"],
+                   horizon_s=7320., review_ids=["SC-37", "earth"])
+        req["plan"].update(body_id="SC-37", segments=cell["segments"])
+        req["burn_fit"]["thrust_n"] = 120000.
+        solve = burn_fit._solve
+        calls = []
+
+        def optimistic(seed, build, residual, scale, timing, match, limits, jacobian=None):
+            calls.append(limits)
+            if len(calls) == 1:
+                # Stop at the ordinary solution (~0.53 mm), then simulate
+                # a projected residual which narrowly passes the 0.1 mm limit.
+                plan, first, last, count = solve(seed, build, residual, scale, timing, match)
+                assert limits[0] < np.linalg.norm(last[:3]) < .001
+                last[:3] = 0.
+                return plan, first, last, count
+            return solve(seed, build, residual, scale, timing, match, limits)
+
+        monkeypatch.setattr(burn_fit, "_solve", optimistic)
+        burn_fit.fit(snapshot, req, cache, lambda: None)
+        assert calls == [(.0001, .1)]*2
 
 
 def test_projected_probes_keep_full_fleet_and_exact_full_residual(monkeypatch):
@@ -88,9 +169,11 @@ def test_disagreement_repeats_full_fit_and_cancellation_propagates(monkeypatch):
 
 
 @pytest.mark.parametrize("at", [120., 300., 301.])
-def test_cutoff_comparison_matches_independent_full_restart(monkeypatch, at):
+@pytest.mark.parametrize("fleet", [False, True])
+def test_cutoff_comparison_matches_independent_full_restart(monkeypatch, at, fleet):
     with lab() as (world, _), closing(PredictionCache()) as cache:
-        snapshot = dict(world.service.snapshot(), fleet=True)
+        monkeypatch.setattr(burn_fit, "_PROJECT_AT_CRAFTS", 4)
+        snapshot = dict(world.service.snapshot(), fleet=fleet)
         req = _request(world, snapshot)
         req["plan"]["segments"][0]["start_s"] = at
         seen = []

@@ -64,6 +64,7 @@ struct ReboundAPI {
     void (*read)(reb_simulation*, FILE*, reb_simulation_binary_error_codes*) = nullptr;
     decltype(&reb_simulation_integrate) integrate = nullptr;
     decltype(&reb_simulation_integrate_independent) independent = nullptr;
+    decltype(&reb_integrator_ias15_reset) reset_ias15 = nullptr;
     decltype(&reb_orbit_from_particle_err) orbit = nullptr;
     decltype(&reb_simulation_diagnostics_begin) diagnostics_begin = nullptr;
     decltype(&reb_simulation_diagnostics_end) diagnostics_end = nullptr;
@@ -1221,6 +1222,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
 
 #include "maneuver_session.h"
 #include "groups.h"
+#include "burn_variation.h"
 
 int cde2_fc_display(const double* states,const int32_t* ids,size_t count,double g,double softening,
                     int32_t primary,unsigned flags,double* output,size_t capacity) {

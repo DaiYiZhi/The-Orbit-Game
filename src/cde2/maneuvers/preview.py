@@ -610,7 +610,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             # FlightDynamics.advance(). Never fork after an extra preview
             # window, display sample, or resource-induced stop.
             if (not plan or interactive or cache_hit or flight.native.groups is not None
-                    or request.get("replace_active") or not snapshot.get("fleet")):
+                    or request.get("replace_active")):
                 on_fit_cutoff = None
             if batch_coasts:
                 flight.session.synchronize(flight)

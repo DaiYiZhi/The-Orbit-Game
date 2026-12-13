@@ -19,6 +19,7 @@ from cde2.runtime.state_frame import encode
 from .flight_benchmark import RendezvousRun, preview_command
 from .flight_fleet_burn import FleetBurnPreview, FleetBurnRun
 from .flight_commands import FlightCommands
+from .flight_performance import performance
 from .flight_planner import FlightPlanner
 from .flight_world import FlightWorld, REALTIME_HZ, scene_index
 
@@ -161,17 +162,32 @@ class FlightSession:
     def catalogue(self):
         w = self.world
         bodies = []
+        ship_types = {}
         for idx, (key, item) in enumerate(w.bodies.items()):
+            tags = dict(dynamic=item["ship"], primary=item.get("primary"), port=item.get("port"),
+                        isp_s=item.get("isp_s"), thrust_n=item.get("thrust_n"),
+                        dry_mass_kg=w.flight.crafts[key].dry_mass_kg if key in w.flight.crafts else None)
+            if item["ship"]:
+                kind = item["ship_type"]
+                tags["ship_type"] = kind
+                if kind not in ship_types:
+                    ship_types[kind] = {k: item["hardware"][k] for k in (
+                        "thrust_n", "isp_s", "turn_deg_s", "turn_delay_s", "gimbal_deg", "gimbal_rate_deg_s",
+                        "torque_nm", "dry_inertia_kg_m2", "fuel_inertia_m2") if k in item["hardware"]}
             bodies.append(dict(idx=idx, body_id=key, id=item["name"],
-                               r=item["radius"], m=item["mu"]/6.67430e-11,
-                               tags=dict(dynamic=item["ship"], primary=item.get("primary"),
-                                         port=item.get("port"), isp_s=item.get("isp_s"), thrust_n=item.get("thrust_n"),
-                                         dry_mass_kg=w.flight.crafts[key].dry_mass_kg
-                                         if key in w.flight.crafts else None)))
+                               r=item["radius"], m=item["mu"]/6.67430e-11, tags=tags))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
                     axes=w.axes, inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
                     metadata_revision=1, position_scale=1., G=6.67430e-11,
-                    units={"position": "m", "velocity": "m/s"}, bodies=bodies)
+                    units={"position": "m", "velocity": "m/s"}, bodies=bodies, ship_types=ship_types)
+
+    def _performance(self, key):
+        w = self.world
+        if not isinstance(key, str) or key not in w.flight.crafts:
+            raise ValueError("请选择本局的动态航天器")
+        craft, item = w.flight.crafts[key], w.bodies[key]
+        return dict(body_id=key, ship_type=item["ship_type"], can_maneuver=w.can_maneuver(key),
+                    **performance(item["hardware"], craft.dry_mass_kg, craft.fuel_mass_kg))
 
     def frame(self, *, step_id=None):
         w = self.world
@@ -185,6 +201,9 @@ class FlightSession:
                       context_revision=w.service.context_revision, motion_revision=w.motion_revision,
                       attitudes=w.attitudes(w.changed_poses if delta_metadata else None), fuel=fuel,
                       pilot=self.pilot, target=self.target, proximity=pair, step_ms=self.elapsed_ms)
+        if self.pilot:
+            # Self-contained even on a delta frame after a change of pilot.
+            header["pilot_performance"] = self._performance(self.pilot)
         if step_id is not None:
             header["step_id"] = step_id
         elif self.stepping is not None:
@@ -349,6 +368,9 @@ class FlightSession:
         if packet.get("type") != "command" or not isinstance(req, str) or not req:
             raise ValueError("无效请求")
         ack = dict(type="command_ack", request_id=req, stream_instance_id=w.session_id, command=name, ok=True)
+        if name == "flight.performance":
+            return dict(ack, frame_sequence=w.frame, t=w.time_s,
+                        performance=self._performance(packet.get("body_id", self.pilot)))
         if name == "flight.cancel_step":
             if not self.stepping or self.stepping.reason or packet.get("step_id") != self.stepping.request_id:
                 raise ValueError("没有匹配的步进任务")

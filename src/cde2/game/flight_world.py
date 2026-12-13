@@ -19,6 +19,7 @@ from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts
 from .flight_attitude import axes, nose_direction, pointing
 from .flight_geometry import SweepLayout, port_state
+from .flight_steering import Steering
 from .flight_levels import deploy, level_file, scene_index
 from .flight_planner import FlightService
 
@@ -68,6 +69,7 @@ class FlightWorld:
         try:
             self.bodies, ships, self._attitudes = deploy(scene, self.table)
             self.service.attitude_for_burn = self._attitudes.__getitem__
+            self.service.steering_for_burn = self.steering_initial
             self.inertial_origin = self._rail_tangent(scene["primary"], 0., 0)
             args = SimpleNamespace(_maneuver_service=self.service, rail_grouping="single-v1")
             runtime = RailDrivenReboundRuntime(self.table, args, ships, 0., inertial_origin=self.inertial_origin)
@@ -180,6 +182,11 @@ class FlightWorld:
         return {key: dict(self._attitudes[key].packet(), locked_to=self.locked.get(key))
                 for key in (self._attitudes if keys is None else keys)}
 
+    def steering_initial(self, body, epoch):
+        pose = deepcopy(self._attitudes[body])
+        pose.advance(epoch-self.time_s)
+        return pose.q.copy(), pose.omega.copy(), self.bodies[body]["hardware"].copy(), pose.nozzle()
+
     def _emit(self, kind, *, time_s=None, **fields):
         sequence = self.events[-1]["sequence"] + 1 if self.events else 1
         event = dict(kind=kind, sequence=sequence, time_s=self.time_s if time_s is None else time_s, **fields)
@@ -192,6 +199,8 @@ class FlightWorld:
         if body_id not in self._attitudes or body_id in self.locked or self.stopped:
             raise ValueError("航天器无法转向")
         pose = self._attitudes[body_id]
+        if pose.program is not None and pose.program.automatic:
+            raise ValueError("自动机动正在控制船体，请先中止计划再手动转向")
         if align_to:
             self._ports(body_id, align_to)
             target = axes(self._attitudes[align_to].q)
@@ -202,12 +211,15 @@ class FlightWorld:
             goal = pointing(pose.q, direction)
         else:
             raise ValueError("Specify one direction or one target quaternion")
-        steered = False
-        if self.nose_plans:
-            updated = deepcopy(pose)
-            updated.command(goal, sequence)
-            steered = self._steer_burn(body_id, updated)
-        pose.command(goal, sequence)
+        updated = deepcopy(pose)
+        updated.command(goal, sequence)
+        hardware = self.bodies[body_id]["hardware"]
+        if hardware.get("turn_delay_s") or "torque_nm" in hardware:
+            initial = self.steering_initial(body_id, self.time_s)
+            fuel = self.flight.crafts[body_id].fuel_mass_kg
+            updated.follow(Steering(initial, None, fuel, manual_goal=updated.goal), 0.)
+        steered = self.nose_plans and self._steer_burn(body_id, updated)
+        self._attitudes[body_id] = pose = updated
         if self.bodies[body_id]["port"] or steered:
             # Even an ordinary burn preview reviews the swept docking ports.
             self.service.invalidate()
@@ -365,7 +377,7 @@ class FlightWorld:
                               start-epoch, end-epoch)
         return (engine or self.jolt).shapes(keys, owners, frame, start, end)
 
-    def contact_snapshot(self):
+    def contact_snapshot(self, steering=None):
         """Freeze port motion on the simulation thread before preview review.
 
         Prediction uses its own stateless Jolt process, opened only if a
@@ -374,6 +386,10 @@ class FlightWorld:
         epoch = self.time_s
         locked = self.locked.copy()
         poses = {k: deepcopy(self._attitudes[k]) for _, k, _ in self._shapes[-1]}
+        if steering is not None:
+            body, pose = steering
+            if body in poses:
+                poses[body] = deepcopy(pose)
 
         @lru_cache(maxsize=1)
         def layout_for(ids):
@@ -396,10 +412,8 @@ class FlightWorld:
             times = {start_s, end_s}
             for _, key, _ in layout[-1]:
                 pose = poses[key]
-                until = min(end_s, epoch + pose.remaining/pose.rate)
-                if until > start_s:
-                    count = math.ceil((until-start_s)*pose.rate/PORT_SWEEP_RAD)
-                    times.update(np.linspace(start_s, until, count+1).tolist())
+                times.update(max(start_s, min(end_s, epoch+t))
+                             for t in pose.edges(start_s-epoch, end_s-epoch, PORT_SWEEP_RAD))
             if len(times) <= 2:
                 return self._contacts(layout, start_s, end_s, first, last, epoch=epoch, poses=poses, engine=engine)
             t0, p0 = start_s, first
@@ -541,7 +555,9 @@ class FlightWorld:
             max_dt = 1.
             for _, key, _ in self._shapes[-1]:
                 pose = self._attitudes[key]
-                if pose.remaining:
+                if pose.program is not None:
+                    times.update(min(stop, start+t) for t in pose.edges(0., stop-start, PORT_SWEEP_RAD))
+                elif pose.remaining:
                     max_dt = min(max_dt, PORT_SWEEP_RAD/pose.rate)
                     times.add(min(start + pose.remaining/pose.rate, stop))
             count = math.ceil((stop-start)/max_dt)
@@ -602,7 +618,7 @@ class FlightWorld:
             dt = hit["time_s"]-start
             hit["attitudes"] = {k: self._attitudes[k].at(dt).tolist() for k in hit["bodies"] if k in self._attitudes}
         for key, pose in self._attitudes.items():
-            if pose.remaining:
+            if pose.program is not None or pose.remaining:
                 pose.advance(elapsed)
                 self.changed_poses.add(key)
         if boundary is not None and not capture:
@@ -650,7 +666,14 @@ class FlightWorld:
         limit = float(casts)
         for _, key, _ in self._shapes[-1]:
             pose = self._attitudes[key]
-            if pose.remaining:
+            if pose.program is not None:
+                # A guided ship can coast for hours between two short turns.
+                # Charge only the actual moving chords against this window.
+                for i, edge in enumerate(pose.edges(0., limit, PORT_SWEEP_RAD)):
+                    if i >= casts:
+                        limit = min(limit, edge)
+                        break
+            elif pose.remaining:
                 limit = min(limit, casts*PORT_SWEEP_RAD/pose.rate)
         end = min(until, self.time_s+limit)
         edges = ()

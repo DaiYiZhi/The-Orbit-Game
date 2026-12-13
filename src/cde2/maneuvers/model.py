@@ -212,6 +212,23 @@ class Plan:
     def fuel_used(self, fuel: float, dry: float, elapsed: float = math.inf) -> float:
         return self.fuel_used_at(fuel, dry, elapsed, 0.0)
 
+    def delivered_delta_v_m_s(self, mass: float) -> float:
+        """Integrate the magnitude of propulsion acceleration from activation mass."""
+        delivered = 0.
+        for segment in self.segments:
+            exhaust = G0*segment.isp_s
+            if segment.kind == "impulse":
+                delivered += segment.delta_v_m_s
+                mass *= math.exp(-segment.delta_v_m_s/exhaust)
+            else:
+                # Each burn has constant Isp, even when thrust or direction varies.
+                used = segment.impulse_ns(segment.duration_s)/exhaust
+                if used >= mass:
+                    raise ManeuverError("insufficient_fuel", "Burn exceeds the available mass")
+                delivered -= exhaust*math.log1p(-used/mass)
+                mass -= used
+        return number(delivered, "delivered_delta_v_m_s", minimum=0.)
+
     def validate_times(self, epoch: float) -> None:
         previous_end = 0.0
         for segment in self.segments:

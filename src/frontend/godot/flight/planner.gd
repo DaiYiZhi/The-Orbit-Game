@@ -1438,6 +1438,8 @@ func _message(packet: Dictionary) -> void:
 				details += "   脉冲 Δv %.4f m/s"%report.delta_v_m_s
 		if not burn_fit.is_empty():
 			details += "\n目标 Δv %.4f m/s    推力累计 %.4f m/s"%[burn_fit.target_delta_v_m_s,burn_fit.delivered_delta_v_m_s]
+			if burn_fit.has("curve_iterations"):
+				details += "\n为满足余油或 Δv 预算，已采用惯性方向曲线"
 			details += "\nT+%.3f s    拟合偏差 %.4f m    %.6f m/s"%[burn_fit.comparison_s,burn_fit.position_error_m,burn_fit.velocity_error_m_s]
 		if report.has("clearance_m"):
 			if report.has("periapsis_altitude_m"):
@@ -1486,7 +1488,12 @@ func ask_confirm() -> void:
 			lines.append("%s    T+%.6f → %.6f s    %.6f s    %s N"%[segment.id,start,start+segment.duration_s,
 				segment.duration_s,String.num(segment.thrust_curve[0].thrust_n)])
 			if burn_fit.mode=="auto":
-				lines.append("惯性方向 %s    比冲 %s s"%[str(segment.direction.vector),String.num(segment.isp_s)])
+				if segment.direction.get("mode","vector")=="curve":
+					var keys: Array = segment.direction["keys"]
+					lines.append("惯性方向曲线    点火 %s → 关机 %s    比冲 %s s"%[
+						str(keys.front().vector),str(keys.back().vector),String.num(segment.isp_s)])
+				else:
+					lines.append("惯性方向 %s    比冲 %s s"%[str(segment.direction.vector),String.num(segment.isp_s)])
 		if port_mm_s.is_empty():
 			lines.append("手柄目标 · 理想瞬时变速")
 	if not constraint.is_empty():

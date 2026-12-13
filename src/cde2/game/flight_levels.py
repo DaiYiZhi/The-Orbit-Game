@@ -15,6 +15,7 @@ from cde2.runtime.paths import runtime_paths
 from cde2.streams.rail_gravity import source_gravity_constant
 from cde2.streams.rail_table import read_rail_header
 from .flight_attitude import Attitude, pointing, product, rotation
+from .flight_performance import performance
 
 
 def _filename(name):
@@ -124,6 +125,99 @@ def _orbits(scene):
             yield body_id, body_id, altitude, inclination, rng.random()*math.tau, rng.random()*math.tau, primary, None
 
 
+def _validate_hardware(specs):
+    """Check SI hardware at load time, including optional steering capabilities."""
+    if not isinstance(specs, dict):
+        raise ValueError("Expected ship hardware")
+
+    def positive(field, *, zero=False):
+        value = specs.get(field)
+        if not _finite(value) or value < 0 or (not zero and value == 0):
+            raise ValueError(f"Invalid ship {field}")
+        return value
+
+    for field in ("dry_mass_kg", "fuel_mass_kg", "isp_s", "thrust_n", "turn_deg_s", "radius_m"):
+        positive(field)
+    if "turn_delay_s" in specs:
+        positive("turn_delay_s", zero=True)
+    if "gimbal_deg" in specs and positive("gimbal_deg", zero=True) >= 90.:
+        raise ValueError("Invalid ship gimbal_deg")
+    if specs.get("gimbal_deg") or "gimbal_rate_deg_s" in specs:
+        positive("gimbal_rate_deg_s")
+    if any(key in specs for key in ("torque_nm", "dry_inertia_kg_m2", "fuel_inertia_m2")):
+        positive("torque_nm")
+        positive("dry_inertia_kg_m2")
+        positive("fuel_inertia_m2", zero=True)
+    # Check both ends of the fuel ledger. Finite JSON scalars can still
+    # overflow derived telemetry or underflow the rate used for steering.
+    dry = specs["dry_mass_kg"]
+    for fuel in (specs["fuel_mass_kg"], 0.):
+        values = performance(specs, dry, fuel)
+        if (any(v is not None and not _finite(v) for v in values.values())
+                or values["angular_acceleration_rad_s2"] == 0.
+                or (fuel and not values["mass_flow_kg_s"])):
+            raise ValueError("Invalid derived ship performance")
+    if not _finite(specs["thrust_n"]/dry) or not math.radians(specs["turn_deg_s"]):
+        raise ValueError("Invalid ship acceleration or turning rate")
+    if "docking_radius_m" in specs:
+        positive("docking_radius_m")
+    if "port" not in specs:
+        return
+    port = specs["port"]
+    if not isinstance(port, dict) or not _text(port.get("id")):
+        raise ValueError("Invalid ship port")
+    for field in ("position_m", "normal", "up"):
+        v = port.get(field)
+        if not isinstance(v, list) or len(v) != 3 or not all(map(_finite, v)):
+            raise ValueError(f"Invalid ship port {field}")
+    if (port["normal"] != [0, 0, -1] or port["up"] != [0, 1, 0] or port["position_m"][:2] != [0, 0]
+            or -port["position_m"][2] <= positive("docking_radius_m")
+            or not _finite(port.get("radius_m")) or port["radius_m"] <= 0):
+        raise ValueError("Invalid ship port geometry")
+
+
+def _ship_hardware(name):
+    """Resolve a type only in the installed resources, never relative to a level."""
+    directory = runtime_paths().app_root / "resources" / "ships"
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise ValueError("Invalid ship resources directory")
+    path = directory / (_filename(name)+".json")
+    if path.is_symlink() or path.exists():
+        specs = _load(path)
+    elif name == "flight":
+        # Older installations bundled the default type inline. A present but
+        # malformed stand-alone file must never silently select the old data.
+        catalog = _load(directory / "catalog.json")
+        if catalog.get("schema") != "cde2.ship-types.v1":
+            raise ValueError("Invalid ship catalog")
+        specs = catalog.get("flight")
+    else:
+        raise ValueError(f"Unknown ship type {name!r}")
+    try:
+        _validate_hardware(specs)
+    except ArithmeticError as exc:
+        raise ValueError(f"Invalid hardware for ship type {name!r}") from exc
+    return specs
+
+
+def _ship_templates(scene, orbits):
+    """Load each referenced type once per validation or deployment."""
+    default = scene.get("ship_type", "flight")
+    overrides = scene.get("ship_types", {})
+    if not isinstance(overrides, dict) or not overrides.keys() <= {row[0] for row in orbits}:
+        raise ValueError("ship_types must map deployed ship IDs to ship types")
+    templates = {}
+    for name in (default, *overrides.values()):
+        if not _text(name):
+            raise ValueError("Expected ship type name")
+        if name not in templates:
+            templates[name] = _ship_hardware(name)
+    for row in orbits:
+        if row[-1] is not None and "port" not in templates[overrides.get(row[0], default)]:
+            raise ValueError(f"Docking ship {row[0]} requires a port")
+    return templates
+
+
 def _validate_rail(level, rails):
     name = _filename(level["rail"])
     if (not name.endswith(".trk") or not re.fullmatch(r"[a-f0-9]{64}", level["sha256"])
@@ -147,6 +241,7 @@ def _validate_rail(level, rails):
     if "pair" in level and not isinstance(level["pair"], dict):
         raise ValueError("Invalid deployment pair")
     orbits = list(_orbits(level))
+    _ship_templates(level, orbits)
     roster = {row[0] for row in orbits}
     for role in ("pilot", "target"):
         ship = level.setdefault(role, "")
@@ -299,14 +394,8 @@ def deploy(scene, table):
             or meta["observer"] != "SSB" or meta["abcorr"] != "NONE"):
         raise ValueError("Incompatible flight ephemeris or invalid digest")
     table.require_coverage(0, scene["coverage_s"])
-    specs = _load(runtime_paths().app_root / "resources/ships/catalog.json")["flight"]
-    port = specs["port"]
-    if (port["normal"] != [0, 0, -1] or port["up"] != [0, 1, 0] or port["position_m"][:2] != [0, 0]
-            or not port["id"] or not -port["position_m"][2] > specs["docking_radius_m"]
-            or not all(math.isfinite(n) and n > 0 for n in (
-                specs["turn_deg_s"], specs["isp_s"], specs["thrust_n"], specs["radius_m"], specs["docking_radius_m"],
-                port["radius_m"], -port["position_m"][2], *scene["capture"].values()))):
-        raise ValueError("Invalid flight hardware")
+    if any(not _finite(n) or n <= 0 for n in scene["capture"].values()):
+        raise ValueError("Invalid capture limits")
     bodies, ships, attitudes = {}, [], {}
     g = source_gravity_constant(table)
     targets = {int(body["spice_target"]) for body in table.bodies}
@@ -323,6 +412,9 @@ def deploy(scene, table):
                            extent=0 if duplicate else radius, barycenter=body["barycenter"])
     pair = scene.get("pair")
     orbits = list(_orbits(scene))
+    templates = _ship_templates(scene, orbits)
+    default = scene.get("ship_type", "flight")
+    overrides = scene.get("ship_types", {})
     origin = scene["primary"]
     primaries = list(dict.fromkeys([origin, *(row[-2] for row in orbits)]))
     if any(key not in bodies or bodies[key]["mu"] <= 0 for key in primaries):
@@ -360,18 +452,20 @@ def deploy(scene, table):
             if primary != origin:
                 state += offsets[primary]
         q = pointing(np.array([0., 0., 0., 1.]), along, up=radial)
+        ship_type = overrides.get(key, default)
+        specs = deepcopy(templates[ship_type])
         ship_port = None
         extent = radius = specs["radius_m"]
         if side is not None:
-            ship_port = port
-            extent = -port["position_m"][2]
+            ship_port = specs["port"]
+            extent = -ship_port["position_m"][2]
             radius = specs["docking_radius_m"]
             q = pointing(q, (0., 1. - 2*side, 0.), up=np.array([1., 0., 0.]))
             q = product(rotation([0., 0., 1.], math.radians(pair["tilt_deg"])), q)
         attitudes[key] = Attitude(q, specs["turn_deg_s"])
         bodies[key] = dict(id=key, name=name, radius=radius, extent=extent, primary=primary,
                            mu=0., ship=True, port=ship_port, index=len(bodies), isp_s=specs["isp_s"],
-                           thrust_n=specs["thrust_n"])
+                           thrust_n=specs["thrust_n"], ship_type=ship_type, hardware=specs)
         ships.append(dict(body_id=key, source_index=bodies[key]["index"], state=state, t0=0,
                           tags=dict(maneuver_dry_mass_kg=specs["dry_mass_kg"],
                                     maneuver_fuel_mass_kg=specs["fuel_mass_kg"], primary=primary)))

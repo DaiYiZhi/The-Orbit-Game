@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from copy import deepcopy
 
 import numpy as np
 
@@ -45,7 +46,8 @@ def nose_direction(pose, start, duration, previous=None):
     def forward(t):
         return tuple(map(float, -axes(pose.at(t))[:, 2]))
 
-    if start >= pose.remaining/pose.rate:
+    end = pose.program.end-pose.elapsed if pose.program is not None else pose.remaining/pose.rate
+    if start >= end:
         return Direction("vector", vector=forward(start))
     elapsed = max(0., -start)
     keys = []
@@ -53,12 +55,12 @@ def nose_direction(pose, start, duration, previous=None):
         keys = [(t, v) for t, v in previous.keys if t < elapsed]
         if not keys:
             keys.append((0., previous.vector))
-    until = min(duration, pose.remaining/pose.rate-start)
-    count = max(1, math.ceil((until-elapsed)*pose.rate/math.radians(5.)))
+    until = min(duration, end-start)
     keys.append((elapsed, forward(start+elapsed)))
-    for i in range(1, count):
-        t = elapsed+(until-elapsed)*i/count
-        keys.append((t, forward(start+t)))
+    for at in pose.edges(start+elapsed, start+until, math.radians(5.)):
+        t = float(at-start)
+        if keys[-1][0] < t < until:
+            keys.append((t, forward(at)))
     if until > elapsed:
         keys.append((until, forward(start+until)))
     if until < duration:
@@ -95,11 +97,40 @@ class Attitude:
         self.remaining = 0.0
         self.sequence = -1
         self.rate = math.radians(rate_deg_s)
+        self.program = None
+        self.prefix = None
+
+    def follow(self, program, delay):
+        """Retain the old motion up to a confirmed activation boundary."""
+        self.prefix = deepcopy(self) if delay > 0. else None
+        self.program = program
+        self.elapsed = -delay
+        self.advance(0.)
+
+    def nozzle(self):
+        if self.program is None:
+            return 0.
+        if self.elapsed < 0.:
+            return self.prefix.nozzle()
+        return self.program.nozzle(self.elapsed)
+
+    def edges(self, start, end, spacing):
+        if self.program is None:
+            until = min(end, self.remaining/self.rate)
+            if until > start:
+                count = math.ceil((until-start)*self.rate/spacing)
+                yield from np.linspace(start, until, count+1)
+            return
+        if self.prefix is not None and start < -self.elapsed:
+            yield from self.prefix.edges(start, min(end, -self.elapsed), spacing)
+        for at in self.program.edges(self.elapsed+start, self.elapsed+end, spacing):
+            yield min(end, max(start, at-self.elapsed))
 
     def command(self, goal, sequence):
         if sequence is not None and (type(sequence) is not int or sequence <= self.sequence):
             raise ValueError("Outdated pointing command")
         target = unit(goal, 4)
+        self.program = self.prefix = None
         if target @ self.q < 0:
             target = -target
         if sequence is not None:
@@ -111,6 +142,11 @@ class Attitude:
         self.omega = delta[:3] * (self.rate / sine) if sine > 1e-14 else np.zeros(3)
 
     def at(self, seconds):
+        if self.program is not None:
+            t = self.elapsed+seconds
+            if t < 0.:
+                return self.prefix.at(seconds)
+            return self.program.sample(t)[0]
         if self.remaining <= seconds*self.rate:
             return self.goal
         if seconds <= 0:
@@ -118,12 +154,31 @@ class Attitude:
         return product(self.q, rotation(self.omega, seconds*self.rate))
 
     def advance(self, seconds):
-        if self.remaining:
+        if self.program is not None:
+            self.elapsed += seconds
+            if self.elapsed < 0.:
+                self.prefix.advance(seconds)
+                self.q, self.goal = self.prefix.q, self.prefix.goal
+                self.omega, self.remaining = self.prefix.omega, self.prefix.remaining
+                return
+            self.prefix = None
+            self.q, self.omega = self.program.sample(self.elapsed)
+            self.goal = self.program.final
+            self.remaining = 2.*math.acos(min(1., abs(float(self.q @ self.goal))))
+            if self.elapsed >= self.program.end:
+                self.q = self.goal
+                self.omega = np.zeros(3)
+                self.remaining = 0.
+                self.program = None
+        elif self.remaining:
             self.q = self.at(seconds)
             self.remaining = max(0.0, self.remaining - seconds*self.rate)
             if not self.remaining:
                 self.omega[:] = 0
 
     def packet(self):
-        return dict(q=self.q.tolist(), goal=self.goal.tolist(), omega=self.omega.tolist(),
-                    remaining_deg=math.degrees(self.remaining), sequence=self.sequence)
+        result = dict(q=self.q.tolist(), goal=self.goal.tolist(), omega=self.omega.tolist(),
+                      remaining_deg=math.degrees(self.remaining), sequence=self.sequence)
+        if self.program is not None:
+            result.update(automatic=self.program.automatic, nozzle_deg=math.degrees(self.nozzle()))
+        return result
