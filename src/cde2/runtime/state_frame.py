@@ -23,7 +23,7 @@ def encode(rows, scale, revision, header):
     metadata = json.dumps(header, separators=(",", ":"), allow_nan=False).encode()
     offset = (PREFIX.size + len(metadata) + 7) & ~7
     return b"".join((PREFIX.pack(MAGIC, revision, len(values), len(metadata), offset),
-                     metadata, bytes(offset - PREFIX.size - len(metadata)), values.tobytes()))
+                     metadata, bytes(offset - PREFIX.size - len(metadata)), memoryview(np.ascontiguousarray(values))))
 
 
 @dataclass(frozen=True)

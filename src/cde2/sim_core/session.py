@@ -205,13 +205,28 @@ class SimCoreSession:
         return packet_from_prediction({"times_s": times, "_trajectory": (list(tracks), [], rows[:, :, :3])},
                                       {bid: current[bid] for bid in tracks}, self.bridge.position_scale, binary=True)
 
-    def _entity(self, value):
+    @staticmethod
+    def _parse_entity(value):
         if not isinstance(value, str) or len(value) != 20 or not value.startswith("ent_"):
             raise ValueError("Expected a generation-qualified entity ID")
         eid = int(value[4:], 16)
+        if eid <= 0 or value != body_id(eid):
+            raise ValueError("Unknown entity")
+        return eid
+
+    def _predict_entities(self, ids, times):
+        # predict_batch already resolves the generation through the native
+        # sparse table. Preserve rejection of the entire request on a stale ID.
+        predictions = self.world.predict_batch([self._parse_entity(v) for v in ids], times)
+        if any(p.status == 2 for p in predictions):  # CDE2_SIM_NOT_FOUND
+            raise ValueError("Unknown entity")
+        return predictions
+
+    def _entity(self, value):
+        eid = self._parse_entity(value)
         soa = self.world.view_soa()
         slots = np.flatnonzero(soa["entity_ids"] == eid)
-        if value != body_id(eid) or not len(slots):
+        if not len(slots):
             raise ValueError("Unknown entity")
         return eid, int(slots[0]), soa
 
@@ -479,7 +494,7 @@ class SimCoreSession:
             times = self._times(cmd, self.world.time_s)
             if len(times) * len(ids) > 4096:
                 raise ValueError("Prediction exceeds 4096 rows")
-            predictions = self.world.predict_batch([self._entity(value)[0] for value in ids], times)
+            predictions = self._predict_entities(ids, times)
             return {"times_s": times.tolist(), "predictions": [
                 {"entity_id": body_id(p.entity_id), "status": p.status, "states": p.states.tolist()}
                 for p in predictions]}
@@ -608,7 +623,7 @@ class SimCoreSession:
             elif ref != bid:
                 dynamic.append(ref)
         if dynamic:
-            predictions = self.world.predict_batch([self._entity(ref)[0] for ref in dynamic], times)
+            predictions = self._predict_entities(dynamic, times)
             for ref, prediction in zip(dynamic, predictions, strict=True):
                 if prediction.status:
                     raise ValueError("Reference body prediction failed")

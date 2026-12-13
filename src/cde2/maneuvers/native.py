@@ -160,7 +160,14 @@ def library():
         "display_json_free": (None, [ct.c_void_p]),
     }
     sim = ct.POINTER(rebound.Simulation)
+    doubles = ct.POINTER(ct.c_double)
     signatures.update(
+        sample_thrust=(ct.c_int, [sim, ct.POINTER(BurnInput), ct.c_size_t, doubles, ct.c_size_t,
+                                  ct.c_double, ct.c_double, doubles, ct.c_size_t]),
+        trajectory_fill=(ct.c_int, [sim, ct.c_void_p, doubles, ct.c_size_t, ct.POINTER(ct.c_int32),
+            ct.c_size_t, ct.c_double, doubles, ct.c_size_t, ct.POINTER(ct.c_uint8), ct.c_size_t, ct.c_int]),
+        review_candidates=(ct.c_int, [ct.c_size_t, ct.c_size_t, ct.c_size_t,
+            ct.POINTER(doubles), ct.POINTER(doubles), doubles, doubles, ct.POINTER(ct.c_uint8), ct.c_size_t]),
         lambert_row=(ct.c_int, [ct.POINTER(ct.c_double), ct.c_size_t, ct.c_double, ct.c_double, ct.c_double,
             ct.POINTER(ct.c_double), ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(ct.c_int32)]),
         plan_frame=(ct.c_int, [ct.c_void_p, ct.c_double, ct.POINTER(ct.c_double)]),
@@ -229,6 +236,35 @@ METRIC_NAMES = (
     "rail_queries", "rail_evaluations", "advances", "samples", "sampled_rows", "batches",
     "rollbacks", "checkpoint_wall_ns", "integrate_wall_ns", "integrate_cpu_ns", "sample_wall_ns",
 )
+
+
+def review_candidates(pilot, radii, times, right, left):
+    """Borrow contiguous event rows for one synchronous conservative filter."""
+    import numpy as np
+    grid = np.require(times, dtype=np.float64, requirements=["C", "A"])
+    bounds = np.require(radii, dtype=np.float64, requirements=["C", "A"])
+    if grid.ndim != 1 or not len(grid) or bounds.ndim != 1 or not 0 <= pilot < len(bounds):
+        raise ValueError("Invalid review dimensions")
+    pointer = ct.POINTER(ct.c_double)
+    table = pointer * (len(grid)-1)
+
+    def address(row):
+        if (row.shape != (len(bounds), 6) or row.dtype != np.float64
+                or not row.flags.c_contiguous or not row.flags.aligned):
+            raise ValueError("Invalid review state layout")
+        return row.ctypes.data_as(pointer)
+
+    # Both dictionaries own the NumPy arrays through the call, even when
+    # ctypes releases the GIL. Event rows need not be adjacent in memory.
+    starts = table(*(address(right[t]) for t in times[:-1]))
+    ends = table(*(address(left[t]) for t in times[1:]))
+    mask = np.empty(len(bounds), dtype=np.uint8)
+    code = library().cde2_fc_review_candidates(len(bounds), pilot, len(grid)-1,
+        starts, ends, grid.ctypes.data_as(pointer), bounds.ctypes.data_as(pointer),
+        mask.ctypes.data_as(ct.POINTER(ct.c_uint8)), mask.size)
+    if code:
+        raise ValueError("接触审核状态无效")
+    return mask
 
 
 class NativePlan:
@@ -498,6 +534,23 @@ class NativeContext:
         return self.lib.cde2_fc_calls(ct.byref(self.sim))
 
 
+def _fill_window(lib, sim, handle, times, ids, meters, output, with_kinds, pair_frame=False):
+    """On failure the unpublished workspace must be discarded by its owner."""
+    import numpy as np
+    targets = np.require(times, dtype=np.float64, requirements=["C", "A"])
+    if (targets.ndim != 1 or output.shape != (len(targets), len(ids), 6) or output.dtype != np.float64
+            or not output.flags.c_contiguous or not output.flags.writeable or not output.flags.aligned
+            or np.shares_memory(output, targets)):
+        raise ValueError("Invalid trajectory workspace")
+    kinds = np.empty(len(targets), dtype=np.uint8) if with_kinds else None
+    doubles = ct.POINTER(ct.c_double)
+    NativeContext.check(lib.cde2_fc_trajectory_fill(
+        sim, handle, targets.ctypes.data_as(doubles), len(targets), ids, len(ids), meters,
+        output.ctypes.data_as(doubles), output.size,
+        kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)) if with_kinds else None, len(targets), pair_frame))
+    return kinds
+
+
 class SealedTrajectory:
     """Own a native read-only window without retaining FlightDynamics/Simulation."""
     def __init__(self, sampler):
@@ -520,17 +573,20 @@ class SealedTrajectory:
     def __del__(self):
         self.close()
 
-    def sample(self, times, *, workers=1):
+    def sample(self, times, *, workers=1, workspace=None):
         import numpy as np
-        targets = np.ascontiguousarray(times, dtype=np.float64)
-        output = np.empty((len(targets), len(self.ids), 6), dtype=np.float64)
-        kinds = np.empty(len(targets), dtype=np.uint8)
-        read = self.lib.cde2_fc_trajectory_read if workers == 1 else self.lib.cde2_fc_trajectory_read_parallel
-        extra = () if workers == 1 else (_lanes(workers),)
-        NativeContext.check(read(self.handle,
-            targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets), self.ids, len(self.ids), self.meters,
-            output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size,
-            kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)), *extra))
+        output = np.empty((len(times), len(self.ids), 6)) if workspace is None else workspace
+        if workers == 1:
+            kinds = _fill_window(self.lib, None, self.handle, times, self.ids, self.meters, output, True)
+        else:
+            targets = np.require(times, dtype=np.float64, requirements=["C", "A"])
+            if workspace is not None or targets.ndim != 1:
+                raise ValueError("Invalid parallel trajectory query")
+            kinds = np.empty(len(targets), dtype=np.uint8)
+            NativeContext.check(self.lib.cde2_fc_trajectory_read_parallel(self.handle,
+                targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets), self.ids, len(self.ids), self.meters,
+                output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size,
+                kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)), _lanes(workers)))
         for i, offset in self.offsets:
             output[:, i, :3] += offset
         return output, kinds
@@ -558,6 +614,8 @@ class NativeSampler:
             else:
                 raise ManeuverError("reference_missing", f"Body {body_id!r} is not present in this runtime")
         self.ids = (ct.c_int32*len(ids))(*ids)
+        self._particle_order = all(index == i for i, index in enumerate(ids))
+        self._telemetry = None
         offsets = getattr(flight, "rigid_offsets_m", {})
         self.offsets = tuple((i, offsets[key]) for i, key in enumerate(self.body_ids) if key in offsets)
 
@@ -565,6 +623,38 @@ class NativeSampler:
         for i, offset in self.offsets:
             rows[..., i, :3] += offset
         return rows
+
+    def sample_thrust(self, rows, time_s, factor):
+        """Use the window's immutable plans even after an endpoint replacement."""
+        import numpy as np
+        f = self.flight
+        if (not self._particle_order or len(self.ids) != f.sim.N or self.meters != 1.
+                or f.relative_pair or self.offsets or f._session is None):
+            return None
+        if f._session.initial:
+            return None
+        burns = f._session.burns if time_s == f.sim.t else f._window_burns
+        if not burns:
+            self._telemetry = None
+            return {}
+        if self._telemetry is None or self._telemetry[0] is not burns:
+            if any(s.direction.mode == "target" and e.origin is not None for _, e, s in burns):
+                return None  # Translated target points use the compensated origin calculation.
+            plans = tuple(e._compiled for _, e, _ in burns)
+            inputs = (BurnInput*len(burns))(*(BurnInput(p.handle, f.crafts[key].index,
+                p.segment_indices[s.id], e.start_time_s, f.units.meters_per_unit)
+                for p, (key, e, s) in zip(plans, burns, strict=True)))
+            # Retain the exact NativePlan objects whose pointers are in inputs.
+            self._telemetry = burns, plans, inputs
+        inputs = self._telemetry[2]
+        values = np.require(rows, dtype=np.float64, requirements=["C", "A"])
+        if values.shape != (len(self.ids), 6):
+            raise ValueError("Unexpected telemetry state layout")
+        output = np.empty((len(inputs), 3))
+        doubles = ct.POINTER(ct.c_double)
+        self.core.check(self.core.lib.cde2_fc_sample_thrust(ct.byref(f.sim), inputs, len(inputs),
+            values.ctypes.data_as(doubles), len(values), time_s, factor, output.ctypes.data_as(doubles), output.size))
+        return {key: tuple(v) for (key, _, _), v in zip(burns, output.tolist(), strict=True)}
 
     def sample(self):
         import numpy as np
@@ -616,24 +706,16 @@ class NativeSampler:
         self.core.sim.process_messages()
         return self._members(output[:completed.value]), code
 
-    def sample_trajectory(self, times, *, with_kinds=False, pair_frame=False):
-        """Read sealed accepted steps; arbitrary order, no extrapolation."""
+    def sample_trajectory(self, times, *, with_kinds=False, pair_frame=False, workspace=None):
+        """Read sealed steps into fresh or unpublished storage. No extrapolation."""
         import numpy as np
         if pair_frame and not self.flight.relative_pair:
             raise ValueError("No active pair for contact samples")
         if self.core.groups is not None and self.core.groups.sessions:
-            return self.core.groups.sample(self.body_ids, times, meters=self.meters, with_kinds=with_kinds)
-        targets = np.ascontiguousarray(times, dtype=np.float64)
-        output = np.empty((len(targets), len(self.ids), 6), dtype=np.float64)
-        sample = self.core.lib.cde2_fc_trajectory_pair_frame if pair_frame else self.core.lib.cde2_fc_trajectory_sample
-        self.core.check(sample(ct.byref(self.core.sim),
-            targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets), self.ids, len(self.ids), self.meters,
-            output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size))
+            return self.core.groups.sample(self.body_ids, times, meters=self.meters,
+                                           with_kinds=with_kinds, workspace=workspace)
+        output = np.empty((len(times), len(self.ids), 6)) if workspace is None else workspace
+        kinds = _fill_window(self.core.lib, ct.byref(self.core.sim), None, times, self.ids,
+                             self.meters, output, with_kinds, pair_frame)
         self._members(output)
-        if not with_kinds:
-            return output
-        kinds = np.empty(len(targets), dtype=np.uint8)
-        self.core.check(self.core.lib.cde2_fc_trajectory_kinds(ct.byref(self.core.sim),
-            targets.ctypes.data_as(ct.POINTER(ct.c_double)), len(targets),
-            kinds.ctypes.data_as(ct.POINTER(ct.c_uint8)), len(kinds)))
-        return output, kinds
+        return (output, kinds) if with_kinds else output

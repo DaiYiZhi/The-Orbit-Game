@@ -67,6 +67,14 @@ class Execution:
         self.__dict__.update(state)
         self._compiled = None
 
+    def __deepcopy__(self, memo):
+        # Plan and origin are immutable. Detach just the execution cursor and
+        # mutable sets. A compiled handle belongs exclusively to its owner.
+        result = Execution(self.plan, self.start_time_s, self.initial_fuel_kg, self.status,
+                           self.applied.copy(), self.observed.copy(), self.error, self.origin)
+        memo[id(self)] = result
+        return result
+
     def fuel_at(self, t: float, dry: float, *, left: bool = False) -> float:
         if (self._compiled is not None and self._compiled.plan is self.plan and self._compiled.dry == dry
                 and self._compiled.fuel == self.initial_fuel_kg):
@@ -131,7 +139,7 @@ class FlightDynamics:
             self.native.bind()
         else:
             self.sim.additional_forces = self._additional_forces
-        self.sim.force_is_velocity_dependent = 1
+            self.sim.force_is_velocity_dependent = 1
 
     def _reference_index(self, body_id):
         if body_id in self.body_indices:

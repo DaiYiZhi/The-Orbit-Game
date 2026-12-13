@@ -339,13 +339,13 @@ class GroupSession:
                 "cache_bytes": sum(row["cache_bytes"] for row in rows),
                 "cache_steps": sum(row["cache_steps"] for row in rows)}
 
-    def sample(self, body_ids, times, *, meters, with_kinds=False):
+    def sample(self, body_ids, times, *, meters, with_kinds=False, workspace=None):
         import numpy as np
         from .native import NativeSampler
         times = np.ascontiguousarray(times, dtype=np.float64)
         if len(times)*max(1, len(body_ids)) > 262144 or not np.all(np.isfinite(times)):
             raise ValueError("Invalid or oversized grouped trajectory query")
-        output = np.empty((len(times), len(body_ids), 6))
+        output = np.empty((len(times), len(body_ids), 6)) if workspace is None else workspace
         kinds = np.zeros(len(times), dtype=np.uint8)
         key = (tuple(body_ids), meters)
         if key not in self._samplers:

@@ -44,20 +44,25 @@ struct Segment {
         if (now>=end_at(epoch)) return data.duration;
         return std::max(0.,now-(epoch+data.start));
     }
-    double thrust_at(double t) const noexcept {
+    using Key = std::vector<FCThrustKey>::const_iterator;
+    Key thrust_key(double t) const noexcept {
+        if (thrust.size()<=2) return thrust.empty() ? thrust.end() : thrust.begin()+1;
+        t=std::clamp(t,0.,data.duration);
+        return std::lower_bound(thrust.begin()+1,thrust.end(),t,
+            [](const auto& key,double value) { return key.t<value; });
+    }
+    double thrust_at(double t) const noexcept { return thrust_at(t,thrust_key(t)); }
+    double thrust_at(double t,Key end) const noexcept {
         if (thrust.empty()) return 0;
         t=std::clamp(t,0.,data.duration);
-        auto end=std::lower_bound(thrust.begin()+1,thrust.end(),t,
-            [](const auto& key,double value) { return key.t<value; });
         if (end==thrust.end()) return thrust.back().value;
         const auto& a=*(end-1);
         return a.value+(end->value-a.value)*(t-a.t)/(end->t-a.t);
     }
-    double impulse(double t) const noexcept {
+    double impulse(double t) const noexcept { return impulse(t,thrust_key(t)); }
+    double impulse(double t,Key end) const noexcept {
         if (thrust.empty()) return 0;
         t=std::clamp(t,0.,data.duration);
-        auto end=std::lower_bound(thrust.begin()+1,thrust.end(),t,
-            [](const auto& key,double value) { return key.t<value; });
         if (end==thrust.end()) return integral.back();
         size_t i=static_cast<size_t>(end-thrust.begin()-1);
         const auto& a=thrust[i];
@@ -208,6 +213,9 @@ public:
             after.push_back(mass);
         }
     }
+    double balance(double mass) const noexcept {
+        return fuel-std::min(fuel,std::max(0.,dry+fuel-mass));
+    }
     double remaining(double now,double epoch,bool left=false) const noexcept {
         int i=index(now,epoch,left);
         if (i<0) return fuel;
@@ -215,6 +223,6 @@ public:
         double m=after[i];
         if (s.data.kind && now<s.end_at(epoch))
             m=before[i]-s.impulse(s.elapsed_at(now,epoch))/(s.data.isp*g0);
-        return fuel-std::min(fuel,std::max(0.,dry+fuel-m));
+        return balance(m);
     }
 };

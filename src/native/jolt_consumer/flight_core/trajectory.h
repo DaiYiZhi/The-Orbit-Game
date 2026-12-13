@@ -82,4 +82,15 @@ struct Trajectory {
             [](const TrajectoryStep& step,double value){ return step.end<value; });
         return it!=steps.end() && t>=it->begin && t<=it->end ? &*it : nullptr;
     }
+    // Sorted grids visit each step once. A backwards query must still return
+    // the earliest covering step at a shared endpoint, as lower_bound does.
+    const TrajectoryStep* locate(double t, size_t& cursor) const noexcept {
+        if (cursor && steps[cursor-1].end >= t) {
+            const auto* step=at(t);
+            if (step) cursor=static_cast<size_t>(step-steps.data());
+            return step;
+        }
+        while (cursor<steps.size() && steps[cursor].end<t) ++cursor;
+        return cursor<steps.size() && steps[cursor].begin<=t ? &steps[cursor] : nullptr;
+    }
 };

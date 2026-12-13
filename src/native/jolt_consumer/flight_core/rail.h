@@ -47,7 +47,7 @@ public:
     bool diagnostics = false;
     uint64_t queries = 0, evaluations = 0;
     std::vector<int32_t> indices;
-    std::vector<double> masses, states;
+    std::vector<double> mu, states;
     Rail(int fd, size_t offset, size_t frames, size_t bodies, double dt,
          double gravity, double softening, const int32_t* sources,
          const double* weights, size_t count, bool hermite=false, double start=0, double end=0,
@@ -69,7 +69,7 @@ public:
                 !std::isfinite(weights[i]) || weights[i]<=0)
                 throw std::invalid_argument("invalid gravity source");
             indices.push_back(sources[i]);
-            masses.push_back(weights[i]);
+            mu.push_back(g*weights[i]);
         }
         states.resize(bodies*6);
         if(hermite_) coefficients_.resize(bodies*12);
@@ -107,7 +107,7 @@ public:
         : mapping_(old.mapping_), bytes_(old.bytes_), offset_(old.offset_), frames_(old.frames_),
           bodies_(old.bodies_), dt_(old.dt_), hermite_(old.hermite_), start_(old.start_), end_(old.end_),
           coefficients_(old.coefficients_.size()), local_(true), origin_(frame), g(old.g), eps2(old.eps2),
-          indices(old.indices), masses(old.masses), states(old.states.size()) {
+          indices(old.indices), mu(old.mu), states(old.states.size()) {
         if (!hermite_) throw std::invalid_argument("inertial frames require Hermite Rail");
     }
     Rail(const Rail&) = delete;

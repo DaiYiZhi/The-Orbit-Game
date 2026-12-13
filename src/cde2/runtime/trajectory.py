@@ -112,6 +112,9 @@ def sample_header(service, sampler, rows, t, reached, sample_kind, step_hash, ev
         row = rows[index] * meters
         return row[:3], row[3:]
 
+    thrust = sampler.sample_thrust(rows, t, factor)
+    if thrust is None:
+        thrust = flight.thrust_accelerations(t, state_at, factor)
     return {"type": "state", "t": t, "authoritative_time_s": reached,
-            "thrust_acceleration": flight.thrust_accelerations(t, state_at, factor),
+            "thrust_acceleration": thrust,
             **display_metadata(service, sample_kind, step_hash, event, factor)}

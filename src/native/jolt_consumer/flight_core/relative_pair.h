@@ -46,7 +46,7 @@ struct RelativePair {
             const double* s = rail.states.data()+6*rail.indices[i];
             const double x=s[0]-a.x, y=s[1]-a.y, z=s[2]-a.z;
             const double r2=x*x+y*y+z*z+rail.eps2;
-            const double mu=rail.g*rail.masses[i];
+            const double mu=rail.mu[i];
             const double inv = r2>0 ? 1./std::sqrt(r2) : 0.;
             const double k = mu*inv*inv*inv;
             if (dd < .0625*r2) {

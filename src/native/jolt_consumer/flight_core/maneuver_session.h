@@ -31,7 +31,7 @@ class ManeuverSession {
     double meters;
     std::vector<ExecutionSlot> slots;
     EventQueue queue, starts;
-    std::set<int> burning;
+    std::vector<int> burning;
     std::vector<int> due;
     std::vector<FCChange> changes;
     std::vector<FCNode> nodes;
@@ -48,10 +48,15 @@ class ManeuverSession {
     }
     void sync(reb_simulation* sim,Context& ctx,bool impulse) {
         if (dirty || initial) {
+            // Rebuild in stable slot order only on a force transition. Every
+            // other window can walk the dense set without touching idle slots.
             ctx.burns.clear();
-            for (int i:burning) {
+            burning.clear();
+            for (size_t i=0;i<slots.size();++i) {
                 const auto& x=slots[i];
-                ctx.burns.push_back({x.plan,x.particle,x.burn,x.epoch,meters});
+                if (x.burn<0) continue;
+                burning.push_back(int(i));
+                ctx.burns.emplace_back(x.plan,x.particle,x.burn,x.epoch,meters);
             }
             if (ctx.force_specialization) ctx.prepared_burns=prepare_burns(ctx,ctx.burns);
         }
@@ -60,9 +65,8 @@ class ManeuverSession {
             reset(sim);
             sim->gravity=ctx.rail ? reb_simulation::REB_GRAVITY_NONE : gravity;
             if (dirty || reset_on_bind) sim->dt=std::min(std::abs(sim->dt),1.);
-            sim->force_is_velocity_dependent=1;
-            select_forces(sim,ctx);
         }
+        if (dirty || initial || impulse || reset_on_bind) select_forces(sim,ctx);
         initial=reset_on_bind=false;
     }
     int node(Context& ctx,reb_simulation* sim,int i,int index,FCNode& n) {
@@ -95,8 +99,8 @@ class ManeuverSession {
         auto& x=slots[i];
         x.status=error ? Failed : Aborted;
         x.pending.reset();
+        if (x.burn>=0) dirty=true;
         x.burn=-1;
-        if (burning.erase(i)) dirty=true;
         starts.set(i,EventQueue::never);
         queue.set(i,EventQueue::never);
         change(i,t,error);
@@ -192,8 +196,6 @@ class ManeuverSession {
                 active=-1;
             if (x.burn!=active) {
                 x.burn=active;
-                if (active<0) burning.erase(i);
-                else burning.insert(i);
                 dirty=true;
             }
             if (t>=x.epoch+plan.events.back()) x.status=Completed;
@@ -216,7 +218,7 @@ class ManeuverSession {
 public:
     ManeuverSession(reb_simulation* sim,void* fn,double scale,const FCExecution* input,size_t count,bool force_reset)
         :reset(reinterpret_cast<Reset>(fn)), meters(scale), queue(count), starts(count), reset_on_bind(force_reset) {
-        slots.reserve(count); changes.reserve(3*count);
+        slots.reserve(count); changes.reserve(3*count); burning.reserve(count);
         nodes.reserve(2*count); due.reserve(count); kicks.reserve(count);
         for (size_t j=0;j<count;++j) {
             const auto& row=input[j];
@@ -229,7 +231,6 @@ public:
             if (x.cursor<0 || size_t(x.cursor)>x.plan->segments.size() || x.burn < -1 ||
                 (x.burn>=0 && (size_t(x.burn)>=x.plan->segments.size() || !x.plan->segments[x.burn].data.kind)))
                 throw std::invalid_argument("session cursor");
-            if (x.burn>=0) burning.insert(i);
             if (x.status==Scheduled) starts.set(i,x.epoch);
             if ((x.status<=Running && size_t(x.cursor)<x.plan->starts.size() &&
                  x.epoch+x.plan->starts[x.cursor]<=sim->t) || (x.pending && x.replacement==sim->t))
@@ -332,9 +333,8 @@ int cde2_fc_session_coast(reb_simulation* sim,const double* stops,size_t windows
         while (right<samples && times[right]<=sim->t) ++right;
         if (right>left) {
             const size_t count=right-left;
-            if (int code=cde2_fc_trajectory_sample(sim,times+left,count,ids,columns,ctx->session->scale(),
-                    rows+6*columns*left,6*columns*count)) return code;
-            if (int code=cde2_fc_trajectory_kinds(sim,times+left,count,kinds+left,count)) return code;
+            if (int code=cde2_fc_trajectory_fill(sim,nullptr,times+left,count,ids,columns,ctx->session->scale(),
+                    rows+6*columns*left,6*columns*count,kinds+left,count,0)) return code;
         }
         left=right;
         if (sim->t<stops[i] || std::chrono::steady_clock::now()>=deadline) break;

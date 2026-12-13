@@ -96,6 +96,11 @@ CDE2_API double cde2_fc_plan_fuel_at(void* plan, double now, double epoch, int l
 CDE2_API int cde2_fc_plan_active_at(void* plan, double now, double epoch);
 CDE2_API int cde2_fc_plan_due(void* plan, double now, double start, int32_t* output, size_t capacity);
 CDE2_API int cde2_fc_burns(struct reb_simulation*, const struct FCBurnInput*, size_t);
+/* Read-only stream telemetry. Particle-ordered source-unit rows and immutable
+ * plan handles for this side of the window. Discard private output on error. */
+CDE2_API int cde2_fc_sample_thrust(const struct reb_simulation*, const struct FCBurnInput*,
+    size_t count, const double* rows, size_t row_count, double time, double factor,
+    double* output, size_t capacity);
 CDE2_API int cde2_fc_kick(struct reb_simulation*, void* plan, int32_t segment, int32_t particle, double meters);
 CDE2_API int cde2_fc_advance(struct reb_simulation*, double target);
 /* Maneuver session v1. Stable body IDs are sorted by the owner into slots for
@@ -136,9 +141,16 @@ CDE2_API int cde2_fc_session_coast(struct reb_simulation*, const double* stops, 
     const double* times, size_t samples, const int32_t* projection, size_t columns,
     double* rows, size_t capacity, uint8_t* kinds, size_t* written);
 /* Optional local Jolt transaction for a synchronized, single-session window.
+ * Acceptance preserves the borrowed batch until the next context mutation.
  * On rollback discard the borrowed batch and rebind from the accepted view. */
 CDE2_API int cde2_fc_stage(struct reb_simulation*);
 CDE2_API int cde2_fc_finish_stage(struct reb_simulation*, int accept);
+/* Conservative display-curve filter only. Each start/end pointer spans count
+ * SI six-vectors, on the outgoing/incoming side of the corresponding event.
+ * The caller discards the private mask on failure. Only Jolt decides contact. */
+CDE2_API int cde2_fc_review_candidates(size_t count, size_t pilot, size_t intervals,
+    const double* const* starts, const double* const* ends, const double* times,
+    const double* radii, uint8_t* mask, size_t capacity);
 /* Up to 21 independent Lambert cells. Each input is two SI six-vectors
  * and flight seconds. Each accepted output is two impulses, offset and speed. */
 CDE2_API int cde2_fc_lambert_row(const double*, size_t count, double mu, double radius,
@@ -183,6 +195,11 @@ CDE2_API void cde2_fc_trajectory_free(void* handle);
 CDE2_API uint64_t cde2_fc_trajectory_handles(void);
 CDE2_API int cde2_fc_trajectory_read(const void* handle, const double* times, size_t samples,
     const int32_t* ids, size_t bodies, double meters, double* output, size_t capacity, uint8_t* kinds);
+/* Private, unpublished output only. Supply exactly one of sim or sealed.
+ * No overlap with inputs. Discard the entire output on error. Kinds optional. */
+CDE2_API int cde2_fc_trajectory_fill(const struct reb_simulation* sim, const void* sealed,
+    const double* times, size_t samples, const int32_t* ids, size_t bodies, double meters,
+    double* output, size_t capacity, uint8_t* kinds, size_t kind_capacity, int pair_frame);
 /* Mixed state indices: dynamic >= 0, rail = -2-index. With an active pair,
  * INT32_MIN reads its raw relative state in live and retained samples. */
 #define CDE2_FC_PAIR_DELTA INT32_MIN

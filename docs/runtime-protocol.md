@@ -198,6 +198,8 @@ Each UTF-8 JSONL request has `v=1`, `request_id`, `session_id`, `op` and `args`.
 
 External connections share one read scope, with separate pointing-suggestion and maneuver-preview grants per ship. Suggestions must reference the current pilot, frame and context. The independent preview service reserves the execution token on the server. `result` retrieves the correlated outcome without resubmission. External clients have no role, clock, point, grant, approval or commit operations. See [terminal usage, constraints and examples](godot-flight/cli.md).
 
+The local fleet review filter reads FP64 rows on the outgoing and incoming sides of each continuous interval. It retains tangent candidates, requested tracks and the raw pair difference. Only Jolt can establish contact. Flight uses the same IAS15 control boundaries during Rail coasts, skipping intermediate velocity prediction only when all additional forces are position-only and owned by the Rail runtime. Active burns and external callbacks restore velocity prediction.
+
 ### Gateway delivery under load
 
 #### sim_core orbital constellation

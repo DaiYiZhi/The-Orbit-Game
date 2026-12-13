@@ -247,7 +247,7 @@ def restore(snapshot: dict[str, Any], cache: PredictionCache | None = None,
             external = gravity.external_state
     flight = FlightDynamics(sim, snapshot["units"], dict(snapshot["body_indices"]),
                             external_state=external, gravity=gravity, native=native)
-    flight.crafts = copy.deepcopy(snapshot["crafts"])
+    flight.crafts = {k: copy.copy(c) for k, c in snapshot["crafts"].items()}
     flight.rigid_offsets_m = dict(snapshot.get("rigid_offsets_m", {}))
     flight.executions = copy.deepcopy(snapshot["executions"])
     flight.replacements = copy.deepcopy(snapshot["replacements"])
@@ -631,10 +631,10 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                         stop += 1
                     if stop > i:
                         sampling = time.perf_counter()
-                        rows, kinds = sampler.sample_trajectory(output_times[i:stop], with_kinds=True)
+                        rows = states[len(times):len(times)+stop-i]
+                        _, kinds = sampler.sample_trajectory(output_times[i:stop], with_kinds=True, workspace=rows)
                         if event is not None:
                             kinds[np.asarray(output_times[i:stop]) == event["time_s"]] = 2
-                        states[len(times):len(times)+len(rows)] = rows
                         times.extend(output_times[i:stop])
                         sample_kinds.extend(kinds.tolist())
                         timings["sampling"] += (time.perf_counter()-sampling)*1000

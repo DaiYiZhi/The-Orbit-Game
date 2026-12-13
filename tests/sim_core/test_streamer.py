@@ -53,6 +53,29 @@ def request(name, **fields):
     return {"type": "command", "command": name, "command_id": uuid4().hex, **fields}
 
 
+def test_batch_prediction_resolves_ids_once_and_rejects_recycled_slots(monkeypatch):
+    with SimCoreWorld(SimConfig(worker_threads=2)) as world:
+        first, other = [world.spawn(SpawnDesc((x, 0, 0), (0, 1, 0))) for x in (1, 2)]
+        bridge = DisplayBridge(world)
+        host = SimCoreSession(bridge, RuntimeTimingState())
+        try:
+            def predict(*ids):
+                return host.handle(request("sim_core.predict", stream_instance_id=bridge.instance_id,
+                    entity_ids=list(ids), horizon_s=1., samples=3))
+
+            world.despawn(first)
+            new = world.spawn(SpawnDesc((3, 0, 0), (0, 1, 0)))
+            monkeypatch.setattr(world, "view_soa", lambda: pytest.fail("batch request scanned the roster"))
+            valid = [body_id(new), body_id(other), body_id(new)]
+            result = predict(*valid)
+            assert result["ok"] and [p["entity_id"] for p in result["predictions"]] == valid
+            for bad in (body_id(first), "ent_0000000000000000", "ent_000000010000000A", "unknown"):
+                result = predict(body_id(other), bad)
+                assert not result["ok"] and "predictions" not in result
+        finally:
+            host.close()
+
+
 def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
     path = moving_earth_rail(tmp_path / "星历 test.trk")
     control = port()

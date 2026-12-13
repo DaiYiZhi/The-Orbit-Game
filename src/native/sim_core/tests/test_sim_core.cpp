@@ -268,7 +268,38 @@ std::vector<uint64_t> run_parallel(uint32_t threads) {
     return bits;
 }
 
+void gravity_tails() {
+    GravitySourcesSoA sources;
+    sources.count=32;
+    sources.softening_sq=0.125;
+    for (uint32_t s=0;s<sources.count;++s) {
+        sources.x[s]=18023690.*s;
+        sources.y[s]=17120.*s;
+        sources.z[s]=440000.*s;
+        sources.mu[s]=s==7 ? 0. : 3.986004418e14/(1.+s);
+    }
+    double x[65], y[65], z[65], gx[65], gy[65], gz[65];
+    for (size_t i=0;i<65;++i) {
+        x[i]=7150810.+i*109.; y[i]=i*519.25; z[i]=1.11*i;
+    }
+    for (size_t n:{1,2,3,4,5,31,63,64}) {
+        gx[n]=gy[n]=gz[n]=123.;
+        compute_gravity_soa(sources,x,y,z,gx,gy,gz,n);
+        CHECK(gx[n]==123. && gy[n]==123. && gz[n]==123.);
+        for (size_t i=0;i<n;++i) {
+            Vec3d expected{};
+            for (uint32_t s=0;s<sources.count;++s) {
+                const Vec3d d{sources.x[s]-x[i],sources.y[s]-y[i],sources.z[s]-z[i]};
+                const double inv=1./std::sqrt(d.norm_sq()+sources.softening_sq);
+                expected=expected+d*(sources.mu[s]*inv*inv*inv);
+            }
+            CHECK(gx[i]==expected.x && gy[i]==expected.y && gz[i]==expected.z);
+        }
+    }
+}
+
 void determinism() {
+    gravity_tails();
     const auto expected = run_parallel(1);
     CHECK(run_parallel(4) == expected && run_parallel(16) == expected);
 }

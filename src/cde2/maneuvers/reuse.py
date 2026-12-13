@@ -78,7 +78,7 @@ class Branch:
         for window in self.windows:
             stop = bisect_right(times, window.end, lo=cursor)
             if stop > cursor:
-                rows[cursor:stop], kinds[cursor:stop] = window.sample(times[cursor:stop])
+                _, kinds[cursor:stop] = window.sample(times[cursor:stop], workspace=rows[cursor:stop])
                 cursor = stop
                 calls += 1
             if cursor == len(times):

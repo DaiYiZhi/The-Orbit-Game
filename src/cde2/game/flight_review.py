@@ -37,15 +37,8 @@ def select_review_tracks(preview, request, snapshot):
     # its raw differential unconditionally for the downstream review.
     keep.update(snapshot.get("relative_pair") or snapshot.get("rigid_pair") or ())
     keep.add(PAIR_DELTA)
-    nearby = np.zeros(len(ids), dtype=bool)
-    for start, stop in zip(times, times[1:]):
-        a, b = right[start], left[stop]
-        h = (stop-start)/3.
-        controls = np.stack((a[:, :3], a[:, :3]+h*a[:, 3:], b[:, :3]-h*b[:, 3:], b[:, :3]), axis=1)
-        relative = controls[pilot]-controls
-        if not np.isfinite(relative).all():
-            raise ValueError("接触审核状态无效")
-        nearby |= _lower_bounds(relative) <= radius
+    from cde2.maneuvers.native import review_candidates
+    nearby = review_candidates(pilot, radius, times, right, left)
     keep.update(ids[i] for i in np.flatnonzero(nearby))
     selected = [i for i, key in enumerate(ids) if key in keep]
     retained = tuple(ids[i] for i in selected)

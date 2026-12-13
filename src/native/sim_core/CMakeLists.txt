@@ -31,6 +31,7 @@ add_library(sim_core_objects OBJECT
     src/thread_pool.cpp
     src/entity_table.cpp
     src/gravity_field.cpp
+    src/gravity_kernel.cpp
     src/controller.cpp
     src/integrator.cpp
     src/orbit_plan.cpp
@@ -42,6 +43,12 @@ add_library(sim_core_objects OBJECT
     src/abi.cpp
 )
 target_link_libraries(sim_core_objects PRIVATE sim_core_options)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_property(SOURCE src/gravity_kernel.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-math-errno)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|i[3-6]86)$")
+        set_property(SOURCE src/gravity_kernel.cpp APPEND PROPERTY COMPILE_OPTIONS -mprefer-vector-width=256)
+    endif()
+endif()
 set_target_properties(sim_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 add_library(cde2_sim_core SHARED $<TARGET_OBJECTS:sim_core_objects>)
