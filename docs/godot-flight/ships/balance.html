@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>渡舟 · 载油与转向对照 | CDE2 船型设计</title>
+<style>
+:root {
+  color-scheme:dark;
+  --paper:#0c141e; --card:#111e2c; --edge:#2b3d4d; --ink:#f3f6fa;
+  --soft:#aabfce; --ice:#81d2fa; --gold:#ffbf78; --green:#77e1c4;
+  font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;
+}
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font-variant-numeric:tabular-nums }
+main { max-width:1190px; margin:auto; padding:0 28px 32px }
+header,nav,.line,.controls,.presets,.torque { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+header, .line, .controls { justify-content:space-between }
+header { min-height:62px; border-bottom:1px solid var(--edge); font-size:14px }
+header strong { letter-spacing:.12em; color:var(--ice) }
+nav { gap:18px }
+a { color:var(--ice); text-underline-offset:4px; text-decoration-color:#416580 }
+h1,h2,p,dl,dd,figure { margin:0 }
+h1 { font-size:clamp(23px,3vw,34px); margin:22px 0 3px; line-height:1.35 }
+h2 { font-size:17px }
+small,footer,dt,.muted,th { color:var(--soft); font-size:13px }
+.intro { margin-bottom:20px; color:var(--soft) }
+.grid { display:grid; grid-template-columns:minmax(0,1.52fr) minmax(0,1fr); gap:16px }
+section { min-width:0; border-radius:14px; padding:20px; background:var(--card); border:1px solid var(--edge) }
+button { font:inherit; font-size:14px; padding:7px 12px; cursor:pointer; color:var(--ink); background:#142535; border:1px solid #384f63; border-radius:7px }
+button:hover { border-color:var(--ice) }
+button[aria-pressed=true] { border-color:var(--ice); color:var(--ice); background:#18364b }
+button:focus-visible, input:focus-visible, a:focus-visible { outline:2px solid var(--gold); outline-offset:3px }
+.modes { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:15px 0 9px }
+svg { display:block; font-family:inherit; width:100%; overflow:visible }
+svg text { fill:var(--soft); font-size:15px }
+.drawing { background:#0b1824; border:1px solid #263948; border-radius:10px; padding:6px }
+.drawing text { font-size:17px }
+svg .strong { fill:var(--ink); font-weight:600 }
+.number,output,dd { font-family:ui-monospace,Consolas,monospace }
+.reading { display:flex; flex-direction:column; gap:12px }
+.big { font-size:clamp(44px,5vw,62px); line-height:1; color:var(--green); letter-spacing:-.05em }
+.big small { margin-left:12px; font-size:20px; letter-spacing:0 }
+.marker { color:var(--gold) }
+dl { display:grid; grid-template-columns:repeat(2,1fr); gap:12px 20px; margin-top:auto }
+dl div { border-top:1px solid var(--edge); padding-top:9px }
+dd { font-size:clamp(17px,2vw,22px); margin-top:3px }
+output { font-size:17px; color:var(--ice) }
+input[type=range] { width:100%; margin:0; height:26px; accent-color:var(--ice); cursor:pointer }
+.presets { gap:6px }
+.presets button { font-size:13px; padding:4px 10px }
+.controls { margin:14px 0 4px }
+.torque { border-top:1px solid var(--edge); padding-top:12px }
+.torque input { flex:1; min-width:72px }
+.torque output { font-size:15px }
+.chart { margin-top:14px }
+table { width:100%; border-collapse:collapse; text-align:right; font-size:14px; margin:10px 0 16px; white-space:nowrap }
+td,th { padding:9px 5px; border-bottom:1px solid var(--edge) }
+th { font-weight:400 }
+td:first-child,th:first-child { text-align:left }
+.key { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px }
+tr.current { background:#1a3041; font-weight:600 }
+.note { font-size:14px; color:var(--soft) }
+footer { margin-top:18px }
+@media(max-width:940px) {
+  main { max-width:740px; padding:0 16px 26px }
+  .grid { grid-template-columns:1fr }
+  header { padding:13px 0 }
+  dl { grid-template-columns:repeat(3,1fr) }
+  .reading { gap:15px }
+}
+@media(max-width:540px) {
+  main { padding:0 10px 22px }
+  header,nav { gap:10px; font-size:13px }
+  h1 { margin-top:16px }
+  section { padding:13px }
+  dl { grid-template-columns:repeat(2,1fr) }
+  .modes button { font-size:13px; padding:7px 2px }
+  table,th { font-size:12px }
+  td,th { padding:9px 2px }
+  .drawing text { font-size:22px }
+  .chart text { font-size:21px }
+  .controls { gap:6px }
+  .torque { gap:8px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><strong>CDE2</strong>　船型设计　<span class="muted">离线算例</span></div>
+  <nav><a href="README.md">设计说明</a><a href="ferry.json">单舱 JSON</a><a href="ferry-twin.json">双舱 JSON</a></nav>
+</header>
+<h1>同样重的船，为什么转得不一样快？</h1>
+<p class="intro">切换「渡舟」的油箱布局，再从满油拖到空舱。观察橙色质心和转过 90° 所需的时间。</p>
+<div class="grid">
+  <section>
+    <div class="line"><h2>油箱布局与供油顺序</h2><button id="reset">恢复样例</button></div>
+    <div class="modes" role="group" aria-label="布局与供油顺序">
+      <button data-mode="0" aria-pressed="true">单舱</button>
+      <button data-mode="1" aria-pressed="false">先用前舱</button>
+      <button data-mode="2" aria-pressed="false">先用后舱</button>
+    </div>
+    <figure class="drawing">
+      <svg viewBox="0 0 700 245" role="img" aria-labelledby="sketch-title">
+        <title id="sketch-title">船体纵剖示意，橙色十字为当前质心，虚线为船体基准点。仅纵向按比例。</title>
+        <defs>
+          <pattern id="grid" width="40" height="40" x="30" y="0" patternUnits="userSpaceOnUse">
+            <path d="M40 0H0V40" fill="none" stroke="#1b3043" stroke-width="1.5"/>
+          </pattern>
+        </defs>
+        <rect x="1" y="1" width="698" height="242" fill="url(#grid)"/>
+        <text x="20" y="28">← 船头 −Z</text>
+        <text x="680" y="28" text-anchor="end">船尾 +Z →</text>
+        <path d="M40 62H660V185H40Z" fill="#16293a" stroke="#82abc3" stroke-width="2"/>
+        <path d="M47 72H653M47 175H653M80 73V175M620 73V175M90 73V175M610 73V175"
+              fill="none" stroke="#466176" stroke-width="2"/>
+        <path d="M350 46V196" stroke="#c1d9e7" stroke-width="2" stroke-dasharray="5 6"/>
+        <g id="tanks"></g>
+        <g id="com" stroke="#ffbf78" stroke-width="2.5">
+          <path d="M0 39V95M0 149V196"/>
+          <circle cy="122" r="13" fill="#121f2b"/>
+          <path d="M-19 122H19M0 103V141"/>
+          <text id="com-label" y="26" text-anchor="middle" stroke="none" style="fill:#ffbf78;font-weight:600"></text>
+        </g>
+        <path d="M40 202V222M40 212H265M435 212H660M660 202V222" stroke="#7299ae" stroke-width="1.5"/>
+        <text x="350" y="219" text-anchor="middle">全长 15.5 m</text>
+      </svg>
+    </figure>
+    <div class="line"><small id="loads"></small><small>虚线为船体原点</small></div>
+    <div class="controls">
+      <label for="fuel">剩余推进剂　<output id="fuel-value" for="fuel"></output></label>
+      <div class="presets"><button data-fill="0">空舱</button><button data-fill="50">半油</button><button data-fill="100">满油</button></div>
+    </div>
+    <input id="fuel" type="range" min="0" max="100" step="1" value="100" aria-label="剩余推进剂百分比">
+  </section>
+  <section class="reading">
+    <div class="line"><h2>俯仰 90° 并停稳</h2><span id="profile" class="muted"></span></div>
+    <div class="big"><span class="number" id="time"></span><small>秒</small></div>
+    <dl>
+      <div><dt>总质量 · kg</dt><dd id="total"></dd></div>
+      <div><dt>质心 Z · m</dt><dd class="marker" id="center"></dd></div>
+      <div><dt>俯仰惯量 · kg·m²</dt><dd id="inertia"></dd></div>
+      <div><dt>最大角加速度 · °/s²</dt><dd id="alpha"></dd></div>
+      <div><dt>满推加速度 · m/s²</dt><dd id="acceleration"></dd></div>
+      <div><dt>剩余理想 Δv · m/s</dt><dd id="dv"></dd></div>
+    </dl>
+    <div class="torque">
+      <label for="torque">俯仰力矩</label>
+      <input id="torque" type="range" min="5" max="40" value="20">
+      <output id="torque-value" for="torque"></output>
+    </div>
+  </section>
+</div>
+<div class="grid" style="margin-top:16px">
+  <section>
+    <div class="line"><h2>从满油到空舱</h2><small>纵轴为转向用时（秒）</small></div>
+    <svg id="chart" class="chart" viewBox="0 0 700 225" role="img" aria-label="三种布局和供油顺序的转向用时曲线，横轴为剩余推进剂比例"></svg>
+    <small>曲线按当前力矩绘制。圆点对应所选余量，每一点都是独立的静止起转估算。</small>
+  </section>
+  <section>
+    <div class="line"><h2>同等余量对照</h2><span id="percent" class="muted"></span></div>
+    <table aria-label="当前余量下的三种结果">
+      <thead><tr><th>布局</th><th>质心 Z / m</th><th>惯量 / kg·m²</th><th>时间 / s</th></tr></thead>
+      <tbody id="comparison"></tbody>
+    </table>
+    <p id="explain" class="note"></p>
+  </section>
+</div>
+<footer>静态设计样例 · 干质量 4 t，初装 8 t，主机 120 kN，比冲 1200 s，俯仰限速 30°/s。理想力偶独立于主机燃料，转向期间装载固定。纵剖图仅纵向按比例。所有调整只在此页生效，未连接游戏。</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const modes = ["单舱", "先用前舱", "先用后舱"];
+const colors = ["#81d2fa", "#77e1c4", "#cca6ff"];
+const integer = x => Math.round(x).toLocaleString("en-US");
+const signed = x => (x > 0 ? "+" : "") + x.toFixed(2);
+const dry = 4000, capacity = 8000, dryZ = -1, fullZ = 1;
+const singleZ = fullZ + dry / capacity * (fullZ - dryZ);
+const limit = Math.PI / 6, angle = Math.PI / 2;
+let mode = 0;
+
+// Keep the worked example usable directly from file:// without fetching data.
+function sample(layout, percent, torqueKNm) {
+  const fuel = capacity * percent / 100;
+  const mass = dry + fuel;
+  const fore = layout === 1 ? Math.max(0, fuel - 4000) : Math.min(fuel, 4000);
+  const tanks = layout === 0
+    ? [{ name:"单舱", z:singleZ, kg:fuel, capacity }]
+    : [{ name:"前舱", z:-1, kg:fore, capacity:4000 },
+       { name:"后舱", z:5, kg:fuel - fore, capacity:4000 }];
+  const center = tanks.reduce((sum,t) => sum + t.z * t.kg, dry * dryZ) / mass;
+  const inertia = 80000 + dry * (center - dryZ)**2 +
+    tanks.reduce((sum,t) => sum + t.kg * (2 + (center - t.z)**2), 0);
+  const alpha = torqueKNm * 1000 / inertia;
+  const capped = angle > limit**2 / alpha;
+  const time = capped ? angle / limit + limit / alpha : 2 * Math.sqrt(angle / alpha);
+  return { tanks, mass, center, inertia, alpha, capped, time,
+    accel:fuel ? 120000 / mass : 0, dv:9.80665 * 1200 * Math.log1p(fuel / dry) };
+}
+
+function drawShip(s) {
+  $("tanks").innerHTML = s.tanks.map(t => {
+    const height = 66 * t.kg / t.capacity;
+    return `<g transform="translate(${350 + t.z * 40} 0)">
+      <rect x="-63" y="85" width="126" height="74" rx="8" fill="#0c1a28" stroke="#7998af" stroke-width="2"/>
+      <rect x="-59" y="${155 - height}" width="118" height="${height}" rx="4" fill="#367c99"/>
+      <path d="M-50 105H-39M-50 122H-34M-50 139H-39M50 105H39M50 122H34M50 139H39" stroke="#bce3f6" stroke-width="2"/>
+    </g>`;
+  }).join("");
+  $("com").setAttribute("transform", `translate(${350 + s.center * 40} 0)`);
+  $("com-label").textContent = "质心 " + signed(s.center) + " m";
+  $("loads").textContent = s.tanks.map(t => t.name + " " + integer(t.kg) + " kg").join("　");
+}
+
+function drawChart(percent, torque, values) {
+  const curves = modes.map((_,i) => Array.from({length:101}, (_,p) => sample(i,p,torque).time));
+  const low = Math.floor(Math.min(...curves.flat()));
+  const step = Math.ceil((Math.max(...curves.flat()) - low) * 2 / 3) / 2;
+  const x = p => 60 + (100 - p) * 5.85;
+  const y = time => 175 - 50 * (time - low) / step;
+  const plot = [];
+  for (let i=0; i<=3; i++) {
+    const t = low + i * step;
+    plot.push(`<path d="M60 ${y(t)}H645" stroke="#374e61"/>
+      <text x="48" y="${y(t)+6}" text-anchor="end">${t}</text>`);
+  }
+  for (const p of [100,75,50,25,0]) {
+    plot.push(`<text x="${x(p)}" y="211" text-anchor="middle">${p}%</text>`);
+  }
+  plot.push(`<path d="M${x(percent)} 16V182" stroke="#c1d9e7" stroke-dasharray="4 5"/>`);
+  for (const i of [0,1,2].filter(i => i !== mode).concat(mode)) {
+    const points = curves[i].map((t,p) => x(p) + "," + y(t)).join(" ");
+    plot.push(`<polyline points="${points}" fill="none" stroke="${colors[i]}"
+      stroke-width="${i===mode ? 4 : 2.5}" stroke-dasharray="${i===0 ? "none" : i===1 ? "10 5" : "4 5"}"/>
+      <circle cx="${x(percent)}" cy="${y(values[i].time)}" r="${i===mode ? 7 : 5}"
+        fill="${colors[i]}" stroke="#0c141e" stroke-width="2"/>`);
+  }
+  $("chart").innerHTML = plot.join("");
+}
+
+function render() {
+  const p = Number($("fuel").value), torque = Number($("torque").value);
+  const values = modes.map((_,i) => sample(i,p,torque));
+  const s = values[mode];
+  for (const b of document.querySelectorAll("[data-mode]")) {
+    b.setAttribute("aria-pressed", String(Number(b.dataset.mode) === mode));
+  }
+  $("fuel-value").textContent = p + "%";
+  $("percent").textContent = "余量 " + integer(s.mass - dry) + " kg";
+  $("torque-value").textContent = torque + " kN·m";
+  $("profile").textContent = s.capped ? "加速 → 限速 → 制动" : "加速 → 制动";
+  $("total").textContent = integer(s.mass);
+  $("center").textContent = signed(s.center);
+  $("time").textContent = s.time.toFixed(2);
+  $("inertia").textContent = integer(s.inertia);
+  $("alpha").textContent = (s.alpha * 180 / Math.PI).toFixed(2);
+  $("acceleration").textContent = s.accel.toFixed(2);
+  $("dv").textContent = integer(s.dv);
+  $("comparison").innerHTML = values.map((v,i) =>
+    `<tr class="${mode===i ? "current" : ""}"><td><span class="key" style="background:${colors[i]}"></span>${modes[i]}</td>
+     <td>${signed(v.center)}</td><td>${integer(v.inertia)}</td><td>${v.time.toFixed(2)}</td></tr>`).join("");
+  const delta = Math.abs(values[1].time - values[2].time).toFixed(2);
+  $("explain").textContent = p === 100
+    ? "两种布局的质心重合。双舱把燃料分散到船体两端，增加了转动惯量，同样的力矩需要更长时间才能完成转向。"
+    : p === 0 ? "各舱都已耗尽，两种布局回到相同的干船状态。主机没有可用推力，独立姿控仍可工作。"
+    : `先用后舱能让剩余燃料更接近干船质心。当前余量下，两种供油顺序的转向用时相差 ${delta} 秒。总质量相同，满推加速度也相同。`;
+  drawShip(s);
+  drawChart(p,torque,values);
+}
+
+for (const b of document.querySelectorAll("[data-mode]")) {
+  b.onclick = () => { mode = Number(b.dataset.mode); render(); };
+}
+for (const b of document.querySelectorAll("[data-fill]")) {
+  b.onclick = () => { $("fuel").value = b.dataset.fill; render(); };
+}
+$("reset").onclick = () => {
+  mode = 0;
+  $("fuel").value = 100;
+  $("torque").value = 20;
+  render();
+};
+$("fuel").oninput = $("torque").oninput = render;
+render();
+</script>
+</body>
+</html>

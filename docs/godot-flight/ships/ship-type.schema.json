@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CDE2 船型 v2 设计草案",
+  "description": "一份文件描述一种船。物理可行性、资源解析、ID 引用和实例状态另见同目录设计文档。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "hull", "mass", "systems"],
+  "properties": {
+    "schema": { "const": "cde2.ship-type.v2" },
+    "id": { "$ref": "#/$defs/id" },
+    "name": { "type": "string", "pattern": "\\S" },
+    "tags": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "\\S" } },
+    "hull": { "$ref": "#/$defs/hull" },
+    "visual": { "$ref": "#/$defs/visual" },
+    "mass": { "$ref": "#/$defs/mass" },
+    "systems": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "oneOf": [
+        { "$ref": "#/$defs/engine" },
+        { "$ref": "#/$defs/torque" }
+      ] }
+    },
+    "extensions": {
+      "description": "按命名空间保留的非物理元数据，例如 studio.lore。",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$" },
+      "additionalProperties": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "positive": { "type": "number", "exclusiveMinimum": 0 },
+    "nonnegative": { "type": "number", "minimum": 0 },
+    "vec3": {
+      "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" }
+    },
+    "positive3": {
+      "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/positive" }
+    },
+    "nonnegative3": {
+      "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/nonnegative" }
+    },
+    "hull": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimensions_m", "collision"],
+      "properties": {
+        "dimensions_m": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["length", "width", "height"],
+          "properties": {
+            "length": { "$ref": "#/$defs/positive" },
+            "width": { "$ref": "#/$defs/positive" },
+            "height": { "$ref": "#/$defs/positive" }
+          }
+        },
+        "collision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "center_m", "radius_m"],
+          "properties": {
+            "kind": { "const": "sphere.v1" },
+            "center_m": { "$ref": "#/$defs/vec3" },
+            "radius_m": { "$ref": "#/$defs/positive" }
+          }
+        },
+        "ports": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/port" }
+        }
+      }
+    },
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["standard", "position_m", "normal", "up", "radius_m"],
+      "properties": {
+        "standard": { "type": "string", "pattern": "\\S" },
+        "position_m": { "$ref": "#/$defs/vec3" },
+        "normal": { "$ref": "#/$defs/vec3" },
+        "up": { "$ref": "#/$defs/vec3" },
+        "radius_m": { "$ref": "#/$defs/positive" }
+      }
+    },
+    "visual": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_path"],
+      "properties": {
+        "model_path": { "type": "string", "pattern": "^res://art/ships/([^/:\\\\.]+/)*[^/:\\\\.]+\\.tres$" },
+        "scale": { "$ref": "#/$defs/positive" },
+        "rotation_xyzw": {
+          "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" }
+        },
+        "offset_m": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "mass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "dry_mass_kg", "dry_com_m", "dry_inertia_kg_m2", "tanks"],
+      "properties": {
+        "model": { "enum": ["endpoints.v1", "tanks.v1"] },
+        "dry_mass_kg": { "$ref": "#/$defs/positive" },
+        "dry_com_m": { "$ref": "#/$defs/vec3" },
+        "dry_inertia_kg_m2": { "$ref": "#/$defs/positive3" },
+        "initial_com_m": { "$ref": "#/$defs/vec3" },
+        "tanks": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/tank" }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "model": { "const": "endpoints.v1" },
+            "tanks": {
+              "minProperties": 1, "maxProperties": 1,
+              "additionalProperties": {
+                "not": { "required": ["center_m"] },
+                "properties": { "initial_kg": { "$ref": "#/$defs/positive" } }
+              }
+            }
+          },
+          "required": ["initial_com_m"]
+        },
+        {
+          "properties": {
+            "model": { "const": "tanks.v1" },
+            "tanks": { "additionalProperties": { "required": ["center_m"] } }
+          },
+          "not": { "required": ["initial_com_m"] }
+        }
+      ]
+    },
+    "tank": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capacity_kg", "initial_kg", "inertia_per_kg_m2"],
+      "properties": {
+        "capacity_kg": { "$ref": "#/$defs/positive" },
+        "initial_kg": { "$ref": "#/$defs/nonnegative" },
+        "center_m": { "$ref": "#/$defs/vec3" },
+        "inertia_per_kg_m2": { "$ref": "#/$defs/nonnegative3" }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "thrust_n", "isp_s", "feed_order"],
+      "properties": {
+        "kind": { "const": "main_engine.v1" },
+        "thrust_n": { "$ref": "#/$defs/positive" },
+        "isp_s": { "$ref": "#/$defs/positive" },
+        "feed_order": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "torque": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "max_torque_nm", "max_rate_deg_s"],
+      "properties": {
+        "kind": { "const": "torque.v1" },
+        "max_torque_nm": { "$ref": "#/$defs/positive3" },
+        "max_rate_deg_s": { "$ref": "#/$defs/positive3" },
+        "delay_s": { "$ref": "#/$defs/nonnegative" }
+      }
+    }
+  }
+}
