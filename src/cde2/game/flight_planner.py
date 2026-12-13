@@ -107,6 +107,18 @@ class FlightPlanner:
         self.review_high_water = 0
         self.worker = self.job = self.scan = self.cached = None
         self.answer = None
+        self.fleet_preview = None
+
+    def cancel_fleet_preview(self):
+        previous, self.fleet_preview = self.fleet_preview, None
+        if previous is None:
+            return
+        previous.close()
+        # A reviewed token may already be consumed or invalidated. Only an
+        # unanswered request still needs a terminal reply to its queued ACK.
+        if previous.preview is None:
+            self.service.outbox.append(self.service._packet(
+                previous.request, ok=False, code="preview_superseded", error="全队点火预览已取消"))
 
     def invalidate_ports(self):
         self.ports += 1
@@ -116,6 +128,7 @@ class FlightPlanner:
                 service.previews.pop(token, None)
 
     def invalidate(self):
+        self.cancel_fleet_preview()
         self.cancel_window()
         self.service.invalidate()
         self.cli.invalidate()
@@ -125,6 +138,7 @@ class FlightPlanner:
         self.invalidate_ports()
 
     def close(self):
+        self.cancel_fleet_preview()
         self.cancel_window()
         if self.worker:
             self.worker.close(wait=True)
@@ -292,6 +306,10 @@ class FlightPlanner:
                 if (constraint.get("epoch_s") != self.world.time_s or
                         constraint.get("context_revision") != self.service.context_revision):
                     raise ManeuverError("stale_preview", "候选依据已更新，需重新选窗")
+                if "mode" in constraint:
+                    # Keep the actual primary on both trajectory branches,
+                    # including when fleet output is culled to watched bodies.
+                    command["reference_body_id"] = self.world.bodies[body]["primary"]
             command["horizon_s"] = number(command.get("horizon_s", 3600), "horizon_s", minimum=.001)
             if self.world.time_s+command["horizon_s"] > self.world.end_s:
                 raise ManeuverError("time_coverage", "预览超出星历覆盖")
@@ -329,6 +347,7 @@ class FlightPlanner:
         return packet
 
     def _changed(self, owner):
+        self.cancel_fleet_preview()
         self.world.frame += 1
         self.world.motion_revision += 1
         (self.service if owner is self.cli else self.cli).invalidate()
@@ -398,6 +417,13 @@ class FlightPlanner:
 
     def poll(self):
         output = []
+        if self.fleet_preview:
+            packet = self.fleet_preview.poll(self.world)
+            if packet is not None:
+                if not packet["ok"]:
+                    self.fleet_preview.close()
+                    self.fleet_preview = None
+                output.append(packet)
         if self.answer:
             try:
                 row = self._row()

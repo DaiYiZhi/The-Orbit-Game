@@ -56,7 +56,9 @@ const MAX_COUNTS := 32
 
 
 func _ready() -> void:
-	clip_contents = true
+	# Draw the complete map before any screen-reading panel, including the
+	# header which precedes us in layout order. The input rect stays local.
+	z_index = -1
 	mouse_exited.connect(release_hover)
 	mouse_exited.connect(sky.clear_pointer)
 	get_window().focus_exited.connect(cancel_pointer)
@@ -86,12 +88,6 @@ func _ready() -> void:
 	cube.snapped.connect(snap)
 	cube.dragged.connect(turn)
 	cube.turned.connect(func(i,angle): external(); camera = Basis(camera[1-i],angle)*camera; refresh())
-	add_child(guide_switch)
-	guide_switch.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	guide_switch.offset_left = -151
-	guide_switch.offset_right = -14
-	guide_switch.offset_top = 196
-	guide_switch.offset_bottom = 228
 	guide_switch.focus_mode = Control.FOCUS_NONE
 	set_guides(0)
 	guide_switch.tooltip_text = "按当前状态计算绕主星的瞬时椭圆，切换全部、关注或关闭。\n亮线是数值预测，勾选列表中的轨迹可查看时间。"
@@ -203,10 +199,11 @@ func locate_node() -> void:
 	var node: Dictionary = planner.nodes[planner.focus_index]
 	var feed = model.feed
 	var preview: bool = not planner.draft_tracks.is_empty()
-	var tracks: Dictionary = planner.draft_tracks if preview else feed.tracks
+	var branch: String = planner.handle_branch()
+	var tracks: Dictionary = model.review.tracks_for(feed,branch)
 	var t: float = planner.node_times.get(node.id,feed.clock+planner.library.delay+node.start_s)
 	if model.plot.valid:
-		var q: PackedFloat64Array = model.plot.sample(model,planner.pilot,t,"left","draft" if preview else "base")
+		var q: PackedFloat64Array = model.plot.sample(model,planner.pilot,t,"left",branch)
 		if q.is_empty() or (planner.focus_index>0 and not planner.node_times.has(node.id)):
 			model.notice.emit("缺少这个时刻的相对轨迹，请先完整预览")
 			return
@@ -375,12 +372,18 @@ func get_rect_local() -> Rect2:
 	return Rect2(Vector2.ZERO,size)
 
 
+func set_under_panels(enabled: bool) -> void:
+	near.under_panels = enabled
+	clip_contents = not enabled
+	refresh()
+
+
 func _draw() -> void:
 	hits.clear()
 	controls.clear()
 	if not model or size.x<2:
 		return
-	draw_rect(get_rect_local(),Color("#05070a"))
+	draw_rect(near.render_bounds(),Color("#05070a"))
 	if model.live and not model.feed.ready:
 		caption(size*.5,"正在连接会话…",DIM,17,true)
 
@@ -469,11 +472,13 @@ func draw_map_labels() -> void:
 		var item: Dictionary = anchors[key]
 		var q: Vector2 = item.pos
 		var c := Color("#ffcb80") if key=="sun" or key==other else (CYAN if item.ship else DIM)
-		hits[key] = q
 		if item.radius<2:
 			if key=="sun":
 				overlay.draw_circle(q,10,Color(c,.17),true,-1,true)
 			overlay.draw_circle(q,4 if key=="sun" else 2,c,true,-1,true)
+		if not get_rect_local().has_point(q):
+			continue
+		hits[key] = q
 		if key==own_key or (key==other and pin.distance_to(q)<30):
 			continue
 		if not item.ship and not Solar.NAMES.has(key) and span>2e10:
@@ -489,7 +494,7 @@ func draw_map_labels() -> void:
 			continue
 		boxes.append(rect)
 		caption(pos,str(item.name).left(18),c,13,item.radius>36,overlay)
-	if pin.is_finite():
+	if get_rect_local().has_point(pin):
 		var own: Dictionary = anchors[own_key]
 		if own.radius<12:
 			var title := str(own.name)
@@ -524,6 +529,7 @@ func draw_scene() -> void:
 	var shift: PackedFloat64Array = model.plot.zero_shift if model.plot.active() else near.reference_shift
 	var review = model.review
 	var important := [model.pilot,model.partner,model.selected,hovered,focus]
+	var interactive := get_rect_local()
 	var crowded: bool = model.fleet
 	var reviewing := is_finite(review.time())
 	var bar := pow(10,floor(log(maxf(1e-24,span*136/size.y))/log(10)))
@@ -542,19 +548,23 @@ func draw_scene() -> void:
 			col = model.visual_color(key,"geometry_color",col)
 			var meta: Dictionary = model.feed.bodies.get(key,{}).get("visual",{})
 			marker = clampf(meta.get("icon_size_px",marker*2.),3.,96.)*.5
-		hits[key] = p
-		var bucket := Vector2i(p/30.)
-		if not pick_cells.has(bucket):
-			pick_cells[bucket] = []
-		pick_cells[bucket].append(key)
-		if item.radius>30.:
-			large_disks.append(key)
-		var cell := Vector2i(p/12.)
-		if item.ship and not priority and item.radius<2:
-			if used.has(cell):
-				used[cell].append(key)
-				continue
-			used[cell] = [key]
+		# Continue real markers under the panels, but don't add hidden labels
+		# to the hit index or let them crowd out names in the clear area.
+		var exposed := interactive.has_point(p)
+		if exposed:
+			hits[key] = p
+			var bucket := Vector2i(p/30.)
+			if not pick_cells.has(bucket):
+				pick_cells[bucket] = []
+			pick_cells[bucket].append(key)
+			if item.radius>30.:
+				large_disks.append(key)
+			if item.ship and not priority and item.radius<2:
+				var cell := Vector2i(p/12.)
+				if used.has(cell):
+					used[cell].append(key)
+					continue
+				used[cell] = [key]
 		if item.radius<2 or priority:
 			if crowded and item.ship and not priority:
 				dots.append(p-Vector2(1.5,0.))
@@ -574,7 +584,7 @@ func draw_scene() -> void:
 			if priority:
 				var v: Vector3 = camera.transposed()*model.feed.display_relative(key,model.reference,true).normalized() if model.review.event_frame.is_empty() else Vector3.ZERO
 				overlay.draw_dashed_line(p,p+Vector2(v.x,-v.y)*maxf(40,item.radius*1.5),DIM,1.2,5,true)
-		if item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES):
+		if not exposed or (item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES)):
 			continue
 		var pos := p+Vector2(12,27 if key==model.pilot else -20 if priority else 18)
 		var title := str(item.name).left(20)
@@ -619,12 +629,15 @@ func draw_scene() -> void:
 				overlay.draw_arc(p,7 if big else 3,0,TAU,18,AMBER if big else DIM,1.5,true)
 				if big:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
-		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,"草稿" if review.branch=="draft" else "原轨迹","前" if review.side=="left" else "后"],AMBER,15,true,overlay)
+		var branch_name: String = {"draft":"执行预览","ideal":"理想轨道"}.get(review.branch,"原轨迹")
+		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,branch_name,"前" if review.side=="left" else "后"],AMBER,15,true,overlay)
 	if planner:
 		gizmo.paint(self,planner)
 
 
 func objects_at(p: Vector2, disk := true) -> Array:
+	if not get_rect_local().has_point(p):
+		return []
 	var found := []
 	var disks := []
 	var bucket := Vector2i(p/30.)

@@ -85,3 +85,66 @@ def test_disagreement_repeats_full_fit_and_cancellation_propagates(monkeypatch):
         monkeypatch.setattr(burn_fit, "_solve", cancelled)
         with pytest.raises(InterruptedError):
             burn_fit.fit(snapshot, req, cache, lambda: None)
+
+
+@pytest.mark.parametrize("at", [120., 300., 301.])
+def test_cutoff_comparison_matches_independent_full_restart(monkeypatch, at):
+    with lab() as (world, _), closing(PredictionCache()) as cache:
+        snapshot = dict(world.service.snapshot(), fleet=True)
+        req = _request(world, snapshot)
+        req["plan"]["segments"][0]["start_s"] = at
+        seen = []
+        cutoff = burn_fit._cutoff_state
+
+        def verify(flight, source, cache, body, reference, when, active):
+            before = (flight.sim.t, flight.crafts[body].fuel_mass_kg, flight.node_sequence)
+            final = cutoff(flight, source, cache, body, reference, when, active)
+            seen.append(flight.sim.t)
+            assert before == (flight.sim.t, flight.crafts[body].fuel_mass_kg, flight.node_sequence)
+            assert flight.sim.N == len(snapshot["crafts"])
+            independent, _ = burn_fit.restore(snapshot, cache)
+            independent.schedule(flight.executions[body].plan, 0.)
+            independent.advance(when)
+            np.testing.assert_array_equal(final, np.asarray(independent.state(body, when)).ravel())
+            return final
+
+        monkeypatch.setattr(burn_fit, "_cutoff_state", verify)
+        actual = burn_fit.fit(snapshot, req, cache, lambda: None)
+        if at <= 300.:
+            assert seen[0] == at
+        else:
+            assert not seen  # first 300 s preview stop was not an event
+        calculate = burn_fit.calculate
+
+        def no_fork(*args, **kwargs):
+            return calculate(*args, **dict(kwargs, on_fit_cutoff=None))
+
+        monkeypatch.setattr(burn_fit, "calculate", no_fork)
+        with closing(PredictionCache()) as other:
+            expected = burn_fit.fit(snapshot, req, other, lambda: None)
+        np.testing.assert_array_equal(actual["_trajectory"][2], expected["_trajectory"][2])
+        for key in ("burn_fit", "final_states", "crafts", "trajectory_events", "sample_kinds", "trajectory_id"):
+            assert actual[key] == expected[key]
+        assert not world.flight.executions and world.time_s == 0.
+
+
+def test_cancel_at_cutoff_cannot_publish_or_poison_retry(monkeypatch):
+    with lab() as (world, _), closing(PredictionCache()) as cache:
+        snapshot = dict(world.service.snapshot(), fleet=True)
+        req = _request(world, snapshot)
+        original = burn_fit._cutoff_state
+
+        def cancelled(*args):
+            raise InterruptedError("cancel at cutoff")
+
+        monkeypatch.setattr(burn_fit, "_cutoff_state", cancelled)
+        with pytest.raises(InterruptedError, match="cancel at cutoff"):
+            burn_fit.fit(snapshot, req, cache, lambda: None)
+        assert not cache.branches and not world.flight.executions
+        monkeypatch.setattr(burn_fit, "_cutoff_state", original)
+        first = burn_fit.fit(snapshot, req, cache, lambda: None)
+        first["trajectory_events"][0]["left"].clear()
+        second = burn_fit.fit(snapshot, req, cache, lambda: None)
+        assert second["trajectory_cache_hit"] and BODY in second["trajectory_events"][0]["left"]
+        assert first["burn_fit"] == second["burn_fit"]
+        assert not world.flight.executions and world.time_s == 0.

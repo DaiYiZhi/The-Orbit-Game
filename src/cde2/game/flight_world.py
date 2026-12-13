@@ -47,6 +47,7 @@ class FlightWorld:
         self.scene, self.end_s = scene, float(scene["coverage_s"])
         self.epoch, self.axes = scene["epoch"], scene["axes"]
         self.events = []
+        self.event_sink = None
         self.paused = True
         self.frame = 1
         self._tick_epoch = 0.
@@ -57,7 +58,7 @@ class FlightWorld:
         self.locked = {}
         self.allowed = set()
         self.nose_plans = set()
-        self._stopped = False
+        self._touching = set()
         self.jolt = None
         self._prediction_jolt = None
         self._prediction_lock = Lock()
@@ -102,7 +103,7 @@ class FlightWorld:
 
     @property
     def stopped(self):
-        return self._stopped or self.time_s >= self.end_s
+        return self.time_s >= self.end_s
 
     @property
     def time_s(self):
@@ -132,7 +133,7 @@ class FlightWorld:
     def _maybe_rebase(self):
         """Run only between completed Jolt transactions, including after lock."""
         flight = self.flight
-        if self._stopped or flight._forces:
+        if self.stopped or flight._forces:
             return
         # The anchor is an ordinary particle before docking and the shared
         # centre of mass afterwards. Never include the differential particle.
@@ -179,13 +180,16 @@ class FlightWorld:
         return {key: dict(self._attitudes[key].packet(), locked_to=self.locked.get(key))
                 for key in (self._attitudes if keys is None else keys)}
 
-    def _emit(self, kind, **fields):
+    def _emit(self, kind, *, time_s=None, **fields):
         sequence = self.events[-1]["sequence"] + 1 if self.events else 1
-        self.events.append(dict(kind=kind, sequence=sequence, time_s=self.time_s, **fields))
+        event = dict(kind=kind, sequence=sequence, time_s=self.time_s if time_s is None else time_s, **fields)
+        self.events.append(event)
         del self.events[:-512]
+        if self.event_sink is not None:
+            self.event_sink(event)
 
     def point(self, body_id, direction=None, *, q=None, sequence=None, align_to=None):
-        if body_id not in self._attitudes or body_id in self.locked or self._stopped:
+        if body_id not in self._attitudes or body_id in self.locked or self.stopped:
             raise ValueError("航天器无法转向")
         pose = self._attitudes[body_id]
         if align_to:
@@ -252,7 +256,7 @@ class FlightWorld:
         return a, b
 
     def can_maneuver(self, body_id):
-        return (not self._stopped and body_id in self.flight.crafts and body_id not in self.locked
+        return (not self.stopped and body_id in self.flight.crafts and body_id not in self.locked
                 and not any(body_id in pair for pair in self.allowed))
 
     def _conflict(self, pair):
@@ -271,7 +275,7 @@ class FlightWorld:
     def arm_lock(self, body_id, target_id, allowed=True):
         self._ports(body_id, target_id)
         pair = frozenset((body_id, target_id))
-        if type(allowed) is not bool or self._stopped or pair.intersection(self.locked):
+        if type(allowed) is not bool or self.stopped or pair.intersection(self.locked):
             raise ValueError("接口不可用")
         if allowed:
             conflict = self._conflict(pair)
@@ -460,17 +464,27 @@ class FlightWorld:
         self.locked.update({first: second, second: first})
         self._shapes = self._layout(self.bodies)
 
-    def _boundary(self, hit):
-        self.service.invalidate()
-        fields = dict(bodies=hit["bodies"], shapes=hit["shapes"], source="Jolt",
-                      attitudes={k: self._attitudes[k].q.tolist() for k in hit["bodies"] if k in self._attitudes})
-        reason = self._capture_error(hit)
-        if reason:
-            self.paused = self._stopped = True
-            self._emit("contact", reason=reason, **fields)
-        else:
-            self._lock(*hit["bodies"])
-            self._emit("locked", **fields)
+    def _contact_starts(self, hits, touching, end, begins):
+        """Collect first Jolt hits per body pair until a possible docking boundary.
+
+        Keep only Jolt's endpoint overlaps for the next chord. A sweep that
+        enters and leaves within one chord still generates a begin event.
+        """
+        following = set()
+        seen = set()
+        for hit in hits:
+            pair = frozenset(hit["bodies"])
+            if hit["touching"] or hit["time_s"] == end:
+                following.add(pair)
+            if pair in touching or pair in seen:
+                continue
+            seen.add(pair)
+            begins.append(hit)
+            if pair in self.allowed and "hull" not in hit["shapes"] and "surface" not in hit["shapes"]:
+                # The original endpoint belongs to the discarded suffix.
+                # Recheck previously reported pairs at the rewind boundary.
+                return touching | seen, hit
+        return following, None
 
     def rail(self, snapshot):
         """The private rewind uses the already-open, verified read-only table."""
@@ -483,6 +497,9 @@ class FlightWorld:
         """Stage an accepted window privately until every Jolt interval has an answer."""
         start = self.time_s
         flight = self.flight
+        touching = self._touching
+        begins = []
+        capture = None
         timed = self.window_timings is not None
         if timed:
             t0 = time.perf_counter()
@@ -544,15 +561,28 @@ class FlightWorld:
                     t3 += time.perf_counter()-sample_start
                 for i, t in enumerate(chunk[1:]):
                     hits = self._contacts(self._shapes, chunk[i], t, rows[i], rows[i+1], epoch=start)
-                    if hits:
+                    if hits or touching:
+                        touching, capture = self._contact_starts(hits, touching, t, begins)
+                    if capture:
                         break
-                if hits:
+                if capture:
                     rewind()
                     if staged:
                         session = flight.session
                         if not session.stage(flight):
                             raise RuntimeError("Cannot stage Jolt first contact")
-                    self.flight.advance(hits[0]["time_s"])
+                    self.flight.advance(capture["time_s"])
+                    if len(touching) > 1:
+                        # Another pair may have passed through and separated
+                        # before capture. Keep simultaneous begins, but never
+                        # consume an unreported hit from the upcoming suffix.
+                        at = self.time_s
+                        point = self.reader.sample_trajectory(
+                            [at], pair_frame=self.flight.relative_pair is not None)[0]
+                        overlaps = self._contacts(self._shapes, at, at, point, point, epoch=start)
+                        active = {frozenset(h["bodies"]) for h in overlaps if h["touching"]}
+                        active.update(frozenset(h["bodies"]) for h in begins if h["time_s"] == at)
+                        touching = touching.intersection(active)
                     break
             if staged:
                 session.finish_stage(flight, session.batch is not None)
@@ -565,14 +595,29 @@ class FlightWorld:
         if timed:
             t4 = time.perf_counter()
             self.window_timings.append(tuple((b-a)*1000 for a,b in ((t0,t1),(t1,t2),(t2,t3),(t3,t4))))
+        # No notification or overlap state escapes a failed transaction.
+        # Ordinary contacts leave the accepted IAS15 path completely intact.
+        self._touching = touching
+        for hit in begins:
+            dt = hit["time_s"]-start
+            hit["attitudes"] = {k: self._attitudes[k].at(dt).tolist() for k in hit["bodies"] if k in self._attitudes}
         for key, pose in self._attitudes.items():
             if pose.remaining:
                 pose.advance(elapsed)
                 self.changed_poses.add(key)
-        if hits or boundary is not None:
+        if boundary is not None and not capture:
             self.motion_revision += 1
-        if hits:
-            self._boundary(hits[0])
+        for hit in begins:
+            fields = dict(bodies=hit["bodies"], shapes=hit["shapes"], source="Jolt",
+                          time_s=hit["time_s"], attitudes=hit["attitudes"])
+            reason = self._capture_error(hit)
+            if reason:
+                self._emit("contact", reason=reason, **fields)
+            else:
+                self.service.invalidate()
+                self.motion_revision += 1
+                self._lock(*hit["bodies"])
+                self._emit("locked", **fields)
 
     def step(self, dt_s=.125):
         if not math.isfinite(dt_s) or dt_s <= 0:
@@ -595,7 +640,7 @@ class FlightWorld:
         if self.time_s == end:
             self._ticks += count
 
-    def step_window(self, until):
+    def step_window(self, until, *, realtime_sweeps=False):
         """One paused transaction, returning control even at a successful lock."""
         if not self.paused or self.stopped or not self.time_s < until <= self.end_s:
             raise ValueError("Invalid paused flight interval")
@@ -607,13 +652,17 @@ class FlightWorld:
             pose = self._attitudes[key]
             if pose.remaining:
                 limit = min(limit, casts*PORT_SWEEP_RAD/pose.rate)
-        self._advance(min(until, self.time_s+limit), single_window=True)
+        end = min(until, self.time_s+limit)
+        edges = ()
+        if realtime_sweeps:
+            # A fleet trial starts at epoch zero. Keep every live cast edge
+            # without turning the rendering cadence into IAS15 stop times.
+            first = math.floor(self.time_s*REALTIME_HZ)+1
+            edges = tuple(i/REALTIME_HZ for i in range(first, math.ceil(end*REALTIME_HZ)))
+        self._advance(end, edges, single_window=True)
 
     def _advance(self, end, tick_edges=(), *, single_window=False):
-        if self._stopped:
-            self.paused = True
-            raise ValueError("本局已接触暂停，请重开或返回")
-        while self.time_s < end and not self._stopped:
+        while self.time_s < end:
             self._window(min(end, self.time_s+60.), tick_edges)
             self._maybe_rebase()
             if single_window:

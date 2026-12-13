@@ -84,7 +84,8 @@ func layout(map, planner) -> void:
 	# safely use the unmodified reference forecast before a full preview.
 	if panel.focus_index>0 and (not preview or not panel.node_times.has(node_id)):
 		return
-	var tracks: Dictionary = panel.draft_tracks if preview else feed.tracks
+	var branch: String = panel.handle_branch()
+	var tracks: Dictionary = map.model.review.tracks_for(feed,branch)
 	var scale: float = 1. if preview else feed.scale
 	var time: float = panel.node_times.get(node_id,feed.clock+panel.library.delay+node.start_s)
 	var ref: String = map.model.reference
@@ -100,7 +101,7 @@ func layout(map, planner) -> void:
 		if not axes.is_finite() or axes.determinant()<.5:
 			return
 	var chart = map.near
-	var point: Vector3 = chart.sample_point(pilot,time,"left","draft" if preview else "base")
+	var point: Vector3 = chart.sample_point(pilot,time,"left",branch)
 	if not point.is_finite():
 		return
 	if plot.valid:
@@ -114,7 +115,7 @@ func layout(map, planner) -> void:
 	var position: Vector3 = camera*chart.camera_position(point)
 	var tangent := Vector2.RIGHT
 	if plot.valid:
-		var next: Vector3 = chart.sample_point(pilot,time+.05,"right","draft" if preview else "base")
+		var next: Vector3 = chart.sample_point(pilot,time+.05,"right",branch)
 		if next.is_finite() and next.distance_squared_to(point)>.000001:
 			var projected := project(camera,position,next-point)
 			if projected.length()>.0001:

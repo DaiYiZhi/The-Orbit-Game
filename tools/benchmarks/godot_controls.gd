@@ -193,9 +193,11 @@ func layer_views() -> bool:
 			return false
 		var screen := Rect2(Vector2.ZERO,win.size).grow(2.)
 		var texture_size: Vector2i = f.near.viewport.size
-		var wanted: Vector2 = f.size*Vector2(root.size)/win.size
-		if (Vector2(texture_size)-wanted).length()>3. or win.sky.size!=f.size:
-			return fail("Map texture and window pixels disagree: "+str(texture_size)+" vs "+str(wanted))
+		if texture_size!=root.size or win.sky.size!=f.size:
+			return fail("Map texture and window pixels disagree: "+str(texture_size)+" vs "+str(root.size))
+		var axis: Vector2 = chart.project(-chart.view.z*chart.DIST)
+		if axis.distance_to(f.size*.5)>1.:
+			return fail("Projected map centre moved under a panel: "+str(axis)+" vs "+str(f.size*.5))
 		result.layouts.append({"physical":str(root.size),"logical":str(win.size),"field":str(f.size),
 			"map_pixels":str(texture_size),"stacked":win.rail.vertical})
 		for c in [win.header,win.footer,win.side,planner,f,win.lanes]:
@@ -221,6 +223,56 @@ func layer_views() -> bool:
 	return initial==[f.focus,f.camera,f.span,f.goal] or fail("Failed to restore map")
 
 
+func panel_views() -> bool:
+	# Frame the selected ship on the near side, then pan it behind the
+	# planner. Capture both finishes without moving the camera between them.
+	var f = win.field
+	var view: Basis = f.camera
+	var pan: Vector2 = f.pan
+	var previous: String = win.model.selected
+	var ship: String = win.model.partner
+	win.action("select",ship)
+	var radial: Vector3 = win.feed.display_relative(ship,"earth").normalized()
+	var along: Vector3 = win.feed.display_relative(ship,win.model.pilot)
+	f.camera = preload("res://flight/geometry.gd").look(radial,radial.cross(along).normalized(),Vector3.UP)
+	f.refresh()
+	if not chart.labels.has(ship):
+		return fail("Missing foreground ship for the panel check")
+	var at: Vector3 = chart.camera_position(chart.other_point)
+	var destination := Vector2(f.size.x+105.,f.size.y*.85)
+	f.pan += (destination-chart.screen_point(at))*(-at.dot(chart.view.z)/chart.DIST)
+	f.refresh()
+	if not await capture("glass-flight"):
+		return false
+	if not chart.labels.has(ship) or not planner.get_global_rect().has_point(f.global_position+chart.labels[ship].pos):
+		return fail("Ship cropped at the panel edge")
+	if f.hits.has(ship) or not f.objects_at(chart.labels[ship].pos).is_empty():
+		return fail("A ship behind the planner was interactive")
+	var pixel: Vector2 = (f.global_position+chart.labels[ship].pos)*Vector2(root.size)/win.size
+	var glass := root.get_texture().get_image().get_region(Rect2i(Vector2i(pixel)-Vector2i(12,12),Vector2i(25,25)))
+	var clear_center: Vector2 = chart.project(-chart.view.z*chart.DIST)
+	win.reduced_transparency = true
+	if not await capture("solid-flight"):
+		return false
+	if chart.render_rect!=Rect2(Vector2.ZERO,f.size) or clear_center.distance_to(chart.project(-chart.view.z*chart.DIST))>1.:
+		return fail("Solid panels changed the map projection")
+	var solid := root.get_texture().get_image()
+	var blue := 0
+	for x in 25:
+		for y in 25:
+			var change := glass.get_pixel(x,y)-solid.get_pixelv(Vector2i(pixel)+Vector2i(x-12,y-12))
+			if change.b-change.r>.04:
+				blue += 1
+	if blue<20:
+		return fail("Selected ship not visible through the planner")
+	result.glass = {"target":ship,"pixel":str(pixel),"tinted_pixels":blue}
+	f.camera = view
+	f.pan = pan
+	win.action("select",previous)
+	win.reduced_transparency = false
+	return true
+
+
 func preview() -> bool:
 	win.open_quick()
 	if not await pick("SC-37",false,"05-select-ship"):
@@ -233,6 +285,18 @@ func preview() -> bool:
 		return false
 	if planner.pilot!="SC-37" or planner.target!="SC-64" or win.model.pilot!="" or planner.control_button.disabled:
 		return fail("Read-only choices changed control or selected the wrong ships")
+	planner._set_pair("SC-37","SC-58")
+	if not await wait_for(completed_window,"No ground clearance estimate"):
+		return false
+	var buried: Dictionary = planner.plot.cells[0][0]
+	planner._choose(buried)
+	if buried.status!="surface" or not planner.selected_cell.is_empty() or not planner.preview_candidate.disabled:
+		return fail("A transfer below the surface remained selectable")
+	if not await capture("07a-ground-clearance"):
+		return false
+	planner._set_pair("SC-37","SC-64")
+	if not await wait_for(completed_window,"No fresh reference transfer"):
+		return false
 	planner.control_button.pressed.emit()
 	if not await wait_for(func(): return win.feed.frame.get("pilot")=="SC-37" and not planner.waiting_for_pilot and completed_window(),"No fresh estimate after taking control"):
 		return false
@@ -255,6 +319,12 @@ func preview() -> bool:
 		return false
 	if planner.last_review.is_empty() or not planner.draft_tracks.has("SC-37") or planner.commit_id!="":
 		return fail("Missing isolated preview or unexpected commit")
+	if planner.token=="" or planner.burn_fit.get("mode")!="auto" or not planner.ideal_tracks.has("SC-37"):
+		return fail("Missing powered transfer or impulse overlay")
+	planner.ask_confirm()
+	if not await capture("09a-powered-confirmation"):
+		return false
+	planner.dialog.hide()
 	# Drop the uncommitted candidate so opening the manual editor starts fresh.
 	if not planner.saved.is_empty() and not press(planner.draft,"取消候选"):
 		return false
@@ -272,6 +342,8 @@ func preview() -> bool:
 	if not await layer_views():
 		return false
 	if not await capture("10-manual-nodes"):
+		return false
+	if not await panel_views():
 		return false
 	if not press(planner.draft,"定位节点"):
 		return false
@@ -335,7 +407,7 @@ func playback(fleet := false) -> bool:
 func step_playback() -> bool:
 	var ui = win.steps
 	ui.open()
-	if not await wait_for(func(): return win.model.paused() and ui.dialog.visible,"Pause for step"):
+	if not await wait_for(func(): return ui.dialog.visible and ui.validate(),"Pause for step"):
 		return false
 	ui.choose(1,1)
 	if not await capture("12-step-hour"):
@@ -423,10 +495,10 @@ func run() -> void:
 	if not await playback(true):
 		return
 	win.pause_flight()
-	if not await wait_for(func(): return win.model.paused(),"Fleet pause"):
+	win.steps.choose(1,0)
+	if not await wait_for(func(): return win.steps.validate(),"Fleet pause"):
 		return
 	var start_s: float = win.feed.clock
-	win.steps.choose(1,0)
 	win.steps.begin()
 	if not await wait_for(func(): return win.steps.state=="play","Missing fleet replay"):
 		return

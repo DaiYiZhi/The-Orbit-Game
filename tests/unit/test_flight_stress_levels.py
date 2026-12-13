@@ -24,6 +24,10 @@ def test_personal_timeline_and_practice_validation(tmp_path):
     spec["burns"][0]["at_s"] = 20
     cases.append(dict(extends="stress.json", benchmark=spec))
     cases.append(dict(extends="stress.json", pilot="SC-03"))
+    fleet = next(scene["benchmark"] for scene in scene_index() if scene["id"] == "stress-burn")
+    for change in ({"duration_s": 0}, {"duration_s": 303}, {"at_s": 1.011}, {"thrust_n": -1}):
+        cases.append(dict(extends="stress-burn.json", benchmark={**fleet, "burn": {**fleet["burn"], **change}}))
+    cases.append(dict(extends="stress-burn.json", pair=stress()["pair"]))
     cases.append(dict(extends="tutorial.json", practice={"node_s": -1}))
     _index(folder, *(f"trial-{i}.json" for i in range(len(cases))))
     for i, entry in enumerate(cases):
@@ -33,10 +37,14 @@ def test_personal_timeline_and_practice_validation(tmp_path):
     assert len(errors) == len(cases)
 
 
-def test_stress_is_last_and_has_four_fixed_regions():
+def test_stress_levels_have_four_fixed_regions():
     scenes = scene_index()
-    assert [scene["id"] for scene in scenes] == ["solar", "tutorial", "jupiter", "neptune", "stress"]
-    scene = scenes[-1]
+    assert [scene["id"] for scene in scenes] == ["solar", "tutorial", "jupiter", "neptune", "stress", "stress-burn"]
+    scene, burn = scenes[-2:]
+    assert burn["count"] == 1000 and burn["fleet"] and "pair" not in burn
+    assert [r["count"] for r in burn["regions"]] == [250]*4
+    assert burn["benchmark"]["kind"] == "fleet_burn"
+    assert burn["benchmark"]["burn"]["duration_s"] == 300
     assert scene["fleet"] is True and isinstance(scene["benchmark"], dict)
     assert scene["count"] == 2000
     assert scene["primary"] == "earth"
@@ -139,12 +147,12 @@ def test_personal_levels_append_in_declared_order_and_copy_bases(tmp_path, monke
                              "goals": ["返回轨道"]})
     monkeypatch.setenv("CDE2_DATA_ROOT", str(data))
     builtin = scene_index()
-    assert len(builtin) == 5
+    assert len(builtin) == 6
     errors = []
     scenes = scene_index(data_root=data, on_error=errors.append)
-    assert not errors and scenes[:5] == builtin
-    assert [level["id"] for level in scenes[5:]] == ["venus", "many", "small"]
-    venus, many, small = scenes[5:]
+    assert not errors and scenes[:len(builtin)] == builtin
+    assert [level["id"] for level in scenes[len(builtin):]] == ["venus", "many", "small"]
+    venus, many, small = scenes[len(builtin):]
     assert [s["fleet"] for s in (venus, many, small)] == [False, True, False]
     assert small["primary"] == "jupiter_barycenter"
     assert len(many["altitudes_km"]) == 10000

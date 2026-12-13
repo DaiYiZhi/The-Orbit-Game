@@ -2,14 +2,185 @@
 import asyncio
 import json
 import time
+from unittest.mock import AsyncMock
 
 from aiohttp import ClientSession, WSMsgType
 import pytest
 
-from cde2.game.flight_session import FlightClock, LocalFlight
-from cde2.game.flight_world import REALTIME_HZ
+from cde2.game.flight_session import FlightClock, FlightSession, LocalFlight
+from cde2.game.flight_world import FlightWorld, REALTIME_HZ
 from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
 from cde2.runtime.state_frame import KinematicFrame
+
+
+def test_fleet_state_published_once_for_cutoff_and_event_only_abort(tmp_path, monkeypatch):
+    from cde2.game.flight_fleet_burn import _schedule
+
+    async def exercise():
+        session = FlightSession(FlightWorld("stress-burn"), tmp_path)
+        world = session.world
+        ws = AsyncMock()
+        # Leave KIN1 credit outstanding. State and events use their own stream.
+        session.outstanding = world.frame
+        monkeypatch.setattr(session.future, "request", lambda *_: True)
+
+        async def publish():
+            ws.send_str.reset_mock()
+            await session.publish(ws)
+            packets = [json.loads(c.args[0]) for c in ws.send_str.call_args_list]
+            state, = [p for p in packets if p["type"] == "maneuver_state"]
+            assert state["context_revision"] == world.service.context_revision
+            assert state["motion_revision"] == world.motion_revision
+            assert state["origin_revision"] == world.origin_revision
+            assert packets[-1] is state
+            return state, [p for p in packets if p["type"] == "maneuver_event"]
+
+        try:
+            world.scene["benchmark"]["burn"].update(at_s=.25, duration_s=.25)
+            _schedule(world)
+            world.step(.25)
+            state, nodes = await publish()
+            assert len(nodes) == 1000 and all(p["status"] == "executed" for p in nodes)
+            assert len(state["crafts"]) == 1000
+            generation = session.generation
+            world.flight.abort("SC-01")
+            state, events = await publish()
+            assert session.generation == generation and len(events) == 1
+            assert events[0]["body_id"] == "SC-01" and events[0]["status"] == "aborted"
+            assert next(c for c in state["crafts"] if c["body_id"] == "SC-01")["status"] == "aborted"
+            world.step(.25)
+            # A concurrent CLI receipt belongs to this batch as well.
+            cli = session.planner.cli
+            cli.outbox.append(cli._packet(dict(command="maneuver.status", request_id="cli-status")))
+            state, events = await publish()
+            assert session.generation != generation and len(events) == 999
+            assert sum(json.loads(c.args[0]).get("request_id") == "cli-status"
+                       for c in ws.send_str.call_args_list) == 1
+            assert all(p["status"] == "completed" for p in events)
+            assert sum(c["status"] == "completed" for c in state["crafts"]) == 999
+            ws.send_str.reset_mock()
+            await session.publish(ws)
+            ws.send_str.assert_not_awaited()
+        finally:
+            await session.close()
+
+    asyncio.run(exercise())
+
+
+def test_fleet_preview_replacement_and_invalidation_reply_once(tmp_path, monkeypatch):
+    from cde2.game import flight_fleet_burn
+
+    class Job:
+        def __init__(self, *args, **kwargs):
+            self.result = None
+            self.closed = False
+
+        def poll(self):
+            return None if self.closed else self.result
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(flight_fleet_burn, "PredictionJob", Job)
+    session = FlightSession(FlightWorld("stress-burn"), tmp_path)
+    planner, world = session.planner, session.world
+
+    def request(key):
+        ack = session.handle(dict(type="command", command="flight.benchmark_preview", request_id=key,
+            stream_instance_id=world.session_id, basis_frame_sequence=world.frame,
+            basis_context_revision=world.service.context_revision, origin_revision=world.origin_revision))
+        assert ack["queued"] and "preview_token" not in ack
+        return planner.fleet_preview.job
+
+    def cancelled(key):
+        packet, = planner.poll()
+        assert packet["request_id"] == key and packet["code"] == "preview_superseded"
+        assert not packet["ok"] and "preview_token" not in packet
+        assert not planner.poll()
+
+    try:
+        session.handle(dict(type="command", command="flight.roles", request_id="roles",
+                            stream_instance_id=world.session_id, pilot="SC-01", target_id=""))
+        first = request("first")
+        assert request("first") is first
+        second = request("second")
+        assert first.closed
+        cancelled("first")
+        planner.invalidate()
+        planner.invalidate()
+        assert second.closed
+        cancelled("second")
+        request("failure").result = dict(ok=False, code="prediction_failed", error="failed")
+        failure, = planner.poll()
+        assert failure["code"] == "prediction_failed"
+        request("success").result = dict(ok=True, preview=dict(complete=True, review={}))
+        success, = planner.poll()
+        assert success["preview_token"]
+        planner.invalidate()
+        assert not planner.poll() and not world.flight.executions
+    finally:
+        asyncio.run(session.close())
+
+
+def test_fleet_surface_events_reach_the_live_socket_once_and_kinematics_continue(tmp_path, monkeypatch):
+    from cde2.game import flight_world
+
+    deploy = flight_world.deploy
+
+    def low_pass(scene, table):
+        bodies, ships, poses = deploy(scene, table)
+        # All 1000 hulls reach the surface in the same 50 ms tick. Keep
+        # them laterally separated so there are no hull-to-hull events.
+        for i, ship in enumerate(ships):
+            ship["state"][:] = [bodies["earth"]["radius"]+105., 0., 12.*(i-500), -210., 6500., 0.]
+        return bodies, ships, poses
+    monkeypatch.setattr(flight_world, "deploy", low_pass)
+
+    async def exercise(ws, secret):
+        await ws.send_json(dict(auth=secret, scene="stress-burn"))
+        stream = None
+        events = []
+        async for message in ws:
+            if message.type == WSMsgType.TEXT:
+                packet = message.json()
+                assert packet["type"] != "flight.error", packet
+                if packet["type"] == "runtime_timing" and stream:
+                    assert not packet["paused"]
+                if packet["type"] == "flight.event":
+                    assert packet["stream_instance_id"] == stream
+                    events.append(packet["event"])
+                continue
+            if message.data.startswith(FUTURE_MAGIC_V2):
+                continue
+            frame = KinematicFrame.read(message.data, 1, 1010).header
+            await ws.send_json(dict(type="kinematic_received", stream_instance_id=frame["stream_instance_id"],
+                                    frame_sequence=frame["frame_sequence"]))
+            if stream is None:
+                stream = frame["stream_instance_id"]
+                await ws.send_json(dict(type="command", command="runtime_timing", request_id="resume",
+                                        stream_instance_id=stream, time_scale=10, paused=False))
+            elif frame["t"] >= 2.:
+                assert [event["sequence"] for event in events] == list(range(1, 1001))
+                assert {event["bodies"][1] for event in events} == {f"SC-{i:02}" for i in range(1, 1001)}
+                for event in events:
+                    assert event["kind"] == "contact" and event["source"] == "Jolt"
+                    assert event["bodies"][0] == "earth" and event["shapes"] == ["surface", "hull"]
+                    assert .45 < event["time_s"] <= .50
+                assert frame["motion_revision"] == 0
+                return
+        pytest.fail("No live frame after surface contact")
+
+    async def run():
+        host = LocalFlight(tmp_path)
+        env = await host.start()
+        try:
+            async with ClientSession() as client:
+                url = f"ws://127.0.0.1:{env['CDE2_FLIGHT_PORT']}/flight"
+                async with client.ws_connect(url, max_msg_size=32*1024*1024) as ws:
+                    await asyncio.wait_for(exercise(ws, env["CDE2_FLIGHT_KEY"]), 20.)
+        finally:
+            await host.close()
+    asyncio.run(run())
 
 
 def test_clock_preserves_time_through_pause_overload_and_recovery():

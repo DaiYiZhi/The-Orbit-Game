@@ -431,7 +431,8 @@ class FlightCommands:
                                               body_id=p["body_id"]))
             if packet.get("ok"):
                 self.accepted[packet["plan_id"]] = p["external"], p["request_id"]
-                result = _reply(dict(body_id=p["body_id"], plan_id=packet["plan_id"], revision=packet["revision"]),
+                result = _reply(dict(body_id=p["body_id"], plan_id=packet["plan_id"], revision=packet["revision"],
+                                     node_id=p["params"]["node_id"]),
                                 "accepted")
             else:
                 result = _reject(packet.get("code", "commit_failed"))
@@ -472,6 +473,7 @@ class FlightCommands:
         try:
             result = self.planner.handle(dict(command="maneuver.preview", source="cli", request_id="cli-" + plan["id"],
                                               stream_instance_id=self.world.session_id, body_id=body, plan=plan,
+                                              burn_fit=dict(mode="auto", thrust_n=self.world.bodies[body].get("thrust_n")),
                                               effective_time_s=self.world.time_s, horizon_s=offset + 600,
                                               samples=128, edit_revision=0, reference_body_id=ref, view_reference_body_id=ref))
             if result.get("ok"):
@@ -483,13 +485,14 @@ class FlightCommands:
 
     def track_preview(self, packet):
         """Keep execution tokens server-side. A CLI preview never replaces the player's editor."""
-        if packet.get("type") == "maneuver_event" and packet.get("status") == "executed":
+        if packet.get("type") == "maneuver_event" and packet.get("status") in ("completed", "failed", "aborted"):
             key = self.accepted.pop(packet["plan_id"], None)
             if key:
                 signature, result = self.receipts[key]
                 fuel = self.world.flight.crafts[packet["body_id"]].fuel_mass_kg
-                data = dict(result["data"], node_id=packet["node_id"], time_s=packet["time_s"], fuel_kg=fuel)
-                self.receipts[key] = signature, dict(result, status="executed", data=data)
+                data = dict(result["data"], time_s=packet["time_s"], fuel_kg=fuel)
+                status = "executed" if packet["status"] == "completed" else packet["status"]
+                self.receipts[key] = signature, dict(result, status=status, data=data)
         if packet.get("command") != "maneuver.preview":
             return False
         key = packet["request_id"]
@@ -519,5 +522,10 @@ class FlightCommands:
             used = fuel - end["fuel_mass_kg"] if end and "fuel_mass_kg" in end else None
             p["token"] = packet["preview_token"]
             p["params"].update(preview_id=preview_id, fuel_used_kg=used, snapshot_id=packet.get("snapshot_id"))
+            if fit := preview.get("burn_fit"):
+                burn = fit["plan"]["segments"][0]
+                p["params"].update(ignition_s=packet["effective_time_s"]+burn["start_s"],
+                    duration_s=burn["duration_s"], thrust_n=burn["thrust_curve"][0]["thrust_n"],
+                    position_error_m=fit["position_error_m"], velocity_error_m_s=fit["velocity_error_m_s"])
             self._update_receipt(self._ready())
         return cli

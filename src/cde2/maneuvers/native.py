@@ -164,6 +164,7 @@ def library():
     signatures.update(
         window_row=(ct.c_int, [doubles, ct.c_size_t, doubles, doubles, doubles, doubles,
                                ct.c_size_t, ct.POINTER(ct.c_int32)]),
+        min_periapsis=(ct.c_int, [doubles, ct.c_size_t, ct.c_double, ct.c_double, doubles]),
         forecast_open=(ct.c_int, [ct.c_int, ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_double, ct.c_int,
                                   ct.c_double, ct.c_double, ct.POINTER(ct.c_void_p)]),
         forecast_free=(None, [ct.c_void_p]),
@@ -187,6 +188,7 @@ def library():
                                   ct.c_size_t, ct.c_size_t, ct.c_int]),
         session_step=(ct.c_int, [sim, ct.c_double, ct.c_int, ct.POINTER(ct.c_int32), ct.c_size_t,
                                   ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(SessionBatch)]),
+        session_balances=(ct.c_int, [sim, doubles, ct.c_size_t]),
         session_abort=(ct.c_int, [sim, ct.c_int32, ct.c_int32, ct.POINTER(SessionBatch)]))
     signatures["stage"] = (ct.c_int, [sim])
     signatures["session_coast"] = (ct.c_int, [sim, ct.POINTER(ct.c_double), ct.c_size_t,

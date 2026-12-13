@@ -134,7 +134,7 @@ def test_solar_step_replay_over_socket(tmp_path, reason, duration):
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_step_preserves_committed_impulse_and_stops_at_contact_or_error(tmp_path, monkeypatch, fail):
+def test_step_continues_after_contact_but_stops_on_query_error(tmp_path, monkeypatch, fail):
     w = FlightWorld()
     session = FlightSession(w, tmp_path)
     try:
@@ -161,11 +161,15 @@ def test_step_preserves_committed_impulse_and_stops_at_contact_or_error(tmp_path
             monkeypatch.setattr(w.jolt, "shapes", timeout)
         while not step.reason:
             session._step_window()
-        assert w.paused and w.flight.executions[body].applied == {"approach"}
+        assert w.paused
         if fail:
+            assert w.flight.executions[body].applied == {"approach"}
             assert step.reason == "error" and step.error == "Jolt review failed" and w.time_s == .5
         else:
-            assert step.reason == "contact" and w.events[-1]["source"] == "Jolt"
-            assert w.time_s == w.events[-1]["time_s"] < 11.
+            assert step.reason == "completed" and w.time_s == 60.
+            assert w.flight.executions[body].applied == {"approach", "later"}
+            contacts = [e for e in w.events if e["kind"] == "contact"]
+            assert len(contacts) == 1 and contacts[0]["source"] == "Jolt"
+            assert contacts[0]["time_s"] < 11.
     finally:
         asyncio.run(session.close())

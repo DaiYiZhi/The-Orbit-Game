@@ -181,6 +181,16 @@ func check_layers() -> void:
 	await process_frame
 	await process_frame
 	check(p.visible and f.near.visible and win.lanes.visible and win.sky.is_visible_in_tree() and m.docking,"lost a panel")
+	var panels := [win.header.get_parent(),win.footer.get_parent(),win.nav,win.side,p,win.roster,win.console.pro,win.console.terminal]
+	var origin: Vector2 = f.near.screen_point(-f.camera.z)
+	for reduced in [true,false]:
+		win.reduced_transparency = reduced
+		for panel in panels:
+			check((panel.material==null)==reduced,"inconsistent panel transparency")
+		var area := Rect2(Vector2.ZERO,f.size) if reduced else Rect2(-f.global_position,win.get_viewport_rect().size)
+		check(f.near.render_rect.is_equal_approx(area),"map did not cover the correct area")
+		check(f.near.screen_point(-f.camera.z).is_equal_approx(origin),"panel mode shifted the chart")
+		check(f.near.project(-f.camera.z*f.near.DIST).distance_to(origin)<1.,"camera and marker disagree under panels")
 	check(m.plot.anchor==m.partner and m.plot.primary=="earth","wrong automatic comparison frame")
 	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"enabling layers moved the observer")
 	win.engagement.orient(0)
@@ -385,11 +395,24 @@ func test():
 		return
 	check(win.planner.token!="" and m.review.draft.has("SC-37") and m.review.nodes.size()==1,"preview "+win.planner.status.text)
 	if not m.review.nodes.is_empty():
+		check(win.planner.nodes[0].kind=="impulse" and m.review.nodes[0].kind=="burn","impulsive handle must schedule a burn")
+		check(win.planner.burn_mode=="auto" and m.review.ideal.has("SC-37"),"missing ideal trajectory")
+		check(win.planner.handle_branch()=="ideal","handle left the ideal trajectory")
+		check(m.review.groups.any(func(g): return g.branch=="ideal"),"missing ideal overlay")
+		var ref_time: float = win.planner.node_times[win.planner.nodes[0].id]
+		win.timeline.pin(ref_time,"left","ideal")
+		var before_ideal = m.review.relative(m,"SC-37","SC-64","ideal")
+		win.timeline.pin(ref_time,"right","ideal")
+		var after_ideal = m.review.relative(m,"SC-37","SC-64","ideal")
+		check(before_ideal.has("v") and after_ideal.has("v") and before_ideal.v.distance_to(after_ideal.v)>.99,"ideal impulse edges")
 		win.timeline.pin(m.review.nodes[0].time_s,"left","draft")
 		var left = m.review.relative(m,"SC-37","SC-64","draft")
 		win.timeline.pin(m.review.nodes[0].time_s,"right","draft")
 		var right = m.review.relative(m,"SC-37","SC-64","draft")
-		check(left.has("v") and right.has("v") and left.v.distance_to(right.v)>.99,"impulse edges")
+		check(left.has("v") and right.has("v") and left.v.distance_to(right.v)<.00001,"powered trajectory jumped")
+		win.planner.ask_confirm()
+		check(win.planner.confirmation.text.contains("自动拟合") and win.planner.confirmation.text.contains(String.num(120000.)+" N"),"burn details "+win.planner.confirmation.text)
+		win.planner.dialog.hide()
 	win.timeline.current()
 	await check_layers()
 	win.open_quick("SC-64")
@@ -401,6 +424,30 @@ func test():
 	if not await until(func(): return not win.planner.pending,"quick preview"):
 		return
 	check(win.planner.token!="" and win.planner.nodes.size()==2 and m.partner=="SC-24" and f.clock==0.,"quick preview "+win.planner.status.text)
+	check(win.planner.last_review.get("periapsis_altitude_m",-1.)>0. and win.planner.status.text.contains("近心点高度"),"missing reviewed altitude")
+	if not win.planner.burn_fit.is_empty():
+		win.planner.node_selector.item_selected.emit(1)
+		check(win.planner.status.text.contains("N02") and win.planner.handle_branch()=="ideal","second burn timing")
+	win.planner._restore()
+	win.planner.hide()
+	win.open_quick("SC-58")
+	win.planner.request_window()
+	if not await until(func(): return win.planner.window_id.is_empty() and not win.planner.plot.best(false).is_empty(),"ground clearance scan"):
+		return
+	var unsafe: Dictionary = win.planner.plot.cells[0][0]
+	win.planner._choose(unsafe)
+	check(unsafe.status=="surface" and win.planner.preview_candidate.disabled and win.planner.adopt_button.disabled,"subsurface transfer selectable")
+	for earliest in [true,false]:
+		var safe: Dictionary = win.planner.plot.best(earliest)
+		check(safe.periapsis_altitude_m>5. and safe!=unsafe,"unsafe transfer ranked first")
+	var first: Dictionary = win.planner.plot.best(true)
+	win.planner._choose(first)
+	win.planner.preview_candidate.pressed.emit()
+	if not await until(func(): return not win.planner.pending,"low powered transfer"):
+		return
+	check(win.planner.token=="" and win.planner.last_review.get("surface_clearance_m",INF)<0.,"unsafe powered orbit reached confirmation")
+	win.planner._reopen_window()
+	check(first.status=="surface_review" and win.planner.selected_cell.is_empty() and win.planner.plot.best(true)!=first,"unsafe powered orbit reselected")
 	win.planner._restore()
 	win.planner.hide()
 	var pose: Basis = m.body()
@@ -506,6 +553,19 @@ func test():
 	check(win.benchmark.details.text.contains("LAB-01") and m.paused() and f.clock==0.,"fresh confirmation")
 	win.benchmark.dialog.canceled.emit()
 	check(win.menu.visible and not f.ready,"cancel custom trial")
+	await process_frame
+	win.menu.choose(win.menu.scenes.size()-4)
+	check(win.menu.trial.text.contains("全队点火"),"fleet preview button")
+	win.menu.trial.pressed.emit()
+	if not await until(func(): return win.benchmark.state=="confirm","fleet burn preview"):
+		return
+	check(m.ship_ids.size()==1000 and win.benchmark.details.text.contains(String.num(300.)+" s") and m.paused(),"burn confirmation "+win.benchmark.details.text)
+	win.benchmark.dialog.confirmed.emit()
+	win.benchmark.dialog.hide()
+	if not await until(func(): return f.frame.get("fleet_burn",{}).get("active_ships")==1000 and f.clock>2.1,"all ships burning"):
+		return
+	check(f.frame.fuel["SC-1000"]<8000. and f.craft_status["SC-1000"].segment_id=="sustain","fuel and status")
+	win.return_menu()
 	await process_frame
 	print("SCENE_CHECK ",not failed)
 	quit(1 if failed else 0)

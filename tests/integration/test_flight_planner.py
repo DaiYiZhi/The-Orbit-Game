@@ -94,8 +94,8 @@ def test_running_review_cancelled_exactly_once(monkeypatch):
         assert command(planner, "query", "maneuver.result", target_request_id="verify")["result"] == terminal
 
 
-def choose(planner, terminal, clearance):
-    cmd = dict(target_body_id="SC-64", arrivals_s=[1560.+300.*i for i in range(11)],
+def window(planner, terminal, clearance, target="SC-64"):
+    cmd = dict(target_body_id=target, arrivals_s=[1560.+300.*i for i in range(11)],
                departures_s=[60.+120.*i for i in range(11)], reference_body_id="earth",
                clearance_m=clearance, relative_velocity_m_s=terminal)
     assert command(planner,"scan","flight.window",**cmd)["ok"]
@@ -110,9 +110,53 @@ def choose(planner, terminal, clearance):
                 cells.extend(result["cells"])
             else:
                 assert result["complete"] and len(cells) == 121
-                return min((c for c in cells if c["status"] == "estimate"), key=lambda c: c["delta_v_m_s"])
+                return cells
         time.sleep(.002)
     pytest.fail("window scan timeout")
+
+
+def choose(planner, terminal, clearance):
+    return min((c for c in window(planner, terminal, clearance) if c["status"] == "estimate"),
+               key=lambda c: c["delta_v_m_s"])
+
+
+def test_quick_window_excludes_buried_earliest_transfer_but_keeps_safe_alternatives():
+    with closing(FlightWorld()) as world, closing(FlightPlanner(world)) as planner:
+        cells = window(planner, [0., 0., 0.], 1000., target="SC-58")
+        old = next(c for c in cells if c["departure_s"] == 60. and c["arrival_s"] == 1560.)
+        assert old["status"] == "surface" and "segments" not in old and "constraint" not in old
+        assert old["periapsis_altitude_m"] == pytest.approx(-499472., abs=1.)
+        valid = [c for c in cells if c["status"] == "estimate"]
+        assert valid and all(c["periapsis_altitude_m"] > world.bodies["SC-37"]["extent"] for c in valid)
+        assert not world.events and not world.flight.executions and world.time_s == 0.
+
+
+@pytest.mark.parametrize("powered", [False, True])
+def test_edited_quick_transfer_checks_periapsis_beyond_preview_without_inventing_contact(powered):
+    with closing(FlightWorld()) as world, closing(FlightPlanner(world)) as planner:
+        # The vessel stays far above Earth throughout this short preview.
+        # A retrograde burn makes the coast unsafe well after the preview ends.
+        node = impulse("N01", 60., [0., -600., 0.], 1200.)
+        node["direction"] = dict(mode="frame", frame="RTN", reference_body_id="earth", vector=[0., -1., 0.])
+        constraint = dict(mode="match", target_body_id="SC-64", epoch_s=0.,
+                          context_revision=world.service.context_revision, departure_s=60., arrival_s=150.,
+                          clearance_m=1000., offset_m=[0., 0., 0.], relative_velocity_m_s=[0., 0., 0.],
+                          position_tolerance_m=1.e9, speed_tolerance_m_s=1.e6, budget_m_s=12000.)
+        fields = {}
+        if powered:
+            # Give the ideal trajectory a safe prograde impulse but point the ship backwards.
+            node["direction"]["vector"] = [0., 1., 0.]
+            world.point("SC-37", -world.state_rows()[world.bodies["SC-37"]["index"], 3:], sequence=1)
+            fields["burn_fit"] = dict(mode="nose", thrust_n=120000.)
+        events = list(world.events)
+        result = preview(planner, [node], constraint=constraint, target_body_id="SC-64", horizon_s=160., **fields)
+        report = result["review"]
+        assert report["min_altitude_m"] > 100000. and report["periapsis_altitude_m"] < 0.
+        if powered:
+            assert report["ideal_periapsis_altitude_m"] > 0.
+        assert report["contact"] is None and world.events == events and not world.flight.executions
+        assert len(report["failures"]) == 1 and "近心点" in report["failures"][0]
+        assert not result.get("preview_token") and not planner.ready
 
 
 def test_powered_flyby_reports_ideal_velocity_error_separately_from_arrival_constraints():
@@ -126,6 +170,8 @@ def test_powered_flyby_reports_ideal_velocity_error_separately_from_arrival_cons
         trajectory = result["preview"]
         fitted = trajectory["burn_fit"]
         assert result["review"]["speed_error_m_s"] is None
+        assert result["review"]["periapsis_altitude_m"] > 0.
+        assert result["review"]["ideal_periapsis_altitude_m"] > 0.
         assert fitted["comparison_s"] == arrival
         difference = np.subtract(sample_preview(trajectory, "SC-37", arrival, "right"),
                                  sample_preview(fitted["ideal"], "SC-37", arrival, "right"))

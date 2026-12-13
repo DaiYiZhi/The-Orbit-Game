@@ -12,6 +12,7 @@ var watched := {}
 var selection_track := ""
 var groups := []
 var draft := {}
+var ideal := {}
 var nodes := []
 var frames := []
 var path_revision := 0
@@ -128,6 +129,8 @@ func rebuild(model) -> void:
 		for id in ids:
 			add_relative(model,id,"base")
 		if not draft.is_empty() and model.pilot!="":
+			if not ideal.is_empty():
+				add_relative(model,model.pilot,"ideal")
 			add_relative(model,model.pilot,"draft")
 		return
 	for id in _visible_ids():
@@ -136,6 +139,8 @@ func rebuild(model) -> void:
 		_history(id,ref)
 		add_path(feed.tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
 	if not draft.is_empty() and model.pilot!="":
+		if not ideal.is_empty():
+			add_path(ideal,model.pilot,ref,1.,feed.clock,"ideal",feed.inertial_shift)
 		add_path(draft,model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
 
 
@@ -170,10 +175,16 @@ func add_path(tracks: Dictionary, id: String, ref: String, scale: float, since: 
 		groups.append(part)
 
 
+func tracks_for(feed, path: String) -> Dictionary:
+	if path=="ideal":
+		return ideal
+	return draft if path=="draft" else feed.tracks
+
+
 func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.,0.,0.])) -> Dictionary:
 	var feed = model.feed
-	var tracks: Dictionary = draft if path=="draft" else feed.tracks
-	var factor: float = 1. if path=="draft" else feed.scale
+	var tracks := tracks_for(feed,path)
+	var factor: float = 1. if path in ["ideal","draft"] else feed.scale
 	var ref: String = model.reference
 	var result := {}
 	for id in tracks:
@@ -197,8 +208,8 @@ func relative(model, first: String, second: String, path: String) -> Dictionary:
 		if not feed.slots.has(first) or (second!="" and not feed.slots.has(second)):
 			return {}
 		return {"p":feed.relative(first,second),"v":feed.relative(first,second,true)}
-	var tracks: Dictionary = draft if path=="draft" else feed.tracks
-	var scale: float = 1. if path=="draft" else feed.scale
+	var tracks := tracks_for(feed,path)
+	var scale: float = 1. if path in ["ideal","draft"] else feed.scale
 	var a := Sampling.relative(tracks,first,second,time(),side,scale,feed.inertial_shift)
 	if a.is_empty():
 		return {}

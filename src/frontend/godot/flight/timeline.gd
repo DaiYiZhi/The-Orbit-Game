@@ -138,9 +138,15 @@ func readout(id: String,anchor: String) -> String:
 	var review = model.review
 	var parts := []
 	var paths := ["base","draft"] if is_finite(review.time()) and not review.draft.is_empty() else ["base"]
+	if paths.size()>1 and review.ideal.has(id):
+		paths = ["base","ideal","draft"]
 	for path in paths:
 		var row: Dictionary = review.relative(model,id,anchor,path)
 		var name := "草稿" if path=="draft" else "原轨迹" if is_finite(review.time()) else "当前"
+		if path=="ideal":
+			name = "理想"
+		elif path=="draft" and review.ideal.has(id):
+			name = "实烧预览"
 		if not row:
 			parts.append(name+" 缺样")
 			continue
@@ -189,7 +195,9 @@ func update() -> void:
 
 
 func dock(box) -> void:
-	if ui.benchmark.visible:
+	if ui.benchmark.fleet_burn:
+		ui.label(box,"船队遥测",ui.TEXT,18)
+	elif ui.benchmark.visible:
 		ui.label(box,"双船遥测",ui.TEXT,18)
 	else:
 		ui.button(box,"双船取景",func(): ui.field.go_to("pair"))
@@ -202,11 +210,14 @@ func dock(box) -> void:
 	if ui.benchmark.visible:
 		var plan: Dictionary = ui.benchmark.plan
 		ui.divider(box)
-		ui.label(box,"交会计划    /    1×",ui.TEXT,18)
+		ui.label(box,"全队点火    /    1×" if ui.benchmark.fleet_burn else "交会计划    /    1×",ui.TEXT,18)
 		for line in ui.benchmark.burn_lines():
 			ui.label(box,line,ui.DIM).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		ui.label(box,"T+%s s    暂停并生成报告"%String.num(plan.stop_s),ui.DIM)
 		ui.divider(box)
+		if ui.benchmark.fleet_burn:
+			ui.label(box,"全部天区持续参与仿真，镜头只切换显示区域。",ui.DIM,14).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			return
 		ui.label(box,"锁定条件    /    "+plan.port_id,ui.TEXT,18)
 		var limit: Dictionary = ui.benchmark.level.capture
 		ui.label(box,"闭合    0 – %s mm/s"%String.num(limit.closing_m_s*1000),ui.DIM)
@@ -239,6 +250,11 @@ func suggest() -> void:
 
 
 func update_dock() -> void:
+	if ui.benchmark.fleet_burn:
+		var info: Dictionary = feed.frame.get("fleet_burn",{})
+		pair_status.text = "正在燃烧    %d / %d 艘\n全队耗油    %.3f kg"%[
+			info.get("active_ships",0),ui.benchmark.level.count,info.get("fuel_kg",0.)]
+		return
 	var p: Dictionary = feed.frame.get("proximity",{})
 	var valid: bool = model.review.event_frame.is_empty() and not is_finite(model.review.time()) and p.get("compatible",false) and model.partner==feed.frame.get("target","") and model.pilot==feed.frame.get("pilot","")
 	if not corrections.is_empty():
@@ -280,7 +296,8 @@ func events() -> void:
 	var box := VBoxContainer.new()
 	scroll.add_child(box)
 	for item in model.event_log:
-		var title := "T+%.3f s   %s   %s"%[item.time_s,item.kind,str(item.get("bodies",[]))]
+		var label: String = item.get("reason","碰撞") if item.kind=="contact" else item.kind
+		var title := "T+%.3f s   %s   %s"%[item.time_s,label,str(item.get("bodies",[]))]
 		var b = ui.button(box,title,func():
 			recall(item)
 			ui.popup(title,JSON.stringify(item,"  ").left(520)+"\n缺少事件侧与接触点时，方位未知。返回当前可退出回看。")

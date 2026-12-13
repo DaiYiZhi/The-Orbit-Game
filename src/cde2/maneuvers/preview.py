@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .dynamics import FlightDynamics
+from .dynamics import FlightDynamics, copy_crafts
 from .model import ManeuverError, parse_plan
 from .delivery import SCHEMA as CHUNK_SCHEMA, ChunkReader, ChunkWriter, DeliveryLost, MAX_BYTES, MAX_POINTS, send_frame
 
@@ -247,7 +247,7 @@ def restore(snapshot: dict[str, Any], cache: PredictionCache | None = None,
             external = gravity.external_state
     flight = FlightDynamics(sim, snapshot["units"], dict(snapshot["body_indices"]),
                             external_state=external, gravity=gravity, native=native)
-    flight.crafts = {k: copy.copy(c) for k, c in snapshot["crafts"].items()}
+    flight.crafts = copy_crafts(snapshot["crafts"])
     flight.rigid_offsets_m = dict(snapshot.get("rigid_offsets_m", {}))
     flight.executions = copy.deepcopy(snapshot["executions"])
     flight.replacements = copy.deepcopy(snapshot["replacements"])
@@ -296,7 +296,8 @@ def trajectory_lists(value: dict, *, start=0, stop=None) -> dict:
 
 def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: PredictionCache | None = None,
               on_progress: Callable[[dict], None] | None = None, array_output: bool = False,
-              incremental: bool = False, check_active=None, future_times=None, refinement=None) -> dict[str, Any]:
+              incremental: bool = False, check_active=None, future_times=None, refinement=None,
+              on_fit_cutoff: Callable[[FlightDynamics], None] | None = None) -> dict[str, Any]:
     import numpy as np
     from .native import enabled
     if snapshot.get("numerical_policy") not in (None, SAMPLING_POLICY, EXACT_POLICY):
@@ -485,7 +486,10 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                       "sampling_kind": sampling_policy,
                       "trajectory_id": trajectory_id,
                       "authoritative_time_s": float(flight.sim.t),
-                      "trajectory_events": [] if defer_metadata else copy.deepcopy(trajectory_events),
+                      # No subsequent writes after the terminal packet. Progress
+                      # recipients still get a detached copy, including both sides.
+                      "trajectory_events": [] if defer_metadata else (
+                          trajectory_events if complete else copy.deepcopy(trajectory_events)),
                       "timings_ms": {**timings, "total": (time.perf_counter()-began)*1000}}
             if incremental:
                 result["start_index"] = offset
@@ -495,9 +499,17 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                               view_reference_body_id=request.get("view_reference_body_id", ""),
                               before_segment_id=request.get("before_segment_id", ""))
             elif not defer_metadata and (not snapshot.get("fleet") or plan):
-                result.update(nodes=copy.deepcopy(flight.nodes),
-                              final_states={body_id: flight.state(body_id, float(flight.sim.t)) for body_id in flight.crafts},
-                              crafts=flight.status())
+                result["nodes"] = copy.deepcopy(flight.nodes)
+                # The private ideal overlay consumes only tracks, events and
+                # nodes. Every actual preview still reports the full fleet.
+                if request.get("command") != "ideal":
+                    if sampler is not None and len(flight.crafts) >= 64:
+                        from .session import _states
+                        roster = NativeSampler(flight, flight.crafts)
+                        final = _states(roster.body_ids, roster.sample())
+                    else:
+                        final = {k: flight.state(k, float(flight.sim.t)) for k in flight.crafts}
+                    result.update(final_states=final, crafts=flight.status())
             if not array_output:
                 result = trajectory_lists(result)
             result["timings_ms"]["total"] = (time.perf_counter()-began)*1000
@@ -594,6 +606,12 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             # diagnostics. Exact reference queries never reach this branch.
             batch_coasts = (not interactive and not diagnostic and builder is None and refinement is None
                             and flight.native.groups is None and bool(body_ids) and end > window_end)
+            # Only an unbroken chain of exact physical events matches
+            # FlightDynamics.advance(). Never fork after an extra preview
+            # window, display sample, or resource-induced stop.
+            if (not plan or interactive or cache_hit or flight.native.groups is not None
+                    or request.get("replace_active") or not snapshot.get("fleet")):
+                on_fit_cutoff = None
             if batch_coasts:
                 flight.session.synchronize(flight)
             while float(flight.sim.t) < end:
@@ -602,6 +620,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                 integration = time.perf_counter()
                 before = float(flight.sim.t)
                 if batch_coasts and not flight.session.watched and window_end < end:
+                    on_fit_cutoff = None
                     stops = [window_end]
                     while len(stops) < 8 and stops[-1] < end:
                         stops.append(min(end, stops[-1]+window))
@@ -626,6 +645,13 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                     timings["integration"] += (time.perf_counter()-integration)*1000
                     retain_event(event)
                     reached = float(flight.sim.t)
+                    if on_fit_cutoff is not None:
+                        if event is None:
+                            on_fit_cutoff = None
+                        elif not flight.session.watched and reached == start+plan.duration_s:
+                            if flight.executions[plan.body_id].status == "completed":
+                                on_fit_cutoff(flight)
+                            on_fit_cutoff = None
                     stop = i
                     while stop < len(output_times) and output_times[stop] <= reached:
                         stop += 1
@@ -765,7 +791,7 @@ def _rolling_future(initial, request, cache, check_active):
 
 
 def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dict[str, Any] | None = None,
-           generation=None) -> None:
+           generation=None, evaluate=None) -> None:
     cache = PredictionCache()
     persistent = snapshot is None
     try:
@@ -802,7 +828,11 @@ def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dic
                 initial = snapshot.restore()
                 review_flight = (initial.get("fleet") and request.get("command") == "maneuver.preview"
                                  and request.get("purpose") == "confirm" and initial.get("contact_extents_m"))
-                if request.get("_rail_window") is not None:
+                if evaluate is not None:
+                    # Private, disposable jobs can review a complete flight
+                    # without sending thousands of trajectory columns over IPC.
+                    value = evaluate(initial, request)
+                elif request.get("_rail_window") is not None:
                     value = _rolling_future(initial, request, cache, check_active)
                 elif future_format is not None and future_format["binary"] and initial.get("rail_future_frames"):
                     value = _adaptive_future(initial, request, cache, check_active)
@@ -1030,12 +1060,13 @@ class PredictionWorker:
 class PredictionJob:
     """A disposable job for future trails, or a lease on a service worker."""
 
-    def __init__(self, snapshot: dict[str, Any], request: dict[str, Any], timeout: float = 30) -> None:
+    def __init__(self, snapshot: dict[str, Any], request: dict[str, Any], timeout: float = 30, *, evaluate=None) -> None:
         context = mp.get_context("spawn")
         self.connection, writer = context.Pipe(duplex=False)
         frozen = FrozenSnapshot.seal(snapshot)
         request = {**copy.deepcopy(request), "snapshot_id": frozen.identity, "_send_timeout": timeout}
-        self.process = context.Process(target=_child, args=(writer, frozen, request), name="cde2-prediction", daemon=True)
+        self.process = context.Process(target=_child, args=(writer, frozen, request),
+                                       kwargs={"evaluate": evaluate}, name="cde2-prediction", daemon=True)
         self.deadline = time.monotonic()+timeout
         self.process.start()
         writer.close()

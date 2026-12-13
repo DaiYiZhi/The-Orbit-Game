@@ -241,6 +241,17 @@ public:
     bool coasting() const {
         return !initial && burning.empty() && queue.next()==EventQueue::never && starts.next()==EventQueue::never;
     }
+    int balances(double* out,size_t count) const noexcept {
+        if (!out || !count || count!=slots.size()) return -1;
+        if (initial || dirty || !nodes.empty() || burning.size()!=count || changes.size()!=count) return 0;
+        for (size_t i=0;i<count;++i) {
+            const auto& c=changes[i];
+            if (c.slot!=static_cast<int>(i) || c.status!=Running || c.burn<0 || c.replaced || c.error)
+                return 0;
+        }
+        for (size_t i=0;i<count;++i) out[i]=changes[i].balance;
+        return 1;
+    }
     double scale() const { return meters; }
     int abort(reb_simulation* sim,Context& ctx,int i,int error,FCSessionBatch& out) {
         if (i<0 || size_t(i)>=slots.size()) return 1;
@@ -305,6 +316,12 @@ int cde2_fc_session_abort(reb_simulation* sim,int32_t slot,int32_t error,FCSessi
     auto* ctx=context(sim);
     if (!ctx || !ctx->session || !valid_batch(out)) return 1;
     try { return ctx->session->abort(sim,*ctx,slot,error,*out); } catch (...) { return 3; }
+}
+
+int cde2_fc_session_balances(const reb_simulation* sim,double* balances,size_t count) {
+    const auto* ctx=context(sim);
+    if (!ctx || !ctx->session || ctx->stage) return -1;
+    return ctx->session->balances(balances,count);
 }
 
 int cde2_fc_session_coast(reb_simulation* sim,const double* stops,size_t windows,

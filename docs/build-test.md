@@ -261,7 +261,7 @@ Jolt TCP e2e、完整 Playwright 或 release gate。
 
 ### Godot 2000 船压力基准
 
-在 Windows 源根用 PowerShell 运行。先完成当前 Release 的构建与校验。下面两个受管 WSL 诊断分别测量带渲染的交会过程和无机动的服务端开销，完整测试门禁仍按上文执行。[本机关卡协议](runtime-protocol.md#local-stress-scene)说明了订阅范围和授权条件。
+在 Windows 源根用 PowerShell 运行。先完成当前 Release 的构建与校验。以下受管 WSL 诊断可测量带渲染的交会、千船持续燃烧和无机动的服务端开销，完整测试门禁仍按上文执行。[本机关卡协议](runtime-protocol.md#local-stress-scene)说明了订阅范围和授权条件。
 
 先读取当前 Windows 安装记录中的 WSL 路径和运行环境。若构建时单独传了 `-InstallRoot`，请将 `$installRoot` 设为该 Windows 目录。两个脚本的 `--installation` 指向含 `runtime-manifest.json` 的已校验 WSL 安装根，`--output` 接受外部 Windows 或 Linux 绝对目录。每轮使用新的报告目录。
 
@@ -298,7 +298,35 @@ $renderArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 - 客户端 `load_ms` 从进入基准到暂停首帧和双船角色就绪，`preview_ms` 记录发出预览到收到结果的等待。`render_ms`、`orbit_ms`、`near_ms` 统计运行期间两次绘制完成之间的间隔，首次绘制作为计时起点。`over_33ms` 统计超过 33.333333 ms 的次数。截图模式输出 10 张 PNG，在采样结束后还会检查重测、取消预览、列表翻页、搜索、切换火星航天器、点选与接管船的预测线拾取、参考轨道筛选和自由驾驶暂停。
 - 服务端 `server.step_ms` 计每次实况推进，`windows_ms` 按物理窗口分列检查点、IAS15、采样与 Jolt，`encode_ms` 和 `kin_bytes` 仅统计运行期间实际编码的 KIN1。`realtime` 是仿真时长与提交后实耗时间之比。客户端按最近秩求分位数，服务端使用 NumPy 默认插值。成功判定不设 FPS 门槛。
 
-**飞行操作与遮挡检查**复用上面的安装变量，检查真实窗口中三个缩放尺度的地球表面、前后景深度、月球轨迹、双船选择、完整预览、手动节点拖动、百船和两千船的 10× 运行及步进回放。主图天球截图展示外部视角下的透明经纬网、按住 Alt 悬停时的吸附预览和 4K 下的磨砂名册。还会并用天球、对接、交战和机动编辑器，依次检查 960×540、1280×760、1920×1080、2560×1440、3440×1440、3840×2160 的布局边界和相机还原，并核对 `map_pixels` 是否匹配主图在窗口中的实际像素尺寸。诊断不提交机动。截图和计时写入 `controls`。
+#### Godot 1000 船持续燃烧
+
+复用上面的安装变量、WSLg 和 Godot 4.6。诊断在临时副本中模拟确认，按 1× 运行 304 仿真秒，外层超时为 540 秒。去掉 `--no-captures` 可保留菜单、预览、四个天区、关机前后以及结果页的截图。
+
+```powershell
+$burnArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
+    '--installation', $installation, '--output', (Join-Path $reports 'burn'),
+    '--fleet-burn', '--no-captures')
+.\tools\wsl\run.ps1 @runner -DevArguments $burnArgs
+```
+
+查看 `burn/client.log`、`burn/frames.json` 和 `burn/stress-burn-*.json`。脚本核对每区 250 条参考轨道、实际燃烧数量和关机帧。服务端逐步核对 1000 艘船同时点火与燃料账本。全程 `server.step_ms.count` 为 6080，单独的 `server.burn_step_ms.count` 为 6000。绘制帧间隔用 `render_ms` 比较。
+
+#### 其他飞行诊断
+
+**2000 船拟合对照**复用上面的 `$runner`、`$installation` 和 `$reports`。将 `$baseline` 设为之前已验证的 Release 安装记录中的 `wsl.payloadRoot`。两个版本都需要支持 stress 关卡的持续点火拟合。
+
+```powershell
+$fitArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_fit.py',
+    '--baseline', $baseline, '--installation', $installation,
+    '--output', (Join-Path $reports 'fit'), '--rounds', '2', '--edits', '4')
+.\tools\wsl\run.ps1 @runner -DevArguments $fitArgs
+```
+
+每组按旧版、新版、新版、旧版启动独立进程。`fit/flight_fit.json` 分别统计直接拟合与正式预览的首次请求和连续编辑中位数。正式预览包含预测进程、IPC 和 Jolt 复核，计时到获得可确认令牌为止。脚本不提交任何计划。计时外再从完整快照独立推进到比较时刻，核对轨迹、事件、余油、终点误差和实况隔离。跨版本的物理结果不同会保留差异并报错。
+
+**飞行操作与遮挡检查**复用上面的安装变量，检查真实窗口中三个缩放尺度的地球表面、前后景深度、月球轨迹、双船选择、完整预览、手动节点拖动、百船和两千船的 10× 运行及步进回放。主图天球截图展示外部视角下的透明经纬网、按住 Alt 悬停时的吸附预览和 4K 下的磨砂名册。还会并用天球、对接、交战和机动编辑器，依次检查 960×540、1280×760、1920×1080、2560×1440、3440×1440、3840×2160 的布局边界和相机还原。诊断不提交机动。截图和计时写入 `controls`。
+
+磨砂模式下，`map_pixels` 应匹配整个窗口的物理像素，镜头中心仍对准可操作的主图区 `field`。诊断把选中船平移到编辑器下方，比较同一镜头的 `glass-flight.png` 和 `solid-flight.png`，检查目标颜色、拾取隔离和投影中心。实色模式只渲染主图区。
 
 ```powershell
 $controls = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',

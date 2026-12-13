@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import hmac
 import json
 import math
@@ -15,7 +16,8 @@ from aiohttp import web, WSMsgType
 from cde2.maneuvers.future import ManeuverFuture
 from cde2.maneuvers.storage import PlanStore
 from cde2.runtime.state_frame import encode
-from .flight_benchmark import BenchmarkRun, preview_command
+from .flight_benchmark import RendezvousRun, preview_command
+from .flight_fleet_burn import FleetBurnPreview, FleetBurnRun
 from .flight_commands import FlightCommands
 from .flight_planner import FlightPlanner
 from .flight_world import FlightWorld, REALTIME_HZ, scene_index
@@ -102,7 +104,7 @@ class FlightStep:
         sequence = world.events[-1]["sequence"] if world.events else 0
         world.step_window(goal)
         if (world.events and world.events[-1]["sequence"] > sequence
-                and world.events[-1]["kind"] in ("contact", "locked")):
+                and world.events[-1]["kind"] == "locked"):
             self.reason = "contact"
         elif world.time_s >= world.end_s:
             self.reason = "coverage_end"
@@ -130,7 +132,10 @@ class FlightSession:
         self.outstanding = None
         self.sent_at = 0.
         self.dirty = True
-        self.last_event = 0
+        # A single fleet tick can produce more events than the bounded
+        # history retains. Drain all new records before the next tick.
+        self.pending_events = deque(world.events)
+        world.event_sink = self.pending_events.append
         self.last_timing = None
         self.last_point = 0
         self.elapsed_ms = 0.
@@ -140,6 +145,14 @@ class FlightSession:
         self.previous_fuel = None
         self.trial_request = self.trial = None
         self.stepping = None
+        # Both services drain the same live event ledger. Its final balances
+        # and a simultaneous generation change need just one local roster.
+        self._state_pending = False
+        world.service.event_state_update = self._queue_state
+        self.planner.cli.event_state_update = self._queue_state
+
+    def _queue_state(self):
+        self._state_pending = True
 
     @property
     def speed(self):
@@ -180,6 +193,8 @@ class FlightSession:
             header["fuel"] = {k:v for k,v in fuel.items() if self.previous_fuel.get(k) != v}
         if delta := w.pair_delta():
             header["pair_delta"] = delta
+        if isinstance(self.trial, FleetBurnRun):
+            header["fleet_burn"] = self.trial.telemetry(w)
         if self.trial and self.trial.result:
             header["benchmark_result"] = self.trial.result
         payload = encode(w.state_rows(), 1., 1, header)
@@ -203,17 +218,39 @@ class FlightSession:
         config = w.scene.get("benchmark")
         if (not config or self.trial or not w.paused or w.time_s != 0. or w.flight.executions
                 or w.events or w.allowed or (self.pilot, self.target) != (w.scene["pilot"], w.scene["target"])):
-            raise ValueError("请重开基准场景，并保持初始双船及暂停状态")
+            raise ValueError("请重开基准场景，并保持初始角色及暂停状态")
         # A benchmark has its own fixed draft. Never trust a client-supplied
         # trajectory or use a preview for an unrelated manual maneuver.
         if packet["command"] == "flight.benchmark_preview":
             if not self._matches_frame(packet):
                 raise ValueError("初始帧已变化，请重新预览")
+            if config.get("kind") == "fleet_burn":
+                previous = self.planner.fleet_preview
+                if (previous and previous.preview is None
+                        and previous.request["request_id"] == packet["request_id"]):
+                    return w.service._packet(previous.request, queued=True)
+                self.planner.cancel_fleet_preview()
+                self.planner.fleet_preview = FleetBurnPreview(w, packet["request_id"])
+                return w.service._packet(self.planner.fleet_preview.request, queued=True)
             request = preview_command(w, packet["request_id"])
             response = self.planner.handle(request)
             if response.get("ok") and response.get("queued"):
                 self.trial_request = (packet["request_id"], w.frame)
             return response
+        if config.get("kind") == "fleet_burn":
+            if not self.planner.fleet_preview:
+                raise ValueError("请先预览全队点火")
+            self.trial = self.planner.fleet_preview.commit(w, packet)
+            self.planner.invalidate()
+        else:
+            self.trial = self._start_rendezvous(packet, config)
+        self.clock = FlightClock()
+        self.horizon = config["forecast_s"]
+        w.paused = False
+        return ack
+
+    def _start_rendezvous(self, packet, config):
+        w = self.world
         preview = self.planner.lookup(packet.get("preview_token"))
         if (not preview or self.trial_request != (preview["request_id"], w.frame)
                 or w.service.previews.get(packet["preview_token"], {}).get("original")
@@ -226,11 +263,7 @@ class FlightSession:
             body_id=self.pilot, stream_instance_id=w.session_id, preview_token=packet["preview_token"]))
         if not result["ok"]:
             raise ValueError(result.get("error", "交会机动未提交"))
-        self.trial = BenchmarkRun(w, preview)
-        self.clock = FlightClock()
-        self.horizon = config["forecast_s"]
-        w.paused = False
-        return ack
+        return RendezvousRun(w, preview)
 
     def _matches_frame(self, data):
         w = self.world
@@ -422,14 +455,14 @@ class FlightSession:
             await self.send_result(ws, result)
         for notification in self.commands.notifications():
             await ws.send_str(wire(notification))
-        for event in w.events:
-            if event["sequence"] > self.last_event:
-                await ws.send_str(wire(dict(type="flight.event", event=event, stream_instance_id=w.session_id)))
-                self.last_event = event["sequence"]
+        while self.pending_events:
+            event = self.pending_events[0]
+            await ws.send_str(wire(dict(type="flight.event", event=event, stream_instance_id=w.session_id)))
+            self.pending_events.popleft()
         timing = w.paused, self.speed, self.clock.effective
         if self.last_timing != timing:
             self.last_timing = timing
-            await ws.send_json(dict(type="runtime_timing", paused=w.paused, time_scale=self.speed,
+            await ws.send_json(dict(type="runtime_timing", paused=w.paused, frame_sequence=w.frame, time_scale=self.speed,
                                     effective_time_scale=self.clock.effective,
                                     throttled=self.clock.effective < self.speed))
         generation = (w.service.context_revision, w.motion_revision)
@@ -438,6 +471,10 @@ class FlightSession:
             self.dirty |= step is None
             self.future.invalidate()
             self.predict_at = 0.
+            self._state_pending = True
+        if self._state_pending:
+            # Clear before the await so a subsequent notification cannot be lost.
+            self._state_pending = False
             await ws.send_str(wire(self.maneuver_state()))
         if self.outstanding is None and self.dirty:
             start = time.perf_counter()
@@ -504,7 +541,7 @@ class FlightSession:
                     self.trial.step(w, 1/REALTIME_HZ, self.clock.debt/REALTIME_HZ)
                 else:
                     w.step_ticks(ticks)
-                # An impact or the end of Rail coverage can cut a tick short.
+                # Only the end of Rail coverage can cut a tick short.
                 self.clock.consume(min(ticks, (w.time_s-before_s)*REALTIME_HZ) if w.stopped else ticks)
                 self.elapsed_ms = (time.monotonic()-now)*1000
                 self.dirty = True
@@ -544,6 +581,7 @@ class FlightSession:
 
     async def close(self):
         self.world.paused = True
+        self.world.event_sink = None
         try:
             await self.commands.close()
         finally:

@@ -123,8 +123,10 @@ def _approach(world, own, target, *, preserve_lateral=False):
         assert world.flight.crafts[own].fuel_mass_kg < fuel
         world.arm_lock(own, target)
         for _ in range(160):
-            world.step(.05)
-            if world.locked or world.stopped:
+            # Inspect the lock decision at its exact transaction boundary,
+            # before a declined capture continues on the next interval.
+            world.step_window(world.time_s+.05)
+            if world.events:
                 break
         event, = world.events
         assert event["source"] == "Jolt" and event["shapes"] == hit["shapes"]
@@ -156,8 +158,8 @@ def test_capture_fifty_micrometres_either_side_of_limit(monkeypatch, primary, la
         assert world.scene["capture"]["offset_m"] == .020
         event = _approach(world, *PAIR, preserve_lateral=True)
         assert event["kind"] == expected
-        assert world.stopped == (expected == "contact")
-        if world.stopped:
+        assert not world.stopped
+        if expected == "contact":
             assert "横向偏心" in event["reason"] and not world.locked
         p = world.proximity(*PAIR)
         lateral = math.hypot(*p["offset_m"])

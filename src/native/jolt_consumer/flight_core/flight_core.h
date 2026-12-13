@@ -135,6 +135,10 @@ CDE2_API int cde2_fc_session_bind(struct reb_simulation*, void* reset, double me
 CDE2_API int cde2_fc_session_step(struct reb_simulation*, double target, int record,
     const int32_t* projection, size_t columns, double* left, size_t capacity, struct FCSessionBatch*);
 CDE2_API int cde2_fc_session_abort(struct reb_simulation*, int32_t slot, int32_t error, struct FCSessionBatch*);
+/* Copy a complete, stable burn interval in slot order. Returns 1 on success,
+ * 0 for a sparse or transitional batch, and -1 for invalid arguments.
+ * Call only after accepting the transaction and before the next mutation. */
+CDE2_API int cde2_fc_session_balances(const struct reb_simulation*, double* balances, size_t count);
 /* Isolated prediction only. Up to eight existing event-free display windows.
  * On failure discard the private job and its unpublished output workspace. */
 CDE2_API int cde2_fc_session_coast(struct reb_simulation*, const double* stops, size_t windows,
@@ -160,6 +164,10 @@ CDE2_API int cde2_fc_lambert_row(const double*, size_t count, double mu, double 
  * nine physical parameters and the 15 output columns per cell. */
 CDE2_API int cde2_fc_window_row(const double* departures, size_t count, const double* arrival,
     const double* params, const double* terminal, double* output, size_t capacity, int32_t* status);
+/* One plan's right-hand event states in SI, [count][ship,primary][position,velocity][3].
+ * Return the smallest osculating periapsis altitude only if every row is valid. */
+CDE2_API int cde2_fc_min_periapsis(const double* states, size_t count, double mu,
+    double primary_radius, double* minimum);
 
 /* The caller pins one immutable display mapping per validated descriptor.
  * Reads may run concurrently. Free it after the last read has returned. */

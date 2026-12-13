@@ -51,6 +51,8 @@ func check_motion():
 	check(absf(feed.display_relative("ship","earth",true).y-2.*t)<1e-7,"display derivative mismatch")
 	var q: Quaternion = feed.motion.attitude("ship",Quaternion.IDENTITY)
 	check(absf(q.get_angle()-.1)<1e-5,"display attitude out of step with position")
+	feed.control({"type":"flight.event","event":{"kind":"contact","shapes":["surface","hull"]},"stream_instance_id":"motion"})
+	check(not feed.pending_cut and not feed.timing.paused and feed.motion.samples.size()==2,"event-only contact disrupted motion")
 	check(feed.clock==1.05 and feed.rows==second and feed.relative("ship","earth").y>p.y,"presentation mutated the live state")
 	check(feed.display_relative("earth","ship").is_equal_approx(-p),"reference switched to a different display time")
 	feed.control({"type":"runtime_timing","paused":true,"time_scale":1.})

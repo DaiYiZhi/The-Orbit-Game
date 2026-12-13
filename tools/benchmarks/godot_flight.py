@@ -44,7 +44,7 @@ async def run(args):
     with tempfile.TemporaryDirectory(prefix="cde2-flight-") as tmp:
         root = Path(tmp)
         stage = shutil.copytree(project, root/"project", ignore=shutil.ignore_patterns(".godot"))
-        mode = "stress" if args.stress else "controls" if args.controls else "flight"
+        mode = "stress" if args.stress or args.fleet_burn else "controls" if args.controls else "flight"
         script = Path(__file__).with_name(f"godot_{mode}.gd")
         shutil.copyfile(script, stage/"measure.gd")
         host = LocalFlight(root)
@@ -56,6 +56,8 @@ async def run(args):
             command.append(str(args.seconds))
         if args.no_captures:
             command.append("--no-captures")
+        if args.fleet_burn:
+            command.append("--fleet-burn")
         process = None
         results = []
         errors = []
@@ -64,7 +66,7 @@ async def run(args):
                 *command, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 limit=8 * 1024 * 1024)
             with (directory/"client.log").open("w", encoding="utf-8") as log:
-                async with asyncio.timeout(150+args.seconds*11 if mode == "flight" else 240):
+                async with asyncio.timeout(150+args.seconds*11 if mode == "flight" else 540 if args.fleet_burn else 240):
                     async for line in process.stdout:
                         text = line.decode("utf-8", "replace").strip()
                         print(text, file=log, flush=True)
@@ -73,7 +75,7 @@ async def run(args):
                         if text.startswith("CASE "):
                             results.append(json.loads(text[5:]))
                             (directory/"frames.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-                            if args.stress:
+                            if mode == "stress":
                                 result = results[-1]
                                 print("CASE", json.dumps({k: result.get(k) for k in (
                                     "ok", "gpu", "window", "render_ms", "orbit_ms", "near_ms", "error")}), flush=True)
@@ -97,11 +99,12 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=float, default=60., help="Duration of each ordinary camera case")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--stress", action="store_true", help="Run the 2,000-ship benchmark through its rendered confirmation dialog")
+    modes.add_argument("--fleet-burn", action="store_true", help="Render the 1,000-ship continuous burn through cutoff")
     modes.add_argument("--controls", action="store_true",
                        help="Check rendered planetary depth, Moon track, ship selection, preview and 10x playback")
-    parser.add_argument("--no-captures", action="store_true", help="Skip screenshot readbacks during --stress")
+    parser.add_argument("--no-captures", action="store_true", help="Skip screenshot readbacks during a stress level")
     parser.add_argument("--installation", type=Path, help="Verified WSL Release installation")
     options = parser.parse_args()
-    if options.no_captures and not options.stress:
-        parser.error("--no-captures requires --stress")
+    if options.no_captures and not (options.stress or options.fleet_burn):
+        parser.error("--no-captures requires --stress or --fleet-burn")
     asyncio.run(run(options))

@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.model import ManeuverError, number, vec
+from cde2.maneuvers.model import ManeuverError, cross, number, vec
 
 
 def boundary(clearance, velocity=None):
@@ -20,6 +20,38 @@ def boundary(clearance, velocity=None):
         vec(velocity, "relative_velocity_m_s")
         return "match" if clearance > 0 else "matched_contact"
     return "flyby" if clearance > 0 else "contact"
+
+
+def periapsis_altitude(position, velocity, mu, radius):
+    """Scalar diagnostic for the primary-relative osculating periapsis."""
+    distance = math.hypot(*position)
+    if not distance:
+        return -radius
+    h = math.hypot(*cross(position, velocity))
+    p = h*(h/mu)
+    radial_speed = math.fsum(r*v for r, v in zip(position, velocity))/distance
+    # e cos(f) and e sin(f) avoid the loss of significance of 1 + 2 E h²/μ²
+    # on nearly circular orbits. No division by the specific orbital energy.
+    e = math.hypot(p/distance-1., radial_speed*(h/mu))
+    return p/(1.+e)-radius
+
+
+def minimum_periapsis(states, mu, radius):
+    """Reduce ship and primary state pairs for a single preview branch, in SI."""
+    import ctypes as ct
+    from cde2.maneuvers.native import enabled, library
+
+    rows = np.require(states, dtype=np.float64, requirements=["C", "A"])
+    if rows.ndim != 4 or rows.shape[1:] != (2, 2, 3) or not len(rows):
+        raise ValueError("缺少主星相对轨迹，无法核对近心点")
+    if not enabled():
+        return min(periapsis_altitude(p, v, mu, radius) for p, v in rows[:, 0]-rows[:, 1])
+    minimum = ct.c_double()
+    code = library().cde2_fc_min_periapsis(rows.ctypes.data_as(ct.POINTER(ct.c_double)), len(rows),
+                                            mu, radius, ct.byref(minimum))
+    if code:
+        raise ValueError("近心点计算输入或结果无效")
+    return minimum.value
 
 
 def sample_preview(preview, body_id, time_s, side="left"):
@@ -281,6 +313,7 @@ def window_spec(cmd, world):
     boundary(spec["clearance_m"], spec.get("relative_velocity_m_s"))
     c = world.flight.crafts[craft]
     physical = dict(context_revision=world.service.context_revision, mu=world.bodies[primary]["mu"],
+                    primary_radius=world.bodies[primary]["radius"], ship_extent=world.bodies[craft]["extent"],
                     radius=world.bodies[craft]["radius"]+world.bodies[target]["radius"],
                     isp=world.bodies[craft].get("isp_s", 1200.), mass=c.dry_mass_kg+c.fuel_mass_kg, fuel=c.fuel_mass_kg)
     return spec, physical

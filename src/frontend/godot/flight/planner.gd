@@ -8,6 +8,7 @@ const WHITE := Color("#edf0ed")
 const BLUE := Color("#9ec3d3")
 const GRAY := Color("#97a6ad")
 const CELL_REASON := {"coverage":"超出覆盖","order":"到达须晚于出发","budget":"超过 Δv 或燃料预算",
+		"surface":"近心点净空不足","surface_review":"点火复核未通过",
 		"no_solution":"此组合无解","failed":"求解失败","estimate":"预计接近"}
 signal notice(text: String)
 signal scrub(time_s: float, side: String)
@@ -37,6 +38,12 @@ var nodes := []
 var port_mm_s := []
 var constraint := {}
 var draft_tracks := {}
+var ideal_tracks := {}
+var burn_fit := {}
+var burn_mode := "auto"
+var engine_thrust := 0.
+var execution_mode: OptionButton
+var nose_frame := -1
 var focus_index := 0
 var serial := 0
 var fields := {}
@@ -392,6 +399,10 @@ func _snapshot() -> void:
 		if visible:
 			_note("物理原点已切换，请重新选窗或预览")
 		return
+	if not preview_id.is_empty() and nose_frame>=0 and feed.frame.frame_sequence!=nose_frame:
+		_invalidate()
+		_note("船头指向或仿真帧已变化，请重新预览")
+		return
 	if (not preview_id.is_empty() and controlled_pilot() != pilot) or (
 			not quick and not port_mm_s.is_empty() and feed.frame.get("target","") != target):
 		_invalidate()
@@ -448,6 +459,9 @@ func _invalidate(clear_display := true) -> void:
 	confirm_button.disabled = true
 	dialog.hide()
 	draft_tracks = {}
+	ideal_tracks = {}
+	burn_fit = {}
+	nose_frame = -1
 	if clear_display:
 		preview_changed.emit({},[])
 
@@ -460,6 +474,8 @@ func reset() -> void:
 	quick = false
 	handles = null
 	auto_preview = false
+	burn_mode = "auto"
+	engine_thrust = 0.
 	waiting_for_pilot = false
 	_hide_picker()
 	pilot = ""
@@ -500,7 +516,8 @@ func before_step() -> void:
 
 func set_view_reference(id: String) -> void:
 	view_ref = id
-	if id != "" and not draft_tracks.is_empty() and not draft_tracks.has(id):
+	if id != "" and not draft_tracks.is_empty() and (not draft_tracks.has(id) or (
+			not ideal_tracks.is_empty() and not ideal_tracks.has(id))):
 		_invalidate()
 		_note("当前草稿缺少该参考体轨迹，请重新预览")
 
@@ -509,6 +526,8 @@ func _bind(body_id: String, primary_id: String, view: String) -> void:
 	if pilot != body_id:
 		reset()
 		pilot = body_id
+	if engine_thrust==0.:
+		engine_thrust = default_thrust()
 	primary = primary_id
 	view_ref = view
 	show()
@@ -542,7 +561,10 @@ func open(body_id: String, target_id: String, primary_id: String, view: String, 
 	if not quick:
 		library.reset()
 		saved = {"pilot":pilot,"nodes":nodes.duplicate(true),"constraint":constraint.duplicate(true),
+				"burn_mode":burn_mode,"engine_thrust":engine_thrust,
 				"target":target,"port":port_mm_s.duplicate(),"primary":primary,"horizon":horizon}
+		burn_mode = "auto"
+		engine_thrust = 0.
 	_invalidate()
 	handles = null
 	nodes = []
@@ -655,10 +677,14 @@ func request_window() -> void:
 
 func _inspect(cell: Dictionary) -> void:
 	if cell.is_empty():
-		hint.text = "粗估只用于选窗 · 完整预览将复核沿途接触、到达偏差和油耗"
+		hint.text = "红色斜线表示近心点过低 · 可调整出发和到达时间重新选窗"
 		return
 	var summary := "T+ %.2f → %.2f s    航时 %.2f s    %s" % [
 			cell.departure_s,cell.arrival_s,cell.arrival_s-cell.departure_s,CELL_REASON.get(cell.status,"")]
+	if cell.has("periapsis_altitude_m"):
+		summary += "    近心点高度 %.3f km"%(cell.periapsis_altitude_m*.001)
+	if cell.has("surface_clearance_m"):
+		summary += "\n复核地表净空 %.3f km    请改选其他格点"%(cell.surface_clearance_m*.001)
 	if cell.has("delta_v_m_s"):
 		var amounts := PackedStringArray()
 		for node in cell.segments:
@@ -724,6 +750,8 @@ func _adopt() -> bool:
 func _load_saved() -> void:
 	handles = null
 	pilot = saved.pilot
+	burn_mode = saved.burn_mode
+	engine_thrust = saved.engine_thrust
 	horizon = saved.horizon
 	nodes = saved.nodes
 	target = saved.target
@@ -748,12 +776,76 @@ func _restore() -> void:
 
 
 func _new_node(offset: float) -> Dictionary:
+	# Handles always describe the instantaneous reference trajectory.
 	serial += 1
 	while nodes.any(func(n): return n.id == "N%02d" % serial):
 		serial += 1
 	return {"id":"N%02d" % serial,"kind":"impulse","start_s":offset,"duration_s":0.,
 			"isp_s":float(feed.bodies[pilot].get("tags",{}).get("isp_s",300. if feed.scene.is_empty() else 1200.)),"delta_v_m_s":1.,
 			"direction":{"mode":"frame","frame":"RTN","reference_body_id":primary,"vector":[0.,1.,0.]}}
+
+
+func default_thrust() -> float:
+	var value = feed.bodies.get(pilot,{}).get("tags",{}).get("thrust_n")
+	return float(value) if value!=null else 120000.
+
+
+func fit_available() -> bool:
+	return (port_mm_s.is_empty() and not nodes.is_empty() and not library.advanced()
+		and nodes.all(func(n): return n.kind=="impulse")
+		and "auto" in feed.info.get("maneuver_capabilities",{}).get("burn_fit",[]))
+
+
+func fitted() -> bool:
+	return fit_available() and burn_mode!="impulse"
+
+
+func handle_branch() -> String:
+	if not ideal_tracks.is_empty():
+		return "ideal"
+	return "draft" if not draft_tracks.is_empty() else "base"
+
+
+func preview_details() -> String:
+	if burn_fit.is_empty():
+		return details
+	var burn: Dictionary = burn_fit.plan.segments[focus_index]
+	return details+"\n%s    T+%.4f s 点火    持续 %.4f s"%[burn.id,epoch+library.delay+burn.start_s,burn.duration_s]
+
+
+func show_execution_mode() -> void:
+	if not fit_available():
+		if nodes.any(func(n): return n.kind=="impulse"):
+			_write(draft,"按原始节点执行 · 脉冲为瞬时变速",ORANGE)
+		return
+	var line := _row(draft)
+	_write(line,"执行",GRAY)
+	execution_mode = OptionButton.new()
+	var modes := ["auto"]
+	execution_mode.add_item("自动拟合 · 持续点火")
+	if "nose" in feed.info.maneuver_capabilities.burn_fit:
+		modes.append("nose")
+		execution_mode.add_item("手动 · 沿船头点火")
+	modes.append("impulse")
+	execution_mode.add_item("瞬时脉冲 · 开发")
+	execution_mode.select(modes.find(burn_mode))
+	execution_mode.item_selected.connect(func(i):
+		_invalidate()
+		burn_mode = modes[i]
+		_show_draft())
+	line.add_child(_fill(execution_mode))
+	if fitted():
+		if engine_thrust==0.:
+			engine_thrust = default_thrust()
+		_write(line,"推力 N",GRAY)
+		_numeric_input(line,"engine_thrust",engine_thrust,func():
+			_invalidate()
+			engine_thrust = _num("engine_thrust")
+			_note("推力已改变，请重新预览"))
+		var tip := "手柄指定瞬时 Δv。紫色虚线是理想轨道，橙线是持续点火预览。"
+		if burn_mode=="nose":
+			tip = "手柄给出目标与耗油量。按实际船头推进，可在天球转向，航迹会随之改变。"
+		_write(draft,tip,BLUE).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func open_manual(body_id: String, primary_id: String, view: String, pinned := NAN) -> void:
@@ -827,6 +919,7 @@ func _show_draft() -> void:
 				_write(draft,"%s    +%.3f s    %s    %s"%[node.id,node.start_s,node.kind,node.direction.mode])
 			_note(details if not details.is_empty() else "请完整预览并核对全部节点")
 			return
+	show_execution_mode()
 	var bar := _row(draft)
 	node_selector = OptionButton.new()
 	node_selector.fit_to_longest_item = false
@@ -841,8 +934,8 @@ func _show_draft() -> void:
 	var active: Dictionary = nodes[focus_index]
 	if constraint.is_empty():
 		var kind := OptionButton.new()
-		kind.add_item("脉冲")
-		kind.add_item("持续推力")
+		kind.add_item("Δv 手柄")
+		kind.add_item("自定推力曲线")
 		kind.select(1 if active.kind == "burn" else 0)
 		kind.item_selected.connect(_change_kind)
 		bar.add_child(kind)
@@ -887,8 +980,8 @@ func _show_draft() -> void:
 	handles_changed.emit()
 	var jump := _row(draft)
 	_fill(_button(jump,"定位节点",func(): locate_node.emit()))
-	_fill(_button(jump,"点火前",func(): scrub.emit(node_times.get(active.id,feed.clock+library.delay+active.start_s),"left")))
-	_fill(_button(jump,"点火后",func(): scrub.emit(node_times.get(active.id,feed.clock+library.delay+active.start_s),"right")))
+	_fill(_button(jump,"点火前",func(): jump_edge(active,false)))
+	_fill(_button(jump,"关机后" if burn or fitted() else "点火后",func(): jump_edge(active,true)))
 	if not constraint.is_empty():
 		_button(jump,"到达",func(): scrub.emit(constraint.arrival_s,"right"))
 		_button(jump,"最近点",func():
@@ -904,7 +997,16 @@ func _show_draft() -> void:
 		node_labels.append(_write(draft,""))
 		node_labels[i].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_update_summary(i)
-	_note(details if not details.is_empty() else "调整节点后请完整预览 · 所有节点一次提交")
+	_note(preview_details() if not details.is_empty() else "调整节点后请完整预览 · 所有节点一次提交")
+
+
+func jump_edge(active: Dictionary, cutoff: bool) -> void:
+	if fitted() and burn_fit.is_empty():
+		_note("请先预览以计算实际点火和关机时刻")
+		return
+	var physical: Dictionary = active if burn_fit.is_empty() else burn_fit.plan.segments[focus_index]
+	var t: float = feed.clock+library.delay+physical.start_s
+	scrub.emit(t+physical.duration_s if cutoff else t,"right" if cutoff else "left")
 
 
 func _update_summary(index: int) -> void:
@@ -932,6 +1034,18 @@ func _change_kind(index: int) -> void:
 
 
 func _reopen_window() -> void:
+	# Retire only the unedited transfer at the thrust used for this grid.
+	# A manual edit must not disqualify the original Lambert candidate.
+	var changed_engine := burn_mode!="auto" or (engine_thrust>0. and engine_thrust!=default_thrust())
+	if (not changed_engine and not selected_cell.is_empty() and nodes==selected_cell.get("segments")
+			and last_review.get("surface_clearance_m",INF)<=0. and not constraint.is_empty()
+			and horizon==minf(float(feed.info.get("scene",{}).get("coverage_s",INF)),constraint.arrival_s+120.)-window_epoch):
+		selected_cell.status = "surface_review"
+		selected_cell.surface_clearance_m = last_review.surface_clearance_m
+		selected_cell.periapsis_altitude_m = last_review.periapsis_altitude_m
+		selected_cell = {}
+		plot.chosen = {}
+		plot.queue_redraw()
 	_invalidate()
 	handles = null
 	nodes = []
@@ -941,7 +1055,9 @@ func _reopen_window() -> void:
 	draft.hide()
 	confirm_button.get_parent().hide()
 	primary = ShipPicker.primary_for(feed,pilot)
-	if window_basis!=feed.request_basis() or window_epoch!=feed.clock or plot.cells.is_empty():
+	var recheck: bool = changed_engine and plot.cells.any(func(row):
+		return row.any(func(cell): return cell.status=="surface_review"))
+	if recheck or window_basis!=feed.request_basis() or window_epoch!=feed.clock or plot.cells.is_empty():
 		_conditions_changed()
 	else:
 		_refresh_pair()
@@ -1081,6 +1197,15 @@ func request_preview() -> void:
 				return
 		request.constraint = constraint
 	submitted = plan
+	if not port_mm_s.is_empty() and "auto" in feed.info.maneuver_capabilities.get("burn_fit",[]):
+		request.burn_fit = {"mode":"auto","thrust_n":default_thrust()}
+	if fitted():
+		if not is_finite(engine_thrust) or engine_thrust<=0. or nodes.any(func(n): return n.delta_v_m_s<=0.):
+			_note("持续点火需要正推力和非零 Δv")
+			return
+		request.burn_fit = {"mode":burn_mode,"thrust_n":engine_thrust}
+		if burn_mode=="nose":
+			nose_frame = int(feed.frame.frame_sequence)
 	began = Time.get_ticks_msec()
 	preview_id = feed.command("maneuver.preview",request)
 	pending = not preview_id.is_empty()
@@ -1143,11 +1268,16 @@ func _message(packet: Dictionary) -> void:
 				or (generation>=0 and int(packet.get("context_revision",-1))!=generation)):
 			_note("预览与当前草稿不一致，请重试")
 			return
+		burn_fit = result.get("burn_fit",{})
+		if fitted() and (burn_fit.get("mode")!=burn_mode or not burn_fit.has("plan") or not burn_fit.has("ideal")):
+			_note("缺少持续点火结果，请重新预览")
+			return
 		draft_tracks = Sampling.preview_tracks(result)
+		ideal_tracks = Sampling.preview_tracks(burn_fit.get("ideal",{}))
 		if not draft_tracks.has(pilot) or (not view_ref.is_empty() and not draft_tracks.has(view_ref)):
 			_note("缺少所需参考体轨迹，请重新预览")
 			return
-		for node in result.get("nodes",[]):
+		for node in burn_fit.get("ideal",result).get("nodes",[]):
 			if (node.get("body_id")==pilot and node.has("time_s") and node.has("node_id")
 					and node.get("plan_id")==submitted.id and node.get("revision")==submitted.revision):
 				node_times[node.node_id] = node.time_s
@@ -1160,8 +1290,15 @@ func _message(packet: Dictionary) -> void:
 		if feed.scene.is_empty():
 			details = shared_summary(result)
 		else:
-			details = "%s   脉冲 Δv %.4f m/s   预计耗油 %.4f kg" % [pilot,report.get("delta_v_m_s",0.),report.get("fuel_kg",0.)]
+			details = "%s   预计耗油 %.4f kg" % [pilot,report.get("fuel_kg",0.)]
+			if burn_fit.is_empty() and report.get("delta_v_m_s",0.)>0.:
+				details += "   脉冲 Δv %.4f m/s"%report.delta_v_m_s
+		if not burn_fit.is_empty():
+			details += "\n目标 Δv %.4f m/s    推力累计 %.4f m/s"%[burn_fit.target_delta_v_m_s,burn_fit.delivered_delta_v_m_s]
+			details += "\nT+%.3f s    拟合偏差 %.4f m    %.6f m/s"%[burn_fit.comparison_s,burn_fit.position_error_m,burn_fit.velocity_error_m_s]
 		if report.has("clearance_m"):
+			if report.has("periapsis_altitude_m"):
+				details += "\n近心点高度 %.3f km    预览最低高度 %.3f km"%[report.periapsis_altitude_m*.001,report.min_altitude_m*.001]
 			details += "\n位置误差 %.3f m   到达相对速度 %.5f m/s   最小净距 %.3f m" % [report.position_error_m,report.arrival_speed_m_s,report.clearance_m]
 			details += "\n最近点 T+ %.3f s" % report.closest_s
 			if report.speed_error_m_s != null:
@@ -1172,7 +1309,7 @@ func _message(packet: Dictionary) -> void:
 			details += "\nJolt 预计首次接触 T+ %.4f s" % report.contact.time_s
 		if report.get("failures",[]).size() > 0:
 			details += "\n"+" · ".join(report.failures)
-		_note(details)
+		_note(preview_details())
 		token = packet.preview_token if packet.get("preview_token") is String else ""
 		confirm_button.disabled = token.is_empty()
 	elif id == commit_id:
@@ -1199,6 +1336,16 @@ func ask_confirm() -> void:
 		return
 	expected = token
 	var lines := PackedStringArray([details])
+	if not burn_fit.is_empty():
+		lines.append("自动拟合 · 按以下推力计划执行" if burn_fit.mode=="auto" else "手动点火 · 按实际船头推进，转向会改变航迹")
+		for segment in burn_fit.plan.segments:
+			var start: float = epoch+library.delay+segment.start_s
+			lines.append("%s    T+%.6f → %.6f s    %.6f s    %s N"%[segment.id,start,start+segment.duration_s,
+				segment.duration_s,String.num(segment.thrust_curve[0].thrust_n)])
+			if burn_fit.mode=="auto":
+				lines.append("惯性方向 %s    比冲 %s s"%[str(segment.direction.vector),String.num(segment.isp_s)])
+		if port_mm_s.is_empty():
+			lines.append("手柄目标 · 理想瞬时变速")
 	if not constraint.is_empty():
 		lines.append("本船 %s    →    目标 %s     到达 T+ %.3f s" % [pilot,target,constraint.arrival_s])
 	if not port_mm_s.is_empty():
@@ -1214,7 +1361,7 @@ func ask_confirm() -> void:
 				lines.append(describe(node,epoch+library.delay)+"  "+str(node.direction.vector))
 	confirmation.text = "\n".join(lines)
 	confirmation.scroll_vertical = 0
-	dialog.popup_centered_clamped(Vector2i(700,530 if library.advanced() else 280))
+	dialog.popup_centered_clamped(Vector2i(700,530 if library.advanced() or not burn_fit.is_empty() else 280))
 
 
 func confirm() -> void:

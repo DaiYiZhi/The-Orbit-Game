@@ -30,6 +30,7 @@ class Session:
         self.bodies = sorted(body for body, execution in flight.executions.items()
                              if execution.status in STATUS[:2] or body in flight.replacements)
         self.watched = set(self.bodies)
+        self._balances = (ct.c_double*len(self.bodies))() if len(self.bodies) >= 64 else None
         self.slots = {body: i for i, body in enumerate(self.bodies)}
         self.pending = {}
         self.meters = flight.units.meters_per_unit
@@ -85,6 +86,15 @@ class Session:
     def _accept(self, f, batch, left, reason=None):
         self.next = batch.next
         self.synced = float(f.sim.t)
+        # A synchronized fleet can have thousands of identical *kinds* of
+        # updates, with different fuel values. Keep all transitions on the
+        # ordinary path, including any revision, failure or partial batch.
+        if (self._balances is not None and not self.initial and not batch.event and not batch.force_changed
+                and batch.change_count == len(self.bodies) and not batch.node_count
+                and self.core.lib.cde2_fc_session_balances(ct.byref(f.sim), self._balances, len(self.bodies)) == 1):
+            for key, balance in zip(self.bodies, self._balances[:], strict=True):
+                f.crafts[key].fuel_mass_kg = balance
+            return
         # A change describes a committed transition, including balance at
         # cutoff. Intermediate IAS15 stages never surface here.
         for i in range(batch.change_count):
@@ -129,7 +139,9 @@ class Session:
                                tuple(row.direction), basis, refs)
                 if segment.kind == "impulse":
                     execution.applied.add(segment.id)
-            del f.nodes[:-2048]
+            # Never truncate the current ignition batch before FlightPlanner
+            # can emit its events, even for custom levels with >2048 engines.
+            del f.nodes[:-max(2048, batch.node_count)]
         del f.history[:-256]
         if self.initial or batch.force_changed:
             # Read-only descriptors for grouped workspaces and display telemetry.

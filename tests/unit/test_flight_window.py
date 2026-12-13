@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cde2.game import godot_binary
-from cde2.game.flight_window import boundary, lambert, sample_preview, scan_rows
+from cde2.game.flight_window import boundary, lambert, periapsis_altitude, sample_preview, scan_rows
 from cde2.game.flight_review import closest
 
 
@@ -37,7 +37,7 @@ def test_quarter_orbit_transfer_and_missing_coverage():
     spec = dict(body_id="a",target_body_id="b",reference_body_id="earth",arrivals_s=[dt,dt+1],
                 departures_s=[0.,dt],clearance_m=100.,relative_velocity_m_s=[0.,0.,0.], budget_m_s=0.,
                 position_tolerance_m=1.,speed_tolerance_m_s=.1)
-    physical = dict(mu=mu,radius=10.,mass=10.,fuel=8.,isp=1200.)
+    physical = dict(mu=mu,radius=10.,primary_radius=6371000.,ship_extent=5.,mass=10.,fuel=8.,isp=1200.)
     grid = list(scan_rows(p,spec,physical))
     assert grid[0][0]["status"] == "budget"
     assert len(grid[0][0]["segments"]) == 2
@@ -45,6 +45,25 @@ def test_quarter_orbit_transfer_and_missing_coverage():
     assert grid[1][0]["status"] == "coverage"
     spec.update(relative_velocity_m_s=None,budget_m_s=12000.)
     assert len(next(scan_rows(p,spec,physical))[0]["segments"]) == 1
+    # Both endpoints are in space. A short transfer cuts through the primary.
+    p["times_s"][1] = spec["arrivals_s"][0] = dt*.65
+    blocked = next(scan_rows(p,spec,physical))[0]
+    assert blocked["status"] == "surface" and blocked["periapsis_altitude_m"] < 0.
+    assert "segments" not in blocked
+    # A circular transfer followed by a near-stationary terminal state is unsafe too.
+    p["times_s"][1] = spec["arrivals_s"][0] = dt
+    spec["relative_velocity_m_s"] = [v, 0., 0.]
+    assert next(scan_rows(p,spec,physical))[0]["status"] == "surface"
+
+
+def test_periapsis_is_relative_to_the_surface_for_all_conics():
+    r, radius, mu = 7000000., 6371000., 3.986004418e14
+    v = math.sqrt(mu/r)
+    for speed in (v, math.sqrt(2.)*v, 2.*v):
+        assert periapsis_altitude([0.,r,0.],[speed,0.,0.],mu,radius) == pytest.approx(r-radius)
+    assert periapsis_altitude([0.,r,0.],[0.,-v,0.],mu,radius) == -radius
+    grazing = math.sqrt(2*mu*(radius+3.)/(r*(r+radius+3.)))
+    assert periapsis_altitude([0.,r,0.],[grazing,0.,0.],mu,radius) == pytest.approx(3.)
 
 
 @pytest.mark.parametrize("terminal", [None, [0., 0., 0.]])

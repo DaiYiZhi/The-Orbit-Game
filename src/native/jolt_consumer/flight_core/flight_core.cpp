@@ -290,10 +290,27 @@ void forces(reb_simulation* sim) noexcept {
 bool owned_forces(const reb_simulation* sim) noexcept {
     return !sim->additional_forces || sim->additional_forces==forces || sim->additional_forces==detailed_forces;
 }
+bool needs_stage_velocities(const reb_simulation& sim,const Context& ctx) noexcept {
+    if (!ctx.rail || ctx.after) return true;
+    if (ctx.burns.empty()) return false;
+    // Restrict the burn shortcut to ordinary, owned Rail IAS15 dynamics.
+    // GLOBAL reads the last stage velocity to skip slowly varying particles.
+    const auto mode=sim.ri_ias15.adaptive_mode;
+    if (sim.integrator!=reb_simulation::REB_INTEGRATOR_IAS15 ||
+        sim.gravity!=reb_simulation::REB_GRAVITY_NONE || sim.G!=0 ||
+        sim.collision!=reb_simulation::REB_COLLISION_NONE || sim.N_var || sim.N_odes || sim.calculate_megno ||
+        sim.heartbeat || sim.pre_timestep_modifications || sim.post_timestep_modifications ||
+        (mode!=reb_integrator_ias15::REB_IAS15_PRS23 && mode!=reb_integrator_ias15::REB_IAS15_INDIVIDUAL &&
+         mode!=reb_integrator_ias15::REB_IAS15_AARSETH85)) return true;
+    // Rail and differential gravity read positions. Inertial curves and fuel
+    // depend on time, fixed target points on position. Any RTN/VNB frame
+    // requires current velocities for both the craft and its reference.
+    return std::any_of(ctx.burns.begin(),ctx.burns.end(),
+                       [](const Burn& b){ return b.segment->data.frame!=0; });
+}
 void select_forces(reb_simulation* sim,const Context& ctx) noexcept {
-    // Rail gravity (including the differential pair) reads position only.
     // Re-evaluate at every bind, force transition and transaction restoration.
-    sim->force_is_velocity_dependent=!ctx.rail || ctx.after || !ctx.burns.empty();
+    sim->force_is_velocity_dependent=needs_stage_velocities(*sim,ctx);
     sim->additional_forces=ctx.force_lanes>1 || ctx.force_specialization || ctx.diagnostics || ctx.pair.active() ? detailed_forces : forces;
 }
 }
@@ -681,7 +698,7 @@ int cde2_fc_burns(reb_simulation* sim,const FCBurnInput* inputs,size_t count) {
         if (ctx->force_specialization) prepared=prepare_burns(*ctx,burns);
         ctx->burns.swap(burns);
         ctx->prepared_burns.swap(prepared);
-        sim->force_is_velocity_dependent=!ctx->rail || ctx->after || count;
+        sim->force_is_velocity_dependent=needs_stage_velocities(*sim,*ctx);
         return 0;
     } catch (...) { return 3; }
 }

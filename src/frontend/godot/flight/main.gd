@@ -31,7 +31,7 @@ var quick_button: Button
 var manual_button: Button
 var stack := VBoxContainer.new()
 var side: PanelContainer
-var nav: HBoxContainer
+var nav: PanelContainer
 var create_button: Button
 var pause_menu := AcceptDialog.new()
 var local_buttons := []
@@ -126,20 +126,31 @@ func _ready() -> void:
 	var content := row(stack,8)
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	field.model = model
+	field.set_under_panels(not reduced_transparency)
+	transparency_changed.connect(func(reduced): field.set_under_panels(not reduced))
 	content.add_child(expand(field))
 	field.planner = planner
 	field.edited.connect(field_edited)
 	field.picked.connect(func(id): action("select",id))
 	field.actions.connect(roster.popup_actions)
 	field.cursor_changed.connect(cursor_changed)
-	nav = row(field)
+	nav = surface(field,4)
+	nav.z_index = 1
 	nav.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	nav.offset_left = -151
-	nav.offset_top = 158
-	nav.offset_right = -14
-	nav.offset_bottom = 188
-	expand(button(nav,"全景 H",func(): travel("all")))
-	expand(button(nav,"定位 F",field.locate))
+	nav.custom_minimum_size.x = 145.
+	nav.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	nav.offset_left = -155
+	nav.offset_right = -10
+	nav.offset_top = 154
+	nav.offset_bottom = 154
+	var navigation := VBoxContainer.new()
+	nav.add_child(navigation)
+	var views := row(navigation,4)
+	expand(button(views,"全景 H",func(): travel("all")))
+	expand(button(views,"定位 F",field.locate))
+	navigation.add_child(field.guide_switch)
+	field.guide_switch.visibility_changed.connect(nav.reset_size)
+	nav.reset_size()
 	toast = label(field,"",AMBER,14)
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -191,6 +202,9 @@ func _ready() -> void:
 	read_line.offset_top = 42.
 	read_line.clip_text = true
 	read_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Keep the HUD out of the map captured by frosted panes.
+	for control in [role_line,read_line,toast,sky.readout,field.cube]:
+		control.z_index = 1
 	for reading in [role_line,read_line]:
 		reading.add_theme_constant_override("outline_size",5)
 		reading.add_theme_color_override("font_outline_color",INK)
@@ -278,7 +292,7 @@ func enter(id: String, run_trial := false, shared_port := 0) -> void:
 	return_menu()
 	var scene: Dictionary = menu.lookup(id)
 	if run_trial and not scene.has("benchmark"):
-		menu.result.text = "未找到指定的交会基准。"
+		menu.result.text = "未找到指定的基准。"
 		return
 	menu.result.text = model.begin_session(id,scene,shared_port)
 	if not menu.result.text.is_empty():
@@ -354,6 +368,11 @@ func settings() -> void:
 		toggle.button_pressed = field.get(key)
 		toggle.toggled.connect(func(v): field.set(key,v); field.refresh())
 		body.add_child(toggle)
+	var solid := CheckButton.new()
+	solid.text = "减少透明效果"
+	solid.button_pressed = reduced_transparency
+	solid.toggled.connect(func(enabled): reduced_transparency = enabled)
+	body.add_child(solid)
 	var r := row(body)
 	expand(label(r,"镜头灵敏度"))
 	spin(r,"sensitivity",field.sensitivity,.2,3,.1,func(x): field.sensitivity=x)
@@ -366,7 +385,7 @@ func settings() -> void:
 	label(body,"随分辨率自动调整，小窗口优先容纳完整操作栏。",DIM,12)
 	box.confirmed.connect(box.queue_free)
 	box.canceled.connect(box.queue_free)
-	box.popup_centered(Vector2i(340,240))
+	box.popup_centered(Vector2i(340,280))
 
 
 func notify(value: String) -> void:
@@ -676,6 +695,7 @@ func node_edited() -> void:
 func draft_changed(paths: Dictionary,nodes: Array) -> void:
 	field.node_hits.clear()
 	model.review.draft = paths
+	model.review.ideal = planner.ideal_tracks
 	model.review.nodes = nodes
 	model.refresh_track()
 	field.refresh()

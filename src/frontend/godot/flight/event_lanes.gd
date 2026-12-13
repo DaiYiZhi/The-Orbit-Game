@@ -17,6 +17,10 @@ var moved := false
 
 func setup(parent) -> void:
 	ui = parent
+	var backdrop: PanelContainer = ui.surface(self,0)
+	backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	backdrop.show_behind_parent = true
+	backdrop.mouse_filter = MOUSE_FILTER_IGNORE
 	custom_minimum_size.y = 101.
 	tooltip_text = "拖动当前节点调整时间 · 点记录回看 · 点未来时间预览"
 	visibility_changed.connect(func():
@@ -60,8 +64,6 @@ func _draw() -> void:
 			start = minf(start,time)
 			stop = maxf(stop,time)
 	items.clear()
-	draw_rect(Rect2(Vector2.ZERO,size),ui.PANEL)
-	draw_line(Vector2.ZERO,Vector2(size.x,0.),ui.EDGE)
 	var font := get_theme_default_font()
 	for i in 4:
 		var y := ROW*(i+.7)
@@ -113,7 +115,7 @@ func _gui_input(e: InputEvent) -> void:
 			elif e.button_index==MOUSE_BUTTON_LEFT and not e.pressed:
 				finish(false)
 				if not moved:
-					ui.timeline.pin(ui.feed.clock+ui.planner.library.delay+initial,"left","draft" if ui.model.review.draft else "base")
+					ui.timeline.pin(ui.feed.clock+ui.planner.library.delay+initial,"left",ui.planner.handle_branch())
 		return
 	if not e is InputEventMouseButton or e.button_index!=MOUSE_BUTTON_LEFT or not e.pressed:
 		return
@@ -132,4 +134,7 @@ func _gui_input(e: InputEvent) -> void:
 		pressed = e.position
 		moved = false
 	elif not hit.is_empty() or (e.position.x>=LEFT and e.position.x<=size.x-RIGHT and stamp(e.position.x)>=ui.feed.clock):
-		ui.timeline.pin(hit.get("t",stamp(e.position.x)),"left","draft" if ui.model.review.draft else "base")
+		var branch: String = "draft" if ui.model.review.draft else "base"
+		if not hit.is_empty() and ui.planner.visible:
+			branch = ui.planner.handle_branch()
+		ui.timeline.pin(hit.get("t",stamp(e.position.x)),"left",branch)

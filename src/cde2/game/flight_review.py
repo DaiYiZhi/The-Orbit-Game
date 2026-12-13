@@ -8,7 +8,7 @@ import numpy as np
 
 from cde2.maneuvers.dynamics import PAIR_DELTA
 from cde2.maneuvers.model import number, vec
-from .flight_window import boundary, sample_pair_preview, sample_preview
+from .flight_window import boundary, minimum_periapsis, sample_pair_preview, sample_preview
 from .native_review import ReviewGrid, chords, closest
 
 
@@ -89,6 +89,65 @@ def _trim(preview, t):
     preview.pop("final_states", None)
 
 
+def _branch_periapsis(branch, epochs, player, primary, mu, radius):
+    """Use exact right limits for the entire plan, including coincident nodes."""
+    times = branch["times_s"]
+    # sample_preview selects the first matching event. Index these once instead
+    # of rescanning all events for both bodies at every cutoff.
+    right = {}
+    for event in branch.get("trajectory_events", ()):
+        right.setdefault(event["time_s"], event["right"])
+    rows = []
+    for t in dict.fromkeys(epochs):
+        if not times or not times[0] <= t <= times[-1]:
+            raise ValueError("缺少主星相对轨迹，无法核对近心点")
+        side = right.get(t)
+        if side is not None and player in side and primary in side:
+            rows.append((side[player], side[primary]))
+            continue
+        # Older previews can omit an event or retain only some columns.
+        ship = sample_preview(branch, player, t, "right")
+        ref = sample_preview(branch, primary, t, "right")
+        if not ship or not ref or len(ship) != 6 or len(ref) != 6:
+            raise ValueError("缺少主星相对轨迹，无法核对近心点")
+        rows.append(((ship[:3], ship[3:]), (ref[:3], ref[3:])))
+    return minimum_periapsis(rows, mu, radius)
+
+
+def _window_clearance(world, preview, command, report, times, primary_path):
+    """Recheck edited handles and the fitted burns before issuing a token.
+
+    The pericentre is an orbital planning constraint. Only Jolt sweeps can
+    report contact. A burn can dip below the surface between two safe coasts.
+    """
+    player = command["body_id"]
+    ship = world.bodies[player]
+    primary = ship["primary"]
+    center = world.bodies[primary]
+    radius, mu = center["radius"], center["mu"]
+
+    epoch = command["effective_time_s"]
+    cutoffs = [epoch+(s["start_s"]+s["duration_s"]) for s in command["plan"]["segments"]]
+    peri = _branch_periapsis(preview, cutoffs, player, primary, mu, radius)
+    minimum, _ = closest(primary_path, times, times[0], times[-1])
+    report.update(primary_body_id=primary, periapsis_altitude_m=peri, min_altitude_m=minimum-radius)
+    limiting = min(peri, minimum-radius)
+    if limiting <= ship["extent"]:
+        report["failures"].append("执行轨道近心点或沿途地表净空不足")
+    if fit := preview.get("burn_fit"):
+        ideal = fit["ideal"]
+        expected = _branch_periapsis(ideal, (n["time_s"] for n in ideal["nodes"]), player, primary, mu, radius)
+        report["ideal_periapsis_altitude_m"] = expected
+        ideal_grid = ReviewGrid(ideal)
+        ideal_times = ideal_grid.times
+        path = ideal_grid.curves(player)-ideal_grid.curves(primary)
+        ideal_minimum, _ = closest(path, ideal_times, ideal_times[0], ideal_times[-1])
+        limiting = min(limiting, expected, ideal_minimum-radius)
+        if min(expected, ideal_minimum-radius) <= ship["extent"]:
+            report["failures"].append("手柄轨道近心点或沿途地表净空不足")
+    report["surface_clearance_m"] = limiting-ship["extent"]
+
+
 def review(world, preview, command):
     player = command["body_id"]
     plan = command["plan"]
@@ -114,6 +173,8 @@ def review(world, preview, command):
     own = grid.curves(player)
     pair = preview.get("pair_delta", {}).get("ids", ())
     pair_curves = None
+    primary = world.bodies[player]["primary"] if "mode" in constraint else None
+    primary_path = None
     for body, item in world.bodies.items():
         if body == player or (participants is not None and body not in preview["tracks_m"]):
             continue
@@ -128,6 +189,8 @@ def review(world, preview, command):
         radius = world.bodies[player]["radius"]+item["radius"]
         if body == target:
             pair_curves, target_radius = relative, radius
+        if body == primary:
+            primary_path = relative
         # Only Jolt may report a hit. Pad the broad phase for local port shapes.
         bound = sum(world.bodies[b].get("extent", world.bodies[b]["radius"]) for b in (player, body))+.01
         until = report["contact"]["time_s"] if report["contact"] else None
@@ -137,6 +200,10 @@ def review(world, preview, command):
     hit = report["contact"]
     failures = report["failures"]
     if constraint:
+        if "mode" in constraint:
+            if primary_path is None:
+                raise ValueError("缺少主星相对轨迹，无法核对近心点")
+            _window_clearance(world, preview, command, report, times, primary_path)
         if pair_curves is None:
             raise ValueError("比较对象不在本次预览中")
         arrival = number(constraint["arrival_s"], "arrival_s")

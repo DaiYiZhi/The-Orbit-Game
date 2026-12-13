@@ -515,6 +515,9 @@ func _review(data: Dictionary) -> void:
 	if data.has("dv_m_s"):
 		text += "节点 %s    T+%.3f s    参考体 %s\n"%[data.node_id,data.t_s,data.reference_body_id]
 		text += "RTN Δv  %s m/s    比冲 %.2f s\n"%[_values(data.dv_m_s),data.isp_s]
+		if data.has("ignition_s"):
+			text += "自动拟合    T+%.5f s 点火    %.3f N × %.5f s\n"%[data.ignition_s,data.thrust_n,data.duration_s]
+			text += "拟合偏差 %.5f m    %.6f m/s\n"%[data.position_error_m,data.velocity_error_m_s]
 		text += "预计耗油 %s kg\n确认后提交整份机动计划。"%_number(data.fuel_used_kg)
 	else:
 		text += "场景惯性系   "+("指向 "+_values(data.direction) if data.has("direction") else "四元数 "+_values(data.q))

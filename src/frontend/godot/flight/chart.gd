@@ -26,6 +26,7 @@ var eye := Vector3.ZERO
 var pivot := Vector3.ZERO
 var view := Basis.IDENTITY
 var pixels := 1.0
+var under_panels := false
 var span := 1.0
 var self_point := Vector3.ZERO
 var other_point := Vector3.ZERO
@@ -189,6 +190,12 @@ func camera_position(point: Vector3) -> Vector3:
 	return (point-pivot)*unit_scale - eye
 
 
+func render_bounds() -> Rect2:
+	if under_panels:
+		return Rect2(-global_position,get_viewport_rect().size)
+	return super()
+
+
 func screen_point(p: Vector3) -> Vector2:
 	var q := view.transposed()*p
 	if q.z>=-.05:
@@ -241,13 +248,13 @@ func track_anchor(q: Vector3) -> Vector2:
 
 
 func sample_point(id: String, time: float, edge: String, branch: String) -> Vector3:
-	var draft := branch=="draft"
+	var draft := branch in ["draft","ideal"]
 	if model.plot.active():
 		var q: PackedFloat64Array = model.plot.sample(model,id,time,edge,branch)
 		if q.size()<3:
 			return Vector3.INF
 		return track_position(Vector3(q[0],q[1],q[2]))
-	var sample := Sampling.relative(model.review.draft if draft else model.feed.tracks,id,model.reference,time,edge,
+	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch),id,model.reference,time,edge,
 			1. if draft else model.feed.scale,model.feed.inertial_shift)
 	if sample.is_empty():
 		return Vector3.INF
@@ -335,7 +342,7 @@ func place_spheres() -> void:
 		var item: Dictionary = worlds[key]
 		var p := camera_position(item.p)
 		var q := screen_point(p)
-		if not Rect2(Vector2.ZERO,size).grow(12).has_point(q) or not visible_point(p,key):
+		if not render_rect.grow(12).has_point(q) or not visible_point(p,key):
 			continue
 		var r := float(item.r)*unit_scale*pixels/maxf(.01,-p.dot(view.z))
 		if r < size.y*.54:
@@ -466,7 +473,16 @@ func draw_paths() -> void:
 				dashed = group.id==model.pilot and group.branch=="base" and model.review.draft.has(group.id)
 				if group.id==model.pilot and group.branch=="base":
 					col = Color("#c0c7ce") if dashed else Color("#ffb483")
-			path(vertices,Vector3.ZERO,col,dashed,2.1 if group.id in [model.pilot,model.selected,model.partner] else 1.15,group.branch=="history")
+			var width := 2.1 if group.id in [model.pilot,model.selected,model.partner] else 1.15
+			if group.branch=="ideal":
+				# A close fit can put both curves in the same screen pixel.
+				# Leave a dashed rim around the solid engine prediction.
+				width = 4.5
+				col = Color("#cda4ff")
+				dashed = true
+			elif group.branch=="draft" and not model.review.ideal.is_empty():
+				dashed = false
+			path(vertices,Vector3.ZERO,col,dashed,width,group.branch=="history")
 			if group.branch!="history":
 				pick_paths.append(part)
 	if drawing:
@@ -481,7 +497,7 @@ func vessel(node: Node3D, key: String, title: String, p: Vector3, attitude: Basi
 	node.visible = px>=1.5 and at.length()<FAR_LAYER and at.dot(view.z)<r
 	if node.visible:
 		place(node,attitude,at,r)
-	if Rect2(Vector2.ZERO,size).grow(10).has_point(q) and visible_point(at):
+	if render_rect.grow(10).has_point(q) and visible_point(at):
 		labels[key] = {"pos":q,"name":title,"radius":px,"ship":true}
 
 
@@ -526,13 +542,18 @@ func place_ships() -> void:
 		var q := half_size+Vector2(v.x,-v.y)*pixels/(-v.z)
 		var r: float = radii[key]
 		var px := r*unit_scale*pixels/(-v.z)
-		if not viewport_rect.grow(minf(px+6,size.y)).has_point(q) or not visible_point(at):
+		var extent := minf(px+6,size.y)
+		if not render_rect.grow(extent).has_point(q) or not visible_point(at):
 			continue
 		var known: bool = not model.attitude(key).is_empty() if replay else attitudes.has(key)
 		# Preserve every visible ID for picking. The overlay batches small
 		# markers and limits text independently from the 3D instance budget.
 		labels[key] = {"pos":q,"name":names[key],"radius":px if known else 0.,"ship":true}
 		if not known or px<1.5 or at.length()>=FAR_LAYER:
+			continue
+		# Keep the mesh budget available for ships in the clear part of the map.
+		if key!=selected and key!=model.partner and not viewport_rect.grow(extent).has_point(q):
+			labels[key].radius = 0.
 			continue
 		var node: Node3D
 		if key==selected:
@@ -554,8 +575,9 @@ func place_ships() -> void:
 
 
 func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: String, port_zoom: float) -> void:
-	if size.y<1:
+	if size.x<1 or size.y<1:
 		return
+	sync_resolution()
 	model = state
 	view = axes
 	span = height_m
@@ -563,7 +585,6 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 	unit_scale = UNIT/span
 	pixels = size.y*DIST/UNIT
 	eye = view.z*DIST - (view.x*pan.x-view.y*pan.y)*(UNIT/size.y)
-	camera.set_perspective(FOV,.2,4200.0)
 	camera.transform = Transform3D(view,Vector3.ZERO)
 	labels.clear()
 	if model.live:
@@ -576,14 +597,18 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 		var ratio := minf(1.0,span/2.5)
 		unit_scale *= ratio
 		pixels /= ratio
-		camera.set_frustum(.2*UNIT*ratio/DIST,Vector2.ZERO,.2,4200.0)
 	if port:
 		unit_scale = UNIT/3.0
 		pivot = self_point
 		eye = -view.z*(ARM-1.4)*unit_scale
 		var port_fov := clampf(64.0/port_zoom,12,105)
-		camera.fov = port_fov
 		pixels = size.y*.5/tan(deg_to_rad(port_fov*.5))
+	# Extend the same lens under the HUD. Offset the near plane so the
+	# optical axis still passes through the centre used by screen_point(),
+	# picking and the sky grid, including with asymmetric drawers.
+	var near_plane := .2
+	var shift := (render_rect.get_center()-size*.5)*Vector2(1.,-1.)
+	camera.set_frustum(render_rect.size.y*near_plane/pixels,shift*near_plane/pixels,near_plane,4200.)
 	clear_surfaces()
 	place_spheres()
 	guides.present(self)

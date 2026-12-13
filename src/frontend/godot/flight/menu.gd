@@ -10,30 +10,13 @@ var detail := VBoxContainer.new()
 var result: Label
 var trial: Button
 var start: Button
-var limb := GradientTexture2D.new()
-
-
-func _ready() -> void:
-	# A soft atmospheric edge behind the wireframe. Keep the sharp lines
-	# separate so they are rasterized at the current window resolution.
-	var light := Gradient.new()
-	light.colors = PackedColorArray([Color("#070b11"),Color("#0d151f"),Color("#1c2b3a"),
-			Color("#435d73"),Color("#25384a"),Color("#111c28"),Color("#06090e")])
-	light.offsets = PackedFloat32Array([0.,.68,.785,.80,.817,.89,1.])
-	limb.fill = GradientTexture2D.FILL_RADIAL
-	limb.fill_from = Vector2(.5,.5)
-	limb.fill_to = Vector2(1.,.5)
-	limb.width = 1024
-	limb.height = 1024
-	limb.gradient = light
 
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,size),Color("#06090e"))
 	var horizon := size*Vector2(1.06,1.75)
 	var radius := size.y*1.43
-	var half := Vector2.ONE*radius*1.25
-	draw_texture_rect(limb,Rect2(horizon-half,half*2.),false)
+	draw_circle(horizon,radius,Color("#0d131b"),true,-1.,true)
 	var stars := RandomNumberGenerator.new()
 	stars.seed = 421
 	for i in int(size.x*size.y/7100.):
@@ -136,7 +119,7 @@ func setup(parent) -> void:
 		warning.clip_text = true
 		warning.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		warning.tooltip_text = errors
-	var panel = ui.surface(main,26,ui.PANEL,true)
+	var panel = ui.surface(main,26,true)
 	ui.expand(panel)
 	panel.add_child(detail_scroll)
 	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -207,12 +190,15 @@ func choose(i: int) -> void:
 		chart.draw.connect(func(): histogram(chart,data))
 	if trial.visible:
 		var plan: Dictionary = scene.benchmark
+		var fleet_burn: bool = plan.get("kind")=="fleet_burn"
+		trial.text = "    预览全队点火    " if fleet_burn else "    预览交会基准    "
 		var route := PackedStringArray()
 		for shot in plan.camera:
 			route.append(shot.label)
 		var path = ui.label(detail,"%s 秒  /  %s"%[String.num(plan.stop_s)," → ".join(route)],ui.AMBER,16)
 		path.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var tip = ui.label(detail,"确认后以 1× 运行，记录帧间隔、物理耗时和锁定结果。Esc 可退出。",ui.DIM,15)
+		var tip = ui.label(detail,"确认后以 1× 运行，记录帧间隔、物理耗时和%s。Esc 可退出。"%(
+			"全队耗油" if fleet_burn else "锁定结果"),ui.DIM,15)
 		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ui.divider(detail)
 	ui.label(detail,"场景目标",ui.TEXT,21)

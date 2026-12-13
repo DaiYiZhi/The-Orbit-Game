@@ -359,6 +359,7 @@ func on_state() -> void:
 		return
 	if feed.frame.get("origin_changed",false):
 		review.draft = {}
+		review.ideal = {}
 		review.nodes = []
 		review.current()
 		forecast_dirty = true
@@ -403,7 +404,8 @@ func on_message(p: Dictionary) -> void:
 		if event.kind!="point":
 			notice.emit(str(event.get("reason","已锁定" if event.kind=="locked" else event.kind))+"   "+", ".join(event.get("bodies",[])))
 	if kind in ["flight.event","maneuver_event","sim_core_events","runtime_seek","add_body_result","future_settings"]:
-		events.push_front("%.2f s   %s" % [feed.clock, str(p.get("event",p.get("events",kind))).left(130)])
+		var stamp: float = p.event.get("time_s",feed.clock) if kind=="flight.event" else feed.clock
+		events.push_front("%.2f s   %s" % [stamp, str(p.get("event",p.get("events",kind))).left(130)])
 		events.resize(mini(events.size(),35))
 	if kind in ["sim_core_ack","runtime_timing","command_ack","add_body_result","future_settings","body_visuals"] and p.get("ok",true) == false:
 		notice.emit(str(p.get("error","请求未生效")))

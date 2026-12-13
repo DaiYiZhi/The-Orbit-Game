@@ -6,6 +6,7 @@ var ui
 var feed
 var level := {}
 var plan := {}
+var fleet_burn := false
 var state := "idle"
 var result := {}
 var dialog := ConfirmationDialog.new()
@@ -38,7 +39,7 @@ func setup(parent) -> void:
 	feed = ui.feed
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	badge = ui.surface(self,9,Color("#101a20f4"))
+	badge = ui.surface(self,9)
 	badge.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	badge.offset_left = -258
 	badge.offset_right = 258
@@ -65,10 +66,8 @@ func setup(parent) -> void:
 	content = VBoxContainer.new()
 	content.custom_minimum_size.x = 630.
 	content.add_theme_constant_override("separation",10)
-	ui.surface(card,23).add_child(content)
+	ui.surface(card,23,true).add_child(content)
 	add_child(dialog)
-	dialog.title = "交会基准   /   确认机动与锁定授权"
-	dialog.ok_button_text = "确认机动并允许锁定"
 	dialog.cancel_button_text = "取消"
 	details.custom_minimum_size = Vector2(510,232)
 	details.selection_enabled = true
@@ -84,6 +83,7 @@ func reset() -> void:
 	state = "idle"
 	level = {}
 	plan = {}
+	fleet_burn = false
 	result = {}
 	request = ""
 	token = ""
@@ -100,12 +100,15 @@ func reset() -> void:
 func begin(scene: Dictionary) -> void:
 	level = scene
 	plan = level.benchmark
+	fleet_burn = plan.get("kind")=="fleet_burn"
+	dialog.title = "持续燃烧   /   核对全队机动" if fleet_burn else "交会基准   /   确认机动与锁定授权"
+	dialog.ok_button_text = "确认全队点火" if fleet_burn else "确认机动并允许锁定"
 	show()
 	card.get_parent().hide()
 	badge.show()
 	progress.max_value = plan.stop_s
 	progress.value = 0
-	caption.text = "%d 艘    /    准备轨道与双船状态…      Esc 退出"%level.count
+	caption.text = "%d 艘    /    准备轨道与船队状态…      Esc 退出"%level.count
 	state = "waiting"
 	started = Time.get_ticks_msec()
 	selected_at = started
@@ -113,6 +116,12 @@ func begin(scene: Dictionary) -> void:
 
 func burn_lines() -> PackedStringArray:
 	var lines := PackedStringArray()
+	if fleet_burn:
+		var b: Dictionary = plan.burn
+		lines.append("T+%s s    %d 艘同时点火"%[String.num(b.at_s),level.count])
+		lines.append("每艘 %s N    顺轨推进 %s s"%[String.num(b.thrust_n),String.num(b.duration_s)])
+		lines.append("T+%s s    全队关机"%String.num(b.at_s+b.duration_s))
+		return lines
 	for burn in plan.burns:
 		var line := "T+%s s    %s"%[String.num(burn.at_s),burn.label]
 		if burn.id==plan.arm_after:
@@ -140,10 +149,24 @@ func receive(p: Dictionary) -> void:
 	preview_ms = Time.get_ticks_msec()-started
 	var review: Dictionary = p.get("review",{})
 	token = str(p.get("preview_token",""))
-	if token.is_empty() or not review.get("contact") or not feed.matches_preview(p.get("preview",{})):
+	var valid: bool = review.get("completed_ships")==level.count if fleet_burn else review.get("contact") is Dictionary
+	if token.is_empty() or not valid or not feed.matches_preview(p.get("preview",{})):
 		fail("预览未通过接触检查，或初始状态已变化。"+str(review.get("failures",[])))
 		return
 	state = "confirm"
+	if fleet_burn:
+		caption.text = "%d 艘    /    全队点火预览完成"%level.count
+		details.text = ("\n".join(burn_lines())+"\n\n"
+			+"已核对 %d 个对象，Jolt 未发现接触。\n"%review.reviewed_bodies
+			+"预计全队耗油 %.3f kg，平均每艘 %.3f kg。\n\n"%[review.fuel_kg,review.fuel_kg/level.count]
+			+"确认后以 1× 运行，T+%s s 暂停。Esc 可提前结束本局。"%String.num(plan.stop_s))
+	else:
+		show_rendezvous(review)
+	details.scroll_to_line(0)
+	dialog.popup_centered(Vector2i(562,310))
+
+
+func show_rendezvous(review: Dictionary) -> void:
 	caption.text = "%d 艘    /    轨道与接口预览完成"%level.count
 	details.text = ("%s    →    %s      /      初始船心距 %s m\n\n"%[
 			ui.model.label(level.pilot),ui.model.label(level.target),String.num(level.pair.separation_m)]
@@ -152,8 +175,6 @@ func receive(p: Dictionary) -> void:
 		+"总 Δv  %.4f m/s     ·     燃料  %.3f kg\n\n"%[review.delta_v_m_s,review.fuel_kg]
 		+"确认后以 1× 运行并执行 %d 次点火，T+%s s 暂停。\n"%[plan.burns.size(),String.num(plan.stop_s)]
 		+"运行时按 Esc 可结束本局，未完成的测试不会计为成功。")
-	details.scroll_to_line(0)
-	dialog.popup_centered(Vector2i(562,310))
 
 
 func confirm() -> void:
@@ -161,7 +182,10 @@ func confirm() -> void:
 		return
 	state = "starting"
 	started = Time.get_ticks_msec()
-	request = feed.command("flight.benchmark_start",{"preview_token":token,"confirmed":true,"allow_lock":true})
+	var params := {"preview_token":token,"confirmed":true}
+	if not fleet_burn:
+		params.allow_lock = true
+	request = feed.command("flight.benchmark_start",params)
 	token = ""
 	caption.text = "正在提交已确认的机动…"
 
@@ -176,7 +200,7 @@ func record_frame() -> void:
 	var ms := (now-previous)*.001
 	previous = now
 	samples.append(ms)
-	if phase>=0 and plan.camera[phase].mode=="orbit":
+	if fleet_burn or (phase>=0 and plan.camera[phase].mode=="orbit"):
 		overview.append(ms)
 	else:
 		approach.append(ms)
@@ -201,7 +225,7 @@ func advance() -> void:
 		load_ms = now-selected_at
 		started = now
 		request = feed.command("flight.benchmark_preview",feed.request_basis())
-		caption.text = "%d 艘    /    正在预览交会轨迹并核对接触…      Esc 退出"%level.count
+		caption.text = "%d 艘    /    正在预览%s并核对接触…      Esc 退出"%[level.count,"全队燃烧" if fleet_burn else "交会轨迹"]
 	if state!="running":
 		return
 	var t: float = feed.clock
@@ -281,13 +305,18 @@ func show_result() -> void:
 	card.get_parent().show()
 	ui.clear(content)
 	var data: Dictionary = result.get("server",{})
-	ui.label(content,"%d 艘   /   "%level.count+("交会与锁定完成" if result.ok else "基准未完成"),ui.CYAN if result.ok else ui.AMBER,24)
+	var success := "全队持续燃烧完成" if fleet_burn else "交会与锁定完成"
+	ui.label(content,"%d 艘   /   "%level.count+(success if result.ok else "基准未完成"),ui.CYAN if result.ok else ui.AMBER,24)
 	if not result.ok:
 		ui.label(content,str(result.error),ui.AMBER)
 	if not data.is_empty():
 		var device = ui.label(content,"%s    ·    %s"%[result.gpu,result.window],ui.DIM,14)
 		device.clip_text = true
-		if result.ok:
+		if fleet_burn:
+			ui.label(content,"完成 %d 艘    同时燃烧最少 %d 艘    全队耗油 %.3f kg"%[data.completed_ships,data.min_active_ships,data.fuel_kg])
+			if data.burn_step_ms.count:
+				ui.label(content,"燃烧段 %d 步    物理 P95 %.2f ms    P99 %.2f ms"%[data.burn_step_ms.count,data.burn_step_ms.p95,data.burn_step_ms.p99])
+		elif result.ok:
 			ui.label(content,"Jolt 锁定 T+%.5f s     预览时差 %.4f ms     燃料 %.3f kg"%[data.event.time_s,data.contact_error_ms,data.fuel_kg])
 		ui.divider(content)
 		var grid := GridContainer.new()
@@ -296,7 +325,7 @@ func show_result() -> void:
 		content.add_child(grid)
 		for header in ["帧间隔","平均 FPS","P50","P95","P99"]:
 			ui.label(grid,header,ui.DIM)
-		for key in ["render_ms","orbit_ms","near_ms"]:
+		for key in (["render_ms"] if fleet_burn else ["render_ms","orbit_ms","near_ms"]):
 			var stat: Dictionary = result[key]
 			if stat.count:
 				ui.label(grid,{"render_ms":"全程","orbit_ms":"轨道巡览","near_ms":"近距交会"}[key],ui.CYAN)

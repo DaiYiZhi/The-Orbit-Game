@@ -125,7 +125,9 @@ func _draw() -> void:
 			if cell.has("delta_v_m_s"):
 				col = Color("#394955").lerp(Color("#0c1014"),(cell.delta_v_m_s-low)/maxf(1.e-10,high-low))
 			draw_rect(rect,col)
-			if not cell.is_empty() and cell.status != "estimate":
+			if cell.get("status") in ["surface","surface_review"]:
+				draw_line(rect.position,rect.end,Color("#fa7c78"),1.5)
+			elif not cell.is_empty() and cell.status != "estimate":
 				draw_line(rect.position,rect.end,ORANGE if cell.status == "budget" else GRAY)
 			if cell == chosen and not chosen.is_empty():
 				draw_rect(rect,ORANGE,false,2.)

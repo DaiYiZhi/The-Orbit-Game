@@ -123,17 +123,46 @@ func check_controls() -> bool:
 	return true
 
 
+func check_fleet_burn() -> void:
+	for shot in [[5.,"earth"],[80.,"moon"],[155.,"venus"],[230.,"mars"],[301.,"mars"],[303.,"coast"]]:
+		var t: float = shot[0]
+		if not await wait_for(func(): return win.feed.clock>=t,shot[1],95000):
+			return
+		var readout: Dictionary = win.feed.frame.get("fleet_burn",{})
+		if readout.get("active_ships")!=(1000 if t<302. else 0) or readout.get("fuel_kg",0.)<=0:
+			fail("Unexpected powered count or fuel at "+str(t))
+			return
+		if t<302. and (win.field.focus!=shot[1] or win.field.near.guides.visible_count!=250):
+			fail("Unexpected orbit guides at "+str(t))
+			return
+		if not await capture("burn-%03d-%s"%[t,shot[1]]):
+			return
+	if not await wait_for(func(): return win.benchmark.state=="finished","cutoff result",30000):
+		return
+	var data: Dictionary = win.benchmark.result.server
+	if data.completed_ships!=1000 or data.min_active_ships!=1000 or data.burn_step_ms.count!=6000 or not win.model.paused():
+		fail("Incomplete fleet burn")
+		return
+	if not await capture("burn-result"):
+		return
+	report()
+	win.return_menu()
+	quit()
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	output = args[0]
 	screenshots = not args.has("--no-captures")
+	var burn := args.has("--fleet-burn")
+	var scene_id := "stress-burn" if burn else "stress"
 	root.gui_embed_subwindows = true
 	win = load("res://flight/main.tscn").instantiate()
 	root.add_child(win)
 	await process_frame
 	var stress := -1
 	for i in win.menu.scenes.size():
-		if win.menu.scenes[i].id=="stress":
+		if win.menu.scenes[i].id==scene_id:
 			stress = i
 			break
 	if stress<0:
@@ -145,8 +174,8 @@ func run() -> void:
 	win.menu.trial.pressed.emit()
 	if not await wait_for(func(): return win.benchmark.state=="confirm" and win.benchmark.dialog.visible,"confirmation",120000):
 		return
-	if not win.model.paused() or win.model.ship_ids.size()!=2000 or win.feed.clock!=0. or win.benchmark.dialog.get_ok_button().disabled:
-		fail("Expected the initial paused 2,000-ship frame")
+	if not win.model.paused() or win.model.ship_ids.size()!=(1000 if burn else 2000) or win.feed.clock!=0. or win.benchmark.dialog.get_ok_button().disabled:
+		fail("Expected the initial paused fleet")
 		return
 	if not await capture("stress-02-confirm"):
 		return
@@ -154,6 +183,9 @@ func run() -> void:
 	win.benchmark.dialog.confirmed.emit()
 	win.benchmark.dialog.hide()
 	if not await wait_for(func(): return win.benchmark.state=="running","execution",30000):
+		return
+	if burn:
+		await check_fleet_burn()
 		return
 	for shot in [[2.,"stress-03-earth"],[5.,"stress-04-moon"],[7.,"stress-05-venus"],
 			[9.,"stress-06-mars"],[15.,"stress-07-docking"],[27.,"stress-08-locked"]]:

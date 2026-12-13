@@ -1,6 +1,7 @@
-extends TextureRect
+extends Control
 ## Mesh convention matches the orientation editor directly. Nose −Z, top +Y.
 var viewport := SubViewport.new()
+var render_rect := Rect2()
 var camera := Camera3D.new()
 var own := Node3D.new()
 var target := Node3D.new()
@@ -14,13 +15,7 @@ const ARM := 5.5
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# The map uses logical coordinates for layout, projection and picking.
-	# Render its texture at the physical pixel size of this rectangle so a
-	# high-DPI canvas never has to enlarge a low-resolution orbital image.
-	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	stretch_mode = TextureRect.STRETCH_SCALE
 	add_child(viewport)
-	texture = viewport.get_texture()
 	resized.connect(sync_resolution)
 	get_window().size_changed.connect(sync_resolution.call_deferred)
 	sync_resolution()
@@ -45,6 +40,14 @@ func _ready() -> void:
 	build_ship(target,AMBER)
 
 
+func render_bounds() -> Rect2:
+	return Rect2(Vector2.ZERO,size)
+
+
+func _draw() -> void:
+	draw_texture_rect(viewport.get_texture(),render_rect,false)
+
+
 func sync_resolution() -> void:
 	if not is_inside_tree() or size.x<=0. or size.y<=0.:
 		return
@@ -52,7 +55,13 @@ func sync_resolution() -> void:
 	var logical := window.get_visible_rect().size
 	if logical.x<1. or logical.y<1.:
 		return
-	var pixels := Vector2i((size*Vector2(window.size)/logical).round()).maxi(2)
+	# The texture covers the rendered area at native pixel density. Layout,
+	# labels and input still use the control's logical coordinates.
+	var bounds := render_bounds()
+	if render_rect!=bounds:
+		render_rect = bounds
+		queue_redraw()
+	var pixels := Vector2i((render_rect.size*Vector2(window.size)/logical).round()).maxi(2)
 	if viewport.size!=pixels:
 		viewport.size = pixels
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -138,7 +147,7 @@ func place(ship: Node3D, pose: Basis, position_m: Vector3, radius: float) -> voi
 
 
 func project(p: Vector3) -> Vector2:
-	return camera.unproject_position(p)*size/Vector2(viewport.size)
+	return render_rect.position+camera.unproject_position(p)*render_rect.size/Vector2(viewport.size)
 
 
 func show_attitude(attitude: Basis, view: Basis) -> void:

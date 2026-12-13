@@ -94,12 +94,14 @@ async def _attach(tmp_path):
                 break
             await asyncio.sleep(.02)
         assert notes and notes[0]["status"] == "preview_ready", notes
+        assert notes[0]["data"]["ignition_s"] < 10 and notes[0]["data"]["duration_s"] > 0
         assert not world.flight.executions
         result, = await invoke("--once", "result approved")
         assert result["data"]["status"] == "preview_ready" and "preview_token" not in str(result)
         ok = commands.handle(request("confirm", "proposal.accept", proposal_id=notes[0]["data"]["proposal_id"]))
         assert ok["status"] == "accepted", ok
         assert "SC-37" in world.flight.executions
+        assert world.flight.executions["SC-37"].plan.segments[0].kind == "burn"
         world.step(10.5)
         for packet in planner.poll():
             commands.track_preview(packet)

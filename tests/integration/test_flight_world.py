@@ -200,7 +200,7 @@ def test_ten_ticks_share_one_checkpoint_but_review_each_sweep(monkeypatch):
         np.testing.assert_allclose(fast.state_rows(), single.state_rows(), rtol=0., atol=1.e-5)
 
 
-def test_batched_ticks_stop_before_a_later_impulse(monkeypatch):
+def test_batched_ticks_record_contact_and_execute_the_later_impulse(monkeypatch):
     with closing(FlightWorld()) as w:
         _translation(w, closing_speed=1000.)
         other = "SC-37"
@@ -212,8 +212,8 @@ def test_batched_ticks_stop_before_a_later_impulse(monkeypatch):
         w.step_ticks(10)
         event, = w.events
         assert event["kind"] == "contact" and event["source"] == "Jolt"
-        assert w.paused and .123 < w.time_s == event["time_s"] < .48
-        assert w.flight.executions[other].applied == {"first"}
+        assert not w.paused and .123 < event["time_s"] < .48 < w.time_s == .5
+        assert w.flight.executions[other].applied == {"first", "later"}
         assert w.flight.crafts[other].fuel_mass_kg < fuel
 
 
@@ -237,8 +237,108 @@ def test_jolt_hull_contact_glancing_miss_and_timeout_rollback(monkeypatch):
         np.testing.assert_array_equal(initial, w.state_rows())
 
 
+@pytest.mark.parametrize("primary", ["earth", "moon"])
+def test_jolt_surface_begin_rearms_only_after_separation_and_keeps_schedule(primary):
+    level = scene_index()[0]
+    del level["pair"]
+    level.update(count=2, primary=primary, pilot="SC-01", target="SC-02")
+    with closing(FlightWorld(scenes=[level])) as w:
+        ship = "SC-01"
+        particle = w.flight.sim.particles[w.flight.body_indices[ship]]
+        particle.x, particle.y, particle.z = w.bodies[primary]["radius"]+105., 0., 0.
+        particle.vx, particle.vy, particle.vz = -200., 300., 0.
+        w.flight.sim.reset_integrator()
+        w.flight.bind()
+        w.flight.schedule(parse_plan(_plan(w, ship, impulse("exit", 1., [400.,0.,0.], 1200.),
+                                            impulse("return", 3., [-400.,0.,0.], 1200.))), 0.)
+        w.paused = False
+        for _ in range(100):
+            w.step(.05)
+        assert not w.paused and not w.stopped and w.time_s == 5.
+        assert w.flight.executions[ship].applied == {"exit", "return"}
+        first, second = w.events
+        assert .45 < first["time_s"] < .51 and 3.8 < second["time_s"] < 4.7
+        for event in w.events:
+            assert event["source"] == "Jolt" and event["kind"] == "contact"
+            assert event["bodies"] == [primary, ship] and event["shapes"] == ["surface", "hull"]
+            assert event["reason"] == "天体表面接触"
+
+
+def test_surface_contacts_share_a_window_and_rollback_with_it(monkeypatch):
+    with closing(FlightWorld()) as w:
+        radius = w.bodies["earth"]["radius"]
+        for i, ship in enumerate(("SC-37", "SC-64")):
+            particle = w.flight.sim.particles[w.flight.body_indices[ship]]
+            particle.x, particle.y, particle.z = radius+40.+i*20., 1000.*i, 0.
+            particle.vx, particle.vy, particle.vz = -200., 0., 0.
+        w.flight.sim.reset_integrator()
+        w.flight.bind()
+        original = w.jolt.shapes
+        def interrupted(*args):
+            if args[-2] >= .35:
+                raise TimeoutError("last sweep")
+            return original(*args)
+        with monkeypatch.context() as patch:
+            patch.setattr(w.jolt, "shapes", interrupted)
+            with pytest.raises(TimeoutError, match="last sweep"):
+                w.step_ticks(10)
+        assert w.time_s == 0. and not w.events and not w._touching
+        w.paused = False
+        revisions = w.motion_revision, w.service.context_revision
+        w.step_ticks(10)
+        w.step_ticks(10)
+        assert not w.paused and w.time_s == 1. and revisions == (w.motion_revision, w.service.context_revision)
+        first, second = w.events
+        assert 0. < first["time_s"] < second["time_s"] < .35
+        assert first["bodies"] == ["earth", "SC-37"] and second["bodies"] == ["earth", "SC-64"]
+
+
+def test_capture_rewind_rearms_only_separated_jolt_pairs(monkeypatch):
+    with closing(FlightWorld()) as w:
+        _translation(w, closing_speed=1000.)
+        w.arm_lock(*PAIR)  # The ports meet near .4 s, too fast to lock.
+        crossing, sustained = ("SC-37", "SC-64"), ("SC-36", "SC-65")
+
+        def place(pair, separation, speed):
+            sim = w.flight.sim
+            a, b = (sim.particles[w.flight.body_indices[key]] for key in pair)
+            b.x, b.y, b.z = a.x+separation, a.y, a.z
+            b.vx, b.vy, b.vz = a.vx+speed, a.vy, a.vz
+            sim.reset_integrator()
+            sim.dt = .75
+            w.flight.bind()
+
+        # Both pairs contact before the port hit on one chord. Only the
+        # second pair still overlaps when IAS15 rewinds to the port hit.
+        place(crossing, 40., -250.)
+        place(sustained, 12., -10.)
+        before = w.state_rows()
+        shapes = w.jolt.shapes
+
+        def timeout(keys, owners, rows, start, end):
+            if start == end:
+                raise TimeoutError("boundary overlap")
+            return shapes(keys, owners, rows, start, end)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(w.jolt, "shapes", timeout)
+            with pytest.raises(TimeoutError, match="boundary overlap"):
+                w.step_window(.75)
+        assert w.time_s == 0. and not w.events and not w._touching
+        np.testing.assert_array_equal(w.state_rows(), before)
+        w.step_window(.75)
+        assert .35 < w.time_s < .45 and not w.locked
+        assert w._touching == {frozenset(sustained), frozenset(PAIR)}
+        assert [tuple(e["bodies"]) for e in w.events] == [crossing, sustained, PAIR]
+        # Reverse the relative motion. Re-entry on the very next chord
+        # must report a new begin without duplicating either ongoing contact.
+        place(crossing, -60., 250.)
+        w.step_window(.75)
+        assert [tuple(e["bodies"]) for e in w.events] == [crossing, sustained, PAIR, crossing]
+
+
 @pytest.mark.parametrize("authorized,speed,reason", [(False, 60., "授权"), (True, 200., "速度")])
-def test_contact_pauses_at_first_boundary_before_later_burn(authorized, speed, reason):
+def test_contact_only_reports_the_first_boundary_without_canceling_burn(authorized, speed, reason):
     with closing(FlightWorld()) as w:
         _translation(w, closing_speed=speed)
         if authorized:
@@ -250,9 +350,9 @@ def test_contact_pauses_at_first_boundary_before_later_burn(authorized, speed, r
         w.step(10)
         event, = w.events
         assert event["kind"] == "contact" and reason in event["reason"]
-        assert event["time_s"] == w.time_s < 9. and w.paused and not w.locked
-        assert w.flight.crafts[other].fuel_mass_kg == fuel
-        assert not w.flight.executions[other].applied
+        assert event["time_s"] < 9. and w.time_s == 10. and not w.paused and not w.locked
+        assert w.flight.crafts[other].fuel_mass_kg < fuel
+        assert w.flight.executions[other].applied == {"later"}
 
 
 def test_conflicting_plan_and_contact_shape_filter():
@@ -309,4 +409,4 @@ def test_different_clock_grouping_and_lateral_misalignment():
         w.step(20.)
         event, = w.events
         assert event["kind"] == "contact" and "hull" in event["shapes"]
-        assert not w.locked and w.stopped
+        assert not w.locked and not w.stopped and w.time_s == 20.

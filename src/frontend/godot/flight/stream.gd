@@ -234,8 +234,9 @@ func control(p: Dictionary) -> void:
 				timing = p
 		"maneuver_event","flight.event":
 			if not scene.is_empty() and p.get("stream_instance_id") == info.get("stream_instance_id"):
-				motion.clear()
-				if p.type=="maneuver_event" or p.get("event",{}).get("kind") in ["locked","contact"]:
+				if p.type=="maneuver_event" or p.get("event",{}).get("kind")!="contact":
+					motion.clear()
+				if p.type=="maneuver_event" or p.get("event",{}).get("kind")=="locked":
 					pending_cut = true
 		"body_visuals":
 			if p.get("ok",true) and p.get("stream_instance_id",info.get("stream_instance_id"))==info.get("stream_instance_id"):

@@ -118,13 +118,14 @@ func projection(model, id: String, branch: String) -> Dictionary:
 	var f = model.feed
 	var tracks: Dictionary = f.tracks
 	var source := {}
-	if branch=="draft":
+	if branch in ["draft","ideal"]:
 		# Draft tracks are in metres. Use the original P and C as common
 		# references, never the draft's version of the controlled P.
-		if not model.review.draft.has(id) or not tracks.has(anchor):
+		var preview: Dictionary = model.review.tracks_for(f,branch)
+		if not preview.has(id) or not tracks.has(anchor):
 			return {}
-		var moving: Dictionary = model.review.draft[id]
-		if not Sampling.same_generation(moving,model.review.draft.get(anchor,{})):
+		var moving: Dictionary = preview[id]
+		if not Sampling.same_generation(moving,preview.get(anchor,{})):
 			return {}
 		source = {"track":moving,"origin":tracks[anchor],"scale":1.,"origin_scale":f.scale,"frame":PackedFloat64Array()}
 	else:

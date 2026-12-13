@@ -156,6 +156,27 @@ def _trial_snapshot(snapshot, flight, body, reference):
                 relative_pair=None, history=[])
 
 
+def _cutoff_state(flight, snapshot, cache, body, reference, when, check_active):
+    """Fork a completed event, never an interpolated display sample.
+
+    The private coast must land on the exact comparison time. The preview
+    keeps its own integrator, stops and event ledger, including the pair.
+    """
+    check_active()
+    if flight.sim.t < when:
+        restart = flight.snapshot()
+        restart["rail"] = snapshot["rail"]
+        flight, _ = restore(restart, cache)
+        flight.advance(when)
+    if reference:
+        return np.array(flight._orbital_state(body, reference, when)).ravel()
+    return np.array(flight.state(body, when)).ravel()
+
+
+class _RetryFullFit(Exception):
+    """A projected solution did not survive the full-fleet comparison."""
+
+
 def fit(snapshot, request, cache, check_active):
     """Keep handle nodes impulsive, but return only burns for scheduling."""
     options = request["burn_fit"]
@@ -199,10 +220,26 @@ def fit(snapshot, request, cache, check_active):
     pair = snapshot.get("relative_pair")
     if pair and set(pair) <= set(ids):
         ids.append(PAIR_DELTA)
+    reference = constraint.get("target_body_id")
+    if not reference and pair and body in pair:
+        reference = pair[1] if body == pair[0] else pair[0]
+
+    projected = None
+    if options["mode"] != "nose" and not replacing and snapshot.get("fleet"):
+        check_active()
+        source, _ = restore(snapshot, cache)
+        projected = _trial_snapshot(snapshot, source, body, reference)
+        del source
+    ideal_state = None
+
+    def compare_ideal(flight):
+        nonlocal ideal_state
+        ideal_state = _cutoff_state(flight, snapshot, cache, body, reference, when, check_active)
+
     ideal_request = dict(request, command="ideal", required_body_ids=ids, review_ids=[], horizon_s=horizon,
                          samples=min(request["samples"], 1024))
     ideal = calculate(dict(snapshot, render_indices=dict.fromkeys(ids)), ideal_request,
-                      cache=cache, check_active=check_active)
+                      cache=cache, check_active=check_active, on_fit_cutoff=compare_ideal if projected else None)
     nodes = [n for n in ideal["nodes"] if n["body_id"] == body and n["plan_id"] == plan.id
              and n["revision"] == plan.revision]
     if [n["node_id"] for n in nodes] != [s.id for s in plan.segments]:
@@ -230,10 +267,6 @@ def fit(snapshot, request, cache, check_active):
         return _powered(plan, trial, mass, craft.dry_mass_kg,
                         thrust, limit, shift, nose)
 
-    reference = constraint.get("target_body_id")
-    if not reference and pair and body in pair:
-        reference = pair[1] if body == pair[0] else pair[0]
-
     def state(candidate, source=snapshot):
         check_active()
         flight, _ = restore(source, cache)
@@ -245,7 +278,8 @@ def fit(snapshot, request, cache, check_active):
             return np.array(flight._orbital_state(body, reference, when)).ravel()
         return np.array(flight.state(body, when)).ravel()
 
-    ideal_state = state(plan)
+    if ideal_state is None:
+        ideal_state = state(plan)
     goal = ideal_state.copy()
     match_velocity = True
     if constraint:
@@ -258,43 +292,70 @@ def fit(snapshot, request, cache, check_active):
         return _solve(tail, build, lambda candidate: state(candidate, source)-goal,
                       scale, len(nodes)==1, match_velocity)
 
-    def checked_fit():
-        if not replacing and snapshot.get("fleet"):
-            check_active()
-            source, _ = restore(snapshot, cache)
-            trial = _trial_snapshot(snapshot, source, body, reference)
-            if trial is not None:
-                try:
-                    candidate, first, last, steps = solve(trial)
-                except ManeuverError:
-                    # A different adaptive grid may fail in the reduced world.
-                    return solve(snapshot)
-                initial_full = state(build(tail.ravel()))-goal
-                final_full = state(candidate)-goal if steps else initial_full
-                # Use the same position and speed tolerances as the solver.
-                # Reject any regression in the actual weighted objective.
-                weights = np.array([1./scale]*3+[float(match_velocity)]*3)
-                if (all(np.linalg.norm(d[:3]) < .001 and np.linalg.norm(d[3:]) < 1.e-6
-                        for d in (first-initial_full, last-final_full))
-                        and np.linalg.norm(weights*final_full) <= np.linalg.norm(weights*initial_full)):
-                    return candidate, initial_full, final_full, steps
-        return solve(snapshot)
+    def predict(powered, on_cutoff=None):
+        check_active()
+        actual = dict(request, plan=powered.to_dict(), horizon_s=horizon)
+        if snapshot.get("fleet"):
+            actual["samples"] = budgeted_samples(snapshot, len(snapshot["render_indices"]), actual["samples"],
+                snapshot["time_s"], snapshot["time_s"]+horizon, (epoch, powered))
+        return calculate(snapshot, actual, cache=cache, array_output=True,
+                         check_active=check_active, on_fit_cutoff=on_cutoff)
 
+    def agrees(delta):
+        return np.linalg.norm(delta[:3]) < .001 and np.linalg.norm(delta[3:]) < 1.e-6
+
+    def projected_fit():
+        try:
+            candidate, first, last, steps = solve(projected)
+        except ManeuverError as exc:
+            raise _RetryFullFit from exc
+        initial_full = state(build(tail.ravel()))-goal
+        if not agrees(first-initial_full):
+            raise _RetryFullFit
+        weights = np.array([1./scale]*3+[float(match_velocity)]*3)
+        final_full = None
+
+        def verify(value):
+            nonlocal final_full
+            if (not agrees(last-value)
+                    or not np.linalg.norm(weights*value) <= np.linalg.norm(weights*initial_full)):
+                raise _RetryFullFit
+            final_full = value
+
+        def compare_candidate(flight):
+            # A discrepancy aborts before the branch can be retained or sent.
+            verify(_cutoff_state(flight, snapshot, cache, body, reference, when, check_active)-goal)
+
+        preview = None
+        if not steps:
+            verify(initial_full)
+        elif (epoch+candidate.duration_s <= snapshot["time_s"]+300.
+              and parse_plan(candidate.to_dict()) == candidate):
+            # Only reuse a trajectory with the exact same normalized direction.
+            preview = predict(candidate, compare_candidate)
+        if final_full is None:
+            # A cached trajectory or a resource/window stop has no exact fork.
+            verify(state(candidate)-goal)
+        return candidate, initial_full, final_full, steps, preview
+
+    preview = None
     if nose:
         powered, rounds = build(tail.ravel()), 0
         initial = error = state(powered)-goal
+    elif projected is not None:
+        try:
+            powered, initial, error, rounds, preview = projected_fit()
+        except _RetryFullFit:
+            powered, initial, error, rounds = solve(snapshot)
     else:
-        powered, initial, error, rounds = checked_fit()
+        powered, initial, error, rounds = solve(snapshot)
     # Report the actual departure from the handle trajectory, even when
     # rendezvous constraints or a free flyby velocity drove the optimizer.
     initial = initial + (goal-ideal_state)
     error = error + (goal-ideal_state)
     check_active()
-    actual = dict(request, plan=powered.to_dict(), horizon_s=horizon)
-    if snapshot.get("fleet"):
-        actual["samples"] = budgeted_samples(snapshot, len(snapshot["render_indices"]), actual["samples"],
-            snapshot["time_s"], snapshot["time_s"]+actual["horizon_s"], (epoch, powered))
-    preview = calculate(snapshot, actual, cache=cache, array_output=True, check_active=check_active)
+    if preview is None:
+        preview = predict(powered)
     if not preview["complete"] or preview["coverage_end_s"] < epoch+powered.duration_s:
         raise ManeuverError("time_coverage", "持续燃烧超出预测范围")
     overlay = {k: ideal[k] for k in ("times_s", "tracks_m", "velocities_m_s", "trajectory_events",

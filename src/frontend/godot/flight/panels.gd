@@ -2,13 +2,17 @@ extends Control
 const CYAN := Color("#8ad6ff")
 const AMBER := Color("#ff995b")
 const TEXT := Color("#f4f6f8")
-const DIM := Color("#abb5be")
-const PANEL := Color("#101821ec")
-const EDGE := Color("#97b3ca54")
+const DIM := Color("#b6c3cf")
+const PANEL := Color("#0c1219")
+const EDGE := Color("#bdcede38")
 const INK := Color("#05070a")
-const INPUT := Color("#040a126b")
+const INPUT := Color("#03070c85")
 const Frost = preload("res://flight/frost.gdshader")
-const Surface = preload("res://flight/surface.gdshader")
+signal transparency_changed(reduced: bool)
+var reduced_transparency := false:
+	set(value):
+		reduced_transparency = value
+		transparency_changed.emit(value)
 var parts := {}
 
 
@@ -22,22 +26,29 @@ func flight_theme() -> Theme:
 		for state in ["normal","hover","pressed","hover_pressed","disabled","focus"]:
 			var lit: bool = state in ["pressed","hover_pressed"]
 			var over: bool = state=="hover"
-			var ink := TEXT if over or lit else EDGE
-			var box := style(Color("#809eb53b") if over or lit else Color("#9abddd0c"),ink,5)
+			var ink := Color(CYAN,.62) if lit else Color(TEXT,.36) if over else Color(TEXT,.12)
+			var fill := Color(CYAN,.16) if lit else Color(TEXT,.12) if over else Color(TEXT,.055)
+			if state=="disabled":
+				fill = Color(TEXT,.018)
+				ink = Color(TEXT,.07)
+			if state=="focus":
+				ink = CYAN
+				fill = Color.TRANSPARENT
+			var box := style(fill,ink,5)
 			box.content_margin_left = 9
 			box.content_margin_right = 26 if kind=="OptionButton" else 9
 			t.set_stylebox(state,kind,box)
 		t.set_color("font_color",kind,TEXT)
 		t.set_color("font_hover_color",kind,Color.WHITE)
 		t.set_color("font_pressed_color",kind,CYAN)
-		t.set_color("font_disabled_color",kind,Color("#7e8992"))
+		t.set_color("font_disabled_color",kind,Color("#8996a2"))
 	t.set_stylebox("normal","LineEdit",style(INPUT,EDGE,5))
 	t.set_stylebox("focus","LineEdit",style(Color.TRANSPARENT,CYAN,5))
 	t.set_stylebox("panel","PanelContainer",style(PANEL,EDGE,10))
 	for kind in ["Tree","PopupMenu","TextEdit","ItemList"]:
 		t.set_stylebox("panel",kind,style(Color("#101720fc") if kind=="PopupMenu" else INPUT,EDGE,4))
-		t.set_stylebox("selected",kind,style(Color("#1c2933"),CYAN,2))
-		t.set_stylebox("selected_focus",kind,style(Color("#1c2933"),CYAN,2))
+		t.set_stylebox("selected",kind,style(Color(CYAN,.16),Color(CYAN,.4),2))
+		t.set_stylebox("selected_focus",kind,style(Color(CYAN,.2),Color(CYAN,.65),2))
 	for kind in ["VScrollBar","HScrollBar"]:
 		for state in ["grabber","grabber_highlight","grabber_pressed"]:
 			var bar := style(DIM if state!="grabber" else Color("#95b4cb70"),Color.TRANSPARENT,2)
@@ -57,7 +68,7 @@ func style(bg: Color, border: Color = EDGE, pad := 6) -> StyleBoxFlat:
 	s.bg_color = bg
 	s.border_color = border
 	s.set_border_width_all(1)
-	s.set_corner_radius_all(5)
+	s.set_corner_radius_all(7)
 	s.set_content_margin_all(pad)
 	return s
 
@@ -65,20 +76,19 @@ func style(bg: Color, border: Color = EDGE, pad := 6) -> StyleBoxFlat:
 func frost(p: PanelContainer, pad: int, floating := false) -> void:
 	# The background is drawn by the panel itself. Its children never
 	# inherit the blur, and no mouse-opaque rectangle is put over them.
-	var box := style(Color.WHITE,Color.WHITE,pad)
-	box.set_corner_radius_all(11 if floating else 8)
+	var box := style(PANEL,Color("#3b4957"),pad)
+	box.set_corner_radius_all(14 if floating else 10)
 	p.add_theme_stylebox_override("panel",box)
 	var glass := ShaderMaterial.new()
-	glass.shader = Frost if floating else Surface
-	p.material = glass
+	glass.shader = Frost
+	glass.set_shader_parameter("blur_px",3.2 if floating else 1.7)
+	p.material = null if reduced_transparency else glass
+	transparency_changed.connect(func(reduced): p.material = null if reduced else glass)
 
 
-func surface(parent: Node, pad := 12, col := PANEL, floating := false) -> PanelContainer:
+func surface(parent: Node, pad := 12, floating := false) -> PanelContainer:
 	var p := PanelContainer.new()
-	if col==PANEL:
-		frost(p,pad,floating or not parent is BoxContainer)
-	else:
-		p.add_theme_stylebox_override("panel",style(col,EDGE,pad))
+	frost(p,pad,floating)
 	parent.add_child(p)
 	return p
 
@@ -124,7 +134,7 @@ func flat_key(b: Button) -> void:
 
 func paint(b: Button, active: bool, col := CYAN) -> void:
 	if active:
-		var frame := style(Color(col,.055),col,5)
+		var frame := style(Color(col,.14),Color(col,.62),5)
 		frame.content_margin_left = 9.
 		frame.content_margin_right = 9.
 		b.add_theme_stylebox_override("normal",frame)

@@ -1,0 +1,34 @@
+{
+  "extends": "stress.json",
+  "id": "stress-burn",
+  "title": "太阳系 · 1000 艘持续燃烧",
+  "summary": "四个天区的全部航天器同时点火，各自沿轨道顺行方向连续推进 5 分钟。",
+  "count": 1000,
+  "target": "",
+  "pair": null,
+  "regions": [
+    {"primary": "earth", "label": "地球", "count": 250, "altitude_range_km": [600, 2588]},
+    {"primary": "moon", "label": "月球", "count": 250, "altitude_range_km": [120, 1118]},
+    {"primary": "venus", "label": "金星", "count": 250, "altitude_range_km": [500, 2496]},
+    {"primary": "mars", "label": "火星系统质心", "count": 250, "altitude_range_km": [300, 1797]}
+  ],
+  "benchmark": {
+    "kind": "fleet_burn",
+    "plan_id": "fleet-burn",
+    "burn": {"id": "sustain", "at_s": 2, "duration_s": 300, "thrust_n": 12000},
+    "stop_s": 304,
+    "forecast_s": 120,
+    "turn_rad_s": -0.018,
+    "camera": [
+      {"at_s": 0, "mode": "orbit", "body": "earth", "label": "地球"},
+      {"at_s": 77, "mode": "orbit", "body": "moon", "label": "月球"},
+      {"at_s": 152, "mode": "orbit", "body": "venus", "label": "金星"},
+      {"at_s": 227, "mode": "orbit", "body": "mars", "label": "火星系统质心"}
+    ]
+  },
+  "goals": [
+    "预览全队机动，确认后观察同时燃烧的船数和燃料消耗。",
+    "所有船持续推力至关机，滑行 2 秒后核对耗油和物理步耗时。"
+  ],
+  "capabilities": ["clock", "forecast", "maneuver", "attitude", "observe"]
+}

@@ -3,7 +3,7 @@ extends Control
 const Motion = preload("res://flight/motion.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
 const UNITS := [60.,3600.,86400.]
-const REASONS := {"completed":"步进完成","contact":"已到达接触或锁定时刻",
+const REASONS := {"completed":"步进完成","contact":"已到达对接锁定时刻",
 	"coverage_end":"已到星历终点","canceled":"步进已停止，保留已算进度"}
 var ui
 var feed
@@ -59,10 +59,10 @@ func setup(parent) -> void:
 	ui.expand(ui.button(preset,"到终点",to_end))
 	range_text.add_theme_color_override("font_color",ui.CYAN)
 	box.add_child(range_text)
-	ui.label(box,"将执行已确认的机动，首次接触或锁定时停止。",ui.TEXT,14)
+	ui.label(box,"执行已确认的机动，碰撞只记事件，对接锁定时结束步进。",ui.TEXT,14)
 	ui.label(box,"手动草稿保留相对偏移，选窗候选和旧预览会失效。",ui.DIM,14)
 	ui.label(box,"计算中可停止，保留已推进的时间和燃料消耗。回放不改变仿真。",ui.DIM,14)
-	var panel = ui.surface(self,10)
+	var panel = ui.surface(self,10,true)
 	panel.set_anchors_preset(PRESET_CENTER_BOTTOM)
 	panel.offset_left = -365
 	panel.offset_right = 365
@@ -138,7 +138,8 @@ func validate() -> bool:
 	var left := available()
 	var valid: bool = is_finite(dt) and dt>0. and dt<=left and feed.clock+dt>feed.clock
 	var text := "当前 T+%.3f s     星历剩余 %.6f 小时\n"%[feed.clock,left/3600.]
-	if not ui.model.paused():
+	# Timing can arrive ahead of KIN1 while the preceding frame awaits credit.
+	if not ui.model.paused() or feed.frame.get("frame_sequence",-1)<feed.timing.get("frame_sequence",-1):
 		text += "正在暂停，请稍候…"
 		valid = false
 	elif left<=0.:

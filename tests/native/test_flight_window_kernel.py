@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game.flight_window import estimate_row, scan_rows
+from cde2.game import flight_review
+from cde2.game.flight_window import estimate_row, minimum_periapsis, scan_rows
 from cde2.maneuvers.model import G0
 from cde2.maneuvers.native import library
 
@@ -117,3 +118,53 @@ def test_window_rejects_bad_buffers_before_writing():
     start[14] = math.nan
     assert call(start, 2, end, params, None, out, 30, codes)
     assert list(out) == [42.]*30 and list(codes) == [-1,-1]
+
+
+def test_periapsis_batch_matches_scalar_for_all_conics(monkeypatch):
+    rng = np.random.default_rng(128)
+    states = np.empty((128, 2, 2, 6))[:, :, :, ::2]  # noncontiguous input
+    states[:, 1, 0] = rng.normal(size=(128, 3))*4.e12
+    states[:, 1, 1] = rng.normal(size=(128, 3))*3.e4
+    states[:, 0] = states[:, 1]
+    states[:, 0, 0, 0] += 7.e6
+    states[:, 0, 1, 1] += np.linspace(.7, 2., len(states))*math.sqrt(MU/7.e6)
+    radius = P["primary_radius"]
+    expected = min(periapsis_altitude(p, v, MU, radius) for p, v in states[:, 0]-states[:, 1])
+    assert minimum_periapsis(states, MU, radius) == pytest.approx(expected, abs=1.e-8)
+    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    assert minimum_periapsis(states, MU, radius) == pytest.approx(expected, abs=1.e-8)
+
+
+def test_cutoffs_index_exact_right_limits_once_and_preserve_fallback(monkeypatch):
+    p, _ = circular_case()
+    stop = p["times_s"][-1]
+    radius = P["primary_radius"]
+    orbit = [[7.e6, 0., 0.], [0., 8000., 0.]]
+    radial = [[7.e6, 0., 0.], [100., 0., 0.]]
+    primary = [[0., 0., 0.], [0., 0., 0.]]
+    p["trajectory_events"] = [
+        dict(time_s=10., left=dict(a=radial, earth=primary), right=dict(a=orbit, earth=primary)),
+        dict(time_s=stop, left=dict(a=orbit, earth=primary), right=dict(a=radial, earth=primary))]
+    peri = flight_review._branch_periapsis
+    assert peri(p, [0.], "a", "earth", MU, radius) == pytest.approx(7.e6-radius)
+    with pytest.raises(ValueError):
+        peri(p, [stop+1.], "a", "earth", MU, radius)
+    with pytest.raises(ValueError):
+        peri(p, [5.], "a", "missing", MU, radius)
+    monkeypatch.setattr(flight_review, "sample_preview", lambda *_: pytest.fail("unexpected event rescan"))
+    assert peri(p, [10., 10.], "a", "earth", MU, radius) == pytest.approx(7.e6-radius)
+    assert peri(p, [stop, 10.], "a", "earth", MU, radius) == -radius
+
+
+def test_invalid_periapsis_batch_never_publishes_partial_minimum():
+    call = library().cde2_fc_min_periapsis
+    raw = (ct.c_double*24)()
+    out = ct.c_double(39.)
+    for count, mu, radius in [(0, MU, 0.), (129, MU, 0.), (1, 0., 0.), (1, MU, -1.)]:
+        assert call(raw, count, mu, radius, ct.byref(out))
+        assert out.value == 39.
+    raw[-1] = math.nan
+    assert call(raw, 2, MU, 6.e6, ct.byref(out))
+    assert out.value == 39.
+    assert not call(raw, 1, MU, 6.e6, ct.byref(out))
+    assert out.value == -6.e6

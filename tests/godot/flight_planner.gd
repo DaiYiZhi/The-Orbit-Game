@@ -453,11 +453,14 @@ func exercise() -> void:
 	planner._manual()
 	planner.request_preview()
 	assert(planner.quick and feed.sequence == 0)
-	planner.plot.configure([0.,10.],[10.,20.])
+	planner.plot.configure([0.,10.,20.],[10.,20.])
+	var buried := {"departure_s":0.,"arrival_s":5.,"status":"surface","periapsis_altitude_m":-40000.}
 	for y in 2:
 		planner.plot.add_cells([{"arrival_s":y*10.+10.,"status":"estimate","delta_v_m_s":2.-y},
-				{"arrival_s":y*10.+10.,"status":"budget","delta_v_m_s":3.}])
+				{"arrival_s":y*10.+10.,"status":"budget","delta_v_m_s":3.},buried])
 	assert(planner.plot.best(true).arrival_s == 10. and planner.plot.best(false).arrival_s == 20.)
+	planner._choose(buried)
+	assert(planner.selected_cell.is_empty() and planner.hint.text.contains("-40.000 km"))
 	await process_frame
 	planner.close()
 	assert(planner.nodes.size() == 2 and feed.sequence == 0)

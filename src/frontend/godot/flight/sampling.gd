@@ -337,7 +337,7 @@ static func display_group(group: Dictionary, shift: PackedFloat64Array, now: flo
 	part.span = span
 	part.height = height
 	part.live = live
-	if group.branch=="draft":
+	if group.branch in ["draft","ideal"]:
 		# A draft is a separate branch. Its anchor comes from its own state.
 		live = _point(group,now,"right")
 	var first := times.bsearch(now,false)

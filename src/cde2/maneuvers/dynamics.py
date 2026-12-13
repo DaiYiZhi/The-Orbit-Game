@@ -24,6 +24,11 @@ class Craft:
     fuel_mass_kg: float
 
 
+def copy_crafts(crafts: dict[str, Craft]) -> dict[str, Craft]:
+    """Scalar ledger rows, detached both when sealing and on every restore."""
+    return {k: Craft(c.body_id, c.index, c.dry_mass_kg, c.fuel_mass_kg) for k, c in crafts.items()}
+
+
 @dataclass(frozen=True)
 class CraftInput:
     """Numeric admission from the outer model, never a second fuel ledger.
@@ -528,10 +533,7 @@ class FlightDynamics:
         result = {"simulation": self.sim.__reduce__()[1][0], "time_s": float(self.sim.t), "units": self.units,
                 "numerical_policy": "ias15-accepted-trajectory-v1" if self.native is not None else "exact-output-stops",
                 "body_indices": dict(self.body_indices),
-                # Craft has only scalar fields. Clone the ledger without a
-                # recursive traversal of thousands of records on every rewind.
-                "crafts": {k: Craft(c.body_id, c.index, c.dry_mass_kg, c.fuel_mass_kg)
-                           for k, c in self.crafts.items()},
+                "crafts": copy_crafts(self.crafts),
                 "executions": copy.deepcopy(self.executions), "replacements": copy.deepcopy(self.replacements)}
         result["rail_grouping"] = self.grouping_policy
         result["session_version"] = 1

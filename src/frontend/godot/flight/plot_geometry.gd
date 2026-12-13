@@ -90,7 +90,7 @@ func draw_envelope(chart) -> void:
 	var m = chart.model
 	var start: float = planner.node_times.get(node.id,m.feed.clock+planner.library.delay+node.start_s)
 	var t: float = m.review.time()
-	var path := "draft" if not planner.draft_tracks.is_empty() else "base"
+	var path: String = planner.handle_branch()
 	var apex: Vector3 = chart.sample_point(m.pilot,start,"left",path)
 	if not apex.is_finite():
 		return

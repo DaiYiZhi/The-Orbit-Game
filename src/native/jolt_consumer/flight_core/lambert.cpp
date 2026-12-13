@@ -146,6 +146,24 @@ int cde2_fc_lambert_row(const double* states,size_t count,double mu,double radiu
     return 0;
 }
 
+int cde2_fc_min_periapsis(const double* states,size_t count,double mu,double primary_radius,
+                          double* minimum) {
+    if (!states || !minimum || !count || count>128 || !std::isfinite(mu) || mu<=0. ||
+        !std::isfinite(primary_radius) || primary_radius<0.) return 1;
+    double best=0.;
+    for (size_t i=0;i<count;++i) {
+        const double* row=states+12*i;
+        const Vec r=minus(read3(row),read3(row+6));
+        const Vec v=minus(read3(row+3),read3(row+9));
+        for (int j=0;j<3;++j) if (!std::isfinite(r[j]) || !std::isfinite(v[j])) return 9;
+        const double altitude=periapsis_altitude(r,v,mu,primary_radius);
+        if (!std::isfinite(altitude)) return 9;
+        if (!i || altitude<best) best=altitude;
+    }
+    *minimum=best;
+    return 0;
+}
+
 // Read-only window, in SI. Departures[count] and arrival are rows of eight
 // doubles: epoch, covered (0/1), position[3], velocity[3]. Parameters are
 // mu, combined hull radii, requested clearance, primary radius, ship extent,

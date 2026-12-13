@@ -10,12 +10,52 @@ import rebound
 from cde2.game.flight_review import _lower_bounds
 from cde2.maneuvers.dynamics import FlightDynamics
 from cde2.maneuvers.model import Units, parse_plan
-from cde2.maneuvers.native import NativeContext, NativeSampler, SealedTrajectory, review_candidates
+from cde2.maneuvers.native import NativeContext, NativePlan, NativeSampler, SealedTrajectory, review_candidates
 from cde2.maneuvers.preview import restore
 from cde2.runtime.trajectory import sample_header
 from tests.native.test_flight_core import rail_fixture
 from tests.native.test_orbital_p3 import orbit
 from tests.unit.test_native_maneuvers import definition
+
+
+def test_fleet_balances_require_dense_accepted_changes():
+    n = 75
+    sim = rebound.Simulation()
+    sim.G = 0.
+    # Lexicographic session slots deliberately differ from particle indices.
+    ids = {f"craft{i}": i for i in range(n)}
+    for i in range(n):
+        sim.add(x=i*100.)
+    f = FlightDynamics(sim, Units(1.), ids)
+    for key, i in ids.items():
+        f.register(key, i)
+        f.schedule(parse_plan(dict(definition(thrust=100.+i), body_id=key)), 0.)
+    f.advance(0.)
+    read = f.native.lib.cde2_fc_session_balances
+    out = (ct.c_double*n)(*([-1.]*n))
+    assert read(ct.byref(sim), out, n) == 0  # ignition carries nodes
+    assert read(ct.byref(sim), out, n-1) == -1
+    assert f.session.stage(f)
+    f.advance_to_boundary(1., event_body_ids=())
+    assert read(ct.byref(sim), out, n) == -1
+    assert list(out) == [-1.]*n
+    f.session.finish_stage(f, False)
+    assert sim.t == 0. and all(c.fuel_mass_kg == 100. for c in f.crafts.values())
+    assert f.session.stage(f)
+    f.advance_to_boundary(1., event_body_ids=())
+    f.session.finish_stage(f, True)
+    assert read(ct.byref(sim), out, n) == 1
+    for key, balance in zip(sorted(ids), out, strict=True):
+        assert f.crafts[key].fuel_mass_kg == balance
+        assert balance == pytest.approx(100.-(100.+ids[key])/(300.*9.80665))
+    f.abort("craft5")
+    saved = f.crafts["craft5"].fuel_mass_kg
+    f.advance(2.)
+    assert read(ct.byref(sim), out, n) == 0
+    assert f.crafts["craft5"].fuel_mass_kg == saved and len(f._forces) == n-1
+    f.advance(10.)
+    assert read(ct.byref(sim), out, n) == 0
+    assert len(f.events) == n and not f._forces
 
 
 def test_review_control_hulls_and_event_sides():
@@ -114,6 +154,76 @@ def test_rail_velocity_switch_and_display_window_revision(tmp_path, frame):
         f.advance_to_boundary(5.)
         assert sim.force_is_velocity_dependent == 0
         assert reader.sample_thrust(reader.sample(), 5., 1.) == {}
+
+
+@pytest.mark.parametrize("adaptive", ["prs23", "individual", "aarseth85", "global"])
+@pytest.mark.parametrize("direction,particle", [
+    (dict(mode="vector", vector=[2., -3., 1.]), 0),
+    (dict(mode="target", point_m=[1.e7, 2.e6, 8.e5]), 1),
+    (dict(mode="curve", keys=[dict(t_s=0., vector=[1., 0., 0.]),
+                              dict(t_s=10., vector=[0., 1., 0.])]), 2),
+])
+def test_inertial_rail_burn_matches_full_velocity_predictor(tmp_path, adaptive, direction, particle):
+    def propagate(table, force_predict):
+        sim = rebound.Simulation()
+        sim.G = 0.
+        sim.ri_ias15.adaptive_mode = adaptive
+        sim.add(x=200., y=3., z=-1., vx=.1)  # raw follower minus anchor
+        sim.add(x=7.e6, vy=7546.)
+        sim.add(x=8.e6, vy=7010.)
+        core = NativeContext(sim)
+        core.configure_rail(table, 6.6743e-11, [(0, 5.972168e24)], 0.)
+        core.relative_pair(0, 1)
+        plan = NativePlan(parse_plan(definition(direction=direction)), 100., 850., {})
+        core.set_burns([(plan, particle, "node1", 0.)], 1.)
+        assert sim.force_is_velocity_dependent == (adaptive == "global")
+        # Integrate directly to keep the forced reference flag across all
+        # trial substeps. The session interface would rebind it on entry.
+        if force_predict:
+            sim.force_is_velocity_dependent = 1
+        path = []
+        for t in (1., 4., 9.75):
+            sim.integrate(t)
+            assert not core.error()
+            path.append((sim.steps_done, sim.dt, core.calls, bytes(core.states([0, 1, 2]))))
+        return path
+
+    with closing(rail_fixture(tmp_path)) as table:
+        assert propagate(table, False) == propagate(table, True)
+
+
+def test_mixed_rail_burn_stage_rollback_and_replacement(tmp_path):
+    with closing(rail_fixture(tmp_path)) as table:
+        sim = rebound.Simulation()
+        sim.G = 0.
+        sim.add(x=7.e6, vy=7546.)
+        sim.add(x=8.e6, vy=7010.)
+        core = NativeContext(sim)
+        core.configure_rail(table, 6.6743e-11, [(0, 5.972168e24)], 0.)
+        f = FlightDynamics(sim, Units(1.), {"ship": 0, "other": 1}, native=core, external_state=core.external_state)
+        f.register("ship", 0)
+        f.register("other", 1)
+        curve = dict(mode="curve", frame="RTN", reference_body_id="ship",
+                     keys=[dict(t_s=0., vector=[1., 0., 0.]), dict(t_s=10., vector=[0., 1., 0.])])
+        f.schedule(parse_plan(definition()), 0.)
+        f.schedule(parse_plan(dict(definition(direction=curve), body_id="other")), 2.)
+        f.schedule(parse_plan(dict(definition(revision=2), body_id="other")), 4., replace=True)
+        f.advance(1.)
+        assert sim.force_is_velocity_dependent == 0
+        core.bind(lambda ptr: None)
+        assert sim.force_is_velocity_dependent == 1
+        f.bind()
+        assert sim.force_is_velocity_dependent == 0
+        assert f.session.stage(f)
+        f.advance_to_boundary(2.)
+        assert sim.force_is_velocity_dependent == 1
+        f.session.finish_stage(f, False)
+        assert sim.t == 1. and sim.force_is_velocity_dependent == 0
+        f.advance(3.)
+        assert sim.force_is_velocity_dependent == 1
+        f.advance(4.)
+        assert f.executions["other"].plan.revision == 2
+        assert sim.force_is_velocity_dependent == 0
 
 
 @pytest.mark.parametrize("count", [1, 3, 4, 5, 63, 64, 257])

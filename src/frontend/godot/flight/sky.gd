@@ -23,7 +23,6 @@ func setup(owner_field) -> void:
 	model = field.model
 	chart = field.near
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	clip_contents = true
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	readout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	readout.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -182,7 +181,8 @@ func draw_grid(frame: Basis) -> void:
 	var transform: Basis = chart.view.transposed()*frame
 	var focal: float = chart.pixels
 	var mid := size*.5
-	var min_depth := focal/sqrt(focal*focal+mid.length_squared())-.06
+	var reach: Vector2 = (mid-chart.render_rect.position).max(chart.render_rect.end-mid)
+	var min_depth := focal/sqrt(focal*focal+reach.length_squared())-.06
 	# Leave space for the heading strip, compass, scale and aft view.
 	var bounds := Rect2(Vector2(14.,120.),size-Vector2(72.,173.))
 	for line in grid_lines:
