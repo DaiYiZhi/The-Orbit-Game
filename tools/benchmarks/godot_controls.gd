@@ -136,7 +136,9 @@ func integrated_views() -> bool:
 	if not await capture("reference-ship"):
 		return false
 	win.action("reference","earth")
-	win.timeline.forecast()
+	if not win.period_button.is_visible_in_tree():
+		return fail("Missing flight period entry")
+	win.period_button.pressed.emit()
 	await process_frame
 	win.parts.forecast_mode.select(1)
 	win.parts.forecast_mode.item_selected.emit(1)
@@ -303,6 +305,13 @@ func layer_views() -> bool:
 	f.refresh()
 	if not await capture("approach-100m"):
 		return false
+	result.approach.drops = chart.geometry.drop_count
+	if chart.geometry.drop_count<=0:
+		return fail("Missing orbit-to-plane guides")
+	panel.switches.drops.pressed.emit()
+	if chart.geometry.drop_count or not await capture("approach-no-drops"):
+		return fail("Orbit-to-plane guides did not hide")
+	panel.switches.drops.pressed.emit()
 	if not profile.crossings.is_empty():
 		panel.crossing.pressed.emit()
 		if win.model.review.pinned!=profile.crossings.front().time:
@@ -562,11 +571,12 @@ func step_playback() -> bool:
 	if not await wait_for(func(): return ui.dialog.visible and ui.validate(),"Pause for step"):
 		return false
 	ui.choose(1,1)
+	ui.choose_stop.button_pressed = true
+	win.update_values()
 	if not await capture("12-step-hour"):
 		return false
 	var initial: float = win.feed.clock
-	var started := Time.get_ticks_msec()
-	ui.dialog.get_ok_button().pressed.emit()
+	ui.begin_button.pressed.emit()
 	if not await wait_for(func(): return ui.state=="compute","Step was not admitted"):
 		return false
 	if not await wait_for(func(): return ui.samples.size()>10,"No replay samples"):
@@ -574,6 +584,25 @@ func step_playback() -> bool:
 	if not await capture("13-computing"):
 		return false
 	if not await wait_for(func(): return ui.state=="play","Replay did not start",60000):
+		return false
+	if win.feed.clock!=initial or ui.running or not ui.picking:
+		return fail("Preview advanced the live simulation")
+	ui.seek.value = 1320.125
+	if not await capture("step-pick"):
+		return false
+	ui.apply_stop.pressed.emit()
+	if not await wait_for(func(): return not ui.visible,"Authoritative stop did not finish",60000):
+		return false
+	result.stop = {"initial":initial,"chosen":initial+1320.125,"actual":win.feed.clock}
+	if absf(win.feed.clock-result.stop.chosen)>.000001 or not win.model.paused() or not win.feed.replay.is_empty():
+		return fail("Did not stop at the selected time")
+	if not await capture("step-paused"):
+		return false
+	ui.choose_stop.button_pressed = false
+	initial = win.feed.clock
+	var started := Time.get_ticks_msec()
+	ui.begin()
+	if not await wait_for(func(): return ui.state=="play","Direct step replay missing",60000):
 		return false
 	result.step = {"start_s":initial,"elapsed_ms":Time.get_ticks_msec()-started,
 		"end_s":win.feed.clock,"samples":ui.samples.size()}

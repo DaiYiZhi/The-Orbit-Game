@@ -34,6 +34,7 @@ var side: PanelContainer
 var nav: PanelContainer
 var point_system := OptionButton.new()
 var overview: Button
+var period_button: Button
 var create_button: Button
 var pause_menu := AcceptDialog.new()
 var local_buttons := []
@@ -150,6 +151,9 @@ func _ready() -> void:
 	var views := row(navigation,4)
 	expand(button(views,"全景 H",func(): travel("all")))
 	expand(button(views,"定位 F",field.locate))
+	period_button = button(navigation,"预测周期",timeline.forecast)
+	period_button.tooltip_text = "选择轨道圈数或预测秒数。选中飞船后可按圈设置。"
+	period_button.hide()
 	navigation.add_child(field.integrated_switch)
 	navigation.add_child(field.guide_switch)
 	field.integrated_switch.visibility_changed.connect(nav.reset_size)
@@ -514,6 +518,7 @@ func update_layers() -> void:
 	engagement.visible = model.engagement
 	lanes.visible = model.engagement
 	sky.visible = model.sky_open
+	period_button.visible = model.live and not benchmark.visible
 	point_system.visible = model.live and not model.engagement and not benchmark.visible and not feed.lagrange.systems.is_empty()
 	overview.visible = point_system.visible and feed.lagrange.visible_pair!=""
 	nav.reset_size()
@@ -992,6 +997,8 @@ func update_values() -> void:
 		return
 	if model.live:
 		var rate := "%.1f×"%feed.timing.get("time_scale",1)
+		period_button.disabled = not feed.ready
+		period_button.text = "预测周期 · %d 圈"%model.orbit_window.turns if model.orbit_window.turns and not model.engagement else "预测周期"
 		if feed.timing.get("throttled",false):
 			rate = "目标 %s  当前约 %.1f×"%[rate,feed.timing.effective_time_scale]
 		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else rate]) if feed.ready else "等待数据…"
@@ -1113,10 +1120,15 @@ func show_parameters() -> void:
 
 
 func help() -> void:
-	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战中可选基准和轴向，点击「还原视角」返回。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进会推进本局，回放时空格暂停，Esc 跳到结果。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
+	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战中可选基准和轴向，点击「还原视角」返回。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进可先预演，拖动选时，点「推进并停在此处」才推进。Esc 取消预演。\n主图右上可调预测周期，交战面板可开关轨迹垂线。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
 
 
 func _input(e: InputEvent) -> void:
+	if steps.dialog.visible:
+		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
+			steps.dialog.hide()
+			get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(timeline.forecast_panel):
 		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 			timeline.dismiss_forecast()
@@ -1126,11 +1138,15 @@ func _input(e: InputEvent) -> void:
 		field.sky_modifier(e.pressed and not steps.visible)
 		return
 	if steps.visible and e is InputEventKey:
+		if steps.target_time.has_focus() and e.keycode!=KEY_ESCAPE:
+			return
 		if e.pressed and not e.echo:
 			if e.keycode==KEY_ESCAPE:
 				steps.stop()
 			elif e.keycode==KEY_SPACE:
 				steps.toggle_playback()
+			elif e.keycode in [KEY_LEFT,KEY_RIGHT]:
+				steps.nudge(1. if e.keycode==KEY_RIGHT else -1.)
 		get_viewport().set_input_as_handled()
 		return
 	if benchmark.state!="idle":
@@ -1182,7 +1198,7 @@ func _input(e: InputEvent) -> void:
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
-	if benchmark.state!="idle" or is_instance_valid(timeline.forecast_panel):
+	if steps.visible or steps.dialog.visible or benchmark.state!="idle" or is_instance_valid(timeline.forecast_panel):
 		return
 	if not e is InputEventKey or not e.pressed:
 		return

@@ -12,6 +12,7 @@ var reason := ""
 var axes := Basis.IDENTITY
 var spacing := 0.
 var grid := true
+var drops := true
 var sphere := true
 var cone := true
 var plane_offset := 0.
@@ -29,6 +30,7 @@ func reset() -> void:
 	spacing = 0.
 	rotating = true
 	grid = true
+	drops = true
 	sphere = true
 	cone = true
 	plane_offset = 0.

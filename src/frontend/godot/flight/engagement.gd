@@ -93,9 +93,10 @@ func setup_profile() -> void:
 	offset = ui.spin(r,"plane_offset",0.,-1.e12,1.e12,.01,set_plane)
 	offset.custom_minimum_size.x = 106
 	r = ui.row(self,4)
-	for key in ["grid","crossings","proximity"]:
-		var caption: String = {"grid":"网格","crossings":"穿面点","proximity":"距离分色"}[key]
+	for key in ["grid","drops","crossings","proximity"]:
+		var caption: String = {"grid":"网格","drops":"垂线","crossings":"穿面点","proximity":"距离分色"}[key]
 		switches[key] = ui.expand(ui.button(r,caption,toggle_geometry.bind(key)))
+	switches.drops.tooltip_text = "将主要航迹沿 N 轴或固定 Z 轴投到当前基准面。短横线标出垂足，虚线连接投影。"
 	range_key = ui.row(self,6)
 	var profile = field.near.geometry.profile
 	minimum = ui.label(range_key,"",profile.NEAR,13)

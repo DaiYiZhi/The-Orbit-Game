@@ -205,7 +205,7 @@ func draw_grid(frame: Basis) -> void:
 				continue
 			if q.x<213. and q.y>size.y-96.:
 				continue
-			if q.x>size.x-236. and (q.y<320. or (field.miniature.visible and q.y>size.y-186.)):
+			if q.x>size.x-236. and (q.y<390. or (field.miniature.visible and q.y>size.y-186.)):
 				continue
 			if (lon and q.y>size.y*.74) or (not lon and q.x<size.x*.19):
 				label_at = q
@@ -231,7 +231,7 @@ func edge_hint(dir: Vector3, title: String, ink: Color) -> void:
 	var half := mid-Vector2(64,80)
 	var scale := minf(half.x/maxf(.001,absf(delta.x)),half.y/maxf(.001,absf(delta.y)))
 	var p := mid+delta*scale
-	if p.x>size.x-160. and (p.y<320. or p.y>size.y-182.):
+	if p.x>size.x-160. and (p.y<390. or p.y>size.y-182.):
 		p.x = size.x-188.
 	for sign_x in [-1.,1.]:
 		draw_line(p,p-delta*10.+delta.orthogonal()*6.*sign_x,ink,1.6,true)

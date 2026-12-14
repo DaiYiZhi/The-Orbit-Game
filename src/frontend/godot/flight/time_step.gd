@@ -1,5 +1,6 @@
 extends Control
-## Forward-only simulation. The local presentation cursor never seeks the server.
+## The preview advances a private world. Only an explicit stop-time choice
+## advances live physics from the original paused command basis.
 const Motion = preload("res://flight/motion.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
 const UNITS := [60.,3600.,86400.]
@@ -7,7 +8,8 @@ const REASONS := {"completed":"步进完成","contact":"已到达对接锁定时
 	"coverage_end":"已到星历终点","canceled":"步进已停止，保留已算进度"}
 var ui
 var feed
-var dialog := ConfirmationDialog.new()
+var dialog := CenterContainer.new()
+var begin_button: Button
 var amount := LineEdit.new()
 var units := OptionButton.new()
 var range_text := Label.new()
@@ -27,6 +29,15 @@ var cursor := 0.
 var running := false
 var summary := ""
 var remaining := false
+var choose_stop := CheckBox.new()
+var mode_note: Label
+var picking := false
+var applying := false
+var basis := {}
+var targets: HBoxContainer
+var target_time := LineEdit.new()
+var apply_stop: Button
+var editing := false
 
 
 func setup(parent) -> void:
@@ -35,14 +46,20 @@ func setup(parent) -> void:
 	hide()
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
-	add_child(dialog)
-	dialog.title = "步进   /   计算后回放"
-	dialog.ok_button_text = "开始计算"
-	dialog.cancel_button_text = "取消"
-	dialog.confirmed.connect(begin)
+	ui.add_child(dialog)
+	dialog.hide()
+	dialog.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	dialog.mouse_filter = MOUSE_FILTER_STOP
+	dialog.z_index = 3
+	var card = ui.surface(dialog,18,true)
+	card.mouse_filter = MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation",9)
-	dialog.add_child(box)
+	card.add_child(box)
+	var heading = ui.row(box)
+	ui.expand(ui.label(heading,"步进   /   选择时刻",ui.TEXT,18))
+	ui.button(heading,"×",dialog.hide)
+	ui.divider(box)
 	var row = ui.row(box)
 	ui.label(row,"向前推进",ui.CYAN)
 	row.add_child(ui.expand(amount))
@@ -59,14 +76,23 @@ func setup(parent) -> void:
 	ui.expand(ui.button(preset,"到终点",to_end))
 	range_text.add_theme_color_override("font_color",ui.CYAN)
 	box.add_child(range_text)
-	ui.label(box,"执行已确认的机动，碰撞只记事件，对接锁定时结束步进。",ui.TEXT,14)
-	ui.label(box,"手动草稿保留相对偏移，选窗候选和旧预览会失效。",ui.DIM,14)
-	ui.label(box,"计算中可停止，保留已推进的时间和燃料消耗。回放不改变仿真。",ui.DIM,14)
+	choose_stop.text = "先计算，再选停点"
+	choose_stop.button_pressed = true
+	box.add_child(choose_stop)
+	choose_stop.toggled.connect(func(_active): update_mode())
+	mode_note = ui.label(box,"",ui.TEXT,14)
+	ui.label(box,"实际推进会执行已确认机动并扣除燃料，对接锁定时提前停止。",ui.DIM,14)
+	ui.label(box,"实际推进保留手动草稿的相对偏移，选窗候选和旧预览失效。",ui.DIM,14)
+	ui.divider(box)
+	var actions = ui.row(box)
+	ui.expand(ui.button(actions,"取消",dialog.hide))
+	begin_button = ui.expand(ui.button(actions,"计算预演",begin,true))
+	update_mode()
 	var panel = ui.surface(self,10,true)
 	panel.set_anchors_preset(PRESET_CENTER_BOTTOM)
-	panel.offset_left = -365
-	panel.offset_right = 365
-	panel.offset_top = -109
+	panel.offset_left = -401
+	panel.offset_right = 401
+	panel.offset_top = -144
 	panel.offset_bottom = -8
 	var stack := VBoxContainer.new()
 	panel.add_child(stack)
@@ -77,7 +103,7 @@ func setup(parent) -> void:
 	seek.step = 0.
 	seek.focus_mode = FOCUS_NONE
 	seek.size_flags_vertical = SIZE_SHRINK_CENTER
-	seek.value_changed.connect(func(t): running = false; show_time(t))
+	seek.value_changed.connect(seek_to)
 	row.add_child(ui.expand(seek))
 	for speed in [.25,.5,1.,2.,4.]:
 		rate.add_item(String.num(speed)+"×")
@@ -89,6 +115,23 @@ func setup(parent) -> void:
 	progress.custom_minimum_size.y = 22
 	row.add_child(ui.expand(progress))
 	skip = ui.button(row,"停止计算",stop)
+	targets = ui.row(stack)
+	ui.label(targets,"停在 T+",ui.TEXT,14)
+	target_time.custom_minimum_size.x = 122
+	target_time.select_all_on_focus = true
+	target_time.placeholder_text = "秒"
+	target_time.focus_entered.connect(func(): running = false; editing = true; show_time(cursor))
+	target_time.text_changed.connect(func(_s): editing = true; running = false; validate_target())
+	target_time.text_submitted.connect(func(_s): inspect_target())
+	targets.add_child(target_time)
+	ui.label(targets,"秒",ui.DIM,14)
+	ui.button(targets,"查看",inspect_target)
+	ui.button(targets,"−1 s",nudge.bind(-1.))
+	ui.button(targets,"+1 s",nudge.bind(1.))
+	ui.button(targets,"中点",func(): seek_to((end_s-start_s)*.5))
+	ui.button(targets,"终点",func(): seek_to(end_s-start_s))
+	apply_stop = ui.expand(ui.button(targets,"推进并停在此处",accept_target,true))
+	apply_stop.tooltip_text = "从本局暂停帧实际推进到所选时刻，并保持暂停。已确认的机动会照常执行。"
 	feed.step_sample.connect(collect)
 	feed.snapshot.connect(func():
 		if dialog.visible:
@@ -97,13 +140,23 @@ func setup(parent) -> void:
 	feed.lost.connect(reset)
 
 
+func update_mode() -> void:
+	if choose_stop.button_pressed:
+		begin_button.text = "计算预演"
+		mode_note.text = "先在副本计算，拖动或输入时间后再推进本局。取消预演不会推进。"
+	else:
+		begin_button.text = "直接推进"
+		mode_note.text = "直接推进到终点，之后只读回放。中途停止会保留已算进度。"
+
+
 func open() -> void:
 	if not ui.model.local() or not feed.ready or visible or ui.benchmark.visible:
 		return
 	if not ui.model.paused():
 		ui.pause_flight()
+	ui.field.cancel_pointer()
 	validate()
-	dialog.popup_centered(Vector2i(536,272))
+	dialog.show()
 	amount.grab_focus()
 	amount.select_all()
 
@@ -149,17 +202,22 @@ func validate() -> bool:
 	else:
 		text += "预计到达 T+%.3f s"%(feed.clock+dt)
 	range_text.text = text
-	dialog.get_ok_button().disabled = not valid
+	begin_button.disabled = not valid
 	return valid
 
 
 func begin() -> void:
 	if visible or not ui.model.local() or not feed.ready or not validate() or ui.benchmark.visible:
 		return
-	var params: Dictionary = feed.request_basis()
+	dialog.hide()
+	picking = choose_stop.button_pressed
+	applying = false
+	basis = feed.request_basis()
+	var params: Dictionary = basis.duplicate()
 	params.duration_s = duration()
-	ui.planner.before_step()
-	request = feed.command("flight.step",params)
+	if not picking:
+		ui.planner.before_step()
+	request = feed.command("flight.step_preview" if picking else "flight.step",params)
 	if request.is_empty():
 		ui.notify("未连接到本机仿真")
 		return
@@ -180,7 +238,7 @@ func begin() -> void:
 	ui.field.release_hover()
 	ui.field.show_guide_switch = false
 	ui.footer.get_parent().hide()
-	ui.status.text = "正在计算"
+	ui.status.text = "预演中 · 本局暂停" if picking else "正在计算"
 	_show_controls(false)
 	show()
 	_progress(start_s)
@@ -190,19 +248,23 @@ func _show_controls(replaying: bool) -> void:
 	progress.visible = not replaying
 	for control in [seek,rate,play]:
 		control.visible = replaying
-	skip.text = "跳到结果" if replaying else "停止计算"
+	targets.visible = replaying and picking
+	skip.text = "取消预演" if picking else "跳到结果" if replaying else "停止推进"
 	skip.disabled = false
 
 
 func _progress(t: float) -> void:
 	progress.value = (t-start_s)/(end_s-start_s)
-	line.text = "正在计算     T+%.2f → %.2f s     已推进 %.2f s"%[start_s,end_s,t-start_s]
+	line.text = "%s     T+%.3f → %.3f s     %.1f%%"%["预演 · 本局未推进" if picking else "本局推进中",start_s,end_s,progress.value*100.]
 
 
 func collect(header: Dictionary, rows: PackedFloat64Array) -> void:
 	if state!="compute" or header.get("step_id",request)!=request:
 		return
 	var t := float(header.t)
+	if applying:
+		_progress(t)
+		return
 	if not samples.is_empty() and t<=samples.back().t:
 		return
 	var pair: Dictionary = header.get("pair_delta",{})
@@ -220,6 +282,10 @@ func receive(packet: Dictionary) -> void:
 	var kind: String = packet.get("type","")
 	if dialog.visible and kind=="runtime_timing":
 		validate()
+	if picking and visible and (feed.request_basis()!=basis or not ui.model.paused()):
+		summary = "本局状态已变，预演失效"
+		finish()
+		return
 	if state!="compute" or packet.get("request_id")!=request or packet.get("stream_instance_id",ui.model.instance)!=ui.model.instance:
 		return
 	if not packet.get("ok",true):
@@ -227,19 +293,98 @@ func receive(packet: Dictionary) -> void:
 		finish()
 	elif kind=="flight.step_progress":
 		_progress(packet.time_s)
-	elif kind=="flight.step_done":
+	elif kind=="flight.step_preview_done" and picking:
+		if packet.reason=="canceled" or samples.size()<2 or skip.disabled:
+			summary = "已取消预演，本局未推进"
+			finish()
+			return
+		end_s = samples.back().t
+		summary = "已取消预演，本局未推进"
+		state = "play"
+		ui.status.text = "选择停点 · 本局仍在 T+%.3f s"%start_s
+		_show_controls(true)
+		seek.max_value = end_s-start_s
+		running = false
+		seek.tooltip_text = "拖动选择时刻，左右键微调一秒。回车只查看，点击推进后本局才会前进。"
+		show_time(end_s-start_s)
+	elif kind=="flight.step_done" and not picking:
 		collect(feed.frame,feed.rows)
 		end_s = feed.clock
 		summary = "%s    T+%.3f s   ·   已推进 %.3f s"%[REASONS.get(packet.reason,"步进结束"),end_s,end_s-start_s]
-		if samples.size()<2 or packet.reason=="canceled":
+		if applying or samples.size()<2 or packet.reason=="canceled":
 			finish()
 			return
 		state = "play"
 		ui.status.text = "回放中 · 仿真已暂停"
 		_show_controls(true)
+		seek.tooltip_text = "只读回放，拖动不会改变本局时钟。"
 		seek.max_value = end_s-start_s
 		running = true
 		show_time(0.)
+
+
+func seek_to(offset: float) -> void:
+	if state!="play":
+		return
+	target_time.release_focus()
+	editing = false
+	running = false
+	show_time(offset)
+
+
+func nudge(delta: float) -> void:
+	if editing and not inspect_target():
+		return
+	seek_to(cursor+delta)
+
+
+func validate_target() -> bool:
+	var raw := target_time.text.strip_edges().trim_prefix("T+")
+	var value := raw.to_float()
+	var ok := raw.is_valid_float() and is_finite(value) and value>=start_s and value<=end_s
+	apply_stop.disabled = not ok or value<=start_s
+	if not ok:
+		line.text = "请输入 T+%.6f 到 %.6f 之间的秒数"%[start_s,end_s]
+	elif editing:
+		line.text = "目标 T+%.6f s   ·   回车查看，确认推进后本局会停在选定时间"%value
+	return ok
+
+
+func inspect_target() -> bool:
+	if not editing:
+		return true
+	if not validate_target():
+		return false
+	seek_to(target_time.text.strip_edges().trim_prefix("T+").to_float()-start_s)
+	return true
+
+
+func accept_target() -> void:
+	if state!="play" or not picking or not inspect_target() or cursor<=0.:
+		return
+	if not feed.ready or not ui.model.paused() or feed.request_basis()!=basis or feed.clock!=start_s:
+		summary = "本局状态已变，请重新计算"
+		finish()
+		return
+	var params: Dictionary = basis.duplicate()
+	params.duration_s = cursor
+	ui.planner.before_step()
+	request = feed.command("flight.step",params)
+	if request.is_empty():
+		summary = "未连接到本机仿真"
+		finish()
+		return
+	picking = false
+	applying = true
+	running = false
+	end_s = start_s+cursor
+	state = "compute"
+	feed.replay = {}
+	samples.clear()
+	ui.field.refresh()
+	ui.status.text = "正在推进到停点"
+	_show_controls(false)
+	_progress(start_s)
 
 
 func show_time(offset: float) -> void:
@@ -280,8 +425,15 @@ func show_time(offset: float) -> void:
 				result.attitudes[id] = left.merged({"q":[q.x,q.y,q.z,q.w]},true)
 		feed.replay = result
 	seek.set_value_no_signal(cursor)
-	play.text = "暂停回放" if running else "继续回放"
+	play.text = ("暂停预演" if running else "播放预演") if picking else ("暂停回放" if running else "继续回放")
 	line.text = "回放    T+%.2f s    /    结果 T+%.2f s     ·     空格暂停，拖动查看"%[feed.display_clock,end_s]
+	if picking:
+		line.text = "预演    T+%.3f s     /     %.3f s     ·     将推进 %.3f s     ·     本局未推进"%[start_s+cursor,end_s,cursor]
+		if absf(feed.display_clock-(start_s+cursor))>.000001:
+			line.text = "目标 T+%.3f s    ·    跨越状态变化，显示前一采样 T+%.3f s"%[start_s+cursor,feed.display_clock]
+		if not editing:
+			target_time.text = String.num(start_s+cursor,9)
+			apply_stop.disabled = cursor<=0.
 	ui.field.refresh()
 	ui.field.guide_switch.hide()
 	ui.field.integrated_switch.hide()
@@ -294,13 +446,18 @@ func advance(delta: float) -> void:
 		var seconds := clampf(3.+log(1.+length/60.),3.,12.)
 		var next := cursor+delta*factor*length/seconds
 		if next>=length:
-			finish()
+			if picking:
+				seek_to(length)
+			else:
+				finish()
 		else:
 			show_time(next)
 
 
 func toggle_playback() -> void:
 	if state=="play":
+		if editing and not inspect_target():
+			return
 		running = not running
 		show_time(0. if running and cursor>=end_s-start_s else cursor)
 
@@ -335,3 +492,7 @@ func reset() -> void:
 	request = ""
 	running = false
 	samples.clear()
+	picking = false
+	applying = false
+	editing = false
+	basis = {}

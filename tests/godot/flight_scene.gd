@@ -223,6 +223,9 @@ func check_layers() -> void:
 			check(m.review.pinned==closest.time and m.review.branch=="draft","timeline did not pin the preview")
 			win.timeline.current()
 	win.engagement.set_plane(100.)
+	win.engagement.switches.drops.pressed.emit()
+	check(not m.plot.drops and f.near.geometry.drop_count==0 and m.plot.grid,"drop switch changed the plane")
+	win.engagement.switches.drops.pressed.emit()
 	check(m.plot.plane_offset==100. and m.plot.anchor==m.partner,"plane offset changed the reference object")
 	var shifted: Dictionary = f.near.geometry.profile.closest
 	check(shifted.get("time")==closest.get("time") and shifted.get("distance")==closest.get("distance"),
@@ -390,7 +393,9 @@ func check_display_origins() -> void:
 	check(not win.roster.verbs("SC-64").any(func(v): return v[1]=="basis"),"hidden combat menu still takes the camera")
 	check(old==[f.focus,f.camera,f.pan,f.span,f.goal],"reference reframed the map")
 	check(feed.lagrange.systems.has("earth/moon") and feed.lagrange.systems.has("sun/earth"),"missing physical system")
-	win.timeline.forecast()
+	check(win.period_button.is_visible_in_tree(),"no in-flight period control")
+	win.period_button.pressed.emit()
+	check(is_instance_valid(win.timeline.forecast_panel),"period button failed")
 	win.timeline.dismiss_forecast()
 	await process_frame
 	win.reduced_transparency = true
@@ -637,6 +642,32 @@ func test():
 	step.choose(1,1)
 	check(step.duration()==3600.,"hour conversion")
 	step.choose(1,0)
+	check(step.choose_stop.button_pressed,"default step must allow selecting a stop time")
+	step.begin()
+	if not await until(func(): return step.state=="play","no isolated step preview"):
+		return
+	check(step.samples.size()==121 and f.clock==initial and m.paused() and step.picking and not step.running,"preview changed live clock")
+	step.seek.value = 25.
+	step.nudge(1.)
+	check(absf(f.display_clock-initial-26.)<.001,"preview nudge failed")
+	step.stop()
+	check(f.clock==initial and f.replay.is_empty() and not step.visible,"preview cancellation moved live state")
+	step.begin()
+	if not await until(func(): return step.state=="play","second step preview"):
+		return
+	step.target_time.text = "1e99"
+	step.target_time.text_changed.emit(step.target_time.text)
+	check(step.apply_stop.disabled and not step.inspect_target(),"invalid step time accepted")
+	step.target_time.text = String.num(initial+23.125,9)
+	step.target_time.text_changed.emit(step.target_time.text)
+	step.target_time.text_submitted.emit(step.target_time.text)
+	check(absf(f.display_clock-initial-23.125)<.0001 and f.clock==initial,"preview input changed live clock")
+	step.apply_stop.pressed.emit()
+	if not await until(func(): return not step.visible,"did not stop at chosen time"):
+		return
+	check(absf(f.clock-initial-23.125)<.0001 and f.clock==f.display_clock and m.paused(),"wrong authoritative stop time")
+	initial = f.clock
+	step.choose_stop.button_pressed = false
 	step.begin()
 	if not await until(func(): return step.state=="play","no step playback"):
 		return

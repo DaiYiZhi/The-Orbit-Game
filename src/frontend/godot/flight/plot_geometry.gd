@@ -6,6 +6,7 @@ const OTHER := Color("#8ad6ff")
 const Sampling = preload("res://flight/sampling.gd")
 const Solar = preload("res://flight/solar.gd")
 var marks := []
+var drop_count := 0
 var radius := 0.
 var envelope := false
 var estimate = preload("res://flight/impulse_envelope.gd").new()
@@ -33,6 +34,7 @@ func draw(chart) -> void:
 	var origin: Vector3 = chart.plot_origin
 	var spacing: float = plot.grid_step(chart.span)
 	marks.clear()
+	drop_count = 0
 	radius = 0.
 	envelope = false
 	estimate.reset()
@@ -59,7 +61,7 @@ func draw(chart) -> void:
 		var tint := OWN if id==m.pilot else OTHER if id==m.partner else BASE
 		var h: float = displacement.dot(plot.axes.z)-plot.plane_offset
 		var foot: Vector3 = displacement-plot.axes.z*h
-		if plot.grid:
+		if plot.drops:
 			chart.path(PackedVector3Array([foot,displacement]),origin,tint,false,1.35)
 			marks.append({"p":origin+displacement,"foot":origin+foot,"h":h,"color":tint})
 	# Read optional game geometry only for the matching ship. Never infer it
@@ -73,6 +75,44 @@ func draw(chart) -> void:
 				ring(chart,center,plot.axes[i],plot.axes[(i+1)%3],radius,OTHER,true,2. if i==0 else 1.)
 	if m.feed.metric and plot.cone and m.review.event_frame.is_empty():
 		envelope = estimate.draw(chart,self)
+
+
+func draw_drops(chart, part: Dictionary) -> void:
+	var m = chart.model
+	var plot = m.plot
+	if not plot.drops or part.id not in [m.pilot,m.partner,m.selected] or not m.is_ship(part.id):
+		return
+	# One set of guides per object. A draft supersedes the pilot's original
+	# path, and the stationary origin has no path to project.
+	var branch := "draft" if part.id==m.pilot and m.review.draft.has(part.id) else "base"
+	if part.branch!=branch or (part.id==plot.anchor and branch=="base"):
+		return
+	var points: PackedVector3Array = part.display
+	var footprint := PackedVector3Array()
+	var area := Rect2(Vector2.ZERO,chart.size).grow(12.)
+	var previous := Vector2.INF
+	var pen := Color("#697681") if part.id==m.pilot else Color("#4a6171")
+	var axis: Vector3 = plot.axes.y if absf(chart.view.z.dot(plot.axes.x))>.8 else plot.axes.x
+	var width: float = chart.span*3./maxf(1.,chart.size.y)
+	for local in points:
+		var q := Vector3(local.x,local.y,plot.plane_offset)
+		var foot: Vector3 = plot.axes*q
+		var top: Vector3 = plot.axes*local
+		footprint.append(foot)
+		if drop_count>=72 or absf(local.z-plot.plane_offset)<width:
+			continue
+		var pixel: Vector2 = chart.screen_point(chart.camera_position(chart.plot_origin+top))
+		if not area.has_point(pixel) or pixel.distance_squared_to(previous)<24.*24.:
+			continue
+		var base: Vector2 = chart.screen_point(chart.camera_position(chart.plot_origin+foot))
+		if not base.is_finite() or base.distance_to(pixel)<6.:
+			continue
+		previous = pixel
+		chart.path(PackedVector3Array([top,foot]),chart.plot_origin,pen,false,1.05)
+		chart.path(PackedVector3Array([foot-axis*width,foot+axis*width]),chart.plot_origin,BASE,false,1.2)
+		drop_count += 1
+	if drop_count>0:
+		chart.path(footprint,chart.plot_origin,Color("#576575"),true,1.2)
 
 
 func ring(chart, p: Vector3, x: Vector3, y: Vector3, r: float, col: Color, dashed: bool, width: float) -> void:
@@ -140,11 +180,10 @@ func annotate(field) -> void:
 		forecast_marks(field)
 		if envelope:
 			estimate.annotate(field)
-	if not m.plot.grid:
-		return
 	var axis := "N" if m.plot.rotating else "Z"
 	var unit := Solar.distance(m.plot.spacing,m.feed.metric)
-	field.caption(Vector2(24,field.size.y-63),("RTN" if m.plot.rotating else "XYZ")+"    /    每格 "+unit+"    /    "+axis+" %+.2f"%m.plot.plane_offset+(" m" if m.feed.metric else " u"),BASE,13,false,field.overlay)
+	if m.plot.grid:
+		field.caption(Vector2(24,field.size.y-63),("RTN" if m.plot.rotating else "XYZ")+"    /    每格 "+unit+"    /    "+axis+" %+.2f"%m.plot.plane_offset+(" m" if m.feed.metric else " u"),BASE,13,false,field.overlay)
 	for mark in marks:
 		var foot: Vector2 = chart.anchor(mark.foot)
 		var p: Vector2 = chart.anchor(mark.p)

@@ -489,6 +489,7 @@ func draw_paths() -> void:
 			var vertices: PackedVector3Array = part.display
 			var dashed: bool = group.branch!="base"
 			if plot.valid:
+				geometry.draw_drops(self,part)
 				vertices = Transform3D(plot.axes,plot_origin)*vertices
 				dashed = group.id==model.pilot and group.branch=="base" and model.review.draft.has(group.id)
 				if group.id==model.pilot and group.branch=="base":

@@ -1,7 +1,7 @@
 """A disposable, single-owner Rail/IAS15 flight world with Jolt contact authority."""
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import replace
 from fractions import Fraction
 from functools import lru_cache
@@ -160,6 +160,34 @@ class FlightWorld:
         snapshot["rail"] = dict(path=str(self.table.path), softening=0., descriptor=self.table.descriptor.to_dict(),
                                 inertial_origin=deepcopy(self.inertial_origin))
         return snapshot
+
+    def step_preview(self):
+        """Fork a paused step without sharing integrator, contacts or event sinks."""
+        preview = copy(self)
+        preview.flight, preview.table = restore(self._checkpoint())
+        preview.jolt = preview._prediction_jolt = None
+        preview._prediction_lock = Lock()
+        preview.service = FlightService(lambda: preview.flight, end_time=self.end_s)
+        preview.service.context_revision = self.service.context_revision
+        try:
+            # Deployment metadata is immutable. Everything a step may change,
+            # including a port lock or a rebase, belongs to the private world.
+            preview.events = []
+            preview.event_sink = preview.window_timings = None
+            preview._attitudes = deepcopy(self._attitudes)
+            preview.changed_poses = set()
+            preview.locked = self.locked.copy()
+            preview.allowed = self.allowed.copy()
+            preview.nose_plans = self.nose_plans.copy()
+            preview._touching = self._touching.copy()
+            preview.inertial_origin = deepcopy(self.inertial_origin)
+            preview.reader = NativeSampler(preview.flight, self.bodies)
+            preview._shapes = preview._layout(self.bodies)
+            preview.jolt = JoltContacts()
+            return preview
+        except BaseException:
+            preview.close()
+            raise
 
     def _snapshot(self):
         snapshot = self._checkpoint()

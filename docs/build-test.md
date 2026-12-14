@@ -317,6 +317,8 @@ $burnArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 
 主图还会检查选中其他航天器作为参考系时保留原相机和图层、按 SC-37 的积分轨迹截取两圈、地月与日地拉格朗日点取景，以及 L1 的名册选择和居中。`frames.json` 的 `orbits` 记录请求时长、实际截止时间、圈数、交互样本数和背景轨迹数。
 
+「预测周期」从主图内打开。`--controls` 对照当前基准面开关垂线前后的画面，并在独立的 1 小时预演中选择第 1320.125 秒，确认本局只推进到该时刻且保持暂停。`frames.json` 中的 `stop` 记录起点、选择和实际时间，`step` 另测直接推进后的只读回放。
+
 **2000 船拟合对照**复用上面的 `$runner`、`$installation` 和 `$reports`。将 `$baseline` 设为之前已验证的 Release 安装记录中的 `wsl.payloadRoot`。两个版本都需要支持 stress 关卡的持续点火拟合。
 
 ```powershell

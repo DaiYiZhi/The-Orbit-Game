@@ -78,7 +78,7 @@ class FlightClock:
 
 
 class FlightStep:
-    """Seek forward through live physics, sampling into the client's replay."""
+    """Step live physics or a disposable preview, with bounded display samples."""
 
     def __init__(self, world, request_id, duration):
         self.request_id = request_id
@@ -97,6 +97,25 @@ class FlightStep:
         self.index = 1
         self.report_at = time.monotonic()+.5
         self.reason = self.error = ""
+        self.preview = None
+
+    def close(self):
+        if self.preview is not None:
+            self.preview.close()
+            self.preview = None
+
+    def preview_frame(self):
+        """Use step-only credit. Never publish preview fuel, roles or events as live state."""
+        w = self.preview
+        header = dict(type="state", step_id=self.request_id, preview_only=True,
+                      stream_instance_id=w.session_id, t=w.time_s, frame_sequence=w.frame,
+                      origin_revision=w.origin_revision, motion_revision=w.motion_revision,
+                      inertial_origin=w.inertial_origin, metadata_delta=True,
+                      attitudes=w.attitudes(w.changed_poses), fuel={})
+        if delta := w.pair_delta():
+            header["pair_delta"] = delta
+        w.changed_poses.clear()
+        return encode(w.state_rows(), 1., 1, header)
 
     def advance(self, world):
         """Return whether an exact replay sample or the final frame is due."""
@@ -297,25 +316,29 @@ class FlightSession:
         if not w.paused or w.stopped or not self._matches_frame(packet):
             raise ValueError("请暂停并等待最新仿真帧，已结束的场景需要重开")
         step = FlightStep(w, packet["request_id"], packet.get("duration_s"))
-        self.planner.invalidate()
-        self.future.invalidate()
-        self.predict_at = 0.
+        if packet["command"] == "flight.step_preview":
+            step.preview = w.step_preview()
+        else:
+            self.planner.invalidate()
+            self.future.invalidate()
+            self.predict_at = 0.
+            self.previous_fuel = {k: c.fuel_mass_kg for k, c in w.flight.crafts.items()}
+            w.changed_poses.clear()
         self.commands.stepping = True
         self.stepping = step
-        self.previous_fuel = {k: c.fuel_mass_kg for k, c in w.flight.crafts.items()}
-        w.changed_poses.clear()
         self.dirty = False
 
     def _step_window(self):
         step = self.stepping
         started = time.monotonic()
+        world = step.preview or self.world
         try:
-            self.dirty = step.advance(self.world)
+            self.dirty = step.advance(world)
         except Exception as exc:
             # The failed Jolt/IAS15 transaction has been rolled back. Earlier
             # windows, fuel and command history stay committed and observable.
-            self.world.paused = True
-            self.world.frame += 1
+            world.paused = True
+            world.frame += 1
             step.reason, step.error = "error", str(exc) or "步进计算失败"
             self.dirty = True
         self.elapsed_ms = (time.monotonic()-started)*1000
@@ -375,7 +398,8 @@ class FlightSession:
             if not self.stepping or self.stepping.reason or packet.get("step_id") != self.stepping.request_id:
                 raise ValueError("没有匹配的步进任务")
             self.stepping.reason = "canceled"
-            w.frame += 1
+            if self.stepping.preview is None:
+                w.frame += 1
             self.dirty = True
             return ack
         if self.stepping:
@@ -384,7 +408,7 @@ class FlightSession:
             return self._trial_command(packet, ack)
         if self.trial and not self.trial.result and name != "flight.tracks":
             raise ValueError("基准运行中，请按 Esc 退出")
-        if name == "flight.step":
+        if name in ("flight.step", "flight.step_preview"):
             self._start_step(packet)
             return ack
         if name in ("flight.window", "maneuver.preview", "maneuver.abort"):
@@ -500,6 +524,9 @@ class FlightSession:
             # Clear before the await so a subsequent notification cannot be lost.
             self._state_pending = False
             await ws.send_str(wire(self.maneuver_state()))
+        if step and step.preview is not None:
+            await self._publish_step_preview(ws, step)
+            return
         if self.outstanding is None and self.dirty:
             start = time.perf_counter()
             if step and step.reason:
@@ -546,6 +573,30 @@ class FlightSession:
                 await ws.send_bytes(result)
             elif self.future.job is None:
                 await ws.send_json(dict(type="command_ack", ok=False, error="预测不可用，请缩短范围后重试"))
+
+    async def _publish_step_preview(self, ws, step):
+        preview = step.preview
+        if self.outstanding is None and self.dirty:
+            if not step.error and step.reason != "canceled":
+                await ws.send_bytes(step.preview_frame())
+                self.sent_at = time.monotonic()
+                self.outstanding = preview.frame
+            self.dirty = False
+            if step.reason:
+                result = dict(type="flight.step_preview_done", request_id=step.request_id,
+                              stream_instance_id=self.world.session_id, ok=not step.error,
+                              reason=step.reason, time_s=preview.time_s)
+                if step.error:
+                    result["error"] = step.error
+                step.close()
+                self.stepping = None
+                self.commands.stepping = False
+                await ws.send_json(result)
+                return
+        if not step.reason and time.monotonic() >= step.report_at:
+            await ws.send_json(dict(type="flight.step_progress", request_id=step.request_id,
+                                    stream_instance_id=self.world.session_id, time_s=preview.time_s))
+            step.report_at = time.monotonic()+.5
 
     async def run(self, ws):
         w = self.world
@@ -610,6 +661,8 @@ class FlightSession:
         self.world.paused = True
         self.world.event_sink = None
         try:
+            if self.stepping:
+                self.stepping.close()
             await self.commands.close()
         finally:
             self.future.close()

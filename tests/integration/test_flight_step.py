@@ -47,6 +47,71 @@ def test_step_requires_current_pause_and_excludes_changes(tmp_path):
         asyncio.run(session.close())
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_preview_then_step_preserves_live_ledger_and_basis(tmp_path, cancel):
+    class Output:
+        def __init__(self):
+            self.frames = []
+            self.done = []
+
+        async def send_str(self, message):
+            pass
+
+        async def send_json(self, packet):
+            if packet["type"] == "flight.step_preview_done":
+                self.done.append(packet)
+
+        async def send_bytes(self, payload):
+            self.frames.append(KinematicFrame.read(payload, 1, 110).header)
+
+    async def run():
+        w = FlightWorld("solar")
+        session = FlightSession(w, tmp_path)
+        out = Output()
+        try:
+            body = "SC-37"
+            plan = dict(schema="cde2.maneuver-plan.v1", id="preview", revision=1,
+                        body_id=body, scene_frame=w.axes,
+                        segments=[impulse("first", .25, [1., 0., 0.], 1200.),
+                                  impulse("later", .75, [0., 1., 0.], 1200.)])
+            w.flight.schedule(parse_plan(plan), 0.)
+            before = w.state_rows().copy()
+            fuel = w.flight.crafts[body].fuel_mass_kg
+            frame = w.frame
+            revision = w.service.context_revision
+            assert command(session, "flight.step_preview", duration_s=1.)["ok"]
+            preview = session.stepping.preview
+            assert preview.flight is not w.flight and preview.jolt is not w.jolt
+            assert preview._attitudes[body] is not w._attitudes[body]
+            while session.stepping:
+                session._step_window()
+                await session.publish(out)
+                if session.outstanding is not None:
+                    session.handle(dict(type="kinematic_received", stream_instance_id=w.session_id,
+                                        frame_sequence=session.outstanding))
+                if cancel and session.stepping and preview.time_s>=.4:
+                    command(session, "flight.cancel_step", step_id="seek")
+                    await session.publish(out)
+            assert out.done[0]["reason"] == ("canceled" if cancel else "completed")
+            assert out.frames and all(p["preview_only"] and p["step_id"] == "seek" for p in out.frames)
+            assert preview.jolt is None and preview.flight.crafts[body].fuel_mass_kg < fuel
+            assert w.frame == frame and w.service.context_revision == revision and w.time_s == 0.
+            assert w.paused and (before == w.state_rows()).all() and not w.events
+            assert not w.flight.executions[body].applied and w.flight.crafts[body].fuel_mass_kg == fuel
+            if cancel:
+                return
+            assert out.frames[-1]["t"] == 1.
+            assert command(session, duration_s=.537, request_id="stop")["ok"]
+            while not session.stepping.reason:
+                session._step_window()
+            assert w.paused and w.time_s == .537 and w.flight.executions[body].applied == {"first"}
+            assert preview.flight.crafts[body].fuel_mass_kg < w.flight.crafts[body].fuel_mass_kg < fuel
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("reason,duration", [("canceled", 60), ("completed", 60), ("coverage_end", 86400)])
 def test_solar_step_replay_over_socket(tmp_path, reason, duration):
     async def exercise(ws, secret):
