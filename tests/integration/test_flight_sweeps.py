@@ -33,6 +33,52 @@ def test_same_owner_does_not_collide():
     assert [hit["bodies"] for hit in hits] == [["ship", "target"]] * 2
 
 
+def test_noncontiguous_batch_matches_each_jolt_reply_and_drains_pipe():
+    n = 128
+    keys = [(f"s{i}", "hull") for i in range(n)]
+    owners = np.arange(n, dtype="<u4")
+    owners[1] = owners[0]
+    intervals = [(i*2., i*2.+.5) for i in range(16)]
+    rows = np.zeros((len(intervals), n, 7), dtype="<f8")
+    rows[:, :, 0] = 1.
+    rows[:, :, 1] = rows[:, :, 4] = np.arange(n)*10.
+    rows[1::3, 2, 4] = 120.
+    rows[2::3, :18, 1:7] = 0.  # Multiple reply reads, many simultaneous overlaps.
+    with closing(JoltContacts()) as jolt:
+        expected = [jolt.shapes(keys, owners, r, *ts) for r, ts in zip(rows, intervals)]
+        assert not expected[0] and expected[1] and len(expected[2]) == 152
+        with jolt.batch(keys, owners, intervals, rows) as replies:
+            assert list(replies) == expected
+        with jolt.batch(keys, owners, intervals, rows) as replies:
+            assert next(replies) == [] and next(replies) == expected[1]
+            # Early capture discards the rest. Next query must have a clean pipe.
+        assert jolt.shapes(keys, owners, rows[1], *intervals[1]) == expected[1]
+        with pytest.raises(ValueError), jolt.batch(keys, owners, intervals[::-1], rows):
+            pytest.fail("accepted out-of-order batch")
+        rows[1, 0, 0] += .1
+        with pytest.raises(ValueError), jolt.batch(keys, owners, intervals, rows):
+            pytest.fail("accepted a changing radius")
+
+
+def test_batch_rejects_corrupt_suffix_even_after_early_exit(monkeypatch):
+    import struct
+    intervals = [(0., 1.), (1., 2.), (2., 3.)]
+    keys = [("a", "hull"), ("b", "hull")]
+    owners = np.array([1, 2], dtype="<u4")
+    rows = np.ones((3, 2, 7), dtype="<f8")
+    with closing(JoltContacts()) as jolt:
+        # The first two valid hits allow delivery of interval zero. The
+        # out-of-range index is seen only when draining the unused suffix.
+        records = iter(struct.pack("<IIdI", 0, 1, .5, frame << 1) for frame in (0, 1, 3))
+        monkeypatch.setattr(jolt, "_write", lambda _: None)
+        monkeypatch.setattr(jolt, "_read_exact", lambda _: np.array(intervals, dtype="<f8").tobytes())
+        monkeypatch.setattr(jolt, "_read", lambda _: next(records))
+        with pytest.raises(RuntimeError, match="Invalid Jolt Flight contact"):
+            with jolt.batch(keys, owners, intervals, rows) as replies:
+                assert next(replies)[0]["time_s"] == .5
+        assert jolt.process.poll() is not None
+
+
 def test_swept_contact_with_disjoint_endpoints():
     with closing(JoltContacts()) as jolt:
         hit, overlap = cast(jolt, 5.5, 5.5, (-30, 5, 0), (30, 5, 0))

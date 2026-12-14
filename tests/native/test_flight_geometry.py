@@ -16,6 +16,50 @@ def _poses():
     return dict(a=a, b=b)
 
 
+@pytest.mark.parametrize("origin", [0., -9.e12])
+def test_window_sweep_bounds_include_flythroughs_arms_and_all_mass_centres(origin):
+    from types import SimpleNamespace
+    # The port reaches 5 m from body 0. The offset hull on body 1
+    # reaches 4 m at the extreme mass centre. Body 2 shares its owner.
+    mounts = {"b": (SimpleNamespace(centers=[[0., 0., 0.], [-2., 0., 0.]]),
+                    [(2, np.array([1., 0., 0.]))])}
+    layout = SweepLayout([0, 0, 1, 2], [1., .5, 1., 1.], mounts)
+    layout.bind_bounds(3, [1, 1, 2, 2], [(1, "a", [4.5, 0., 0.])])
+    rows = np.zeros((7, 3, 6))
+    rows[:, 1:, 0] = np.array([40., -40., -40., -9., -40., -40., -40.])[:, None]
+    rows[:, :, :3] += origin
+    assert np.flatnonzero(layout.candidates(rows).any(axis=1)).tolist() == [0, 2, 3]
+    rows[4, 0, 1] = np.nan
+    with pytest.raises(RuntimeError):
+        layout.candidates(rows)
+
+
+def test_window_boxes_cover_interior_extrema_and_prune_planet_box_corners():
+    layout = SweepLayout([0, 1], [6371000., 5.])
+    layout.bind_bounds(2, [0, 1], [])
+    rows = np.zeros((5, 2, 6))
+    rows[:, 1, :2] = [[8e6, 8e6], [5e6, 5e6], [4e6, 4e6], [5e6, 5e6], [8e6, 8e6]]
+    assert np.flatnonzero(layout.candidates(rows).any(axis=1)).tolist() == [1, 2]
+
+
+def test_compact_sweep_preserves_omitted_anchor_and_all_simultaneous_pairs():
+    poses = _poses()
+    ports = [(1, "a", [0., 0., -14.65]), (3, "b", [0., 0., -14.65])]
+    layout = SweepLayout([0, 0, 1, 1, 2, 3, 4], [4., .15, 4., .15, 5., 5., 5.])
+    layout.bind_bounds(5, [1, 1, 2, 2, 3, 4, 5], ports)
+    states = np.zeros((3, 5, 6))
+    states[:, :, 0] = 5.e12+np.array([50000., 2., 12., 400., 410.])
+    states[1:, :, 0] += 150.
+    mask = layout.candidates(states)
+    assert mask.tolist() == [[0, 1, 1, 1, 1]]*2
+    intervals = [(7., 7.25), (7.25, 8.)]
+    slots, compact = layout.compact(states, ports, poses, mask, [0, 1], intervals, 7.)
+    assert slots.tolist() == [2, 3, 4, 5, 6]
+    for i, (a, b) in enumerate(intervals):
+        full = layout.rows(states[i], states[i+1], ports, poses, a-7., b-7.)
+        np.testing.assert_array_equal(compact[i], full[slots])
+
+
 @pytest.mark.parametrize("start,stop", [(0., 0.), (0., .03), (.4, 1.), (1., 9.)])
 def test_port_sweep_retains_local_geometry(start, stop):
     poses = _poses()

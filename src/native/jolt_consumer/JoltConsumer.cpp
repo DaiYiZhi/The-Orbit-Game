@@ -975,7 +975,7 @@ static void WriteEncounterRecord(uint32_t a, uint32_t b, double fraction, uint32
 }
 
 static void QueryEncounterPair(uint32_t a, uint32_t b, double radius_a, double radius_b,
-                               DVec3Arg from, DVec3Arg to)
+                               DVec3Arg from, DVec3Arg to, uint32_t interval)
 {
     // Keep the FP64 relative-box rejection before narrowing radii to Jolt floats.
     const double extent = radius_a + radius_b;
@@ -989,7 +989,31 @@ static void QueryEncounterPair(uint32_t a, uint32_t b, double radius_a, double r
         float(radius_a) == 0 || float(radius_b) == 0)
         throw runtime_error("Invalid encounter sphere radius");
     const auto hit = CastRelativeSpheres(float(radius_a), float(radius_b), from, to);
-    if (hit.fraction >= 0) WriteEncounterRecord(a, b, hit.fraction, hit.ends_in_contact);
+    if (hit.fraction >= 0)
+        WriteEncounterRecord(a, b, hit.fraction, (interval << 1) | uint32_t(hit.ends_in_contact));
+}
+
+// A batch has one catalog and several independent, ordered sweeps. Consume
+// all input before emitting any reply so two full pipes cannot deadlock.
+static void ReadEncounterBatch(uint32_t &count, vector<double> &times, vector<uint32_t> &owners,
+                               vector<double> &radii, vector<double> &positions)
+{
+    uint32_t header[2];
+    if (!cin.read(reinterpret_cast<char *>(header), sizeof(header)))
+        throw runtime_error("Missing flight batch header");
+    count = EncounterLittleEndian(header[0]);
+    const uint32_t frames = EncounterLittleEndian(header[1]);
+    if (!count || !frames || frames > 256 || count > 65536 / frames)
+        throw runtime_error("Invalid flight batch dimensions");
+    times.resize(2 * frames);
+    owners.resize(count);
+    radii.resize(count);
+    positions.resize(6 * frames * count);
+    if (!cin.read(reinterpret_cast<char *>(times.data()), times.size() * sizeof(double)) ||
+        !cin.read(reinterpret_cast<char *>(owners.data()), count * sizeof(uint32_t)) ||
+        !cin.read(reinterpret_cast<char *>(radii.data()), count * sizeof(double)) ||
+        !cin.read(reinterpret_cast<char *>(positions.data()), positions.size() * sizeof(double)))
+        throw runtime_error("Truncated flight batch");
 }
 
 static int RunFlightFrames()
@@ -1010,6 +1034,7 @@ static int RunFlightFrames()
     cde2_encounter::BroadPhase broad_phase;
     vector<SpherePath> bodies;
     vector<uint32_t> owners;
+    vector<double> times, radii, positions;
     for (;;) {
         uint32_t count;
         if (!cin.read(reinterpret_cast<char *>(&count), sizeof(count))) {
@@ -1020,49 +1045,65 @@ static int RunFlightFrames()
         // Each row is one shape. Its index identifies (body, shape) in the
         // request's immutable catalog. Equal owners are one rigid assembly;
         // owner zero is reserved for all non-interacting Rail surfaces.
-        if (count > max_bodies) throw runtime_error("Invalid flight shape count");
-        double times[2];
-        if (!cin.read(reinterpret_cast<char *>(times), sizeof(times)))
-            throw runtime_error("Missing flight interval");
-        const double start = EncounterLittleEndian(times[0]), end = EncounterLittleEndian(times[1]);
-        if (!isfinite(start) || !isfinite(end) || end < start)
-            throw runtime_error("Invalid flight interval");
-        owners.resize(count);
-        if (count && !cin.read(reinterpret_cast<char *>(owners.data()), count * sizeof(uint32_t)))
-            throw runtime_error("Missing flight shape owners");
-        // Echo the exact interval before hits. Only the normal footer
-        // certifies a complete query, including queries with zero hits.
-        cout.write(reinterpret_cast<const char *>(times), sizeof(times));
-        bodies.resize(count);
-        if (count && !cin.read(reinterpret_cast<char *>(bodies.data()), count * sizeof(SpherePath)))
-            throw runtime_error("Truncated encounter frame");
-        for (auto &body : bodies) {
-            body.radius = EncounterLittleEndian(body.radius);
-            if (!isfinite(body.radius) || body.radius < 0) throw runtime_error("Invalid encounter radius");
-            for (unsigned axis = 0; axis < 3; ++axis) {
-                body.start[axis] = EncounterLittleEndian(body.start[axis]);
-                body.end[axis] = EncounterLittleEndian(body.end[axis]);
-                if (!isfinite(body.start[axis]) || !isfinite(body.end[axis]))
-                    throw runtime_error("Non-finite encounter position");
-            }
+        const bool batch = count == marker;
+        if (batch) {
+            ReadEncounterBatch(count, times, owners, radii, positions);
+        } else {
+            if (count > max_bodies) throw runtime_error("Invalid flight shape count");
+            times.resize(2);
+            owners.resize(count);
+            if (!cin.read(reinterpret_cast<char *>(times.data()), 2 * sizeof(double)) ||
+                (count && !cin.read(reinterpret_cast<char *>(owners.data()), count * sizeof(uint32_t))))
+                throw runtime_error("Missing flight interval or shape owners");
         }
+        bodies.resize(count);
+        if (!batch && count && !cin.read(reinterpret_cast<char *>(bodies.data()), count * sizeof(SpherePath)))
+            throw runtime_error("Truncated encounter frame");
+        double previous = -numeric_limits<double>::infinity();
+        for (size_t i = 0; i < times.size(); i += 2) {
+            const double start = EncounterLittleEndian(times[i]), end = EncounterLittleEndian(times[i+1]);
+            if (!isfinite(start) || !isfinite(end) || end < start || start < previous)
+                throw runtime_error("Invalid flight interval");
+            previous = end;
+        }
+        cout.write(reinterpret_cast<const char *>(times.data()), times.size() * sizeof(double));
         auto heartbeat = chrono::steady_clock::now();
-        const auto candidates = broad_phase.visit_candidates(bodies, [&](uint32_t a, uint32_t b) {
-            if (owners[a] == owners[b]) return;
-            const auto &first = bodies[a], &second = bodies[b];
-            auto relative = [](const auto &p, const auto &q) {
-                return DVec3(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-            };
-            QueryEncounterPair(a, b, first.radius, second.radius,
-                               relative(first.start, second.start), relative(first.end, second.end));
-        }, [&] {
-            const auto now = chrono::steady_clock::now();
-            if (now - heartbeat >= chrono::seconds(1)) {
-                heartbeat = now;
-                WriteEncounterRecord(marker, 0, 0, 0);
-                cout.flush();
+        uint64_t candidates = 0;
+        for (uint32_t frame = 0; frame < times.size() / 2; ++frame) {
+            for (uint32_t i = 0; i < count; ++i) {
+                auto &body = bodies[i];
+                if (batch) {
+                    body.radius = radii[i];
+                    const auto *p = positions.data() + 6 * (frame * count + i);
+                    copy_n(p, 3, body.start.begin());
+                    copy_n(p + 3, 3, body.end.begin());
+                }
+                body.radius = EncounterLittleEndian(body.radius);
+                if (!isfinite(body.radius) || body.radius < 0) throw runtime_error("Invalid encounter radius");
+                for (unsigned axis = 0; axis < 3; ++axis) {
+                    body.start[axis] = EncounterLittleEndian(body.start[axis]);
+                    body.end[axis] = EncounterLittleEndian(body.end[axis]);
+                    if (!isfinite(body.start[axis]) || !isfinite(body.end[axis]))
+                        throw runtime_error("Non-finite encounter position");
+                }
             }
-        });
+            candidates += broad_phase.visit_candidates(bodies, [&](uint32_t a, uint32_t b) {
+                if (owners[a] == owners[b]) return;
+                const auto &first = bodies[a], &second = bodies[b];
+                auto relative = [](const auto &p, const auto &q) {
+                    return DVec3(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+                };
+                QueryEncounterPair(a, b, first.radius, second.radius,
+                                   relative(first.start, second.start), relative(first.end, second.end), frame);
+            }, [&] {
+                const auto now = chrono::steady_clock::now();
+                if (now - heartbeat >= chrono::seconds(1)) {
+                    heartbeat = now;
+                    WriteEncounterRecord(marker, 0, 0, 0);
+                    cout.flush();
+                }
+            });
+        }
         WriteEncounterRecord(marker, marker, 0, 0);
         const auto wire_count = EncounterLittleEndian(candidates);
         if (!cout.write(reinterpret_cast<const char *>(&wire_count), sizeof(wire_count)).flush())

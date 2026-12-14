@@ -213,6 +213,66 @@ class SweepLayout:
         if self.mounts:
             self.offsets = np.zeros((self.count, 3))
 
+    def bind_bounds(self, bodies, owners, ports):
+        """Enclose each shape about its sampled body for every attitude and fuel stage."""
+        extents = (ct.c_double*bodies)()
+        groups = (ct.c_uint32*bodies)()
+        for slot, i in enumerate(self.indices):
+            groups[i] = owners[slot]
+            extents[i] = max(extents[i], self.radii[slot])
+        for slot, _, arm in ports:
+            i = self.indices[slot]
+            extents[i] = max(extents[i], math.hypot(*arm)+self.radii[slot])
+        for profile, parts in self.mounts.values():
+            for slot, arm in parts:
+                i = self.indices[slot]
+                reach = max(math.dist(arm, center) for center in profile.centers)
+                extents[i] = max(extents[i], reach+self.radii[slot])
+        self.bounds = extents, groups
+
+    def _check_rows(self, rows):
+        if (rows.ndim != 3 or rows.shape[1:] != (len(self.bounds[0]), 6) or len(rows) < 2
+                or rows.dtype != np.float64 or not rows.flags.c_contiguous or not rows.flags.aligned):
+            raise ValueError("Invalid sweep trajectory")
+
+    def candidates(self, rows):
+        """Return all possible participating bodies per original chord."""
+        self._check_rows(rows)
+        extents, groups = self.bounds
+        mask = np.empty((len(rows)-1, len(extents)), dtype=np.uint8)
+        NativeContext.check(library().cde2_fc_sweep_candidates(
+            rows.ctypes.data_as(_Doubles), len(rows), len(extents), extents, groups,
+            mask.ctypes.data_as(ct.POINTER(ct.c_uint8)), mask.size))
+        return mask
+
+    def compact(self, rows, ports, poses, mask, chords, intervals, epoch):
+        """Preserve roster order and all shapes belonging to each candidate."""
+        self._check_rows(rows)
+        if (mask.shape != (len(rows)-1, rows.shape[1]) or not len(chords)
+                or len(chords) != len(intervals)):
+            raise ValueError("Invalid sweep selection")
+        active = mask[chords].any(axis=0)
+        slots = np.flatnonzero(active[np.ctypeslib.as_array(self.indices)]).astype(np.int32)
+        if self.batch is not None or any(poses[k].program is not None for _, k, _ in ports):
+            # Time-varying centres and nested steering keep their existing
+            # one-sided fuel samples and orientation cursors.
+            return slots, np.stack([self.rows(rows[i], rows[i+1], ports, poses, a-epoch, b-epoch)[slots]
+                                    for i, (a, b) in zip(chords, intervals, strict=True)])
+        packed, _ = self._pack_ports(ports, poses)
+        offsets = self.offsets.ctypes.data_as(_Doubles) if self.mounts else None
+        out = np.empty((len(chords), len(slots), 7), dtype="<f8")
+        times = np.ascontiguousarray(intervals, dtype=np.float64)-epoch
+        indices = np.ascontiguousarray(chords, dtype=np.int32)
+        if times.shape != (len(chords), 2) or indices.ndim != 1:
+            raise ValueError("Invalid sweep intervals")
+        ints = ct.POINTER(ct.c_int32)
+        NativeContext.check(library().cde2_fc_sweep_batch(
+            rows.ctypes.data_as(_Doubles), len(rows), rows.shape[1], self.indices, self.radii,
+            self.count, packed, len(ports), offsets, slots.ctypes.data_as(ints), len(slots),
+            indices.ctypes.data_as(ints), times.ctypes.data_as(_Doubles), len(chords),
+            out.ctypes.data_as(_Doubles), out.size))
+        return slots, out
+
     def prepare(self, poses, fuels, tracks, times, epoch, start, end, *, live=False):
         """Repack only changed bindings. Coast rows need no per-chord sampling."""
         self.epoch = epoch
@@ -256,11 +316,8 @@ class SweepLayout:
             batch.bind(k, poses[k], self.mounts[k][0], fuel, tracks.get(k))
         batch.boundaries(times, epoch, start, end)
 
-    def rows(self, before, after, ports, poses, start, end):
-        before = np.require(before, dtype=np.float64, requirements=["C", "A"])
-        after = np.require(after, dtype=np.float64, requirements=["C", "A"])
-        if before.ndim != 2 or before.shape != after.shape or before.shape[1] not in (3, 6):
-            raise ValueError("Invalid sweep endpoints")
+    @staticmethod
+    def _pack_ports(ports, poses):
         packed = None
         programmed = []
         if ports:
@@ -275,6 +332,14 @@ class SweepLayout:
                     packed[17*j:17*(j+1)] = (slot, *center, *pose.q, *pose.q, 0., 0., 0., 0., pose.rate)
                     continue
                 packed[17*j:17*(j+1)] = (slot, *center, *pose.q, *pose.goal, *pose.omega, pose.remaining, pose.rate)
+        return packed, programmed
+
+    def rows(self, before, after, ports, poses, start, end):
+        before = np.require(before, dtype=np.float64, requirements=["C", "A"])
+        after = np.require(after, dtype=np.float64, requirements=["C", "A"])
+        if before.ndim != 2 or before.shape != after.shape or before.shape[1] not in (3, 6):
+            raise ValueError("Invalid sweep endpoints")
+        packed, programmed = self._pack_ports(ports, poses)
         result = np.empty((self.count, 7), dtype="<f8")
         NativeContext.check(self.fill(before.ctypes.data_as(_Doubles), after.ctypes.data_as(_Doubles),
             *before.shape, self.indices, self.radii, self.count, packed, len(ports), start, end,

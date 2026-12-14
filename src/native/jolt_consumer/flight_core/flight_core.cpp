@@ -1220,6 +1220,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
 }
 
 #include "maneuver_session.h"
+#include "flight_coast.h"
 #include "groups.h"
 #include "burn_variation.h"
 

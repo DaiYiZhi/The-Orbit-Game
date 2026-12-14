@@ -174,6 +174,14 @@ def library():
                                   ct.c_size_t, ct.c_double, ct.c_int, doubles, ct.c_size_t]),
         forecast_refine=(ct.c_int, [doubles, ct.c_size_t, doubles, ct.c_size_t, doubles, ct.c_size_t,
                                     ct.POINTER(ct.c_int32), ct.c_size_t, doubles, ct.c_size_t, ct.POINTER(ct.c_size_t)]),
+        sweep_candidates=(ct.c_int, [doubles, ct.c_size_t, ct.c_size_t, doubles, ct.POINTER(ct.c_uint32),
+                                     ct.POINTER(ct.c_uint8), ct.c_size_t]),
+        sweep_batch=(ct.c_int, [doubles, ct.c_size_t, ct.c_size_t, ct.POINTER(ct.c_int32), doubles,
+            ct.c_size_t, doubles, ct.c_size_t, doubles, ct.POINTER(ct.c_int32), ct.c_size_t,
+            ct.POINTER(ct.c_int32), doubles, ct.c_size_t, doubles, ct.c_size_t]),
+        flight_coast=(ct.c_int, [sim, ct.c_double, ct.c_double, ct.c_double, ct.c_int32, ct.c_double,
+            ct.POINTER(ct.c_int32), ct.c_size_t, doubles, ct.POINTER(ct.c_uint32), ct.POINTER(ct.c_size_t),
+            doubles, ct.c_size_t]),
         sweep_rows=(ct.c_int, [doubles, doubles, ct.c_size_t, ct.c_size_t, ct.POINTER(ct.c_int32),
                                doubles, ct.c_size_t, doubles, ct.c_size_t, ct.c_double, ct.c_double, doubles, ct.c_size_t]),
         port_state=(ct.c_int, [doubles, doubles, doubles, ct.c_double, doubles, ct.c_size_t]),
@@ -678,6 +686,21 @@ class NativeSampler:
         self.core.check(self.core.lib.cde2_fc_sample(ct.byref(self.core.sim), self.ids, len(self.ids),
             self.meters, output.ctypes.data_as(ct.POINTER(ct.c_double)), output.size))
         return self._members(output)
+
+    def flight_coast(self, until, limit, knot_dt, anchor, rebase_radius, bounds, timings):
+        """Return committed window count before propagating a possible later error."""
+        if (self.offsets or self.meters != 1. or len(bounds) != 2 or
+                any(len(column) != len(self.ids) for column in bounds)):
+            raise ValueError("Invalid flight coast mapping")
+        completed = ct.c_size_t()
+        stats = (ct.c_double*64)() if timings is not None else None
+        code = self.core.lib.cde2_fc_flight_coast(
+            ct.byref(self.flight.sim), until, limit, knot_dt, anchor, rebase_radius, self.ids, len(self.ids),
+            *bounds, ct.byref(completed), stats, len(stats) if stats is not None else 0)
+        self.core.session_calls += 1
+        if stats is not None:
+            timings.extend(tuple(stats[i:i+4]) for i in range(0, 4*completed.value, 4))
+        return completed.value, code
 
     def predict_coast(self, stops, times, output):
         """Fill private prediction rows. The caller discards the whole job on error."""

@@ -123,7 +123,7 @@ class FlightStep:
         goal = (self.end if self.index == self.count else
                 self.start+(self.end-self.start)*self.index/self.count)
         sequence = world.events[-1]["sequence"] if world.events else 0
-        world.step_window(goal)
+        world.step_towards(goal)
         if (world.events and world.events[-1]["sequence"] > sequence
                 and world.events[-1]["kind"] == "locked"):
             self.reason = "contact"
@@ -616,6 +616,34 @@ class FlightSession:
             step.report_at = time.monotonic()+.5
 
     async def run(self, ws):
+        self._step_receive = None
+        try:
+            await self._run(ws)
+        finally:
+            if self._step_receive is not None:
+                self._step_receive.cancel()
+                await asyncio.gather(self._step_receive, return_exceptions=True)
+                self._step_receive = None
+
+    async def _receive(self, ws, wait):
+        # A tiny receive timeout costs a whole timer tick on each coast.
+        # Keep a single reader alive until it returns a command or ACK.
+        advancing = self.stepping is not None and self.outstanding is None
+        if self._step_receive is None:
+            if not advancing:
+                return await ws.receive(timeout=wait)
+            self._step_receive = asyncio.create_task(ws.receive())
+        reader = self._step_receive
+        if advancing:
+            await asyncio.sleep(0)
+        elif not reader.done():
+            await asyncio.wait((reader,), timeout=wait)
+        if not reader.done():
+            return None
+        self._step_receive = None
+        return reader.result()
+
+    async def _run(self, ws):
         w = self.world
         await self.commands.start()
         await ws.send_str(wire(self.catalogue()))
@@ -649,9 +677,9 @@ class FlightSession:
             self.clock.update(time.monotonic(), paused=w.paused, benchmark=trial)
             try:
                 wait = .016 if w.paused else self.clock.timeout()
-                if self.stepping and self.outstanding is None:
-                    wait = .0001
-                msg = await ws.receive(timeout=wait)
+                msg = await self._receive(ws, wait)
+                if msg is None:
+                    continue
             except asyncio.TimeoutError:
                 continue
             if msg.type != WSMsgType.TEXT:

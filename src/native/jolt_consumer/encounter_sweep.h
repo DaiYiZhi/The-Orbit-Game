@@ -87,13 +87,16 @@ class BroadPhase {
 
 public:
     template<class Visit, class Progress>
-    uint64_t visit_candidates(const std::vector<SpherePath> &bodies, Visit visit, Progress progress) {
+    uint64_t visit_candidates(const std::vector<SpherePath> &bodies, Visit visit, Progress progress,
+                              bool synchronous_endpoints = true) {
         const size_t count = bodies.size();
         if (count < 2) return 0;
         const uint64_t pairs = uint64_t(count) * (count - 1) / 2;
         prepare(world, bodies, nullptr);
         const Sweep *best = &world;
-        if (world.overlaps > pairs / 2) {
+        // Window extrema are box corners, not simultaneous samples. Only
+        // actual single-chord endpoints admit a common translating frame.
+        if (synchronous_endpoints && world.overlaps > pairs / 2) {
             // A translation shared by every linear sweep preserves every
             // relative path. Median displacement follows a convoy despite outliers.
             Point drift{};

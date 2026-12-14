@@ -1,6 +1,7 @@
 """A disposable, single-owner Rail/IAS15 flight world with Jolt contact authority."""
 from __future__ import annotations
 
+from contextlib import closing
 from copy import copy, deepcopy
 from dataclasses import replace
 from fractions import Fraction
@@ -17,7 +18,7 @@ from cde2.maneuvers.model import G0
 from cde2.maneuvers.preview import restore
 from cde2.streams.rail_table import RailTable
 from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
-from .contacts import JoltContacts
+from .contacts import JoltContacts, MAX_BATCH_FRAMES, MAX_BATCH_ROWS
 from .flight_attitude import axes, nose_direction, pointing
 from .flight_geometry import SweepLayout, fuel_at, fuel_tracks, port_state
 from .flight_steering import Steering
@@ -458,7 +459,9 @@ class FlightWorld:
                 indices.append(i)
                 owners.append(owner)
                 radii.append(port["radius_m"])
-        return keys, SweepLayout(indices, radii, mounts), np.asarray(owners, dtype="<u4"), ports
+        geometry = SweepLayout(indices, radii, mounts)
+        geometry.bind_bounds(len(ids), owners, ports)
+        return keys, geometry, np.asarray(owners, dtype="<u4"), ports
 
     def _prepare_hulls(self, start, end, times, tracks):
         geometry = self._shapes[1]
@@ -470,6 +473,26 @@ class FlightWorld:
         frame = geometry.rows(before, after, ports, self._attitudes if poses is None else poses,
                               start-epoch, end-epoch)
         return (engine or self.jolt).shapes(keys, owners, frame, start, end)
+
+    def _window_contacts(self, times, rows, epoch, batch):
+        """Yield only nonempty candidates, with their original chord indices."""
+        if not batch:
+            for i, t in enumerate(times[1:]):
+                yield i, self._contacts(self._shapes, times[i], t, rows[i], rows[i+1], epoch=epoch)
+            return
+        keys, geometry, owners, ports = self._shapes
+        if self.jolt.process.poll() is not None:
+            raise RuntimeError("Jolt Flight process exited before the sweep")
+        mask = geometry.candidates(rows)
+        indices = np.flatnonzero(mask.any(axis=1)).tolist()
+        limit = min(MAX_BATCH_FRAMES, MAX_BATCH_ROWS // len(keys))
+        for offset in range(0, len(indices), limit):
+            group = indices[offset:offset+limit]
+            intervals = [(times[i], times[i+1]) for i in group]
+            slots, frames = geometry.compact(rows, ports, self._attitudes, mask, group, intervals, epoch)
+            catalog = [keys[i] for i in slots]
+            with self.jolt.batch(catalog, owners[slots], intervals, frames) as replies:
+                yield from zip(group, replies, strict=True)
 
     def contact_snapshot(self, steering=None, proposal=None):
         """Freeze port motion on the simulation thread before preview review.
@@ -608,7 +631,7 @@ class FlightWorld:
             raise ValueError("Invalid flight checkpoint")
         return self.table
 
-    def _window(self, end, tick_edges=()):
+    def _window(self, end, tick_edges=(), *, batch=False):
         """Stage an accepted window privately until every Jolt interval has an answer."""
         start = self.time_s
         flight = self.flight
@@ -680,12 +703,20 @@ class FlightWorld:
                 rows = self.reader.sample_trajectory(chunk, pair_frame=flight.relative_pair is not None)
                 if timed:
                     t3 += time.perf_counter()-sample_start
-                for i, t in enumerate(chunk[1:]):
-                    hits = self._contacts(self._shapes, chunk[i], t, rows[i], rows[i+1], epoch=start)
-                    if hits or touching:
-                        touching, capture = self._contact_starts(hits, touching, t, begins)
-                    if capture:
-                        break
+                # A certified empty chord ends any prior overlap. Gaps between
+                # retained chords must re-arm the pair just like empty replies.
+                following = 0
+                with closing(self._window_contacts(chunk, rows, start, batch and stop-start > 1.)) as replies:
+                    for i, hits in replies:
+                        if i != following:
+                            touching = set()
+                        following = i+1
+                        if hits or touching:
+                            touching, capture = self._contact_starts(hits, touching, chunk[following], begins)
+                        if capture:
+                            break
+                if not capture and following != len(chunk)-1:
+                    touching = set()
                 if capture:
                     rewind()
                     if staged:
@@ -768,13 +799,43 @@ class FlightWorld:
         if self.time_s == end:
             self._ticks += count
 
+    def _window_limit(self):
+        return max(4, min(30, 30000//len(self.bodies)))
+
+    def step_towards(self, until):
+        """Advance at most one native coast batch or one ordinary transaction."""
+        f, geometry = self.flight, self._shapes[1]
+        session = f._session
+        limit = self._window_limit()
+        if (self.paused and self.time_s+limit < until <= self.end_s
+                and session is not None and not session.staged and session.synced == self.time_s
+                and not session.initial and not session.burns and not f.node_reference_ids
+                and f.native.groups is None and not self._touching and not self.reader.offsets
+                and not any(p.remaining or p.program is not None for p in self._attitudes.values())):
+            if self.jolt.process.poll() is not None:
+                raise RuntimeError("Jolt Flight process exited before the coast")
+            completed, code = self.reader.flight_coast(
+                until, limit, self.table.sample_dt, f.body_indices[self._anchor_id],
+                REBASE_RADIUS_M, geometry.bounds, self.window_timings)
+            if completed:
+                # Preserve earlier successful windows even if a later one failed.
+                self.frame += completed
+                session.synced = self.time_s
+                f._window_burns = session.burns
+                self._maybe_rebase()
+            f.sim.process_messages()
+            f.native.check(code)
+            if completed:
+                return
+        self.step_window(until)
+
     def step_window(self, until, *, realtime_sweeps=False):
         """One paused transaction, returning control even at a successful lock."""
         if not self.paused or self.stopped or not self.time_s < until <= self.end_s:
             raise ValueError("Invalid paused flight interval")
         # Limit pipe traffic per turn, including fine angular sweeps. Long
         # coasts retain the ordinary offline one-second maximum Jolt chord.
-        casts = max(4, min(30, 30000//len(self.bodies)))
+        casts = self._window_limit()
         limit = float(casts)
         geometry = self._shapes[1]
         for key in geometry.dirty:
@@ -799,11 +860,11 @@ class FlightWorld:
             # without turning the rendering cadence into IAS15 stop times.
             first = math.floor(self.time_s*REALTIME_HZ)+1
             edges = tuple(i/REALTIME_HZ for i in range(first, math.ceil(end*REALTIME_HZ)))
-        self._advance(end, edges, single_window=True)
+        self._advance(end, edges, single_window=True, batch=not realtime_sweeps)
 
-    def _advance(self, end, tick_edges=(), *, single_window=False):
+    def _advance(self, end, tick_edges=(), *, single_window=False, batch=False):
         while self.time_s < end:
-            self._window(min(end, self.time_s+60.), tick_edges)
+            self._window(min(end, self.time_s+60.), tick_edges, batch=batch)
             self._maybe_rebase()
             if single_window:
                 break

@@ -257,6 +257,21 @@ CDE2_API int cde2_fc_ship_sweep(const struct FCShipMount*, size_t count,
 CDE2_API int cde2_fc_ship_edges(const struct FCShipMount*, size_t count,
     double epoch, double start, double end, double* out, size_t capacity, size_t* written);
 
+// Dense [epochs,bodies,6] SI states. Keep every possible participant
+// in the [epochs-1,bodies] mask, including all pairs on the same chord.
+CDE2_API int cde2_fc_sweep_candidates(const double* states, size_t epochs, size_t bodies,
+    const double* extents, const uint32_t* owners, uint8_t* mask, size_t capacity);
+// Event-free local flight only. Commit individually reviewed windows before
+// the first candidate, returning the completed count even on later failure.
+CDE2_API int cde2_fc_flight_coast(struct reb_simulation*, double target, double window,
+    double knot_dt, int32_t anchor, double rebase_radius, const int32_t* ids, size_t bodies,
+    const double* extents, const uint32_t* owners, size_t* completed, double* timings, size_t capacity);
+// Fixed mounts and constant-rate ports. Keep the original anchor even
+// when neither its hull nor its port is in the compact output catalog.
+CDE2_API int cde2_fc_sweep_batch(const double* states, size_t epochs, size_t bodies,
+    const int32_t* indices, const double* radii, size_t count, const double* ports, size_t port_count,
+    const double* offsets, const int32_t* slots, size_t shapes, const int32_t* chords,
+    const double* times, size_t frames, double* output, size_t capacity);
 /* Prepare a single Jolt query. No contact decision is made here. Each port
  * descriptor holds a shape slot, local lever arm, XYZW attitude and goal,
  * body angular velocity, angle remaining and rate. Positions are in metres. */

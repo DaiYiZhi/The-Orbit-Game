@@ -20,6 +20,56 @@ def command(session, name="flight.step", **values):
     return session.handle({**packet, **values})
 
 
+def test_step_reuses_one_reader_and_drains_it_on_disconnect(tmp_path, monkeypatch):
+    async def exercise():
+        session = FlightSession(FlightWorld(), tmp_path)
+        queue = asyncio.Queue()
+        readers = []
+        class Socket:
+            async def receive(self):
+                readers.append(asyncio.current_task())
+                return await queue.get()
+        ws = Socket()
+        async def run(_):
+            assert command(session, duration_s=86400.)["ok"]
+            for _ in range(4):
+                assert await session._receive(ws, .01) is None
+            assert len(readers) == 1
+            session.outstanding = 5
+            queue.put_nowait("ack")
+            assert await session._receive(ws, .5) == "ack"
+            session.outstanding = None
+            assert await session._receive(ws, .01) is None
+            raise ConnectionResetError
+        monkeypatch.setattr(session, "_run", run)
+        try:
+            with pytest.raises(ConnectionResetError):
+                await session.run(ws)
+            assert len(readers) == 2 and readers[1].cancelled()
+            assert session._step_receive is None
+        finally:
+            await session.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_cancel_after_native_windows_keeps_only_live_progress(tmp_path, preview):
+    session = FlightSession(FlightWorld(), tmp_path)
+    w = session.world
+    try:
+        assert command(session, "flight.step_preview" if preview else "flight.step", duration_s=86400.)["ok"]
+        world = session.stepping.preview or w
+        while world.time_s < 90. and not session.stepping.reason:
+            session._step_window()
+        assert 90. <= world.time_s <= 360.
+        assert command(session, "flight.cancel_step", step_id="seek")["ok"]
+        assert session.stepping.reason == "canceled"
+        assert w.time_s == (0. if preview else world.time_s)
+        assert not w.events and w.paused
+    finally:
+        asyncio.run(session.close())
+
+
 def test_step_requires_current_pause_and_excludes_changes(tmp_path):
     session = FlightSession(FlightWorld("stress"), tmp_path)
     w = session.world

@@ -1,5 +1,5 @@
 """The actual Rail, IAS15 and shape-query processes used by local Godot flight."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import math
 import time
 
@@ -198,6 +198,161 @@ def test_ten_ticks_share_one_checkpoint_but_review_each_sweep(monkeypatch):
         assert {i/20 for i in range(2, 12)} <= {end for _, end in intervals}
         assert [a for a, _ in intervals] == [.05]+[b for _, b in intervals[:-1]]
         np.testing.assert_allclose(fast.state_rows(), single.state_rows(), rtol=0., atol=1.e-5)
+
+
+@pytest.mark.parametrize("scene", ["solar", "ferry"])
+def test_paused_coast_prunes_empty_windows_without_changing_preview_or_state(scene, monkeypatch):
+    with closing(FlightWorld(scene)) as w, closing(w.step_preview()) as preview:
+        def unexpected(*args):
+            pytest.fail("Separated coast submitted a Jolt query")
+        monkeypatch.setattr(preview.jolt, "shapes", unexpected)
+        monkeypatch.setattr(preview.jolt, "batch", unexpected)
+        for t in (30., 60., 90., 120., 150.):
+            preview.step_window(t)
+            assert w.time_s == t-30.
+            w._advance(t, single_window=True)  # original, unfiltered Jolt grid
+            np.testing.assert_array_equal(preview.state_rows(), w.state_rows())
+            assert preview.events == w.events == []
+            assert preview._touching == w._touching == set()
+
+
+@pytest.mark.parametrize("authorized", [False, True])
+def test_paused_batch_matches_full_grid_through_port_contact_and_rewind(authorized, monkeypatch):
+    with closing(FlightWorld()) as w, closing(FlightWorld()) as ref:
+        for item in (w, ref):
+            _translation(item, closing_speed=60.)
+            if authorized:
+                item.arm_lock(*PAIR)
+        groups = []
+        original = w.jolt.batch
+        def trace(keys, owners, intervals, rows):
+            groups.append(intervals)
+            return original(keys, owners, intervals, rows)
+        monkeypatch.setattr(w.jolt, "batch", trace)
+        w.step_window(12.)
+        ref._advance(12., single_window=True)
+        assert len(groups) == 1 and len(groups[0]) > 1
+        assert w.events and w.events == ref.events and w._touching == ref._touching
+        assert w.events[0]["kind"] == ("locked" if authorized else "contact")
+        assert w.time_s == ref.time_s and w.locked == ref.locked
+        np.testing.assert_array_equal(w.state_rows(), ref.state_rows())
+        assert w.flight.status() == ref.flight.status()
+
+
+def test_late_batch_failure_rolls_back_earlier_hits_and_retries(monkeypatch):
+    with closing(FlightWorld()) as w:
+        _translation(w, closing_speed=60.)
+        before = w.state_rows(), w.flight.status()
+        original = w.jolt.batch
+        seen = []
+        @contextmanager
+        def interrupted(*args):
+            with original(*args) as replies:
+                results = list(replies)
+                if seen:
+                    raise TimeoutError("late batch")
+                seen.extend(hit for group in results for hit in group)
+                yield iter(results)
+        with monkeypatch.context() as patch:
+            patch.setattr("cde2.game.flight_world.MAX_BATCH_FRAMES", 2)
+            patch.setattr(w.jolt, "batch", interrupted)
+            with pytest.raises(TimeoutError, match="late batch"):
+                w.step_window(20.)
+        assert seen and not w.events and not w._touching and w.time_s == 0.
+        np.testing.assert_array_equal(w.state_rows(), before[0])
+        assert w.flight.status() == before[1]
+        w.step_window(20.)
+        assert w.events[0]["time_s"] == seen[0]["time_s"] and w.time_s == 20.
+
+
+@pytest.mark.parametrize("scene", ["solar", "ferry"])
+def test_native_flight_coast_matches_each_window_and_fractional_target(scene, monkeypatch):
+    with closing(FlightWorld(scene)) as w, closing(FlightWorld(scene)) as ref:
+        for item in (w, ref):
+            item.step_window(.125)
+            item.flight.native.diagnostics()
+            item.window_timings = []
+        coast = w.reader.flight_coast
+        sizes = []
+        def record(*args):
+            count, code = coast(*args)
+            sizes.append(count)
+            return count, code
+        monkeypatch.setattr(w.reader, "flight_coast", record)
+        for goal in (892.875, 1200.0625):
+            while w.time_s < goal:
+                w.step_towards(goal)
+            while ref.time_s < goal:
+                ref.step_window(goal)
+            assert w.time_s == ref.time_s == goal
+            assert w.frame == ref.frame and w.flight.session.synced == goal
+            assert w.flight.native.trajectory_info() == ref.flight.native.trajectory_info()
+            assert len(w.window_timings) == len(ref.window_timings)
+            assert w.flight.native.metrics()["sampled_rows"] == ref.flight.native.metrics()["sampled_rows"]
+            np.testing.assert_array_equal(w.state_rows(), ref.state_rows())
+        assert sizes and sum(sizes) >= 20 and max(sizes) <= 16
+        w.point("SC-01", [0., 1., 0.], sequence=1)
+        n = len(sizes)
+        w.step_towards(goal+120.)
+        assert len(sizes) == n
+
+
+def test_coast_returns_to_jolt_at_surface_and_preserves_earlier_progress(monkeypatch):
+    with closing(FlightWorld()) as w, closing(FlightWorld()) as ref:
+        for item in (w, ref):
+            p = item.flight.sim.particles[item.flight.body_indices["SC-37"]]
+            p.x, p.y, p.z = item.bodies["earth"]["radius"]+30000., 0., 0.
+            p.vx, p.vy, p.vz = -50., 0., 0.
+            item.flight.sim.reset_integrator()
+            item.flight.bind()
+            item.step_window(.125)
+        batch = w.jolt.batch
+        catalogs = []
+        def trace(keys, *args):
+            catalogs.append(keys)
+            return batch(keys, *args)
+        monkeypatch.setattr(w.jolt, "batch", trace)
+        while w.time_s < 121.:
+            w.step_towards(121.)
+        while ref.time_s < 121.:
+            ref._advance(min(121., ref.time_s+30.), single_window=True)
+        assert catalogs and all(keys == [("earth", "surface"), ("SC-37", "hull")] for keys in catalogs)
+        assert w.events and w.events == ref.events and w.frame == ref.frame
+        assert w.flight.native.trajectory_info() == ref.flight.native.trajectory_info()
+        np.testing.assert_array_equal(w.state_rows(), ref.state_rows())
+
+
+def test_native_coast_does_not_cross_scheduled_impulse():
+    with closing(FlightWorld()) as w, closing(FlightWorld()) as ref:
+        for item in (w, ref):
+            item.flight.schedule(parse_plan(_plan(item, "SC-37",
+                impulse("kick", 74.125, [.5, 0., 0.], 1200.))), 0.)
+        while w.time_s < 300.:
+            w.step_towards(300.)
+        while ref.time_s < 300.:
+            ref.step_window(300.)
+        assert w.flight.executions["SC-37"].applied == {"kick"}
+        assert w.flight.status() == ref.flight.status()
+        assert w.motion_revision == ref.motion_revision
+        np.testing.assert_array_equal(w.state_rows(), ref.state_rows())
+
+
+@pytest.mark.parametrize("scene", ["solar", "ferry"])
+def test_compact_batches_match_full_jolt_on_crossings_and_separations(scene):
+    with closing(FlightWorld(scene)) as w:
+        # Repeat passes on alternate sides of tangency, retaining all original
+        # large-coordinate rows. Include independent pairs on the same chord.
+        times = [float(t) for t in range(31)]
+        w.flight.advance_to_boundary(times[-1], event_body_ids=())
+        rows = w.reader.sample_trajectory(times, pair_frame=w.flight.relative_pair is not None)
+        for i in range(1, len(times), 4):
+            for slot in ([-1, -3] if scene == "solar" else [-1]):
+                base = rows[i:i+2, slot-1, :3]
+                rows[i:i+2, slot, :3] = base+np.array([[-50., i % 12, 0.], [50., i % 12, 0.]])
+        full = dict(w._window_contacts(times, rows, 0., False))
+        compact = dict(w._window_contacts(times, rows, 0., True))
+        assert any(full.values())
+        assert [compact.get(i, []) for i in full] == list(full.values())
 
 
 def test_batched_ticks_record_contact_and_execute_the_later_impulse(monkeypatch):

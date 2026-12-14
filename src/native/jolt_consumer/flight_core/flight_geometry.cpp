@@ -1,5 +1,6 @@
 #include "flight_core.h"
 #include "ship_dynamics.h"
+#include "../encounter_sweep.h"
 
 #include <algorithm>
 #include <array>
@@ -166,6 +167,105 @@ int cde2_fc_ship_edges(const FCShipMount* items,size_t count,double epoch,double
     }
     *written=size;
     return size>capacity ? 12 : 0;
+}
+
+int cde2_fc_sweep_candidates(const double* states,size_t epochs,size_t bodies,
+        const double* extents,const uint32_t* owners,uint8_t* mask,size_t capacity) try {
+    if (!states || !extents || !owners || !mask || !bodies || bodies>65536 ||
+        epochs<2 || epochs>262144/bodies || capacity<(epochs-1)*bodies) return 1;
+    using namespace cde2_encounter;
+    std::vector<SpherePath> boxes(bodies);
+    const size_t stride=6*bodies;
+    for (size_t i=0;i<bodies;++i) {
+        auto& box=boxes[i];
+        if (!std::isfinite(extents[i]) || extents[i]<0) return 1;
+        const double* p=states+6*i;
+        std::copy_n(p,3,box.start.begin());
+        box.end=box.start;
+        for (size_t k=0;k<epochs;++k) {
+            for (unsigned d=0;d<3;++d) {
+                const double x=p[k*stride+d];
+                if (!std::isfinite(x)) return 9;
+                box.start[d]=std::min(box.start[d],x);
+                box.end[d]=std::max(box.end[d],x);
+            }
+        }
+        // Include rotating arms and the full range of mass centres (supplied
+        // by the layout). Keep near misses for Jolt, including its float
+        // shape casts. Inflate again for the two FP64 frame translations.
+        double scale=0.;
+        for (unsigned d=0;d<3;++d)
+            scale=std::max({scale,std::abs(box.start[d]),std::abs(box.end[d])});
+        box.radius=extents[i]*1.002+.01+64*std::numeric_limits<double>::epsilon()*scale;
+        if (!std::isfinite(box.radius)) return 9;
+    }
+    std::fill_n(mask,(epochs-1)*bodies,uint8_t(0));
+    BroadPhase sweep;
+    sweep.visit_candidates(boxes,[&](uint32_t a,uint32_t b) {
+        if (owners[a]==owners[b] || !extents[a] || !extents[b]) return;
+        const double reach=boxes[a].radius+boxes[b].radius;
+        const double* x=states+6*a;
+        const double* y=states+6*b;
+        for (size_t k=0;k+1<epochs;++k,x+=stride,y+=stride) {
+            auto* active=mask+k*bodies;
+            if (active[a] && active[b]) continue;
+            // The relative chord stays inside its endpoint box. Distance
+            // from zero to that box is a lower bound, even on a fly-through.
+            double squared=0.;
+            for (unsigned d=0;d<3;++d) {
+                const double s=x[d]-y[d], t=x[d+stride]-y[d+stride];
+                const double gap=std::max({0.,std::min(s,t),-std::max(s,t)});
+                squared+=gap*gap;
+            }
+            if (!(squared>reach*reach) || !std::isfinite(squared)) {
+                active[a]=active[b]=1;
+            }
+        }
+    },[] {},false);
+    return 0;
+} catch (...) {
+    return 1;
+}
+
+int cde2_fc_sweep_batch(const double* states,size_t epochs,size_t bodies,
+        const int32_t* indices,const double* radii,size_t count,const double* ports,size_t port_count,
+        const double* offsets,const int32_t* slots,size_t shapes,const int32_t* chords,
+        const double* times,size_t frames,double* output,size_t capacity) {
+    if (!states || !epochs || !bodies || epochs>262144/bodies || !indices || !radii ||
+        !count || count>65536 || port_count>count || (port_count && !ports) ||
+        !slots || !shapes || shapes>count || !chords || !times || !frames || frames>256 ||
+        shapes>65536/frames || !output || shapes*frames>capacity/7) return 1;
+    for (size_t p=0;p<port_count;++p) {
+        const auto* port=ports+17*p;
+        if (!finite_row(port,17) || port[0]<0 || port[0]>=count || std::floor(port[0])!=port[0] ||
+            (p && port[0]<=ports[17*(p-1)])) return 1;
+    }
+    const size_t anchor=port_count ? size_t(indices[size_t(ports[0])]) : 0;
+    if (anchor>=bodies) return 1;
+    size_t p=0;
+    for (size_t j=0;j<shapes;++j) {
+        const size_t slot=slots[j];
+        if (slot>=count || (j && slots[j]<=slots[j-1]) || size_t(indices[slot])>=bodies ||
+            !std::isfinite(radii[slot]) || radii[slot]<=0.) return 1;
+        while (p<port_count && ports[p*17]<slot) ++p;
+        const auto* port=p<port_count && ports[p*17]==slot ? ports+p*17 : nullptr;
+        for (size_t i=0;i<frames;++i) {
+            const size_t k=chords[i];
+            if (k>=epochs-1 || !finite_row(times+2*i,2) || times[2*i+1]<times[2*i]) return 1;
+            double* row=output+(i*shapes+j)*7;
+            row[0]=radii[slot];
+            for (size_t side=0;side<2;++side) {
+                const double* sample=states+(k+side)*bodies*6;
+                double* pos=row+1+3*side;
+                for (size_t d=0;d<3;++d)
+                    pos[d]=sample[indices[slot]*6+d]-(port_count ? sample[anchor*6+d] : 0.);
+                if (port && !arm_at(port,times[2*i+side],pos)) return 9;
+                if (offsets) for (size_t d=0;d<3;++d) pos[d]+=offsets[3*slot+d];
+                if (!finite_row(pos,3)) return 9;
+            }
+        }
+    }
+    return 0;
 }
 
 int cde2_fc_sweep_rows(const double* before,const double* after,size_t bodies,size_t stride,
