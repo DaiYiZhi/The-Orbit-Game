@@ -128,7 +128,7 @@ func local_extent(key: String) -> float:
 		if model.is_ship(key):
 			if model.hull_models.has(key):
 				return maxf(model.hull_radii[key]*5.,1.)
-			return maxf(model.radius(key)*14.,50.)
+			return maxf(model.hull_radii[key]*14.,50.)
 		return maxf(model.radius(key)*3.4,1.)
 	if key=="earth":
 		return 1.15e9
@@ -539,12 +539,12 @@ func vessel(node: Node3D, key: String, title: String, p: Vector3, attitude: Basi
 		labels[key] = {"pos":q,"name":title,"radius":px,"ship":true}
 
 
-func place_model(key: String, at: Vector3) -> void:
+func place_model(key: String, at: Vector3, ratio := 1.) -> bool:
 	var com = model.attitude(key).get("com_body_m")
 	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
 		com = model.feed.frame.get("centers",{}).get(key,com)
 	if not com is Array or com.size()!=3:
-		return
+		return false
 	if typed_count==typed_pool.size():
 		var extra := MeshInstance3D.new()
 		viewport.add_child(extra)
@@ -557,9 +557,19 @@ func place_model(key: String, at: Vector3) -> void:
 	var origin := Vector3(com[0],com[1],com[2])
 	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
 		origin = model.feed.motion.com(key,origin)
-	var base: Basis = model.basis_for(key).scaled(Vector3.ONE*unit_scale)
+	var base: Basis = model.basis_for(key).scaled(Vector3.ONE*unit_scale*ratio)
 	node.transform = Transform3D(base*spec.basis,at+base*(spec.offset-origin))
 	node.visible = true
+	return true
+
+
+func ship_depth_scale(depth: float) -> float:
+	# Match globe.gdshader beyond the local layer. Scale both the centre
+	# and the mesh about the eye so crossing it never changes angular size.
+	if depth<=FAR_LAYER:
+		return 1.
+	var amount := minf(1.,log(depth/FAR_LAYER)/(40.*log(2.)))
+	return lerpf(FAR_LAYER,camera.far*.99,amount)/depth
 
 
 func place_ships() -> void:
@@ -576,10 +586,19 @@ func place_ships() -> void:
 		vessel(target,"@target",model.practice_names[1],other_point,model.port_frame*Basis(Vector3.UP,PI),ARM)
 		return
 	var f = model.feed
+	if model.plot.valid and not is_finite(model.review.hover) and not model.review.shows_live_time(f):
+		# Never fill an unsampled preview with live positions or attitudes.
+		return
 	var selected: String = model.subject()
 	var keys: Array = model.ship_ids
+	var priority := []
 	if model.fleet and close_pair() and not model.engagement:
 		keys = [selected,model.partner]
+	elif keys.size()>MAX_MODELS:
+		# Reserve visible slots before scanning the roster in catalogue order.
+		for id in [selected,model.partner,model.selected,look_at_id]:
+			if model.ships.has(id) and not priority.has(id):
+				priority.append(id)
 	var projection := view.transposed()
 	var viewport_rect := Rect2(Vector2.ZERO,size)
 	var half_size := size*.5
@@ -587,7 +606,6 @@ func place_ships() -> void:
 	var names: Dictionary = model.titles
 	var attitudes: Dictionary = f.frame.get("attitudes",{})
 	var replay: bool = not model.review.event_frame.is_empty()
-	var preview: bool = model.plot.valid and is_finite(model.review.pinned) and not is_finite(model.review.hover)
 	# Resolve the common origin once per fleet draw. Subtract the FP64
 	# columns before constructing Vector3, retaining the dedicated relative
 	# particle path for the docking pair and virtual reference frames.
@@ -596,9 +614,9 @@ func place_ships() -> void:
 	var ref: int = int(slots.get(origin_id,-1))*6
 	var direct: bool = model.fleet and ref>=0 and not replay and not origin_id in f.pair_ids
 	var factor: float = f.scale
-	for key in keys:
-		if preview:
-			# A missing future sample must never leave a live hull at a future time.
+	for index in range(-priority.size(),keys.size()):
+		var key: String = priority[index] if index<0 else keys[index]
+		if index>=0 and priority.has(key):
 			continue
 		var p: Vector3
 		if direct:
@@ -627,16 +645,16 @@ func place_ships() -> void:
 		# Preserve every visible ID for picking. The overlay batches small
 		# markers and limits text independently from the 3D instance budget.
 		labels[key] = {"pos":q,"name":names[key],"radius":px if known else 0.,"ship":true}
-		if not known or px<1.5 or at.length()>=FAR_LAYER:
+		if not known or px<1.5:
 			continue
 		# Keep the mesh budget available for ships in the clear part of the map.
 		if key!=selected and key!=model.partner and not viewport_rect.grow(extent).has_point(q):
 			labels[key].radius = 0.
 			continue
+		var ratio := ship_depth_scale(-v.z)
+		at *= ratio
 		if model.hull_models.has(key):
-			if key==selected or key==model.partner or used+typed_count<MAX_MODELS:
-				place_model(key,at)
-			else:
+			if used+typed_count>=MAX_MODELS or not place_model(key,at,ratio):
 				labels[key].radius = 0.
 			continue
 		var node: Node3D
@@ -655,7 +673,7 @@ func place_ships() -> void:
 			node = pool[used]
 			used += 1
 		node.visible = true
-		place(node,model.basis_for(key),at,r*unit_scale)
+		place(node,model.basis_for(key),at,r*unit_scale*ratio)
 
 
 func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: String, port_zoom: float) -> void:
@@ -676,9 +694,10 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 	else:
 		align_practice()
 	var port: bool = model.port_view and not model.live
-	if not port and span<2.5 and (not model.live or model.feed.metric):
-		# A narrow lens keeps the eye outside the mating rims during extreme zoom.
-		var ratio := minf(1.0,span/2.5)
+	var min_span := maxf(2.5,model.hull_radii.get(look_at_id,0.))
+	if not port and span<min_span and (not model.live or model.feed.metric):
+		# Narrow the lens once the eye approaches the focused hull.
+		var ratio := span/min_span
 		unit_scale *= ratio
 		pixels /= ratio
 	if port:

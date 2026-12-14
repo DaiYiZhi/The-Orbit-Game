@@ -92,6 +92,9 @@ def test_fleet_catalogue_deduplicates_hardware_and_only_pilot_is_sampled(tmp_pat
         init = session.catalogue()
         assert set(init["ship_types"]) == {world.bodies[k]["ship_type"] for k in world.flight.crafts}
         assert len(init["ship_types"]) < len(world.flight.crafts)
+        assert init["ship_types"]["flight"]["display_radius_m"] == 14.8
+        assert world.bodies["SC-01"]["radius"] == 14.5 and world.bodies["SC-2000"]["radius"] == 5.
+        assert world.bodies["SC-2000"]["port"] is None
         for row in init["bodies"]:
             tags = row["tags"]
             if tags["dynamic"]:

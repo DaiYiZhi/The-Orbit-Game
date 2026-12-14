@@ -14,12 +14,12 @@ from types import SimpleNamespace
 import numpy as np
 
 from the_orbit_game.maneuvers.native import NativeSampler
-from the_orbit_game.maneuvers.model import G0
+from the_orbit_game.maneuvers.model import G0, MAX_KEYS, orbital_basis
 from the_orbit_game.maneuvers.preview import restore
 from the_orbit_game.streams.rail_table import RailTable
 from the_orbit_game.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts, MAX_BATCH_FRAMES, MAX_BATCH_ROWS
-from .flight_attitude import axes, nose_direction, pointing
+from .flight_attitude import axes, nose_direction, pointing, rolled
 from .flight_geometry import SweepLayout, fuel_at, fuel_tracks, port_state
 from .flight_steering import Steering
 from .flight_levels import deploy, level_file, scene_index
@@ -255,7 +255,33 @@ class FlightWorld:
         if self.event_sink is not None:
             self.event_sink(event)
 
-    def point(self, body_id, direction=None, *, q=None, sequence=None, align_to=None):
+    def _point_goal(self, body_id, tracking, *, following=False):
+        """Resolve the original snap in the current simulation frame."""
+        kind, key = tracking["kind"], tracking["id"]
+        pose = self._attitudes[body_id]
+        # Carry the commanded dorsal direction along the target path. The
+        # physical hull may still be partway through the preceding roll.
+        q = pose.goal if following else pose.q
+        if not isinstance(key, str):
+            raise ValueError("无效的持续对准目标")
+        if kind in ("body", "align") and key in self.bodies and key != body_id:
+            if kind == "body":
+                return pointing(q, self._relative_state(key, body_id)[:3])
+            self._ports(body_id, key)
+            target = axes(self._attitudes[key].q)
+            aligned = pointing(q, target[:, 2], up=target[:, 1])
+            return rolled(aligned, tracking["roll_deg"]) if "roll_deg" in tracking else aligned
+        if kind in ("rtn", "xyz") and key in ("0", "1", "2", "3", "4", "5"):
+            axis = int(key)
+            basis = np.eye(3)
+            if kind == "rtn":
+                relative = self._relative_state(body_id, self.bodies[body_id]["primary"])
+                basis = np.asarray(orbital_basis(relative[:3], relative[3:], "RTN"))
+            return pointing(q, basis[axis % 3] * (1 if axis < 3 else -1))
+        raise ValueError("无法持续对准该目标")
+
+    def point(self, body_id, direction=None, *, q=None, sequence=None, align_to=None, tracking=None,
+              roll_delta_deg=None):
         if body_id not in self._attitudes or body_id in self.locked or self.stopped:
             raise ValueError("航天器无法转向")
         hardware = self.bodies[body_id]["hardware"]
@@ -264,36 +290,77 @@ class FlightWorld:
         pose = self._attitudes[body_id]
         if pose.program is not None and pose.program.automatic:
             raise ValueError("自动机动正在控制船体，请先中止计划再手动转向")
-        if align_to:
-            self._ports(body_id, align_to)
-            target = axes(self._attitudes[align_to].q)
-            goal = pointing(pose.q, target[:, 2], up=target[:, 1])
-        elif q is not None and direction is None:
+        if sum(x is not None for x in (direction, q, align_to, tracking, roll_delta_deg)) != 1:
+            raise ValueError("Specify one pointing target")
+        if roll_delta_deg is not None:
+            if type(roll_delta_deg) not in (int, float) or not 0. < abs(roll_delta_deg) <= 180.:
+                raise ValueError("滚转调整量应在 ±180° 以内且非零")
+            goal = rolled(pose.goal, roll_delta_deg)
+            tracking = pose.tracking
+            if tracking and tracking["kind"] == "align":
+                offset = math.remainder(tracking.get("roll_deg", 0.) + roll_delta_deg, 360.)
+                tracking = dict(tracking, roll_deg=offset)
+        elif tracking is not None:
+            if not isinstance(tracking, dict) or tracking.keys() != {"kind", "id"}:
+                raise ValueError("无效的持续对准目标")
+            goal = self._point_goal(body_id, tracking)
+        elif align_to is not None:
+            goal = self._point_goal(body_id, dict(kind="align", id=align_to))
+        elif q is not None:
             goal = q
-        elif direction is not None and q is None:
-            goal = pointing(pose.q, direction)
         else:
-            raise ValueError("Specify one direction or one target quaternion")
-        updated = deepcopy(pose)
-        updated.command(goal, sequence)
-        if hardware.get("turn_delay_s") or "torque_nm" in hardware or "profile" in hardware:
-            initial = self.steering_initial(body_id, self.time_s)
-            fuel = self.flight.crafts[body_id].fuel_mass_kg
-            updated.follow(Steering(initial, None, fuel, manual_goal=updated.goal), 0.)
-        steered = self.nose_plans and self._steer_burn(body_id, updated)
-        self._attitudes[body_id] = pose = updated
-        if "profile" in hardware:
-            self._shapes[1].dirty.add(body_id)
+            goal = pointing(pose.q, direction)
+        steered = self._turn(body_id, goal, sequence, tracking)
+        pose = self._attitudes[body_id]
         if self.bodies[body_id]["port"] or steered or "profile" in hardware:
             # Even an ordinary burn preview reviews the swept docking ports.
             self.service.invalidate()
-        self.changed_poses.add(body_id)
         self.frame += 1
         extra = {}
         if "profile" in hardware:
             extra["com_body_m"] = hardware["profile"].center(self.flight.crafts[body_id].fuel_mass_kg)
         self._emit("point", bodies=[body_id], q=pose.q.tolist(), goal=pose.goal.tolist(), **extra)
         return pose.packet()
+
+    def _turn(self, body_id, goal, sequence, tracking):
+        hardware = self.bodies[body_id]["hardware"]
+        pose = self._attitudes[body_id]
+        updated = deepcopy(pose)
+        updated.command(goal, sequence)
+        if hardware.get("turn_delay_s") or "torque_nm" in hardware or "profile" in hardware:
+            initial = self.steering_initial(body_id, self.time_s)
+            fuel = self.flight.crafts[body_id].fuel_mass_kg
+            updated.follow(Steering(initial, None, fuel, manual_goal=updated.goal), 0.)
+        if tracking:
+            updated.tracking = tracking.copy()
+        steered = self.nose_plans and self._steer_burn(body_id, updated)
+        self._attitudes[body_id] = updated
+        if "profile" in hardware:
+            self._shapes[1].dirty.add(body_id)
+        self.changed_poses.add(body_id)
+        return steered
+
+    def _refresh_tracking(self, key):
+        pose = self._attitudes[key]
+        if not pose.tracking or self.time_s < pose.tracking_due:
+            return
+        try:
+            goal = self._point_goal(key, pose.tracking, following=True)
+            if goal @ pose.goal < 0.:
+                goal = -goal
+            if math.hypot(*(goal-pose.goal)) < 1.e-12:
+                return
+            if pose.program is not None:
+                # Restarting a delayed, torque-limited slew every tick would
+                # keep braking the ship. Finish the arc before correcting it.
+                pose.goal = goal
+                pose.remaining = 2.*math.acos(min(1., abs(float(pose.q @ goal))))
+                return
+            self._turn(key, goal, None, pose.tracking)
+        except ValueError as exc:
+            pose.tracking = None
+            self.changed_poses.add(key)
+            self._emit("tracking_ended", bodies=[key], reason=str(exc))
 
     def _steer_burn(self, body, pose):
         """Follow manual steering without changing burn timing or fuel."""
@@ -309,6 +376,12 @@ class FlightWorld:
             for s in plan.segments:
                 if epoch+s.end_s > self.time_s:
                     direction = nose_direction(pose, epoch+s.start_s-self.time_s, s.duration_s, s.direction)
+                    if pose.tracking and epoch+s.start_s <= self.time_s:
+                        # Keep the flown direction keys. Budget a start and a
+                        # stop per correction, plus room for a 180° manual turn.
+                        reserve = math.ceil(180./5.) + 4
+                        corrections = max(1, (MAX_KEYS-reserve-len(direction.keys))//2)
+                        pose.tracking_due = self.time_s + (epoch+s.end_s-self.time_s)/corrections
                     s = replace(s, direction=direction)
                 segments.append(s)
             revised = replace(plan, segments=tuple(segments))
@@ -761,10 +834,13 @@ class FlightWorld:
                 if k in tracks:
                     fuel = fuel_at(tracks[k], mounts[k][0].dry, hit["time_s"], False)
                 hit["attitudes"][k] = dict(q=hit["attitudes"][k], com_body_m=mounts[k][0].center(fuel))
+        tracking = []
         for key, pose in self._attitudes.items():
             if pose.program is not None or pose.remaining:
                 pose.advance(elapsed)
                 self.changed_poses.add(key)
+            if pose.tracking:
+                tracking.append(key)
         if tracks:
             self.changed_centers.update(tracks)
         if boundary is not None and not capture:
@@ -780,6 +856,9 @@ class FlightWorld:
                 self.motion_revision += 1
                 self._lock(*hit["bodies"])
                 self._emit("locked", **fields)
+        # All ships and ports now belong to the same accepted epoch.
+        for key in tracking:
+            self._refresh_tracking(key)
 
     def step(self, dt_s=.125):
         if not math.isfinite(dt_s) or dt_s <= 0:
@@ -820,7 +899,7 @@ class FlightWorld:
                 and session is not None and not session.staged and session.synced == self.time_s
                 and not session.initial and not session.burns and not f.node_reference_ids
                 and f.native.groups is None and not self._touching and not self.reader.offsets
-                and not any(p.remaining or p.program is not None for p in self._attitudes.values())):
+                and not any(p.remaining or p.program is not None or p.tracking for p in self._attitudes.values())):
             if self.jolt.process.poll() is not None:
                 raise RuntimeError("Jolt Flight process exited before the coast")
             completed, code = self.reader.flight_coast(
@@ -872,8 +951,11 @@ class FlightWorld:
         self._advance(end, edges, single_window=True, batch_after_s=math.inf if realtime_sweeps else 1.)
 
     def _advance(self, end, tick_edges=(), *, single_window=False, batch_after_s=math.inf):
+        limit = 60.
+        if end-self.time_s > 1. and any(p.tracking for p in self._attitudes.values()):
+            limit = 1.
         while self.time_s < end:
-            self._window(min(end, self.time_s+60.), tick_edges, batch_after_s=batch_after_s)
+            self._window(min(end, self.time_s+limit), tick_edges, batch_after_s=batch_after_s)
             self._maybe_rebase()
             if single_window:
                 break

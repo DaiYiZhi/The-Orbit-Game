@@ -125,6 +125,29 @@ def test_manual_aim_rejects_stale_attitude_and_follows_live_nose():
         assert len(world.flight.nodes)==1
 
 
+def test_tracking_survives_a_long_manual_burn_without_rewriting_flown_keys():
+    with lab() as (world, planner):
+        target = dict(kind="body", id="earth")
+        world.point(BODY, tracking=target, sequence=1)
+        result = review(planner, draft(world, "nose"))
+        assert commit(world, planner, result)["ok"]
+        execution = world.flight.executions[BODY]
+        segment, = execution.plan.segments
+        world.step(segment.start_s+2.)
+        flown = tuple(k for k in execution.plan.segments[0].direction.keys if k[0] < 2.)
+        assert flown
+        for _ in range(300):
+            world.step_ticks(1)
+        assert world._attitudes[BODY].tracking == target
+        current = execution.plan.segments[0]
+        assert current.direction.keys[:len(flown)] == flown
+        np.testing.assert_allclose(current.direction.at(17., (), (), None),
+                                   -axes(world._attitudes[BODY].q)[:, 2], atol=1.e-9)
+        world.step(segment.end_s-world.time_s+1.)
+        assert execution.status == "completed" and world._attitudes[BODY].tracking == target
+        assert 8000-world.flight.crafts[BODY].fuel_mass_kg == pytest.approx(result["review"]["fuel_kg"])
+
+
 def test_duplicate_fit_requests_and_insufficient_time_do_not_arm_impulses():
     with lab() as (world,planner):
         assert not planner.handle(draft(world, thrust=0.))["ok"]

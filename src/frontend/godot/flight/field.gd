@@ -396,7 +396,7 @@ func refresh() -> void:
 		near.present(model,camera,span,pan,focus,zoom)
 	if sky.visible:
 		sky.refresh()
-	miniature.visible = ready and not port and not (model.plot.active() and is_finite(model.review.time())) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
+	miniature.visible = ready and not port and (not model.plot.active() or model.review.shows_live_time(model.feed)) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
 	if miniature.visible:
 		var pose: Basis = model.body()
 		var hull: Dictionary = model.hull_models.get(model.subject(),{})
@@ -584,6 +584,7 @@ func draw_scene() -> void:
 	var review = model.review
 	var important := [model.pilot,model.partner,model.selected,hovered,focus]
 	var interactive := get_rect_local()
+	var ring: Rect2 = sky.roll.bounds() if sky.visible else Rect2()
 	var crowded: bool = model.fleet
 	var reviewing := is_finite(review.time())
 	var bar := pow(10,floor(log(maxf(1e-24,span*136/size.y))/log(10)))
@@ -665,6 +666,11 @@ func draw_scene() -> void:
 		var pos := p+Vector2(12,27 if key==model.pilot else -20 if priority else 18)
 		var title := str(item.name).left(20)
 		var box := Rect2(pos-Vector2(0,14),Vector2(get_theme_default_font().get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,20))
+		if ring.has_area() and ring.intersects(box):
+			if not priority:
+				continue
+			pos.x = ring.position.x-box.size.x if ring.position.x>box.size.x else ring.end.x
+			box.position.x = pos.x
 		if not priority and boxes_for_hits.values().any(func(b): return b.intersects(box)):
 			continue
 		boxes_for_hits[key] = box
@@ -673,7 +679,7 @@ func draw_scene() -> void:
 		overlay.draw_multiline(dots,Color(DIM,.48) if reviewing else DIM,2.)
 	var counts := 0
 	for cell in used:
-		if used[cell].size()>1:
+		if used[cell].size()>1 and not ring.has_point(hits[used[cell][0]]):
 			caption(hits[used[cell][0]]+Vector2(5,14),"+%d"%(used[cell].size()-1),DIM,13,false,overlay)
 			counts += 1
 			if counts>=MAX_COUNTS:
@@ -709,6 +715,8 @@ func draw_scene() -> void:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
 		var branch_name: String = {"draft":"执行预览","ideal":"理想轨道"}.get(review.branch,"原轨迹")
 		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,branch_name,"前" if review.side=="left" else "后"],AMBER,15,true,overlay)
+		if model.plot.valid and not is_finite(review.hover) and not review.shows_live_time(model.feed):
+			caption(Vector2(size.x*.5,107),"预览仅标记位置  ·  点「返回当前」查看船模",DIM,13,true,overlay)
 	if planner:
 		gizmo.paint(self,planner)
 
@@ -790,6 +798,9 @@ func cancel_pointer() -> void:
 	sky.clear_pointer()
 	if grabbed=="handle":
 		gizmo.finish(true)
+	elif grabbed=="roll":
+		sky.roll.clear()
+		sky.queue_redraw()
 	grabbed = ""
 	release_hover()
 
@@ -806,7 +817,7 @@ func preview_modifier(held: bool) -> void:
 			release_hover()
 
 
-func sky_modifier(held: bool) -> void:
+func sky_modifier(held: bool, shift := false) -> void:
 	if not sky.visible:
 		return
 	if held and grabbed=="":
@@ -815,12 +826,28 @@ func sky_modifier(held: bool) -> void:
 			sky.cursor = get_local_mouse_position()
 	if not held and grabbed=="snap":
 		grabbed = ""
-	sky.preview(sky.cursor,held and grabbed=="")
+	sky.preview(sky.cursor,held and grabbed in ["","snap"] and not (grabbed=="snap" and moved),shift)
 
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouse:
 		preview_cursor = e.position
+	if grabbed=="roll":
+		if e is InputEventMouseButton:
+			if e.pressed and e.button_index==MOUSE_BUTTON_RIGHT:
+				cancel_pointer()
+			elif not e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+				grabbed = ""
+				if sky.roll.finish(model,e.position,e.shift_pressed):
+					edited.emit()
+				sky.queue_redraw()
+		elif e is InputEventMouseMotion:
+			if e.button_mask&MOUSE_BUTTON_MASK_LEFT:
+				sky.roll.move_to(e.position,e.shift_pressed)
+				sky.queue_redraw()
+			else:
+				cancel_pointer()
+		return
 	if e is InputEventMouseButton:
 		if grabbed=="handle":
 			if e.pressed and e.button_index==MOUSE_BUTTON_RIGHT:
@@ -850,7 +877,10 @@ func _gui_input(e: InputEvent) -> void:
 				elif sky.visible and e.alt_pressed:
 					release_hover()
 					grabbed = "snap"
-					sky.preview(origin,true)
+					sky.preview(origin,true,e.shift_pressed)
+				elif sky.visible and not e.shift_pressed and sky.roll.begin(model,origin):
+					grabbed = "roll"
+					sky.queue_redraw()
 				elif model.live and e.shift_pressed:
 					if find_time(origin):
 						grabbed = "time"
@@ -880,7 +910,7 @@ func _gui_input(e: InputEvent) -> void:
 			return
 		if gesture=="snap":
 			if sky.visible and e.alt_pressed:
-				sky.point(e.position,true)
+				sky.point(e.position,true,e.shift_pressed)
 			return
 		var ids := objects_at(e.position)
 		if gesture=="sky" and sky.visible and ids.is_empty() and not double_press and sky.can_aim():
@@ -908,7 +938,7 @@ func _gui_input(e: InputEvent) -> void:
 			if sky.visible:
 				if e.alt_pressed:
 					release_hover()
-				sky.preview(e.position,e.alt_pressed)
+				sky.preview(e.position,e.alt_pressed,e.shift_pressed)
 				if e.alt_pressed:
 					return
 			if model.live:

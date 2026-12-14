@@ -200,6 +200,11 @@ class FlightSession:
                         ship_types[kind].update({k: hw[k] for k in (
                             "schema", "name", "tags", "dimensions_m", "visual", "max_rate_deg_s",
                             "max_torque_nm", "display_radius_m")})
+                    else:
+                        # The legacy mesh ends at the nose. Use the type's
+                        # dimensions even on deployments without a fitted port.
+                        ship_types[kind]["display_radius_m"] = (
+                            -hw["port"]["position_m"][2] if hw.get("port") else hw["radius_m"])
             bodies.append(dict(idx=idx, body_id=key, id=item["name"],
                                r=item["radius"], m=item["mu"]/6.67430e-11, tags=tags))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
@@ -499,9 +504,13 @@ class FlightSession:
                 if seq <= self.last_point:
                     raise ValueError("过期指向")
                 align = packet.get("align_to")
+                tracking = packet.get("tracking")
+                if isinstance(tracking, dict) and tracking.get("kind") == "align" and tracking.get("id") != self.target:
+                    raise ValueError("接口已变化")
                 if align and align != self.target:
                     raise ValueError("接口已变化")
-                w.point(self.pilot, packet.get("direction"), sequence=seq, align_to=align)
+                w.point(self.pilot, packet.get("direction"), sequence=seq, align_to=align, tracking=tracking,
+                        roll_delta_deg=packet.get("roll_delta_deg"))
                 self.last_point = seq
             elif name == "flight.lock":
                 if not self.target or packet.get("target_id") != self.target or type(packet.get("allowed")) is not bool:

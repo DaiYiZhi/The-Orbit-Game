@@ -25,38 +25,41 @@ func until(condition: Callable, reason: String) -> bool:
 	return true
 
 
-func mouse(p: Vector2, pressed: bool, alt := false):
+func mouse(p: Vector2, pressed: bool, alt := false, shift := false):
 	var e := InputEventMouseButton.new()
 	e.position = p
 	e.global_position = win.field.global_position+p
 	e.pressed = pressed
 	e.button_index = MOUSE_BUTTON_LEFT
 	e.alt_pressed = alt
+	e.shift_pressed = shift
 	win.field._gui_input(e)
 
 
-func map_motion(p: Vector2, alt: bool, drag := Vector2.ZERO) -> void:
+func map_motion(p: Vector2, alt: bool, drag := Vector2.ZERO, shift := false) -> void:
 	var e := InputEventMouseMotion.new()
 	e.position = p
 	e.global_position = win.field.global_position+p
 	e.alt_pressed = alt
+	e.shift_pressed = shift
 	e.relative = drag
 	if not drag.is_zero_approx():
 		e.button_mask = MOUSE_BUTTON_MASK_LEFT
 	win.field._gui_input(e)
 
 
-func set_alt(pressed: bool) -> void:
+func set_alt(pressed: bool, shift := false) -> void:
 	var e := InputEventKey.new()
 	e.keycode = KEY_ALT
 	e.pressed = pressed
 	e.alt_pressed = pressed
+	e.shift_pressed = shift
 	win._input(e)
 
 
-func map_click(p: Vector2, alt := false) -> void:
-	mouse(p,true,alt)
-	mouse(p,false,alt)
+func map_click(p: Vector2, alt := false, shift := false) -> void:
+	mouse(p,true,alt,shift)
+	mouse(p,false,alt,shift)
 
 
 func check_surfaces(m):
@@ -305,6 +308,111 @@ func check_layers() -> void:
 	f.instant = false
 
 
+func check_fleet_models() -> bool:
+	var field = win.field
+	var chart = field.near
+	var m = win.model
+	win.enter("stress")
+	win.set_layer("engage",true)
+	if not await until(func(): return m.feed.ready and m.feed.frame.get("pilot")=="SC-01","fleet free flight"):
+		return false
+	await process_frame
+	var instant: bool = field.instant
+	field.instant = true
+	field.camera = Basis.IDENTITY
+	field.fly(100.,"SC-01")
+	var scale: float = chart.own.basis.z.length()
+	check(chart.own.visible and m.ship_ids.size()==2000 and m.plot.valid,"missing initial fleet hull")
+	for id in ["SC-37","SC-2000"]:
+		field.fly(100.,id)
+		check(chart.used>0 and chart.pool[0].visible and is_equal_approx(chart.pool[0].basis.z.length(),scale),"ship type changed size "+id)
+		check(chart.local_extent(id)==chart.local_extent("SC-01"),"same ship type framed differently "+id)
+	field.fly(100.,"SC-01")
+	win.set_layer("engage",false)
+	win.timeline.pin(m.feed.clock,"left","base")
+	win.set_layer("engage",true)
+	check(chart.own.visible and field.miniature.visible and is_finite(m.review.pinned),"pin at current epoch hid hulls")
+	win.timeline.pin(m.feed.clock+120.,"left","base")
+	check(not chart.own.visible and not field.miniature.visible and not chart.labels.has("SC-01"),"future pin leaked live pose")
+	win.timeline.current()
+	check(chart.own.visible and field.miniature.visible,"live hull not restored")
+	field.camera = preload("res://flight/geometry.gd").look(Vector3(.5,1.,0.),Vector3.BACK,Vector3.RIGHT)
+	field.fly(10.9,"SC-02")
+	check(chart.target.position.length()>m.hull_radii["SC-02"]*chart.unit_scale,"camera inside focused hull")
+	check(chart.own.visible and chart.labels.has("SC-01"),"nearby ship culled despite large angular size")
+	field.instant = instant
+	win.return_menu()
+	await process_frame
+	return true
+
+
+func check_roll() -> bool:
+	var m = win.model
+	var field = win.field
+	var ring = win.sky.roll
+	var before: Basis = m.basis_for(m.pilot,"goal")
+	var camera: Basis = field.camera
+	var sequence: int = m.feed.sequence
+	var pose: Basis = m.body()
+	field.camera = before
+	field.refresh()
+	await process_frame
+	await process_frame
+	var center: Vector2 = ring.center
+	check(center.is_equal_approx(field.size*.5) and not ring.hit(center),"roll dial displaced or blocked centre")
+	var start: Vector2 = center+Vector2.RIGHT*ring.RADIUS
+	var end: Vector2 = center+Vector2.DOWN*ring.RADIUS
+	map_click(start)
+	await process_frame
+	mouse(start,true)
+	map_motion(end,false,end-start)
+	check(field.grabbed=="roll" and is_equal_approx(ring.delta,PI*.5) and m.feed.sequence==sequence,"roll did not preview locally")
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	win._input(escape)
+	mouse(end,false)
+	check(m.sky_open and ring.drag.is_empty() and m.feed.sequence==sequence,"Esc committed a roll or closed sky")
+	await process_frame
+	mouse(start,true)
+	root.focus_exited.emit()
+	mouse(end,false)
+	check(ring.drag.is_empty() and m.feed.sequence==sequence,"focus loss committed roll")
+	await process_frame
+	mouse(start,true)
+	map_motion(end,false,end-start)
+	mouse(end,false)
+	check(m.feed.sequence==sequence+1 and field.camera==before,"roll drag moved camera or sent extra commands")
+	if not await until(func(): return m.pending_point=="" and m.attitude(m.pilot).get("sequence")==m.point_sequence,"roll ack"):
+		return false
+	var goal: Basis = m.basis_for(m.pilot,"goal")
+	check(goal.z.is_equal_approx(before.z) and goal.y.is_equal_approx(before.x),"roll changed target direction or had wrong sign")
+	check(m.body().is_equal_approx(pose) and m.attitude(m.pilot).get("tracking",{}).get("id")=="SC-64","roll moved paused hull or ended tracking")
+	field.camera = before*Basis(Vector3.UP,PI)
+	field.refresh()
+	await process_frame
+	await process_frame
+	check(Rect2(Vector2.ZERO,field.size).grow(-ring.RADIUS).has_point(ring.center),"offscreen target has no reachable roll dial")
+	start = ring.center+Vector2.RIGHT*ring.RADIUS
+	end = ring.center+Vector2.UP*ring.RADIUS
+	mouse(start,true)
+	map_motion(end,false,end-start)
+	check(field.grabbed=="roll" and is_equal_approx(ring.delta,-PI*.5),"offscreen target could not roll")
+	var cancel := InputEventMouseButton.new()
+	cancel.button_index = MOUSE_BUTTON_RIGHT
+	cancel.pressed = true
+	field._gui_input(cancel)
+	mouse(end,false)
+	check(ring.drag.is_empty() and m.feed.sequence==sequence+1,"right click sent a roll")
+	await process_frame
+	win.timeline.pin(m.feed.clock+30.,"left","base")
+	check(not ring.begin(m,ring.center+Vector2.RIGHT*ring.RADIUS),"preview accepted roll")
+	win.timeline.current()
+	field.camera = camera
+	field.refresh()
+	return true
+
+
 func check_sky() -> bool:
 	var m = win.model
 	var field = win.field
@@ -340,6 +448,7 @@ func check_sky() -> bool:
 	check(sky.snap_at(blank).is_empty(),"blank sky snapped to a distant target")
 	set_alt(true)
 	map_click(blank,true)
+	map_click(blank,true,true)
 	set_alt(false)
 	check(f.sequence==commands,"Alt click without a snap sent a command")
 	var pose: Basis = m.body()
@@ -381,6 +490,32 @@ func check_sky() -> bool:
 	check(snap.get("kind")=="body" and snap.get("id")==target and snap.direction.is_equal_approx(expected),"Alt hover missed the visible ship")
 	set_alt(false)
 	check(sky.snapped.is_empty() and f.sequence==commands,"Alt release retained a snap or sent a command")
+	set_alt(true,true)
+	check(sky.continuous and sky.snapped.get("id")==target,"Shift then Alt did not preview tracking")
+	map_click(near_target,true,true)
+	set_alt(false)
+	check(f.sequence==commands+1 and not is_finite(m.review.time()),"tracking click opened time preview or sent multiple commands")
+	if not await until(func(): return m.pending_point=="" and m.attitude(m.pilot).has("tracking"),"tracking ack"):
+		return false
+	check(m.attitude(m.pilot).tracking=={"kind":"body","id":target} and sky.tracking_name()==m.label(target),"tracking lost the clicked ship on key release")
+	check(m.body().is_equal_approx(pose) and m.selected=="SC-58","tracking changed paused pose or selection")
+	win.set_layer("sky",false)
+	check(sky.tracking_name()==m.label(target) and f.sequence==commands+1,"closing sky canceled tracking")
+	win.set_layer("sky",true)
+	if not await check_roll():
+		return false
+	commands = f.sequence
+	map_motion(near_target,true)
+	var shift := InputEventKey.new()
+	shift.keycode = KEY_SHIFT
+	shift.alt_pressed = true
+	shift.pressed = true
+	win._input(shift)
+	check(sky.continuous and not is_finite(m.review.time()),"Alt then Shift did not preview tracking")
+	shift.pressed = false
+	win._input(shift)
+	check(sky.alt and not sky.continuous and f.sequence==commands,"Shift release sent a command")
+	commands = f.sequence
 	set_alt(true)
 	map_click(near_target,true)
 	set_alt(false)
@@ -388,7 +523,7 @@ func check_sky() -> bool:
 	field.camera = before[2]
 	field.pan = before[5]
 	field.refresh()
-	return await until(func(): return m.pending_point=="","body direction ack")
+	return await until(func(): return m.pending_point=="" and sky.tracking_name()=="","Alt did not replace tracking")
 
 
 func check_view_and_hover() -> void:
@@ -662,6 +797,8 @@ func test():
 	check(delta_frame.centers["SC-02"][2]==2. and f.frame.attitudes["SC-02"].com_body_m[2]==1.,"sparse COM sample changed history")
 	win.return_menu()
 	await process_frame
+	if not await check_fleet_models():
+		return
 	for i in 10:
 		win.enter("solar")
 		if not await until(func(): return f.ready,"new world"):
@@ -898,6 +1035,24 @@ func test():
 	await process_frame
 	win.enter("practice2")
 	check(not m.live and not win.menu.visible and m.offset==1620.,"custom tutorial routing")
+	m.command_direction(m.practice_direction("@target"),false,{"kind":"body","id":"@target"})
+	win.set_layer("sky",true)
+	await process_frame
+	await process_frame
+	var ring = win.sky.roll
+	var start: Vector2 = ring.center+Vector2.RIGHT*ring.RADIUS
+	var end: Vector2 = ring.center+Vector2.UP*ring.RADIUS
+	var initial_pose: Basis = m.body()
+	mouse(start,true)
+	map_motion(end,false,end-start,true)
+	mouse(end,false,false,true)
+	check(m.practice_tracking.get("id")=="@target" and m.body().z.is_equal_approx(initial_pose.z),"tutorial roll lost heading")
+	check(absf(rad_to_deg(initial_pose.y.signed_angle_to(m.body().y,-initial_pose.z))+9.)<.001,"fine roll did not apply a tenth of the drag")
+	m.center.x += 2.
+	check((-m.body().z).angle_to(m.practice_direction("@target"))<.00001,"tutorial lost moving target")
+	m.command_direction(Vector3.UP)
+	m.center.y += 1.
+	check(m.practice_tracking.is_empty() and (-m.body().z).angle_to(Vector3.UP)<.00001,"tutorial kept tracking after free aim")
 	win.return_menu()
 	win.menu.choose(win.menu.scenes.size()-3)
 	win.menu.trial.pressed.emit()

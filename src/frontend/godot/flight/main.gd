@@ -106,7 +106,7 @@ func _ready() -> void:
 		header.add_child(b)
 		b.setup(key,item[1],item[2])
 		if key=="sky":
-			b.tooltip_text = "在主图叠加天球  ·  G 经纬网\n按住 Alt 吸附目标、轴向或接口配平标记，单击定向"
+			b.tooltip_text = "在主图叠加天球  ·  G 经纬网\nAlt 单击吸附并对准一次，Shift+Alt 单击持续对准\n拖动橙色目标环调整滚转，拖动中按 Shift 微调"
 		b.pressed.connect(toggle_layer.bind(key))
 		layers[key] = b
 	var separator := VSeparator.new()
@@ -302,7 +302,7 @@ func return_menu() -> void:
 	toast.hide()
 	field.track_pair = false
 	field.history.clear()
-	field.grabbed = ""
+	field.cancel_pointer()
 	field.follow_origin = ""
 	field.near.frame_pair = false
 	opened.clear()
@@ -504,8 +504,9 @@ func set_layer(key: String, enabled: bool) -> void:
 		"sky":
 			model.sky_open = enabled
 			sky.clear_pointer()
-			if field.grabbed in ["snap","sky"]:
-				field.grabbed = ""
+			sky.roll.clear()
+			if field.grabbed in ["snap","sky","roll"]:
+				field.cancel_pointer()
 		"dock":
 			if not enabled:
 				field.external()
@@ -710,6 +711,8 @@ func action(kind: String,id: String) -> void:
 		open_quick(id)
 	else:
 		if kind=="pilot" and model.pilot!=id:
+			if field.grabbed=="roll":
+				field.cancel_pointer()
 			toast.hide()
 			if not (planner.visible and planner.quick and planner.pilot==id):
 				planner.reset()
@@ -862,7 +865,7 @@ func edit_controls() -> void:
 	metric(sidebar,"orientation","目标方位 / 仰角",CYAN)
 	metric(sidebar,"pe","近月点高度")
 	metric(sidebar,"ap","远月点高度")
-	note(sidebar,"advice","滚轮连续缩放，Shift 加速，F 看双船。\n2 开关主图天球，Alt 吸附目标。")
+	note(sidebar,"advice","滚轮连续缩放，Shift 加速，F 看双船。\n2 天球，Alt 单次对准，Shift+Alt 持续对准。")
 	button(sidebar,"查看目标朝向参数",show_parameters)
 
 
@@ -1148,7 +1151,7 @@ func show_parameters() -> void:
 
 
 func help() -> void:
-	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n按住 Shift 悬停轨迹可预览，Shift 单击固定，松开恢复先前时刻。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战沿用主图参考系，选一艘船即可查看可达范围。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进可先预演，拖动选时，点「推进并停在此处」才推进。Esc 取消预演。\n主图右上可调预测周期，交战面板可开关轨迹垂线。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
+	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n按住 Shift 悬停轨迹可预览，Shift 单击固定，松开恢复先前时刻。\n2 叠加主图天球，接管后点空白定向，Alt 单击吸附并对准一次，Shift+Alt 单击持续对准。\n拖动橙色目标环调滚转，按 Shift 微调，松开确认，右键或 Esc 取消。\n图层可并用。交战沿用主图参考系，选一艘船即可查看可达范围。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进可先预演，拖动选时，点「推进并停在此处」才推进。Esc 取消预演。\n主图右上可调预测周期，交战面板可开关轨迹垂线。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
 
 
 func _input(e: InputEvent) -> void:
@@ -1171,7 +1174,10 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if e is InputEventKey and e.keycode==KEY_ALT and not e.echo and not menu.visible:
-		field.sky_modifier(e.pressed and not steps.visible)
+		field.sky_modifier(e.pressed and not steps.visible,e.shift_pressed)
+		return
+	if e is InputEventKey and e.keycode==KEY_SHIFT and not e.echo and sky.alt:
+		field.sky_modifier(true,e.pressed)
 		return
 	if steps.visible and e is InputEventKey:
 		if steps.target_time.has_focus() and e.keycode!=KEY_ESCAPE:
@@ -1199,6 +1205,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if e.keycode==KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
+		if field.grabbed=="roll":
+			field.cancel_pointer()
+			return
 		if is_instance_valid(lanes.held):
 			lanes.finish(true)
 			return

@@ -29,6 +29,11 @@ def rotation(axis, radians):
     return np.array([*(unit(axis)*math.sin(0.5*radians)), math.cos(0.5*radians)])
 
 
+def rolled(q, degrees):
+    """Rotate the dorsal axis about body -Z without changing the nose."""
+    return product(q, rotation((0., 0., -1.), math.radians(degrees)))
+
+
 def axes(q):
     """Body-to-inertial rotation matrix."""
     x, y, z, w = q
@@ -99,10 +104,13 @@ class Attitude:
         self.rate = math.radians(rate_deg_s)
         self.program = None
         self.prefix = None
+        self.tracking = None
+        self.tracking_due = 0.
 
     def follow(self, program, delay):
         """Retain the old motion up to a confirmed activation boundary."""
         self.prefix = deepcopy(self) if delay > 0. else None
+        self.tracking = None
         self.program = program
         self.elapsed = -delay
         self.advance(0.)
@@ -131,6 +139,8 @@ class Attitude:
             raise ValueError("Outdated pointing command")
         target = unit(goal, 4)
         self.program = self.prefix = None
+        self.tracking = None
+        self.tracking_due = 0.
         if target @ self.q < 0:
             target = -target
         if sequence is not None:
@@ -179,6 +189,8 @@ class Attitude:
     def packet(self):
         result = dict(q=self.q.tolist(), goal=self.goal.tolist(), omega=self.omega.tolist(),
                       remaining_deg=math.degrees(self.remaining), sequence=self.sequence)
+        if self.tracking:
+            result["tracking"] = self.tracking.copy()
         if self.program is not None:
             result.update(automatic=self.program.automatic, nozzle_deg=math.degrees(self.nozzle()))
         return result

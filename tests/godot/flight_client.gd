@@ -190,6 +190,23 @@ func check_stress_catalogue():
 	chart.guides.display = 2
 	chart.present(model,Basis.IDENTITY,2e7,Vector2.ZERO,"earth",1.)
 	check(chart.guides.visible_count==0,"disabled orbital guides remained visible")
+	# A late roster entry must keep its mesh when a dense foreground has
+	# already filled the pool. One selected ship lies beyond the local layer.
+	var original: PackedFloat64Array = feed.rows
+	var packed := original.duplicate()
+	for i in range(1,2001):
+		packed[i*6+1] = float(i%40)-20.
+	packed[1998*6+2] = -2500.
+	feed.motion.clear()
+	feed.rows = packed
+	chart.present(model,Basis.IDENTITY,100.,Vector2.ZERO,"SC-1997",1.)
+	check(chart.used==chart.MAX_MODELS and chart.pool.size()==chart.MAX_MODELS,"fleet mesh budget")
+	check(chart.labels["SC-1997"].radius>2. and chart.labels["SC-1998"].radius>2.,"focused or selected ship dropped from dense fleet")
+	var distant: Node3D = chart.pool[0]
+	check(-distant.position.z>chart.FAR_LAYER and -distant.position.z<chart.camera.far,"distant model outside frustum")
+	var projected: float = distant.basis.z.length()*chart.ARM*chart.pixels/-distant.position.z
+	check(is_equal_approx(projected,chart.labels["SC-1998"].radius),"far model changed angular size")
+	feed.rows = original
 	var orbit := preload("res://flight/orbit_guides.gd")
 	var circular = orbit.ellipse(Vector3(8,0,0),Vector3(0,2,0),32,1.)
 	check((circular*Vector3.RIGHT).is_equal_approx(Vector3(8,0,0)),"bad circular radius")

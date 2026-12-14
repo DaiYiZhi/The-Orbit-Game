@@ -26,6 +26,13 @@ func time() -> float:
 	return hover if is_finite(hover) else pinned
 
 
+func shows_live_time(feed) -> bool:
+	# A pin at the clock (including T+0) has a real matching pose, even
+	# before the first forecast arrives. Draft and ideal paths stay isolated.
+	var t := time()
+	return not is_finite(t) or (branch=="base" and t==feed.display_clock)
+
+
 func current() -> void:
 	pinned = NAN
 	hover = NAN

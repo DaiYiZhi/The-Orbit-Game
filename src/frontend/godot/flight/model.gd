@@ -1,6 +1,7 @@
 extends RefCounted
 const Geo = preload("res://flight/geometry.gd")
 const Session = preload("res://flight/session.gd")
+const ARM = preload("res://flight/proximity.gd").ARM
 signal changed
 signal notice(value: String)
 var session := Session.new()
@@ -55,8 +56,18 @@ var hull_radii := {}
 var hull_models := {}
 
 # Small coordinates below are always in the target port frame.
-var center: Vector3
-var angles: Vector3
+var practice_tracking := {}
+var center: Vector3:
+	set(value):
+		center = value
+		if practice_tracking.get("kind")=="body":
+			var dir := practice_direction(practice_tracking.id)
+			if not dir.is_zero_approx():
+				command_direction(dir,false,practice_tracking)
+var angles: Vector3:
+	set(value):
+		angles = value
+		practice_tracking = {}
 var velocity: Vector3
 var elapsed := 0.0
 var playing := false
@@ -126,6 +137,7 @@ func reset_practice() -> void:
 	# Reset the close-range exercise without discarding orbit edits or moving the port.
 	if live:
 		return
+	practice_tracking = {}
 	var position: Array = _practice.get("center_m",[0.,0.,6.5])
 	var rotation: Array = _practice.get("angles_deg",[0.,0.,0.])
 	var drift: Array = _practice.get("velocity_m_s",[0.,0.,0.])
@@ -217,12 +229,11 @@ func on_catalog() -> void:
 	hull_radii.clear()
 	hull_models.clear()
 	var types := {}
-	if local():
-		var catalogue: Dictionary = feed.info.get("ship_types",{})
-		for kind in catalogue:
-			var spec: Dictionary = catalogue[kind]
-			if spec.get("schema") in ["the_orbit_game.ship-type.v2","cde2.ship-type.v2"]:
-				types[kind] = ship_mesh(spec)
+	var catalogue: Dictionary = feed.info.get("ship_types",{}) if local() else {}
+	for kind in catalogue:
+		var spec: Dictionary = catalogue[kind]
+		if spec.get("schema") in ["the_orbit_game.ship-type.v2","cde2.ship-type.v2"]:
+			types[kind] = ship_mesh(spec)
 	for key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[]):
 		controllable[key] = true
 	for key in feed.order:
@@ -230,11 +241,12 @@ func on_catalog() -> void:
 		if tags.get("dynamic",false) or tags.get("group","") in ["ship","probe"] or controllable.has(key):
 			ship_ids.append(key)
 			ships[key] = true
-			hull_radii[key] = -float(tags.port.position_m[2]) if tags.get("port") else radius(key)
-			if not types.is_empty() and types.has(tags.get("ship_type")):
-				var kind: String = tags.ship_type
+			var kind = tags.get("ship_type")
+			var fallback := -float(tags.port.position_m[2]) if tags.get("port") else radius(key)
+			hull_radii[key] = catalogue.get(kind,{}).get("display_radius_m",fallback)
+			if types.has(kind):
 				hull_models[key] = types[kind]
-				hull_radii[key] = maxf(hull_radii[key],feed.info.ship_types[kind].display_radius_m)
+				hull_radii[key] = maxf(fallback,hull_radii[key])
 		else:
 			world_ids.append(key)
 	for key in feed.order:
@@ -446,7 +458,7 @@ func on_state() -> void:
 		review.nodes = []
 		review.current()
 		last_forecast_revision = -1
-	if is_finite(review.pinned) and last_history<review.pinned and feed.clock>=review.pinned:
+	if is_finite(review.pinned) and feed.clock>last_history and last_history<=review.pinned and feed.clock>=review.pinned:
 		notice.emit("已到达固定预览时刻")
 		review.current()
 	if feed.clock > last_history or feed.frame.get("trajectory_break",false) or feed.frame.get("trajectory_events"):
@@ -517,6 +529,10 @@ func paused() -> bool:
 func refresh_example() -> void:
 	if not live:
 		example = Geo.practice(offset,burn*delta,previous_ref=="earth",solar.moon_position,solar.lunar_velocity)
+		if practice_tracking.get("kind")=="rtn":
+			var axis := int(practice_tracking.id)
+			var frame := practice_axes(practice_tracking.earth)
+			command_direction(frame[axis%3]*(1. if axis<3 else -1.),false,practice_tracking)
 
 
 func practice_reference(ref: String) -> void:
@@ -542,12 +558,23 @@ func axes() -> Basis:
 		return port_frame
 	if inertial:
 		return Basis.IDENTITY
-	if not live and previous_ref == "earth":
-		var b := Geo.orbit(offset)
-		var frame := Geo.lunar_displacement(offset,solar.moon_position,solar.lunar_velocity)
-		return Geo.rtn(frame[0]+b.x*Geo.RADIUS,frame[1]+b.y*Geo.RADIUS*Geo.RATE)
+	if not live:
+		return practice_axes(previous_ref=="earth")
 	var b := node_frame()
 	return b if b.determinant()>0.5 else Basis.IDENTITY
+
+
+func practice_axes(earth: bool) -> Basis:
+	var b := Geo.orbit(offset)
+	if not earth:
+		return b
+	var frame := Geo.lunar_displacement(offset,solar.moon_position,solar.lunar_velocity)
+	return Geo.rtn(frame[0]+b.x*Geo.RADIUS,frame[1]+b.y*Geo.RADIUS*Geo.RATE)
+
+
+func practice_direction(id: String) -> Vector3:
+	var p: Vector3 = -port_frame.z*ARM if id=="@target" else solar.objects[id].p-port_origin
+	return (p-port_frame*center).normalized()
 
 
 func attitude(key: String) -> Dictionary:
@@ -579,22 +606,45 @@ func body() -> Basis:
 	return basis_for(subject())
 
 
-func command_direction(v: Vector3, align := false) -> void:
+func can_aim() -> bool:
+	return not live or (local() and feed.ready and pilot!="" and attitude(pilot).has("q")
+			and not is_finite(review.time()) and review.event_frame.is_empty() and feed.replay.is_empty())
+
+
+func command_roll(degrees: float) -> void:
+	if not can_aim():
+		return
+	if not live:
+		var tracking := practice_tracking
+		angles.z = wrapf(angles.z+degrees,-180.,180.)
+		practice_tracking = tracking
+		return
+	send_point({"roll_delta_deg":degrees},-basis_for(pilot,"goal").z)
+
+
+func command_direction(v: Vector3, align := false, tracking := {}) -> void:
 	if not live:
 		var editing := edit_pose
 		edit_pose = true
 		set_direction(v)
 		edit_pose = editing
+		practice_tracking = tracking
 		return
-	if pilot=="" or not local() or is_finite(review.time()) or not review.event_frame.is_empty() or not feed.replay.is_empty() or not attitude(pilot).has("q"):
+	if not can_aim():
 		notice.emit("当前仅可观察")
 		return
-	point_sequence += 1
-	var payload := {"body_id":pilot,"sequence":point_sequence}
-	if align:
-		payload.align_to = partner
+	if not tracking.is_empty():
+		send_point({"tracking":tracking},v)
+	elif align:
+		send_point({"align_to":partner},v)
 	else:
-		payload.direction = [v.x,v.y,v.z]
+		send_point({"direction":[v.x,v.y,v.z]},v)
+
+
+func send_point(payload: Dictionary, v: Vector3) -> void:
+	point_sequence += 1
+	payload.body_id = pilot
+	payload.sequence = point_sequence
 	pending_point = feed.command("flight.point",payload)
 	pending_direction = v
 
@@ -640,7 +690,7 @@ func dock_body() -> Basis:
 
 
 func tip() -> Vector3:
-	return center-dock_body().z*5.5
+	return center-dock_body().z*ARM
 
 
 func pair_ready() -> bool:

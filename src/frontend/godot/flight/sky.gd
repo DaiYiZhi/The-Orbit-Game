@@ -7,15 +7,19 @@ const AMBER := Color("#ff995b")
 const ICE := Color("#8ad6ff")
 const SNAP_RADIUS := 19.
 const ANGLE := PI/180.
+const XYZ := ["+X","+Y","+Z","−X","−Y","−Z"]
+const RTN := ["径向外","顺轨","法向","径向内","逆轨","负法向"]
 signal aimed(direction: Vector3)
 var field
 var chart
 var model
 var cursor := Vector2.INF
 var alt := false
+var continuous := false
 var snapped := {}
 var grid_lines := []
 var readout := Label.new()
+var roll = preload("res://flight/roll_ring.gd").new()
 
 
 func setup(owner_field) -> void:
@@ -61,13 +65,13 @@ func reviewing() -> bool:
 
 
 func can_aim() -> bool:
-	return not model.live or (model.local() and model.feed.ready and model.pilot!="" and model.attitude(model.pilot).has("q") and not reviewing())
+	return model.can_aim()
 
 
 func names() -> Array:
 	if model.port_view or model.inertial or model.node_frame().determinant()<.5:
-		return ["+X","+Y","+Z","−X","−Y","−Z"]
-	return ["径向外","顺轨","法向","径向内","逆轨","负法向"]
+		return XYZ
+	return RTN
 
 
 func alignment() -> Vector3:
@@ -86,8 +90,7 @@ func alignment() -> Vector3:
 func body_direction(id: String) -> Vector3:
 	if model.live:
 		return model.feed.display_relative(id,model.subject()).normalized()
-	var p: Vector3 = chart.other_point if id=="@target" else chart.worlds[id].p
-	return (p-chart.self_point).normalized()
+	return model.practice_direction(id)
 
 
 func snap_at(pixel: Vector2) -> Dictionary:
@@ -140,10 +143,15 @@ func snap_at(pixel: Vector2) -> Dictionary:
 	return result
 
 
-func preview(pixel: Vector2, held: bool) -> void:
+func preview(pixel: Vector2, held: bool, shift := false) -> void:
 	cursor = pixel
+	var over: bool = not held and roll.hit(pixel)
+	if over!=roll.hovered:
+		roll.hovered = over
+		queue_redraw()
 	if not held and not alt:
 		return
+	continuous = held and shift
 	if alt!=held:
 		alt = held
 		readout.add_theme_color_override("font_color",ICE if alt else WHITE)
@@ -159,16 +167,39 @@ func clear_pointer() -> void:
 	preview(Vector2.INF,false)
 
 
-func point(pixel: Vector2, held: bool) -> void:
+func point(pixel: Vector2, held: bool, shift := false) -> void:
 	if not model.sky_open or not Rect2(Vector2.ZERO,size).has_point(pixel) or not can_aim():
 		return
 	var snap := snap_at(pixel) if held else {}
 	if held and snap.is_empty():
 		return
 	var dir: Vector3 = snap.direction if held else sky_ray(pixel)
-	model.command_direction(dir,snap.get("kind","")=="align")
+	var tracking := {}
+	if held and shift:
+		if snap.kind=="body" and model.live and not model.feed.slots.has(snap.id):
+			model.notice.emit("虚拟点仅支持 Alt 单次定向")
+			return
+		tracking = {"kind":snap.kind,"id":snap.id}
+		if snap.kind=="axis":
+			tracking.kind = "xyz" if names()==XYZ else "rtn"
+		if not model.live:
+			tracking.name = snap.name
+			tracking.earth = model.previous_ref=="earth"
+	model.command_direction(dir,snap.get("kind","")=="align",tracking)
 	aimed.emit(dir)
 	queue_redraw()
+
+
+func tracking_name() -> String:
+	if not model.live:
+		return model.practice_tracking.get("name","")
+	var target: Dictionary = model.attitude(model.pilot).get("tracking",{})
+	match target.get("kind"):
+		"body": return model.label(target.id)
+		"align": return "接口配平 · "+str(target.id)
+		"rtn": return RTN[int(target.id)]
+		"xyz": return XYZ[int(target.id)]
+	return ""
 
 
 func text_at(p: Vector2, value: String, col := MUTED, px := 13) -> void:
@@ -238,22 +269,21 @@ func edge_hint(dir: Vector3, title: String, ink: Color) -> void:
 	text_at(p-delta*25.+Vector2(-12,4),title,ink,12)
 
 
-func draw_pose() -> void:
+func draw_pose(target: Basis, frame: Basis) -> void:
 	if model.live and not model.attitude(model.subject()).has("q"):
 		return
 	var body: Basis = model.body()
-	var goal := -body.z
-	if model.live:
-		goal = -model.basis_for(model.subject(),"goal").z if model.pending_point=="" else model.pending_direction
+	var goal: Vector3 = model.pending_direction if model.live and model.pending_point!="" else -target.z
 	var nose := sky_point(-body.z)
 	var dest := sky_point(goal)
 	var area := Rect2(Vector2.ZERO,size).grow(-16.)
+	var dial: bool = roll.center.is_finite()
 	if area.has_point(nose):
 		draw_arc(nose,12.,0,TAU,5,WHITE,1.8,true)
 		var up := sky_point(-body.z+body.y*.02)
 		if up.is_finite():
 			draw_line(nose,nose+nose.direction_to(up)*30.,WHITE,1.6,true)
-	else:
+	elif not dial or (-body.z).angle_to(goal)>.03:
 		edge_hint(-body.z,"舰首",WHITE)
 	var gap := rad_to_deg(goal.angle_to(-body.z))
 	if area.has_point(dest):
@@ -264,30 +294,50 @@ func draw_pose() -> void:
 				draw_line(p+Vector2(0,12*j),p+Vector2(-6*sign_x,12*j),AMBER,1.8,true)
 		if gap>.01 and area.has_point(nose):
 			draw_dashed_line(nose,dest,AMBER,1.,5.)
-	elif gap>2.:
+	elif gap>2. and not dial:
 		edge_hint(goal,"目标",AMBER)
+	if dial:
+		roll.draw(self,body,target,dest)
+		var actual: float = model.Geo.angles(frame,body).z
+		var desired := wrapf(model.Geo.angles(frame,target).z+rad_to_deg(roll.delta),-180.,180.)
+		readout.text += "   滚转 %+.1f°"%actual
+		if absf(wrapf(desired-actual,-180.,180.))>=.05:
+			readout.text += " → %+.1f°"%desired
 	if gap>.01:
 		readout.text += "   /   Δ %.2f°"%gap
 
 
 func _draw() -> void:
 	if not model or not chart.visible or size.x<1. or size.y<1.:
+		roll.clear()
 		readout.hide()
 		return
 	var frame: Basis = model.axes()
 	var axis_names := names()
 	var caption := "天球   /   "+("接口" if model.port_view else "XYZ" if axis_names[0]=="+X" else "RTN")
-	var help := "点空白定向    Alt 吸附    G 经纬网"
+	var help := "点空白定向   拖环滚转   Alt 吸附   Shift+Alt 跟随"
 	if reviewing():
 		help = "回看中  ·  仅观察"
 	elif not can_aim():
 		help = "接管航天器后可定向" if model.local() else "仅观察"
+	elif not roll.drag.is_empty():
+		help = "松开确认   Shift 微调   Esc 取消"
 	elif alt:
-		help = "移近目标或轴向  ·  单击吸附" if snapped.is_empty() else "Alt   /   已吸附   "+str(snapped.name)
+		help = "Shift+Alt  持续对准" if continuous else "Alt  单次对准"
+		help += "   ·   "+("移近目标或轴向" if snapped.is_empty() else "已吸附  "+str(snapped.name))
+	else:
+		var tracking := tracking_name()
+		if not tracking.is_empty():
+			help = "持续对准  "+tracking.left(18)+"   ·   拖环滚转"
 	readout.text = caption+"     "+help
 	readout.position = Vector2(16,68 if model.live else 14)
-	readout.size = Vector2(minf(410.,size.x-188.),30.)
 	readout.show()
+	var target: Basis = model.basis_for(model.subject(),"goal") if model.live else model.body()
+	if not alt and roll.available(model):
+		roll.layout(self,target)
+	else:
+		roll.clear()
+	var ring: Rect2 = roll.bounds()
 	if model.grid:
 		draw_grid(frame)
 	for i in 6:
@@ -296,15 +346,19 @@ func _draw() -> void:
 		if Rect2(Vector2.ZERO,size).has_point(at):
 			draw_arc(at,7,0,TAU,28,WHITE,1.25,true)
 			draw_circle(at,2,WHITE)
-			text_at(at+Vector2(11,-9),axis_names[i],WHITE)
-	if reviewing():
-		return
-	var port := sky_point(alignment())
-	if Rect2(Vector2.ZERO,size).has_point(port):
-		draw_arc(port,23,0,TAU,42,ICE,1.4,true)
-		text_at(port+Vector2(28,6),"接口配平",ICE)
-	draw_pose()
-	if not snapped.is_empty():
+			var pos := at+Vector2(11,-9)
+			if ring.has_point(at):
+				pos = roll.center+Vector2(60,-7)
+			text_at(pos,axis_names[i],WHITE)
+	if not reviewing():
+		var port := sky_point(alignment())
+		if Rect2(Vector2.ZERO,size).has_point(port):
+			draw_arc(port,23,0,TAU,42,ICE,1.4,true)
+			text_at(roll.center+Vector2(60,15) if ring.has_point(port) else port+Vector2(28,6),"接口配平",ICE)
+		draw_pose(target,frame)
+	var width := readout.get_theme_font("font").get_string_size(readout.text,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x
+	readout.size = Vector2(minf(width+18.,size.x-188.),30.)
+	if not reviewing() and not snapped.is_empty():
 		var p: Vector2 = snapped.point
 		pointer_marker(p,ICE)
 		var label_pos := Vector2(clampf(p.x+22.,12.,size.x-150.),clampf(p.y-28.,24.,size.y-28.))

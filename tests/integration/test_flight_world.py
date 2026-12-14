@@ -112,6 +112,121 @@ def test_attitude_controls_have_no_orbital_effect():
         assert w.flight.crafts[k].fuel_mass_kg == baseline.flight.crafts[k].fuel_mass_kg
 
 
+def test_sky_roll_accumulates_about_the_goal_and_respects_turn_rate():
+    with closing(FlightWorld()) as w:
+        body = "SC-37"
+        initial = axes(w._attitudes[body].q)
+        fuel = w.flight.crafts[body].fuel_mass_kg
+        w.point(body, roll_delta_deg=65., sequence=1)
+        result = w.point(body, roll_delta_deg=25., sequence=2)
+        np.testing.assert_array_equal(axes(result["q"]), initial)
+        np.testing.assert_allclose(axes(result["goal"])[:, 2], initial[:, 2], atol=1.e-12)
+        np.testing.assert_allclose(axes(result["goal"])[:, 1], initial[:, 0], atol=1.e-12)
+        for bad in (True, 0, math.nan, math.inf, -181., "90"):
+            with pytest.raises(ValueError):
+                w.point(body, roll_delta_deg=bad, sequence=3)
+        with pytest.raises(ValueError):
+            w.point(body, [1, 0, 0], roll_delta_deg=5., sequence=3)
+        with pytest.raises(ValueError):
+            w.point(body, roll_delta_deg=-15., sequence=2)
+        assert len(w.events) == 2
+        w.step(1.)
+        assert w.attitudes([body])[body]["remaining_deg"] == pytest.approx(60.)
+        np.testing.assert_allclose(axes(w._attitudes[body].q)[:, 2], initial[:, 2], atol=1.e-12)
+        w.step(2.)
+        np.testing.assert_allclose(axes(w._attitudes[body].q)[:, 1], initial[:, 0], atol=1.e-12)
+        assert w.flight.crafts[body].fuel_mass_kg == fuel
+
+
+def test_sky_roll_survives_tracking_updates_and_port_realignment():
+    with closing(FlightWorld()) as w:
+        body = "SC-37"
+        aim = w.point(body, tracking=dict(kind="xyz", id="2"))
+        w.point(body, roll_delta_deg=-90.)
+        for _ in range(14):
+            w.step_ticks(10)
+        pose = w.attitudes([body])[body]
+        assert pose["tracking"] == dict(kind="xyz", id="2")
+        np.testing.assert_allclose(axes(pose["q"])[:, 2], axes(aim["goal"])[:, 2], atol=1.e-12)
+        np.testing.assert_allclose(axes(pose["q"])[:, 1], -axes(aim["goal"])[:, 0], atol=1.e-12)
+        own, target = PAIR
+        align = dict(kind="align", id=target)
+        w.point(own, tracking=align)
+        w.point(own, roll_delta_deg=90.)
+        w.point(target, roll_delta_deg=30.)
+        w.step_ticks(5)
+        partner = axes(w._attitudes[target].q)
+        goal = axes(w._attitudes[own].goal)
+        np.testing.assert_allclose(-goal[:, 2], partner[:, 2], atol=1.e-12)
+        np.testing.assert_allclose(goal[:, 1], -partner[:, 0], atol=1.e-12)
+        reset = w.point(own, tracking=align)
+        np.testing.assert_allclose(axes(reset["goal"])[:, 1], partner[:, 1], atol=1.e-12)
+        assert not w.allowed and not w.locked
+
+
+def test_tracking_uses_live_line_of_sight_until_another_point():
+    with closing(FlightWorld()) as w:
+        body, target = "SC-37", "SC-64"
+        tracking = dict(kind="body", id=target)
+        initial = w.point(body, tracking=tracking, sequence=1)
+        fuel = w.flight.crafts[body].fuel_mass_kg
+        with pytest.raises(ValueError):
+            w.point(body, tracking=dict(kind="body", id=body), sequence=2)
+        with pytest.raises(ValueError):
+            w.point(body, tracking=tracking, sequence=1)
+        with closing(w.step_preview()) as preview:
+            preview.step(12.)
+            goal = preview.attitudes([body])[body]["goal"]
+            assert w.attitudes([body])[body] == dict(initial, locked_to=None)
+        w.step(12.)
+        np.testing.assert_allclose(w._attitudes[body].goal, goal, atol=1.e-12)
+        w.step_ticks(1)
+        pose = w.attitudes([body])[body]
+        line = w._relative_state(target, body)[:3]
+        line /= np.linalg.norm(line)
+        assert pose["tracking"] == tracking and pose["sequence"] == 1
+        assert not np.allclose(pose["goal"], initial["goal"])
+        np.testing.assert_allclose(-axes(pose["goal"])[:, 2], line, atol=1.e-12)
+        assert np.linalg.norm(-axes(pose["q"])[:, 2]-line) < .001
+        assert [event["kind"] for event in w.events] == ["point"]
+        assert w.flight.crafts[body].fuel_mass_kg == fuel
+        fixed = w.point(body, line, sequence=2)
+        w.step(30.)
+        assert "tracking" not in w.attitudes([body])[body]
+        np.testing.assert_array_equal(w._attitudes[body].goal, fixed["goal"])
+
+
+def test_tracking_follows_orbital_axes_and_rotating_ports_without_locking():
+    with closing(FlightWorld()) as w:
+        own, target = PAIR
+        w.point(own, tracking=dict(kind="align", id=target))
+        w.point(target, (1., 0., 0.))
+        w.point("SC-37", tracking=dict(kind="rtn", id="3"))
+        w.step_ticks(5)
+        poses = w.attitudes()
+        target_axes = axes(poses[target]["q"])
+        goal = axes(poses[own]["goal"])
+        np.testing.assert_allclose(-goal[:, 2], target_axes[:, 2], atol=1.e-12)
+        np.testing.assert_allclose(goal[:, 1], target_axes[:, 1], atol=1.e-12)
+        assert not w.allowed and not w.locked
+        toward = w._relative_state("earth", "SC-37")[:3]
+        np.testing.assert_allclose(-axes(poses["SC-37"]["goal"])[:, 2], toward/np.linalg.norm(toward), atol=1.e-12)
+
+
+def test_tracking_does_not_restart_a_delayed_turn_on_every_tick():
+    with closing(FlightWorld()) as w:
+        body = "SC-37"
+        w.bodies[body]["hardware"].update(turn_delay_s=.25, torque_nm=100., dry_inertia_kg_m2=100., fuel_inertia_m2=.1)
+        initial = w.point(body, tracking=dict(kind="body", id="earth"))
+        for _ in range(4):
+            w.step_ticks(1)
+        np.testing.assert_array_equal(w._attitudes[body].q, initial["q"])
+        for _ in range(12):
+            w.step_ticks(1)
+        assert math.hypot(*w._attitudes[body].omega) == pytest.approx(.55*100./900.)
+        assert not np.allclose(w._attitudes[body].goal, initial["goal"])
+
+
 @pytest.mark.parametrize("own,target", [PAIR, PAIR[::-1]])
 def test_preview_confirm_lock_and_member_prediction(own, target):
     with closing(FlightWorld()) as w, closing(FlightPlanner(w)) as planner:
