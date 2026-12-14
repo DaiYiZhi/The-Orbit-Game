@@ -30,10 +30,10 @@ async def run(args):
         project = app / "godot"
     else:
         project = Path("src/frontend/godot")
-    from the_orbit_game.game import godot_binary
+    from the_orbit_game import game
     from the_orbit_game.game.flight_session import LocalFlight
     from the_orbit_game.runtime.paths import runtime_paths
-    binary = godot_binary()
+    binary = game.godot_binary()
     if not binary:
         raise RuntimeError("The rendered flight benchmark requires Godot 4.6 in WSL (THE_ORBIT_GAME_GODOT)")
     if args.installation:
@@ -49,7 +49,9 @@ async def run(args):
         script = Path(__file__).with_name(f"godot_{mode}.gd")
         shutil.copyfile(script, stage/"measure.gd")
         host = LocalFlight(root, data_root=root / "personal" if args.controls or args.manual_burn else None)
-        env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
+        # Older comparison installations inherited the environment unchanged.
+        render_env = game.godot_environment() if hasattr(game, "godot_environment") else os.environ
+        env = {**render_env, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
                "THE_ORBIT_GAME_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
         env["THE_ORBIT_GAME_FLIGHT_REPORTS"] = str(directory)
         command = [binary, "--path", str(stage), "--script", "res://measure.gd", "--", str(directory)]

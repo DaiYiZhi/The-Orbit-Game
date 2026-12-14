@@ -422,9 +422,14 @@ func settings() -> void:
 		ui_percent = scales[i]
 		resize_canvas())
 	label(body,"随分辨率自动调整，小窗口优先容纳完整操作栏。",DIM,12)
+	var adapter := RenderingServer.get_video_adapter_name()
+	if not adapter.is_empty():
+		var software := RenderingServer.get_video_adapter_type()==RenderingDevice.DEVICE_TYPE_CPU or adapter.containsn("llvmpipe")
+		var device := label(body,("软件渲染　" if software else "渲染设备　")+adapter,DIM,12)
+		device.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.confirmed.connect(box.queue_free)
 	box.canceled.connect(box.queue_free)
-	box.popup_centered(Vector2i(340,280))
+	box.popup_centered_clamped(Vector2i(390,340))
 
 
 func notify(value: String) -> void:

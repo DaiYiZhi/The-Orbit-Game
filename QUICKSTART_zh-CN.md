@@ -258,7 +258,11 @@ HTML/JSON 与原始记录默认位于 `<TempRoot>/reports/orbital-validation-*`�
 
 游戏需要 WSLg 和标准版 Godot 4.6 Linux 可执行文件。本机验证版本为 4.6.1。将二进制放到所选 WSL 用户的 `~/.local/bin/godot` 并赋予执行权限，或在运行环境中用 `THE_ORBIT_GAME_GODOT` 指向它。界面使用系统中文字体，例如 Noto Sans CJK。可从 [Godot 官方归档](https://godotengine.org/download/archive/4.6.1-stable/)取得对应发行包。
 
-Godot 启动日志的 `Using Device` 显示实际渲染设备。如果显示 `llvmpipe`，它使用 CPU 渲染。装有 Mesa D3D12 驱动的 WSLg 可以从启动 Operator 的 PowerShell 终端选择 GPU。下面以 NVIDIA 为例，其他适配器可将名称改为目标设备名的一部分。设置仅对当前终端及其子进程生效。[Mesa 适配器选择](https://docs.mesa3d.org/drivers/d3d12.html#envvar-MESA_D3D12_DEFAULT_ADAPTER_NAME)
+**默认 GPU 渲染**　在 WSLg 中正常启动游戏即可。启动器检查 GPU 设备访问权限、WSL 图形库和系统 Mesa D3D12 驱动。具备条件时，Godot 窗口通过 D3D12 渲染，检测到 NVIDIA 驱动时优先选择 NVIDIA，其余情况由 Mesa 选择显卡。缺少上述条件或已有显式驱动设置时保留原配置。自动选择只影响 Godot 窗口。
+
+进入关卡后按 Esc 打开局内菜单，点击「设置」查看实际渲染设备。也可在 Godot 启动日志中查看 `Using Device`。`D3D12 (NVIDIA …)` 或 `D3D12 (Intel …)` 表示使用对应显卡，`llvmpipe` 表示使用 CPU。若仍是软件渲染，检查 Windows 显卡驱动、WSLg 和发行版的 Mesa D3D12 支持。
+
+如需指定适配器，可在启动 Operator 的 PowerShell 终端设置以下变量。将 `NVIDIA` 替换为目标设备名的一部分即可。若驱动异常，改用 `GALLIUM_DRIVER=llvmpipe` 可强制软件渲染。手动设置仅对当前终端及其子进程生效。[Mesa 适配器选择](https://docs.mesa3d.org/drivers/d3d12.html#envvar-MESA_D3D12_DEFAULT_ADAPTER_NAME)
 
 ```powershell
 $env:GALLIUM_DRIVER = 'd3d12'

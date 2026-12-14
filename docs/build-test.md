@@ -266,6 +266,8 @@ Jolt TCP e2e、完整 Playwright 或 release gate。
 
 在 Windows 源根用 PowerShell 运行。先完成当前 Release 的构建与校验。以下受管 WSL 诊断可测量带渲染的交会、千船持续燃烧和无机动的服务端开销，完整测试门禁仍按上文执行。[本机关卡协议](runtime-protocol.md#local-stress-scene)说明了订阅范围和授权条件。
 
+带窗口的诊断沿用所选安装的 [Godot 渲染设备选择](../QUICKSTART_zh-CN.md#godot-运行环境)。跨版本对照时先核对 `client.log` 中的 `Using Device`，旧安装可能默认使用 CPU。无窗口测试不要求 GPU。
+
 先读取当前 Windows 安装记录中的 WSL 路径和运行环境。若构建时单独传了 `-InstallRoot`，请将 `$installRoot` 设为该 Windows 目录。两个脚本的 `--installation` 指向含 `runtime-manifest.json` 的已校验 WSL 安装根，`--output` 接受外部 Windows 或 Linux 绝对目录。每轮使用新的报告目录。
 
 ```powershell

@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from pathlib import Path
 import shutil
 import signal
 import tempfile
 
-from the_orbit_game.game import godot_binary
+from the_orbit_game.game import godot_binary, godot_environment
 from the_orbit_game.runtime.paths import runtime_paths
 from .flight_session import LocalFlight
 
@@ -45,7 +44,7 @@ def main() -> None:
 async def run_client(binary, staged, operator_port, examples):
     host = LocalFlight(staged.parent, data_root=runtime_paths().data_root)
     try:
-        env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(staged.parent / "data"),
+        env = {**godot_environment(), **await host.start(), "XDG_DATA_HOME": str(staged.parent / "data"),
                "THE_ORBIT_GAME_FLIGHT_REPORTS": str(runtime_paths().temp_root / "reports" / "godot-flight"),
                "THE_ORBIT_GAME_OPERATOR_PORT": str(operator_port), "THE_ORBIT_GAME_EXAMPLES_ROOT": str(examples)}
         child = await asyncio.create_subprocess_exec(
