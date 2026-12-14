@@ -11,7 +11,7 @@ import pytest
 from tests.native.test_e2e_tcp import collision_begin_events
 
 
-def write_rail(tmp_path, radii, frames, *, unit="m", legacy=False, spice_targets=(), ships=(1,), end=None):
+def write_rail(tmp_path, radii, frames, *, unit="m", legacy=False, old_name=False, spice_targets=(), ships=(1,), end=None):
     units_per_metre = {"cm": 100, "m": 1, "km": 0.001}[unit]
     bodies = [{"body_id": f"body{i}", "radius": radius * units_per_metre}
               for i, radius in enumerate(radii)]
@@ -21,8 +21,9 @@ def write_rail(tmp_path, radii, frames, *, unit="m", legacy=False, spice_targets
         body["spice_target"] = target
     end = len(frames) - 1 if end is None else end
     version = 1 if legacy else 2
+    prefix, namespace = ("CDE2", "cde2") if old_name else ("TOG_", "the_orbit_game")
     header = {
-        "schema": f"cde2.trajectory_rails.v{version}", "version": version,
+        "schema": f"{namespace}.trajectory_rails.v{version}", "version": version,
         "interpolation": "linear-v1" if legacy else "hermite-v1",
         "frame_count": len(frames), "body_count": len(bodies),
         "sample_dt_seconds": 1, "t_start_seconds": 0, "t_end_seconds": end,
@@ -34,7 +35,7 @@ def write_rail(tmp_path, radii, frames, *, unit="m", legacy=False, spice_targets
     encoded = json.dumps(header).encode()
     path = tmp_path / "contact rail.trk"
     with path.open("wb") as stream:
-        stream.write(f"CDE2TRK{version}".encode() + struct.pack("<I", len(encoded)) + encoded)
+        stream.write(f"{prefix}TRK{version}".encode() + struct.pack("<I", len(encoded)) + encoded)
         for frame in frames:
             for row in frame:
                 state = (*row, 0, 0, 0) if len(row) == 3 else row
@@ -47,7 +48,7 @@ def run_rail(tmp_path, radii, frames, *, scales=(), substeps=1, time_scale=1, en
     end = len(frames)-1 if end is None else end
     duration = end if duration is None else duration
     proc = subprocess.run(
-        [os.environ["CDE2_JOLT_CONSUMER"], "--rails", str(path), "--origin-body", "body0",
+        [os.environ["THE_ORBIT_GAME_JOLT_CONSUMER"], "--rails", str(path), "--origin-body", "body0",
          "--threads", "1", "--no-realtime", "--physics-dt", "1", "--collision-steps", str(substeps),
          "--time-scale", str(time_scale), "--duration", str(duration), *scales],
         capture_output=True, text=True, timeout=10,
@@ -72,6 +73,12 @@ def test_spacecraft_gap_and_contact_at_planet_surface(tmp_path, unit, legacy, sc
     assert [(e["body_a"]["source_index"], e["body_b"]["source_index"], e["step"])
             for e in events] == [(0, 2, 1)]
     assert events[0]["penetration_depth"] == 0
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_previous_rail_headers_remain_readable(tmp_path, legacy):
+    states = [[(0, 0, 0), (100, 0, 0)]] * 3
+    assert run_rail(tmp_path, [10, 1], states, old_name=True, legacy=legacy) == []
 
 
 def test_sub_float_gap_and_penetration_at_planet_surface(tmp_path):
@@ -200,7 +207,7 @@ def test_crossing_ephemerides_have_no_contact_work(tmp_path):
 
 
 def test_live_recorded_spacecraft_follows_its_rail_without_dynamic_particles(tmp_path, capfd):
-    from cde2.streams import rails
+    from the_orbit_game.streams import rails
 
     frames = [[(0, 0, 0), (x, 0, 0, 20, 0, 0)] for x in (-10, 10)]
     path = write_rail(tmp_path, [1, 1], frames)
@@ -212,8 +219,8 @@ def test_live_recorded_spacecraft_follows_its_rail_without_dynamic_particles(tmp
 def test_impulse_at_window_start_uses_sealed_outgoing_velocity(tmp_path, capfd):
     from types import SimpleNamespace
     import numpy as np
-    from cde2.streams.rail_contacts import RailFlightContacts
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_contacts import RailFlightContacts
+    from the_orbit_game.streams.rail_table import RailTable
 
     path = write_rail(tmp_path, [1], [[(0, 0, 0)]]*2, ships=())
     table = RailTable(path)
@@ -234,7 +241,7 @@ def test_impulse_at_window_start_uses_sealed_outgoing_velocity(tmp_path, capfd):
 
 @pytest.mark.parametrize("backend,legacy", [("constant", True), ("rebound", False), ("rebound", True)])
 def test_live_spawn_hits_moving_surface_and_spacecraft(tmp_path, monkeypatch, capfd, backend, legacy):
-    from cde2.streams import rails
+    from the_orbit_game.streams import rails
 
     # Two overlapping ephemeris surfaces move together. A created ship crosses
     # the first one and then a probe between two gateway output samples.
@@ -281,7 +288,7 @@ def test_live_catalog_addition_seek_and_impulse_boundaries():
     records = (catalog(2) + pose(0, initial) + catalog(3) + pose(0, [*initial, (-10, 0)])
                + pose(1, [*initial, (10, 0)], reset=True)
                + pose(1, [*initial, (10, -20)]) + pose(2, [*initial, (-10, -20)]))
-    cmd = [os.environ["CDE2_JOLT_CONSUMER"], "--rail-flight-contacts"]
+    cmd = [os.environ["THE_ORBIT_GAME_JOLT_CONSUMER"], "--rail-flight-contacts"]
     output = subprocess.run(cmd, input=records, capture_output=True, check=True, timeout=5)
     events = collision_begin_events(output.stdout.decode())
     assert [(e["body_a"]["body_id"], e["body_b"]["body_id"]) for e in events] == [

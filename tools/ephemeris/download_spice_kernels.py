@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the local NAIF/SPICE kernels used by CDE2 conversion scripts."""
+"""Download the local NAIF/SPICE kernels used by The Orbit Game conversion scripts."""
 
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 from urllib.request import urlopen
 
-from cde2.runtime.paths import runtime_paths
+from the_orbit_game.runtime.paths import runtime_paths
 
 PATHS = runtime_paths()
 DEFAULT_DIR = PATHS.ephemeris_root / "kernels"
 DEFAULT_CACHE_DIR = PATHS.temp_root / "ephemeris" / "downloads"
 DEFAULT_MANIFEST = PATHS.ephemeris_root / "kernels.manifest.json"
-USER_AGENT = "cde2-web-spice-downloader/1.0"
+USER_AGENT = "the-orbit-game-spice-downloader/1.0"
 
 DESCRIPTIONS = {
     "de440": "JPL DE440 planetary SPK kernel",
@@ -55,7 +55,7 @@ def load_catalog(path: Path) -> dict[str, dict[str, Any]]:
         raise RuntimeError(f"cannot read ephemeris kernel manifest {path}: {exc}") from exc
     if (
         not isinstance(payload, dict)
-        or payload.get("schema") != "cde2.ephemeris-kernels.v1"
+        or payload.get("schema") not in ("the_orbit_game.ephemeris-kernels.v1", "cde2.ephemeris-kernels.v1")
         or not isinstance(payload.get("kernels"), list)
     ):
         raise RuntimeError(f"unsupported ephemeris kernel manifest: {path}")
@@ -416,7 +416,7 @@ def download(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Download local SPICE kernels for CDE2.")
+    parser = argparse.ArgumentParser(description="Download local SPICE kernels for The Orbit Game.")
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Tracked kernel provenance manifest.")
     parser.add_argument("--output-dir", default=str(DEFAULT_DIR), help="Directory for verified raw kernel files.")
     parser.add_argument(

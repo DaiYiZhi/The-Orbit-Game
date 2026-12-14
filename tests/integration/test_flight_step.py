@@ -5,11 +5,11 @@ import time
 from aiohttp import ClientSession, WSMsgType
 import pytest
 
-from cde2.game.flight_session import FlightSession, LocalFlight
-from cde2.game.flight_window import impulse
-from cde2.game.flight_world import FlightWorld
-from cde2.maneuvers.model import parse_plan
-from cde2.runtime.state_frame import KinematicFrame, MAGIC
+from the_orbit_game.game.flight_session import FlightSession, LocalFlight
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.game.flight_world import FlightWorld
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.runtime.state_frame import KinematicFrame, MAGIC
 
 
 def command(session, name="flight.step", **values):
@@ -120,7 +120,7 @@ def test_preview_then_step_preserves_live_ledger_and_basis(tmp_path, cancel):
         out = Output()
         try:
             body = "SC-37"
-            plan = dict(schema="cde2.maneuver-plan.v1", id="preview", revision=1,
+            plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="preview", revision=1,
                         body_id=body, scene_frame=w.axes,
                         segments=[impulse("first", .25, [1., 0., 0.], 1200.),
                                   impulse("later", .75, [0., 1., 0.], 1200.)])
@@ -239,9 +239,9 @@ def test_solar_step_replay_over_socket(tmp_path, reason, duration):
         env = await host.start()
         try:
             async with ClientSession() as client:
-                url = f"ws://127.0.0.1:{env['CDE2_FLIGHT_PORT']}/flight"
+                url = f"ws://127.0.0.1:{env['THE_ORBIT_GAME_FLIGHT_PORT']}/flight"
                 async with client.ws_connect(url, max_msg_size=32*1024*1024) as ws:
-                    await asyncio.wait_for(exercise(ws, env["CDE2_FLIGHT_KEY"]), 240.)
+                    await asyncio.wait_for(exercise(ws, env["THE_ORBIT_GAME_FLIGHT_KEY"]), 240.)
         finally:
             await host.close()
 
@@ -258,7 +258,7 @@ def test_step_continues_after_contact_but_stops_on_query_error(tmp_path, monkeyp
         correction = w.proximity(body, "SC-02")["suggested_mm_s"]
         correction[2] = 60.
         delta = w.translation(body, "SC-02", correction)
-        plan = dict(schema="cde2.maneuver-plan.v1", id="trim", revision=1, body_id=body,
+        plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="trim", revision=1, body_id=body,
                     scene_frame=w.axes, segments=[impulse("approach", .123, delta, 1200.),
                                                    impulse("later", 11., [.1, 0., 0.], 1200.)])
         w.flight.schedule(parse_plan(plan), 0.)

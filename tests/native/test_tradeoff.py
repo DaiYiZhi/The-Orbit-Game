@@ -9,7 +9,7 @@ import sys
 import numpy as np
 import pytest
 
-from cde2.maneuvers.tradeoff import _kernel, select
+from the_orbit_game.maneuvers.tradeoff import _kernel, select
 
 
 def oracle(costs, weight):

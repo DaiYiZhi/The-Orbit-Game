@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.game.flight_review import _lower_bounds
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.model import Units, parse_plan
-from cde2.maneuvers.native import NativeContext, NativePlan, NativeSampler, SealedTrajectory, review_candidates
-from cde2.maneuvers.preview import restore
-from cde2.runtime.trajectory import sample_header
+from the_orbit_game.game.flight_review import _lower_bounds
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.model import Units, parse_plan
+from the_orbit_game.maneuvers.native import NativeContext, NativePlan, NativeSampler, SealedTrajectory, review_candidates
+from the_orbit_game.maneuvers.preview import restore
+from the_orbit_game.runtime.trajectory import sample_header
 from tests.native.test_flight_core import rail_fixture
 from tests.native.test_orbital_p3 import orbit
 from tests.unit.test_native_maneuvers import definition
@@ -31,7 +31,7 @@ def test_fleet_balances_require_dense_accepted_changes():
         f.register(key, i)
         f.schedule(parse_plan(dict(definition(thrust=100.+i), body_id=key)), 0.)
     f.advance(0.)
-    read = f.native.lib.cde2_fc_session_balances
+    read = f.native.lib.the_orbit_game_fc_session_balances
     out = (ct.c_double*n)(*([-1.]*n))
     assert read(ct.byref(sim), out, n) == 0  # ignition carries nodes
     assert read(ct.byref(sim), out, n-1) == -1
@@ -105,7 +105,7 @@ def test_direct_fill_and_atomic_parallel_failure():
             np.testing.assert_array_equal(flags, kinds)
         values = (ct.c_double*48)(*([11.]*48))
         flags = (ct.c_uint8*4)(8, 8, 8, 8)
-        code = f.native.lib.cde2_fc_trajectory_read_parallel(sealed.handle, (ct.c_double*4)(0, 1, 2, 301),
+        code = f.native.lib.the_orbit_game_fc_trajectory_read_parallel(sealed.handle, (ct.c_double*4)(0, 1, 2, 301),
             4, reader.ids, 2, 1., values, 48, flags, 4)
         assert code == 13 and list(values) == [11.]*48 and list(flags) == [8]*4
 

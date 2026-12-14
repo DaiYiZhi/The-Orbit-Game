@@ -9,34 +9,34 @@ export const GLASS_MODES: readonly GlassMode[] = ["standard", "polar", "prominen
 
 // The inline boot script in operator.html reads the theme,
 // transparency, opacity and blur keys so the first paint already matches.
-export const THEME_STORAGE_KEY = "cde2.theme";
-export const TRANSPARENCY_STORAGE_KEY = "cde2.transparency";
-export const REFRACTION_STORAGE_KEY = "cde2.refraction";
-export const GLASS_MODE_STORAGE_KEY = "cde2.glassMode";
+export const THEME_STORAGE_KEY = "the_orbit_game.theme";
+export const TRANSPARENCY_STORAGE_KEY = "the_orbit_game.transparency";
+export const REFRACTION_STORAGE_KEY = "the_orbit_game.refraction";
+export const GLASS_MODE_STORAGE_KEY = "the_orbit_game.glassMode";
 // Color split on large panels multiplies the filter cost (three displacements per panel), so it is opt-in.
-export const PANEL_ABERRATION_STORAGE_KEY = "cde2.glassPanelAberration";
+export const PANEL_ABERRATION_STORAGE_KEY = "the_orbit_game.glassPanelAberration";
 /** Apply the lens to all panels, the header and menus only, or use plain frost. */
-export const GLASS_QUALITY_STORAGE_KEY = "cde2.glassQuality";
+export const GLASS_QUALITY_STORAGE_KEY = "the_orbit_game.glassQuality";
 export type GlassQuality = "full" | "chrome" | "frost";
 export const GLASS_QUALITIES: readonly GlassQuality[] = ["full", "chrome", "frost"];
 
 interface NumberSetting { key: string; min: number; max: number; default: number }
 /** Panel tint opacity in percent; 0 is fully clear glass. */
-export const GLASS_OPACITY_RANGE = { key: "cde2.glassOpacity", min: 0, max: 100, default: 18 } as const satisfies NumberSetting;
+export const GLASS_OPACITY_RANGE = { key: "the_orbit_game.glassOpacity", min: 0, max: 100, default: 18 } as const satisfies NumberSetting;
 /** Backdrop frost (blur radius) in CSS pixels. */
-export const GLASS_BLUR_RANGE = { key: "cde2.glassBlur", min: 0, max: 40, default: 6 } as const satisfies NumberSetting;
+export const GLASS_BLUR_RANGE = { key: "the_orbit_game.glassBlur", min: 0, max: 40, default: 6 } as const satisfies NumberSetting;
 /** Displacement strength in CSS pixels (liquid-glass-react `displacementScale`). */
-export const GLASS_REFRACTION_RANGE = { key: "cde2.glassRefraction", min: 0, max: 150, default: 70 } as const satisfies NumberSetting;
+export const GLASS_REFRACTION_RANGE = { key: "the_orbit_game.glassRefraction", min: 0, max: 150, default: 70 } as const satisfies NumberSetting;
 /** Chromatic aberration (liquid-glass-react `aberrationIntensity`). */
-export const GLASS_ABERRATION_RANGE = { key: "cde2.glassAberration", min: 0, max: 10, default: 2 } as const satisfies NumberSetting;
+export const GLASS_ABERRATION_RANGE = { key: "the_orbit_game.glassAberration", min: 0, max: 10, default: 2 } as const satisfies NumberSetting;
 /** Corner radius of glass surfaces in CSS pixels. */
-export const GLASS_RADIUS_RANGE = { key: "cde2.glassRadius", min: 0, max: 32, default: 18 } as const satisfies NumberSetting;
+export const GLASS_RADIUS_RANGE = { key: "the_orbit_game.glassRadius", min: 0, max: 32, default: 18 } as const satisfies NumberSetting;
 /** Strength of the white edge lines (border, rim, inset highlights) in percent; 100 is the original look. */
-export const GLASS_EDGE_RANGE = { key: "cde2.glassEdge", min: 0, max: 100, default: 35 } as const satisfies NumberSetting;
+export const GLASS_EDGE_RANGE = { key: "the_orbit_game.glassEdge", min: 0, max: 100, default: 35 } as const satisfies NumberSetting;
 /** Width of the refracting bevel at the rim in CSS pixels (Bevel lens). */
-export const GLASS_BEVEL_RANGE = { key: "cde2.glassBevel", min: 4, max: 64, default: 24 } as const satisfies NumberSetting;
+export const GLASS_BEVEL_RANGE = { key: "the_orbit_game.glassBevel", min: 4, max: 64, default: 24 } as const satisfies NumberSetting;
 /** Bevel curvature in percent: 0 bends gently across the bevel, 100 bends sharply right at the edge. */
-export const GLASS_CURVATURE_RANGE = { key: "cde2.glassCurvature", min: 0, max: 100, default: 40 } as const satisfies NumberSetting;
+export const GLASS_CURVATURE_RANGE = { key: "the_orbit_game.glassCurvature", min: 0, max: 100, default: 40 } as const satisfies NumberSetting;
 const SYSTEM_REDUCED_QUERY = "(prefers-reduced-transparency: reduce), (prefers-contrast: more)";
 
 /**

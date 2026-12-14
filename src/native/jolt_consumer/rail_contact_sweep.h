@@ -4,7 +4,7 @@
 #include <cmath>
 #include <limits>
 
-namespace cde2_rail {
+namespace the_orbit_game_rail {
 
 struct RailState {
     double x, y, z;
@@ -212,4 +212,4 @@ void visit_entries(const RelativeCurve &curve, long double radius, Visit visit)
     }
 }
 } // namespace contact
-} // namespace cde2_rail
+} // namespace the_orbit_game_rail

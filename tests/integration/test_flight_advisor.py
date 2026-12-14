@@ -6,9 +6,9 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game.flight_advisor import Preference, suggest
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_world import FlightWorld
+from the_orbit_game.game.flight_advisor import Preference, suggest
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_world import FlightWorld
 from tests.integration.test_flight_planner import command, preview
 
 

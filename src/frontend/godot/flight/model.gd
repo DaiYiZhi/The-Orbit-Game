@@ -221,7 +221,7 @@ func on_catalog() -> void:
 		var catalogue: Dictionary = feed.info.get("ship_types",{})
 		for kind in catalogue:
 			var spec: Dictionary = catalogue[kind]
-			if spec.get("schema")=="cde2.ship-type.v2":
+			if spec.get("schema") in ["the_orbit_game.ship-type.v2","cde2.ship-type.v2"]:
 				types[kind] = ship_mesh(spec)
 	for key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[]):
 		controllable[key] = true

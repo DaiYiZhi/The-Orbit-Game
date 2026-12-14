@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and verify a deterministic CDE2 source release from a clean tag.
+"""Create and verify a deterministic source release of The Orbit Game from a clean tag.
 
 The release payload is read from ``git archive HEAD`` rather than by walking
 the working tree. Git is therefore the only source of release files and
@@ -26,7 +26,7 @@ import zipfile
 
 # Retained for migration callers/tests which still use stage_source(). Formal
 # releases use create_release() and never walk the working tree.
-ARCHIVE_DIRECTORY = "CDE2_SourceBuild"
+ARCHIVE_DIRECTORY = "THE_ORBIT_GAME_SourceBuild"
 ROOT_EXCLUDED_NAMES = {
     ".git", ".conda", ".claude", ".codex", ".mypy_cache", ".pytest_cache",
     ".ruff_cache", ".venv", ".vs", ".vscode", ".worktrees", "node_modules",
@@ -51,7 +51,7 @@ SEMVER_TAG_PATTERN = re.compile(
     r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"
 )
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-RELEASE_MANIFEST_NAME = "CDE2_RELEASE.json"
+RELEASE_MANIFEST_NAME = "THE_ORBIT_GAME_RELEASE.json"
 BUFFER_SIZE = 1024 * 1024
 
 
@@ -107,8 +107,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--root", type=Path,
-        default=environment_path("CDE2_SOURCE_ROOT", Path(__file__).resolve().parents[2]),
-        help="Authoritative Windows Git source root (defaults to CDE2_SOURCE_ROOT).",
+        default=environment_path("THE_ORBIT_GAME_SOURCE_ROOT", Path(__file__).resolve().parents[2]),
+        help="Authoritative Windows Git source root (defaults to THE_ORBIT_GAME_SOURCE_ROOT).",
     )
     parser.add_argument(
         "--version", default="",
@@ -116,11 +116,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--package-root", type=Path, default=None,
-        help="Output directory (defaults to the sibling cde2_runtime/packages directory).",
+        help="Output directory (defaults to the sibling The Orbit Game Runtime/packages directory).",
     )
     parser.add_argument(
         "--verify", type=Path, default=None,
-        help="Verify an existing CDE2 source ZIP instead of creating one.",
+        help="Verify an existing source ZIP for The Orbit Game.",
     )
     return parser.parse_args()
 
@@ -222,13 +222,14 @@ def _payload_from_tar(tar_path: Path) -> list[PayloadFile]:
             payload.append(PayloadFile(relative.as_posix(), member.mode & 0o777, stream.read()))
     payload.sort(key=lambda item: item.path.encode("utf-8"))
     required = {
-        "cde2.ps1",
+        "the-orbit-game.ps1",
         "config/environments/conda-lock-linux-64.txt",
-        "config/environments/conda-lock-win-64.txt",
+        "config/environments/validation-linux-py311.lock",
+        "tools/runtime/the-orbit-game-runtime.ps1",
         "docs/windows-wsl-install.md",
         "tools/release/env.sh",
         "examples/inputs/many_body_100.bin",
-        "src/cde2/__init__.py",
+        "src/the_orbit_game/__init__.py",
         "src/frontend/package-lock.json",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
@@ -257,7 +258,7 @@ def _content_digest(files: list[PayloadFile]) -> str:
 def build_release_manifest(identity: GitIdentity, files: list[PayloadFile]) -> dict[str, object]:
     commit_time = datetime.fromtimestamp(identity.commit_epoch, tz=timezone.utc)
     return {
-        "schema": "cde2.source-release.v1",
+        "schema": "the_orbit_game.source-release.v1",
         "version": identity.version,
         "tag": identity.tag,
         "commit": identity.commit,
@@ -289,7 +290,7 @@ def write_release_zip(
     destination: Path, identity: GitIdentity, files: list[PayloadFile],
     manifest: dict[str, object],
 ) -> None:
-    prefix = f"cde2_web-{identity.tag}/"
+    prefix = f"The-Orbit-Game-{identity.tag}/"
     timestamp = _zip_timestamp(identity.commit_epoch)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(destination.name + ".tmp")
@@ -349,15 +350,15 @@ def verify_release_zip(archive_path: Path) -> dict[str, object]:
             manifest = json.loads(archive.read(manifest_name).decode("utf-8"))
         except KeyError as exc:
             raise RuntimeError(f"release archive lacks {RELEASE_MANIFEST_NAME}") from exc
-        if manifest.get("schema") != "cde2.source-release.v1":
-            raise RuntimeError("unsupported CDE2 release manifest schema")
+        if manifest.get("schema") != "the_orbit_game.source-release.v1":
+            raise RuntimeError("unsupported The Orbit Game release manifest schema")
         tag = manifest.get("tag")
         commit = manifest.get("commit")
         if not isinstance(tag, str) or not SEMVER_TAG_PATTERN.fullmatch(tag):
             raise RuntimeError("release manifest tag is not vMAJOR.MINOR.PATCH SemVer")
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise RuntimeError("release manifest commit is not a 40-character Git object id")
-        if root != f"cde2_web-{tag}":
+        if root != f"The-Orbit-Game-{tag}":
             raise RuntimeError(
                 f"release archive root {root!r} does not match manifest tag {tag!r}"
             )
@@ -422,10 +423,10 @@ def _write_external_metadata(
     release_manifest: dict[str, object],
 ) -> tuple[Path, Path]:
     archive_hash = sha256_file(archive_path)
-    manifest_path = package_root / f"CDE2-Source-{identity.tag}.manifest.json"
-    checksum_path = package_root / f"CDE2-Source-{identity.tag}.sha256"
+    manifest_path = package_root / f"The-Orbit-Game-Source-{identity.tag}.manifest.json"
+    checksum_path = package_root / f"The-Orbit-Game-Source-{identity.tag}.sha256"
     external = {
-        "schema": "cde2.source-release-artifact.v1", "version": identity.version,
+        "schema": "the_orbit_game.source-release-artifact.v1", "version": identity.version,
         "tag": identity.tag, "commit": identity.commit,
         "contentDigest": release_manifest["contentDigest"], "archive": archive_path.name,
         "archiveSize": archive_path.stat().st_size, "archiveSha256": archive_hash,
@@ -445,14 +446,14 @@ def create_release(
     root = root.resolve(strict=True)
     identity = require_release_identity(root, requested_version)
     package_root.mkdir(parents=True, exist_ok=True)
-    runtime_root = environment_path("CDE2_RUNTIME_ROOT", root)
+    runtime_root = environment_path("THE_ORBIT_GAME_RUNTIME_ROOT", root)
     scratch_parent = runtime_root / "temp" / "package-stage"
     scratch_parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="release-", dir=scratch_parent) as temporary:
         tar_path = Path(temporary) / "source.tar"
         if source_tar is None:
             if os.name != "nt":
-                raise RuntimeError("Create the source archive with Windows Git through cde2.ps1 package")
+                raise RuntimeError("Create the source archive with Windows Git through the-orbit-game.ps1 package")
             _archive_tar(root, tar_path, identity.commit)
         else:
             # Copy before validating to bind the exact bytes consumed below.
@@ -468,7 +469,7 @@ def create_release(
             )
         files = _payload_from_tar(tar_path)
         manifest = build_release_manifest(identity, files)
-        archive_path = package_root / f"CDE2-Source-{identity.tag}.zip"
+        archive_path = package_root / f"The-Orbit-Game-Source-{identity.tag}.zip"
         write_release_zip(archive_path, identity, files, manifest)
     verified = verify_release_zip(archive_path)
     if verified.get("commit") != identity.commit:
@@ -519,7 +520,7 @@ def main() -> int:
             return 0
         root = args.root.resolve(strict=True)
         package_root = (
-            args.package_root or (root.parent / "cde2_runtime" / "packages")
+            args.package_root or (root.parent / "The Orbit Game Runtime" / "packages")
         ).expanduser().resolve()
         archive, manifest, checksum = create_release(
             root, package_root, requested_version=args.version,

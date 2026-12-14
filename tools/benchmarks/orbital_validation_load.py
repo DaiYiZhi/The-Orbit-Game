@@ -165,20 +165,20 @@ def _revision_statistics(path):
 
 
 def _setup(spec, output_dir):
-    os.environ["CDE2_DATA_ROOT"] = str(output_dir / "data")
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_DATA_ROOT"] = str(output_dir / "data")
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
     if spec.get("installation"):
         installation = Path(spec["installation"])
         sys.path.insert(0, str(installation / "python"))
-        os.environ["CDE2_FLIGHT_CORE"] = str(installation / "python/cde2/maneuvers/libcde2_flight_core.so")
+        os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation / "python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
 
 
 def make_scene(spec, output_dir):
     """Varied craft phases plus moving, 60-second linear Rail knots."""
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.preview import restore
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.preview import restore
 
     crafts, sources = int(spec.get("crafts", 2)), int(spec.get("rail_sources", 7))
     if not 1 <= crafts <= 1024 or not 0 <= sources <= 32:
@@ -213,7 +213,7 @@ def make_scene(spec, output_dir):
     encoded = json.dumps(header).encode()
     path = output_dir / "moving-load-rails.trk"
     with path.open("wb") as stream:
-        stream.write(b"CDE2TRK1" + struct.pack("<I", len(encoded)) + encoded)
+        stream.write(b"TOG_TRK1" + struct.pack("<I", len(encoded)) + encoded)
         for knot in range(knots):
             states = [0.] * 6
             for i in range(1, sources):
@@ -237,7 +237,7 @@ def make_scene(spec, output_dir):
 def make_request(instance_id, spec, index):
     body = f"ship_{index % int(spec.get('crafts', 2))}"
     horizon = float(spec.get("horizon_s", 12000))
-    raw = {"schema": "cde2.maneuver-plan.v1", "id": "validation-load", "name": "Validation load",
+    raw = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "validation-load", "name": "Validation load",
            "revision": index + 1, "body_id": body, "scene_frame": "simulation_inertial", "segments": [
                {"id": "node-0", "kind": "impulse", "start_s": horizon / 2, "duration_s": 0,
                 "isp_s": 300, "delta_v_m_s": 1 + (index % 101) * .01,
@@ -246,12 +246,12 @@ def make_request(instance_id, spec, index):
             "body_id": body, "plan": raw, "effective_time_s": 0, "horizon_s": horizon,
             "samples": int(spec.get("samples", 256)), "purpose": "confirm", "edit_revision": index + 1,
             "selected_node_id": "node-0", "reference_body_id": "earth", "view_reference_body_id": "earth",
-            "progress_protocol": "cde2.prediction-chunks.v1"}
+            "progress_protocol": "the_orbit_game.prediction-chunks.v1"}
 
 
 def _service_case(spec, output_dir, deadline):
     _setup(spec, output_dir)
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     flight, snapshot, table, end = make_scene(spec, output_dir)
     if flight.native is None:
         raise RuntimeError("Native prediction backend is required")
@@ -635,20 +635,20 @@ async def _live_edits(ws, spec, state, requests, progress, pid):
 @contextlib.asynccontextmanager
 async def _live_streamer(scratch, channel, broadcast):
     """Start and stop only this case's producer and TCP feed."""
-    import cde2
-    from cde2.gateway.feed import _read_jsonl_socket
+    import the_orbit_game
+    from the_orbit_game.gateway.feed import _read_jsonl_socket
 
-    env = dict(os.environ, PYTHONPATH=str(Path(cde2.__file__).resolve().parents[1]),
-               CDE2_DATA_ROOT=str(scratch / "data"), CDE2_FLIGHT_BACKEND="native")
-    if env.get("CDE2_FLIGHT_CORE"):
-        env["CDE2_FLIGHT_CORE"] = str(Path(env["CDE2_FLIGHT_CORE"]).resolve(strict=True))
+    env = dict(os.environ, PYTHONPATH=str(Path(the_orbit_game.__file__).resolve().parents[1]),
+               THE_ORBIT_GAME_DATA_ROOT=str(scratch / "data"), THE_ORBIT_GAME_FLIGHT_BACKEND="native")
+    if env.get("THE_ORBIT_GAME_FLIGHT_CORE"):
+        env["THE_ORBIT_GAME_FLIGHT_CORE"] = str(Path(env["THE_ORBIT_GAME_FLIGHT_CORE"]).resolve(strict=True))
     log = scratch / "streamer.stderr.log"
     with socket.socket() as listener, log.open("w") as stderr:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.setblocking(False)
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "cde2.streams.rebound", "--input", str(scratch / "live-input.json"),
+            sys.executable, "-m", "the_orbit_game.streams.rebound", "--input", str(scratch / "live-input.json"),
             "--mode", "tcp", "--host", "127.0.0.1", "--port", str(listener.getsockname()[1]),
             "--t-end", "10000000", "--dt-out", ".1", "--realtime", "--future-horizon", "0",
             "--tcp-delivery", "reliable", "--include-static-source", env=env, cwd=scratch,
@@ -693,9 +693,9 @@ async def _live_streamer(scratch, channel, broadcast):
 async def _live_case(spec, scratch, deadline):
     """Own a private TCP streamer and an ephemeral production gateway for this case only."""
     from aiohttp import ClientSession, web
-    from cde2.gateway.__main__ import _broadcast_with_grouping
-    from cde2.gateway.feed import StreamCommandChannel
-    from cde2.gateway.server import LiveServer
+    from the_orbit_game.gateway.__main__ import _broadcast_with_grouping
+    from the_orbit_game.gateway.feed import StreamCommandChannel
+    from the_orbit_game.gateway.server import LiveServer
 
     source = _live_scene(spec["crafts"])
     (scratch / "live-input.json").write_text(json.dumps(source))

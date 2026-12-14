@@ -8,7 +8,7 @@
 > **红线**：
 > - 不触碰 `src/frontend/godot/`；保持 C ABI v1 现有函数与结构体向后兼容；保持 `CDE2FT1` 解码向后兼容。
 > - 所有物理与相对参考系减法保持 FP64，仅写入 `Float32Array` 时落到单精度。
-> - 每阶段均需在 Windows 源根目录 `D:\Code\cde2_web` 通过 `.\cde2.ps1 build -Config Release`、`.\cde2.ps1 doctor`、`.\cde2.ps1 test -Config Release`（含 Playwright、CTest、全量 Python、Jolt TCP e2e），且 C++ 修改需过 ASan+UBSan 与 TSan；涉及 Operator/运行时编排改动时额外验证 `start -NoBrowser` + 幂等 `stop`。
+> - 每阶段均需在 Windows 源根目录 `D:\Code\cde2_web` 通过 `.\the-orbit-game.ps1 build -Config Release`、`.\the-orbit-game.ps1 doctor`、`.\the-orbit-game.ps1 test -Config Release`（含 Playwright、CTest、全量 Python、Jolt TCP e2e），且 C++ 修改需过 ASan+UBSan 与 TSan；涉及 Operator/运行时编排改动时额外验证 `start -NoBrowser` + 幂等 `stop`。
 
 ---
 
@@ -17,13 +17,13 @@
 **目标**：让 `sim_core`、`rails`、`rebound` 所有数据源的历史轨迹在高倍速（如 `3600x`）与大倍率缩放（如贴脸看近地点）下均保持平滑弧线，同时不破坏脉冲断点、`trajectory_break` 与 10,000 船 / 512 渲染行帧率。
 
 ### 1.1 保留历史节点的速度分量
-涉及文件：[src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
+涉及文件：[src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)
 - `point3D(raw)`（或新增 `trailKnotFromBody(raw, t)`）：保留有限的 `vx, vy, vz`（当 `Number.isFinite(raw.vx) && Number.isFinite(raw.vy) && Number.isFinite(raw.vz)` 时写入，否则省略并回退到线性折线）。
 - `applyState()` 中写入 `trajectory_events` 的 `left` / `right` 侧点时：检查 `event[side][id]?.[1]`，若为 3 元速度向量则一并写入 `vx, vy, vz`（保证脉冲机动前后左右极限切线精确断开、不产生过冲）。
 - `maybeCompactHistory()` 保留点时原样保留其 `vx, vy, vz`，不要重建剥离速度的新对象。
 
 ### 1.2 历史参考系对齐升级为三次 Hermite
-涉及文件：[src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)、[src/frontend/src/domain/hermiteTrail.ts](../src/frontend/src/domain/hermiteTrail.ts)
+涉及文件：[src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)、[src/frontend/src/domain/hermiteTrail.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/domain/hermiteTrail.ts)
 - 升级 `interpolatePoint(a, b, time)` 与 `trailPointAtTime(trail, time, leftLimit = false)`：
   - 若相邻两点 `a, b` 均带有限 `vx, vy, vz`、`b.t > a.t`、且 `!startsHistorySegment(trail, lo)`：使用 `hermiteAt(a, b, time)` 返回带 `(t, x, y, z, vx, vy, vz)` 的插值结果；
   - 若 `trail[mid].t` 精确命中，当存在同时间戳事件双点（`left`/`right`）时，根据 `leftLimit` 选择左极限或右极限切线；
@@ -33,8 +33,8 @@
   - 当两点与参考天体均有有限速度时，同步计算相对速度 $\mathbf{v}_{\text{rel}} = \mathbf{v} - \mathbf{v}_{\text{ref}}(t)$（惯性系下 $\mathbf{v}_{\text{ref}} = \mathbf{0}$）。
 
 ### 1.3 历史线段按屏幕像素误差动态细分（含防混叠保护与缓存）
-涉及文件：[src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
-- 复用 [hermiteTrail.ts](../src/frontend/src/domain/hermiteTrail.ts) 的 `flattenHermite(knotA, knotB, tolScene, slotBudget, emit)`：
+涉及文件：[src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)
+- 复用 [hermiteTrail.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/domain/hermiteTrail.ts) 的 `flattenHermite(knotA, knotB, tolScene, slotBudget, emit)`：
   - 容差：`tolScene = 0.5 * config.tessellationUnitsPerPx`（屏幕误差 `< 0.5 px`）；
   - 坐标系变换：先在 FP64 完成相对位置/速度减法，再用 `toSceneAxes` 并乘以 `scale` 构造场景坐标 `TrailKnot`（位置再减去 `renderOrigin`，速度只做轴映射乘 `scale`）。
 - **防极端倍速混叠保护（Aliasing Guard）**：
@@ -47,7 +47,7 @@
   - 在 `set_tessellation_scale` 消息处理中：只要存在带速度的未来轨迹 **或** 存在带速度的可见历史轨迹，即触发 `scheduleViewer(!displayClock)` 重细分。
 
 ### 1.4 Part 1 验收标准
-- 前端单元测试（补充进 [tests/frontend/orbital-future-transform.spec.ts](../tests/frontend/orbital-future-transform.spec.ts) 或新建 `history-hermite.spec.ts`）：
+- 前端单元测试（补充进 [tests/frontend/orbital-future-transform.spec.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/tests/frontend/orbital-future-transform.spec.ts) 或新建 `history-hermite.spec.ts`）：
   1. 模拟 `probe_1`（$a=18000\text{ km}, e=0.6$，绕公转地球，地心参考系）以 **120 秒/帧（`3600x @ 30 fps`）** 写入历史轨迹：
      - 在 `zoom = 1` 与近地点贴脸大倍率缩放下，历史渲染顶点到解析椭圆的**最大屏幕弦偏 `< 0.75 px`**（且在近地点自动插出中间顶点，不再是五边形）；
   2. 脉冲机动事件（同时间戳 `left`/`right` 双点）与 `trajectory_break` 处准确断开切线、无回环、不跨断层插值；
@@ -60,14 +60,14 @@
 **目标**：让仍在使用的 `CDE2TRK1 标准 Rail`（如 29 天体太阳系 + `Create body`）与 `REBOUND` 数据源也能直接受益于前端已有的 `CDE2FT2` 三次 Hermite 屏幕细分与参考天体 Hermite 对齐，并解决短周期/大离心率动态船近心点欠采样问题。
 
 ### 2.1 `future_wire.py` 支持从带速度轨迹直接打包 `CDE2FT2`
-涉及文件：[src/cde2/runtime/future_wire.py](../src/cde2/runtime/future_wire.py)
+涉及文件：[src/the_orbit_game/runtime/future_wire.py](../src/the_orbit_game/runtime/future_wire.py)
 - 检查 `packet_from_prediction(preview, indices, factor, *, binary)`：
   - 当 `binary=True` 且 `preview["_trajectory"]` 中的 `states` 具有 6 列 `(x, y, z, vx, vy, vz)`（目前本来就是 `(T, N, 6)`！）且无不兼容遗留要求时：
     - 打包 7 列 `[t, x*factor, y*factor, z*factor, vx*factor, vy*factor, vz*factor]`，通过现成的 `encode_future_trails_hermite_arrays()` 输出 `CDE2FT2\0`（保留 `trajectory_events` 等全部元数据；对非 binary JSON 模式仍保持原样兼容）。
   - 注意：`dashboard/feed.py` 已经放行 `FUTURE_MAGIC_V2`（`CDE2FT2\0`），确认 `delivery.py` 与 `dashboard/server.py` 对 `CDE2FT2` 透传无障碍。
 
 ### 2.2 `rails.py` 输出 `CDE2FT2` 并对动态船做近心点转角加密
-涉及文件：[src/cde2/streams/rails.py](../src/cde2/streams/rails.py)
+涉及文件：[src/the_orbit_game/streams/rails.py](../src/the_orbit_game/streams/rails.py)
 1. **Rail 天体轨迹（`rail_future_arrays_for_indices`）**：
    - `table.sample_selected(sample_t, indices)` 已经返回 6 元组 `(x, y, z, vx, vy, vz)`！改为写入 7 列 `(sample_t, x*scale, y*scale, z*scale, vx*scale, vy*scale, vz*scale)`。
    - 当以二进制输出时（`should_write_binary_future(...)`），用 `encode_future_trails_hermite_arrays(...)` 打包 `CDE2FT2\0`。
@@ -76,7 +76,7 @@
    - **解决近心点单步跨角过大（Hermite 混叠）**：在从 `last_dynamic_t` 推进到 `sample_t`（均匀大步长 `dt`）时，检查该动态体相对其参考天体（或主导引力源，优先 `frame_idx` / 最大引力源）的速度方向转角 $\Delta\theta_v$ 与位置扫过角 $\Delta\theta_r$：
      - 若单步转角超过 `0.45 rad`（$\approx 25.8^\circ$，Hermite 控制点精度阈值），递归二分时间步（如最大深度 `6`，受总点数预算上限约束）插入中间状态点；
      - 这样即使 `horizon = 86400 s`、大离心率 `a=18000, e=0.6` 或更低轨 `a=7000`，近心点也绝不会出现超过 $25^\circ$ 的大跨度，配合前端 `flattenHermite()` 即可在任意缩放下达到亚像素级丝滑！
-   - 若前端把 `sampling_kind` 标记为 `"rail-hermite-v2"`（并在 worker 中允许所有 `width === 7` 的非 `uniform` 轨迹跳过等下标 `sampleWindow` 抽稀），请确认 [streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts) 不会把 `rails` 发来的自适应 `CDE2FT2` 点再按 `stride` 抽掉！
+   - 若前端把 `sampling_kind` 标记为 `"rail-hermite-v2"`（并在 worker 中允许所有 `width === 7` 的非 `uniform` 轨迹跳过等下标 `sampleWindow` 抽稀），请确认 [streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts) 不会把 `rails` 发来的自适应 `CDE2FT2` 点再按 `stride` 抽掉！
 
 ### 2.3 Part 2 验收标准
 - 新增/补充测试（如 `tests/unit/test_future_wire.py`、`tests/integration/test_rails_future_hermite.py`）：
@@ -101,13 +101,13 @@
 
 ### 3.2 `sim_core_streamer` 支持 `--rails` 加载标准 Rail 星历
 涉及文件：
-- [src/cde2/streams/sim_core_streamer.py](../src/cde2/streams/sim_core_streamer.py)
-- [src/cde2/sim_core/web_bridge.py](../src/cde2/sim_core/web_bridge.py)
-- [src/cde2/sim_core/session.py](../src/cde2/sim_core/session.py)
+- [src/the_orbit_game/streams/sim_core_streamer.py](../src/the_orbit_game/streams/sim_core_streamer.py)
+- [src/the_orbit_game/sim_core/web_bridge.py](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/sim_core/web_bridge.py)
+- [src/the_orbit_game/sim_core/session.py](../src/the_orbit_game/sim_core/session.py)
 
 实现要点：
 1. `sim_core_streamer.py` 新增可选参数 `--rails <path>`（默认空，空时保持原有 10,000 船地心星座行为零变化）：
-   - 指定 `--rails` 时，用 [src/cde2/streams/rail_table.py](../src/cde2/streams/rail_table.py) 的 `RailTable` 读取 `.trk` 元数据（只读 header，取各天体 `body_id`、`display_name`、`mass` / `gm`、`radius`、`tags`、`visual`、`units`、`epoch_utcgregorian`、`duration_seconds`），随后关闭 `RailTable` 并调用 `world.set_rail_gravity(rails_path, rail_sources, meters_per_unit=0.0)` 让 C++ `RailAsset` 直接 mmap（自动按文件 units 转为 SI 米/秒）。
+   - 指定 `--rails` 时，用 [src/the_orbit_game/streams/rail_table.py](../src/the_orbit_game/streams/rail_table.py) 的 `RailTable` 读取 `.trk` 元数据（只读 header，取各天体 `body_id`、`display_name`、`mass` / `gm`、`radius`、`tags`、`visual`、`units`、`epoch_utcgregorian`、`duration_seconds`），随后关闭 `RailTable` 并调用 `world.set_rail_gravity(rails_path, rail_sources, meters_per_unit=0.0)` 让 C++ `RailAsset` 直接 mmap（自动按文件 units 转为 SI 米/秒）。
    - 注意计算 SI $\mu_i = G_{\text{SI}} \cdot m_i$（若 header 已有 SI `gm` 优先用 `gm`，否则按文件 units 与 `G` 换算到 SI $\text{m}^3/\text{s}^2$，保证与 `rails.py` 数值严格一致；参考 `rail_table.py` 现有单位转换工具，绝不手写错单位！）。
    - 当 `--rails` 指定时，允许 `--entities 0`（纯太阳系天体起跑，待用户通过 `Create body` 实时生成飞船）；若 `--entities > 0`，则在太阳系地球附近生成指定数量轨道壳层航天器（叠加在地球当前 Rail 位置与速度之上！）。
    - 若 `--t-end == 0` 且加载了 Rail，默认在到达 Rail 覆盖终点 `t_end` 时优雅结束（避免 `world.step` 越界抛 `OutOfRange`）；若未显式传 `--epoch-utcgregorian`，自动继承 Rail header 的 `epoch_utcgregorian`。
@@ -118,8 +118,8 @@
    - 新增 `bridge.pinned: list[int]`（用户 `add_body` 创建的飞船实体 ID 列表），在 `_select_dense_indices()` 中与 `focus`/`flagship` 同属最高优先级，确保用户新建的 `probe_1` 永远留在展示名册中不被 LOD 挤掉；同时支持 `bridge.entity_meta: dict[int, dict]` 存储用户自定义的 `display_name`、`group`、`visual`。
 
 ### 3.3 `SimCoreSession` 实现 `add_body` 与 `set_visual` 命令
-涉及文件：[src/cde2/sim_core/session.py](../src/cde2/sim_core/session.py)、[src/cde2/streams/sim_core_streamer.py](../src/cde2/streams/sim_core_streamer.py)
-1. **`add_body` 命令**（兼容 [src/frontend/src/stores/runtime.ts](../src/frontend/src/stores/runtime.ts#L275-L299) `sendAddBody()` 的完整载荷）：
+涉及文件：[src/the_orbit_game/sim_core/session.py](../src/the_orbit_game/sim_core/session.py)、[src/the_orbit_game/streams/sim_core_streamer.py](../src/the_orbit_game/streams/sim_core_streamer.py)
+1. **`add_body` 命令**（兼容 [src/frontend/src/stores/runtime.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/stores/runtime.ts#L275-L299) `sendAddBody()` 的完整载荷）：
    - 校验所有数值有限（`x, y, z, vx, vy, vz, radius >= 0, dry_mass_kg > 0, fuel_mass_kg >= 0`）；
    - 按 `frame_mode`（`""`/`"inertial"` vs `"body"`）解析参考系：
      - 查 `frame_body_id` 或 `frame_idx`：若命中引力/Rail 天体，调用 `world.sample_gravity_body(ref_idx, [world.time_s])[0]` 取其当前 SI `(p, v)`；若命中已有动态实体，读其 SoA `(x..vz)`；未找到则报错拒绝；
@@ -132,9 +132,9 @@
 
 ### 3.4 Operator 配置与界面支持 `sim_core` 加载 Rail
 涉及文件：
-- [src/cde2/operator/models.py](../src/cde2/operator/models.py)
-- [src/cde2/operator/commands.py](../src/cde2/operator/commands.py)
-- [src/cde2/operator/controller.py](../src/cde2/operator/controller.py)
+- [src/the_orbit_game/operator/models.py](../src/the_orbit_game/operator/models.py)
+- [src/the_orbit_game/operator/commands.py](../src/the_orbit_game/operator/commands.py)
+- [src/the_orbit_game/operator/controller.py](../src/the_orbit_game/operator/controller.py)
 - [src/frontend/src/operator/types.ts](../src/frontend/src/operator/types.ts)
 - [src/frontend/src/operator/pages/RunPage.vue](../src/frontend/src/operator/pages/RunPage.vue)
 - [src/frontend/src/operator/pages/ComponentsPage.vue](../src/frontend/src/operator/pages/ComponentsPage.vue)
@@ -159,11 +159,11 @@
 3. **全量门禁与运行编排**：
    - Windows 源根目录 `D:\Code\cde2_web` 跑完：
      ```powershell
-     .\cde2.ps1 build -Config Release
-     .\cde2.ps1 doctor
-     .\cde2.ps1 test -Config Release
+     .\the-orbit-game.ps1 build -Config Release
+     .\the-orbit-game.ps1 doctor
+     .\the-orbit-game.ps1 test -Config Release
      ```
-   - 验证 `.\cde2.ps1 start -NoBrowser` 就绪、停止与二次 `.\cde2.ps1 stop` 幂等。
+   - 验证 `.\the-orbit-game.ps1 start -NoBrowser` 就绪、停止与二次 `.\the-orbit-game.ps1 stop` 幂等。
 
 ---
 

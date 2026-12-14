@@ -35,10 +35,10 @@ def rss(pid):
 def measure(config):
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
     from maneuver_preview import scene, plan
     from orbital_p1 import physical_digest
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     counter = [0]
     original = multiprocessing.connection.Connection._recv_bytes
     def measured_recv(self, *args, **kwargs):
@@ -48,7 +48,7 @@ def measure(config):
         return value
     multiprocessing.connection.Connection._recv_bytes = measured_recv
     rows = []
-    with tempfile.TemporaryDirectory(prefix="cde2-p2-") as directory:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-p2-") as directory:
         flight, snapshot, table = scene(Path(directory), config["sources"])
         service = ManeuverService(lambda: flight, end_time=20000, snapshot=snapshot)
         try:
@@ -57,7 +57,7 @@ def measure(config):
                     "stream_instance_id": service.instance_id, "body_id": "ship", "effective_time_s": 0,
                     "horizon_s": 12000, "samples": config["samples"], "purpose": "confirm",
                     "reference_body_id": "earth", "view_reference_body_id": "earth",
-                    "progress_protocol": "cde2.prediction-chunks.v1"}
+                    "progress_protocol": "the_orbit_game.prediction-chunks.v1"}
                 baseline_bytes = counter[0]
                 begin = time.perf_counter()
                 first = None
@@ -115,7 +115,7 @@ def main():
         parser.error("Use 20+ repetitions and a new managed temp/reports output")
     from orbital_p1 import verify_installation, digest
     identities = {"baseline": verify_installation(args.baseline_installation), "candidate": verify_installation(args.candidate_installation)}
-    report = {"schema": "cde2.orbital-p2.v1", "installations": identities, "repeats": args.repeats,
+    report = {"schema": "the_orbit_game.orbital-p2.v1", "installations": identities, "repeats": args.repeats,
               "script_sha256": digest(Path(__file__)), "source_manifest_sha256": digest(ROOT.parent/"source-manifest.json"),
               "platform": platform.platform(), "cpu_count": os.cpu_count(), "affinity": sorted(os.sched_getaffinity(0)),
               "scope": "Service -> actual worker IPC -> JSON delivery; numerical parameters and output unchanged; sequential single workers.",

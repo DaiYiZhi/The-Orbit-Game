@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.model import Units
-from cde2.maneuvers.native import NativeContext, NativeSampler
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.model import Units
+from the_orbit_game.maneuvers.native import NativeContext, NativeSampler
 from tests.native.test_flight_core import rail_fixture
 
 
@@ -34,7 +34,7 @@ def test_entire_batch_restores_at_first_middle_last_failure(tmp_path, failure, k
     out = (ct.c_double*48)(*([123.]*48))
     completed = ct.c_size_t(99)
     try:
-        code = core.lib.cde2_fc_batch(ct.byref(sim), (ct.c_double*8)(*range(1, 9)), 8,
+        code = core.lib.the_orbit_game_fc_batch(ct.byref(sim), (ct.c_double*8)(*range(1, 9)), 8,
             (ct.c_int32*1)(0), 1, meters, out, 48, ct.byref(completed))
         assert code and completed.value == 0 and list(out) == [123.]*48
         assert sim.__reduce__()[1][0] == before
@@ -66,8 +66,8 @@ def test_entire_batch_restores_at_first_middle_last_failure(tmp_path, failure, k
 
 def test_batch_matches_per_stop_during_burn_without_committing_fuel():
     from tests.unit.test_native_maneuvers import flight, definition
-    from cde2.maneuvers.model import parse_plan
-    from cde2.maneuvers.preview import restore
+    from the_orbit_game.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.preview import restore
     runtime = flight()
     runtime.schedule(parse_plan(definition(duration=20)), 0)
     runtime.advance(0)

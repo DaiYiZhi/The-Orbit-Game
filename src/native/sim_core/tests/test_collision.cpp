@@ -1,4 +1,4 @@
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/world.h"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <tuple>
 
-using namespace cde2::sim;
+using namespace the_orbit_game::sim;
 namespace {
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); std::exit(1); } } while (false)
 

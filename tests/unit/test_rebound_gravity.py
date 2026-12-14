@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from cde2.streams import binary
-from cde2.streams import rebound as stream
+from the_orbit_game.streams import binary
+from the_orbit_game.streams import rebound as stream
 
 
 @pytest.mark.parametrize("budget", [6, 16, 200])
@@ -22,7 +22,7 @@ def test_prediction_formats_share_priority_samples(budget):
     args.mode, args.future_wire_format = "tcp", "auto"
     encoded = stream.future_trails_payload(sim, args)
     magic, size, offset = struct.unpack_from("<8sII", encoded)
-    assert magic == b"CDE2FT2\0"
+    assert magic == b"TOG_FT2\0"
     rows = list(struct.iter_unpack("<7d", encoded[offset:]))
     for header, reference in zip(json.loads(encoded[16:16+size])["trails"], packet["trails"], strict=True):
         start = header["offset"]
@@ -56,7 +56,7 @@ def test_physical_scene_preserves_particle_order(tmp_path, masses, active):
     bodies = [{"body_id": f"body_{i}", "mass_kg": mass, "position": [i, 0, 0], "velocity": [0, 0, 0]}
               for i, mass in enumerate(masses)]
     scene = tmp_path / "scene.json"
-    scene.write_text(json.dumps({"schema": "cde2.physical-scene.v1", "units": {"position": "m"},
+    scene.write_text(json.dumps({"schema": "the_orbit_game.physical-scene.v1", "units": {"position": "m"},
                                  "G": 1, "bodies": bodies}), encoding="utf-8")
     sim = stream.load_simulation(scene, -1)
     assert sim.N_active == active

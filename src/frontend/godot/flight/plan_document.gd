@@ -73,7 +73,7 @@ static func curve(keys, duration: float, direction: bool) -> bool:
 static func validate(plan: Dictionary, pilot: String, frame: String, bodies: Array) -> String:
 	if plan.get("body_id")!=pilot or plan.get("scene_frame","simulation_inertial")!=frame:
 		return "操控船或坐标系不匹配，已保留草稿"
-	if (plan.get("schema")!="cde2.maneuver-plan.v1" or not plan.get("name","") is String
+	if (plan.get("schema") not in ["the_orbit_game.maneuver-plan.v1","cde2.maneuver-plan.v1"] or not plan.get("name","") is String
 			or not plan.get("segments") is Array or plan.segments.is_empty() or plan.segments.size()>128):
 		return "请提供 v1 计划和 1 至 128 个节点"
 	var ids := {}

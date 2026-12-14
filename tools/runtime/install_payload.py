@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble and atomically install an immutable CDE2 WSL runtime payload."""
+"""Assemble and atomically install an immutable The Orbit Game WSL runtime payload."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from typing import Iterable
 
 
 BUFFER_SIZE = 1024 * 1024
-SCHEMA = "cde2.runtime-manifest.v1"
+SCHEMA = "the_orbit_game.runtime-manifest.v1"
 MANIFEST_NAME = "runtime-manifest.json"
 
 
@@ -186,28 +186,28 @@ def verify_manifest(installation: Path, expected_runtime_digest: str) -> dict[st
 def verify_imports(payload: Path) -> None:
     script = """
 from pathlib import Path
-import cde2
+import the_orbit_game
 import rebound
 import reboundx
-from cde2.maneuvers.native import library
-from cde2.sim_core import load_sim_core
-assert load_sim_core().cde2_sim_abi_version() == 1
+from the_orbit_game.maneuvers.native import library
+from the_orbit_game.sim_core import load_sim_core
+assert load_sim_core().the_orbit_game_sim_abi_version() == 1
 print('[runtime] verified sim_core ABI: 1')
 flight = library()
-print(f'[runtime] verified flight ABI: {flight.cde2_fc_abi()}, REBOUND header: {flight.cde2_fc_rebound_header().decode()}')
-root = Path(__import__('os').environ['CDE2_VERIFY_PAYLOAD']).resolve()
-for name, module in [('cde2', cde2), ('rebound', rebound), ('reboundx', reboundx)]:
+print(f'[runtime] verified flight ABI: {flight.the_orbit_game_fc_abi()}, REBOUND header: {flight.the_orbit_game_fc_rebound_header().decode()}')
+root = Path(__import__('os').environ['THE_ORBIT_GAME_VERIFY_PAYLOAD']).resolve()
+for name, module in [('the_orbit_game', the_orbit_game), ('rebound', rebound), ('reboundx', reboundx)]:
     origin = Path(module.__file__).resolve()
     if not origin.is_relative_to(root / 'python'):
         raise SystemExit(f'{name} imported outside payload: {origin}')
     print(f'[runtime] verified {name}: {origin}')
 """
     environment = os.environ.copy()
-    environment.pop("CDE2_FLIGHT_CORE", None)
-    environment.pop("CDE2_SIM_CORE", None)
+    environment.pop("THE_ORBIT_GAME_FLIGHT_CORE", None)
+    environment.pop("THE_ORBIT_GAME_SIM_CORE", None)
     environment.update(
         {
-            "CDE2_VERIFY_PAYLOAD": str(payload),
+            "THE_ORBIT_GAME_VERIFY_PAYLOAD": str(payload),
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": str(payload / "python"),
@@ -244,14 +244,14 @@ def assemble(
     try:
         python_target = stage / "python"
         python_target.mkdir(parents=True)
-        copy_tree(root / "src" / "cde2", python_target / "cde2")
+        copy_tree(root / "src" / "the_orbit_game", python_target / "the_orbit_game")
 
         # Keep the vendored build order explicit. REBOUNDx imports and links
         # against the REBOUND layer installed by the immediately preceding step.
         install_python_source(root / "third_party" / "rebound", python_target, "REBOUND")
         install_python_source(root / "third_party" / "reboundx", python_target, "REBOUNDx")
-        shutil.copy2(flight_core.resolve(strict=True), python_target / "cde2/maneuvers/libcde2_flight_core.so")
-        shutil.copy2(sim_core.resolve(strict=True), python_target / "cde2/sim_core/libcde2_sim_core.so")
+        shutil.copy2(flight_core.resolve(strict=True), python_target / "the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
+        shutil.copy2(sim_core.resolve(strict=True), python_target / "the_orbit_game/sim_core/libthe_orbit_game_sim_core.so")
 
         copy_tree(frontend.resolve(strict=True), stage / "frontend")
         copy_tree(root / "src" / "frontend" / "godot", stage / "godot")
@@ -275,16 +275,16 @@ def assemble(
             "config": configuration,
             "toolchain": toolchain,
             "entrypoints": {
-                "operator": "cde2.operator",
-                "flight": "cde2.game.flight",
-                "gateway": "cde2.gateway",
-                "reboundStream": "cde2.streams.rebound",
-                "binaryStream": "cde2.streams.binary",
-                "railsStream": "cde2.streams.rails",
+                "operator": "the_orbit_game.operator",
+                "flight": "the_orbit_game.game.flight",
+                "gateway": "the_orbit_game.gateway",
+                "reboundStream": "the_orbit_game.streams.rebound",
+                "binaryStream": "the_orbit_game.streams.binary",
+                "railsStream": "the_orbit_game.streams.rails",
                 "jolt": "bin/JoltConsumer",
-                "flightCore": "python/cde2/maneuvers/libcde2_flight_core.so",
-                "simCore": "python/cde2/sim_core/libcde2_sim_core.so",
-                "simCoreStream": "cde2.streams.sim_core_streamer",
+                "flightCore": "python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so",
+                "simCore": "python/the_orbit_game/sim_core/libthe_orbit_game_sim_core.so",
+                "simCoreStream": "the_orbit_game.streams.sim_core_streamer",
                 "frontend": "frontend",
             },
             "files": records,

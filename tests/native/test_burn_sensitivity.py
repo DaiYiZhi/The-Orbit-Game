@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers import burn_fit, native_fit
-from cde2.maneuvers.model import G0, Direction, Plan, Segment
+from the_orbit_game.maneuvers import burn_fit, native_fit
+from the_orbit_game.maneuvers.model import G0, Direction, Plan, Segment
 
 
 def _engine(first, second):
@@ -31,7 +31,7 @@ def test_parameter_columns_follow_mixed_isp_schedule(monkeypatch, first, second)
 
     # Independent reference, including the first burn's effect on the
     # second duration. Use a different probe size from the native routine.
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
 
     def parameters(v):
         plan = burn_fit._powered(engine.plan, v.reshape(2, 3), 12000., 4000., 120000., 900., 0.)
@@ -59,7 +59,7 @@ def test_parameter_probes_do_not_straddle_start_or_end_clipping():
 def test_parameter_rejection_is_atomic():
     engine = _engine(60., 900.)
     out = (ct.c_double*76)(*([123.]*76))
-    fn = native_fit._api().cde2_fc_burn_parameters
+    fn = native_fit._api().the_orbit_game_fc_burn_parameters
 
     def reject(schedule, dv=200., epoch=0., arrival=900., capacity=76):
         x = (ct.c_double*6)(dv, 0., 0., 0., 100., 0.)

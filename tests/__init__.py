@@ -1,2 +1,2 @@
-"""CDE2 automated test suites."""
+"""The Orbit Game automated test suites."""
 

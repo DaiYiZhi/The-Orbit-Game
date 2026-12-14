@@ -84,7 +84,7 @@ def main():
     specs = [spec for spec in profile["cases"] if not args.case or spec["id"] in args.case]
     if not specs or args.case and set(args.case)-{spec["id"] for spec in specs}:
         parser.error("Unknown workload")
-    report = {"schema": "cde2.orbital-p3.v1" if args.acceptance == "P3" else "cde2.orbital-p6.v1",
+    report = {"schema": "the_orbit_game.orbital-p3.v1" if args.acceptance == "P3" else "the_orbit_game.orbital-p6.v1",
               "acceptance": args.acceptance, "installations": identities,
               "baseline_report_sha256": args.baseline_sha256, "profile_sha256": p1.digest(p1.PROFILE),
               "script_sha256": p1.digest(__file__),

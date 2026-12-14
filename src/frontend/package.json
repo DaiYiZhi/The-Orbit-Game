@@ -1,7 +1,7 @@
 {
-  "name": "cde2-frontend",
+  "name": "the-orbit-game-frontend",
   "version": "0.1.2",
-  "description": "Vue and TypeScript launcher for CDE2 Godot and local services.",
+  "description": "Vue and TypeScript launcher for The Orbit Game and its local services.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,16 +13,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DaiYiZhi/cde2_web.git",
+    "url": "git+https://github.com/DaiYiZhi/The-Orbit-Game.git",
     "directory": "src/frontend"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/DaiYiZhi/cde2_web/issues"
+    "url": "https://github.com/DaiYiZhi/The-Orbit-Game/issues"
   },
-  "homepage": "https://github.com/DaiYiZhi/cde2_web#readme",
+  "homepage": "https://github.com/DaiYiZhi/The-Orbit-Game#readme",
   "dependencies": {
     "pinia": "^3.0.4",
     "vue": "^3.5.35"

@@ -4,8 +4,8 @@ import type {
 } from "./types";
 
 const API_ROOT = "/api/operator/v1";
-const TOKEN_KEY = "cde2.operator.authToken.v1";
-let authHeader = "X-CDE2-Operator-Token";
+const TOKEN_KEY = "the_orbit_game.operator.authToken.v1";
+let authHeader = "X-The-Orbit-Game-Operator-Token";
 
 function tokenFromHash(): string {
   const raw = window.location.hash.slice(1);

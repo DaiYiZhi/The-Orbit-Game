@@ -51,7 +51,7 @@ headless，1600×1100，deviceScaleFactor=1；每个进程核验同一浏览器 
 
 ## 诊断与唯一候选
 
-[诊断探针](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery_probe.py)在独立进程中细分
+[诊断探针](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery_probe.py)在独立进程中细分
 `_json_safe`、JSON 编码、UTF-8 字节计量、等锁、入队、锁内其他工作和剩余同步开销。
 安全转换仍执行原函数字节码，只计外层调用；不逐元素/逐 read 写日志。
 记录在内存聚合，关闭后输出。发送等待及异步 send 单列，不能与同步区间相加。
@@ -237,8 +237,8 @@ revision 边界、燃料核算、崩溃隔离和 100 次预览/提交/执行均�
 
 证据总目录：
 [rail-delivery-20261018](D:/Code/cde2_runtime/temp/reports/rail-delivery-20261018)。
-[Python 夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.py)、
-[浏览器夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.mjs)和
+[Python 夹具](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.py)、
+[浏览器夹具](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_delivery.mjs)和
 [离线分析器](../tools/benchmarks/orbital_delivery_report.py)保留可复查输入及严格判定。
 工具必须通过 Windows 根文档的 managed WSL `exec` 使用；安装、Rail、输出目录均
 由显式参数提供，不把本机路径作为公共默认值，不写 shadow 或 immutable payload。

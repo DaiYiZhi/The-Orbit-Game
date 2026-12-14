@@ -1,22 +1,22 @@
 [CmdletBinding()]
 param(
     [string]$WorkspaceRoot = "",
-    [string]$Distro = $env:CDE2_WSL_DISTRO,
-    [string]$WslUser = $env:CDE2_WSL_USER,
-    [string]$StateRoot = $env:CDE2_WSL_STATE_ROOT,
-    [string]$InstallRoot = $env:CDE2_WSL_INSTALL_ROOT,
+    [string]$Distro = $env:THE_ORBIT_GAME_WSL_DISTRO,
+    [string]$WslUser = $env:THE_ORBIT_GAME_WSL_USER,
+    [string]$StateRoot = $env:THE_ORBIT_GAME_WSL_STATE_ROOT,
+    [string]$InstallRoot = $env:THE_ORBIT_GAME_WSL_INSTALL_ROOT,
     [string]$CondaBase = $(
-        if (-not [string]::IsNullOrWhiteSpace($env:CDE2_WSL_CONDA_BASE)) {
-            $env:CDE2_WSL_CONDA_BASE
+        if (-not [string]::IsNullOrWhiteSpace($env:THE_ORBIT_GAME_WSL_CONDA_BASE)) {
+            $env:THE_ORBIT_GAME_WSL_CONDA_BASE
         }
         else {
-            $env:CDE2_CONDA_BASE
+            $env:THE_ORBIT_GAME_CONDA_BASE
         }
     ),
-    [string]$CondaPrefix = $env:CDE2_WSL_CONDA_PREFIX,
+    [string]$CondaPrefix = $env:THE_ORBIT_GAME_WSL_CONDA_PREFIX,
     [string]$Config = $(
-        if (-not [string]::IsNullOrWhiteSpace($env:CDE2_BUILD_CONFIG)) {
-            $env:CDE2_BUILD_CONFIG
+        if (-not [string]::IsNullOrWhiteSpace($env:THE_ORBIT_GAME_BUILD_CONFIG)) {
+            $env:THE_ORBIT_GAME_BUILD_CONFIG
         }
         else {
             "Release"

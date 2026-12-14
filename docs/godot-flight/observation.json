@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight.observation.v1",
+  "schema": "the_orbit_game.flight.observation.v1",
   "session_id": "S-04",
   "frame_seq": 1842,
   "context_revision": 9,

@@ -1,4 +1,4 @@
-name: cde2-wsl
+name: the-orbit-game-wsl
 
 channels:
   - conda-forge

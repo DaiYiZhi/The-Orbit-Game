@@ -30,7 +30,7 @@
 
     <SectionCard title="Trajectory Streamer" description="选择轨道数据源和输出方式。">
       <div class="op-form-grid">
-        <TextField v-model="draft.streamer.source" label="Source" path="streamer.source" :options="[{ value: 'rebound', label: 'REBOUND input' }, { value: 'rails', label: 'CDE2TRK1 标准 Rail' }, { value: 'sim_core', label: 'sim_core 轨道星座' }]" />
+        <TextField v-model="draft.streamer.source" label="Source" path="streamer.source" :options="[{ value: 'rebound', label: 'REBOUND input' }, { value: 'rails', label: '标准 Rail 星历' }, { value: 'sim_core', label: 'sim_core 轨道星座' }]" />
         <TextField :hint="PATH_HINT" v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" />
         <TextField :hint="PATH_HINT" v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" />
         <template v-else>

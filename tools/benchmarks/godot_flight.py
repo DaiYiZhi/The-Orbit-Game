@@ -24,24 +24,24 @@ async def run(args):
         sys.dont_write_bytecode = True
         app = wsl_path(args.installation).resolve(strict=True)
         sys.path.insert(0, str(app / "python"))
-        os.environ.update(CDE2_APP_ROOT=str(app), CDE2_EXAMPLES_ROOT=str(app / "examples"),
-                          CDE2_JOLT_EXECUTABLE=str(next(app.rglob("JoltConsumer"))),
-                          CDE2_FLIGHT_CORE=str(next(app.rglob("libcde2_flight_core.so"))))
+        os.environ.update(THE_ORBIT_GAME_APP_ROOT=str(app), THE_ORBIT_GAME_EXAMPLES_ROOT=str(app / "examples"),
+                          THE_ORBIT_GAME_JOLT_EXECUTABLE=str(next(app.rglob("JoltConsumer"))),
+                          THE_ORBIT_GAME_FLIGHT_CORE=str(next(app.rglob("libthe_orbit_game_flight_core.so"))))
         project = app / "godot"
     else:
         project = Path("src/frontend/godot")
-    from cde2.game import godot_binary
-    from cde2.game.flight_session import LocalFlight
-    from cde2.runtime.paths import runtime_paths
+    from the_orbit_game.game import godot_binary
+    from the_orbit_game.game.flight_session import LocalFlight
+    from the_orbit_game.runtime.paths import runtime_paths
     binary = godot_binary()
     if not binary:
-        raise RuntimeError("The rendered flight benchmark requires Godot 4.6 in WSL (CDE2_GODOT)")
+        raise RuntimeError("The rendered flight benchmark requires Godot 4.6 in WSL (THE_ORBIT_GAME_GODOT)")
     if args.installation:
-        import cde2.game.flight_world
-        assert Path(cde2.game.flight_world.__file__).resolve().is_relative_to(app)
+        import the_orbit_game.game.flight_world
+        assert Path(the_orbit_game.game.flight_world.__file__).resolve().is_relative_to(app)
     directory = wsl_path(args.output)
     directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="cde2-flight-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-flight-") as tmp:
         root = Path(tmp)
         stage = shutil.copytree(project, root/"project", ignore=shutil.ignore_patterns(".godot"))
         mode = "stress" if args.stress or args.fleet_burn else "controls" if args.controls else "flight"
@@ -49,8 +49,8 @@ async def run(args):
         shutil.copyfile(script, stage/"measure.gd")
         host = LocalFlight(root, data_root=root / "personal" if args.controls else None)
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
-               "CDE2_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
-        env["CDE2_FLIGHT_REPORTS"] = str(directory)
+               "THE_ORBIT_GAME_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
+        env["THE_ORBIT_GAME_FLIGHT_REPORTS"] = str(directory)
         command = [binary, "--path", str(stage), "--script", "res://measure.gd", "--", str(directory)]
         if mode == "flight":
             command.append(str(args.seconds))

@@ -7,15 +7,15 @@ import time
 
 import pytest
 
-from cde2.streams import rail_cache
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.streams import rail_cache
+from the_orbit_game.streams.rail_table import RailTable
 from tests.unit.test_orbital_p4 import fixture
 
 
 @pytest.fixture(autouse=True)
 def isolated_roots(tmp_path, monkeypatch):
-    monkeypatch.setenv("CDE2_APP_ROOT", str(tmp_path/"application"))
-    monkeypatch.setenv("CDE2_DATA_ROOT", str(tmp_path/"authority with spaces 星历"))
+    monkeypatch.setenv("THE_ORBIT_GAME_APP_ROOT", str(tmp_path/"application"))
+    monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(tmp_path/"authority with spaces 星历"))
 
 
 def setup(tmp_path):
@@ -139,7 +139,7 @@ def test_symlinks_and_lock_timeout_cannot_replace_authority(tmp_path):
 
 
 def test_prediction_cache_detects_both_source_and_derived_file_changes(tmp_path, monkeypatch):
-    from cde2.maneuvers.preview import PredictionCache
+    from the_orbit_game.maneuvers.preview import PredictionCache
     source, expected, root = setup(tmp_path)
     monkeypatch.setattr(rail_cache, "prediction_rail", lambda path, expected: rail_cache.cached_rail(path, expected, root))
     snapshot = {"rail": {"path": str(source), "descriptor": expected, "softening": 0}}
@@ -160,9 +160,9 @@ def test_prediction_cache_detects_both_source_and_derived_file_changes(tmp_path,
 
 def test_small_native_and_disabled_inputs_keep_original_storage(tmp_path, monkeypatch):
     source, expected, root = setup(tmp_path)
-    monkeypatch.setenv("CDE2_RAIL_CACHE_ROOT", str(root))
+    monkeypatch.setenv("THE_ORBIT_GAME_RAIL_CACHE_ROOT", str(root))
     for disabled in ("0", "1"):
-        monkeypatch.setenv("CDE2_PREDICTION_RAIL_CACHE", disabled)
+        monkeypatch.setenv("THE_ORBIT_GAME_PREDICTION_RAIL_CACHE", disabled)
         table = rail_cache.prediction_rail(source, expected)
         assert not hasattr(table, "authority_stat") and table.path == source
         table.close()
@@ -180,12 +180,12 @@ def test_large_windows_rail_requires_explicit_opt_in(tmp_path, monkeypatch):
     source, expected, root = setup(tmp_path)
     monkeypatch.setattr(rail_cache, "MIN_BYTES", 0)
     monkeypatch.setattr(rail_cache, "windows_volume", lambda p: p == source.resolve())
-    monkeypatch.setenv("CDE2_RAIL_CACHE_ROOT", str(root))
+    monkeypatch.setenv("THE_ORBIT_GAME_RAIL_CACHE_ROOT", str(root))
     for setting in (None, "0", "invalid", "1", "0"):
         if setting is None:
-            monkeypatch.delenv("CDE2_PREDICTION_RAIL_CACHE", raising=False)
+            monkeypatch.delenv("THE_ORBIT_GAME_PREDICTION_RAIL_CACHE", raising=False)
         else:
-            monkeypatch.setenv("CDE2_PREDICTION_RAIL_CACHE", setting)
+            monkeypatch.setenv("THE_ORBIT_GAME_PREDICTION_RAIL_CACHE", setting)
         table = rail_cache.prediction_rail(source, expected)
         assert hasattr(table, "authority_stat") is (setting == "1")
         assert table.descriptor.to_dict() == expected and table.path == source

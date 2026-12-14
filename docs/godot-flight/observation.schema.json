@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "CDE2 Flight · observation v1（设计草案）",
+  "title": "The Orbit Game Flight · observation v1（设计草案）",
   "description": "观察结果正文。一个采样时刻、同一组非旋转轴。未请求的字段组省略，已请求但不可用的值用 null 并在 issues 中注明原因。",
   "type": "object",
   "additionalProperties": false,
@@ -20,7 +20,7 @@
     "bodies"
   ],
   "properties": {
-    "schema": {"const": "cde2.flight.observation.v1"},
+    "schema": {"const": "the_orbit_game.flight.observation.v1"},
     "session_id": {"type": "string", "minLength": 1},
     "frame_seq": {"type": "integer", "minimum": 0},
     "context_revision": {"type": "integer", "minimum": 0},

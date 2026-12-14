@@ -26,7 +26,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from cde2.runtime.paths import runtime_paths
+from the_orbit_game.runtime.paths import runtime_paths
 
 PATHS = runtime_paths()
 ROOT = PATHS.app_root

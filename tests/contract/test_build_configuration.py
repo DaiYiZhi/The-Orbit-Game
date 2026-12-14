@@ -21,13 +21,13 @@ from pathlib import Path
 
 def _find_repository_root() -> Path:
     for candidate in Path(__file__).resolve().parents:
-        if (candidate / "pyproject.toml").is_file() and (candidate / "src" / "cde2").is_dir():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "src" / "the_orbit_game").is_dir():
             return candidate
-    raise RuntimeError("could not locate the CDE2 repository root")
+    raise RuntimeError("could not locate The Orbit Game repository root")
 
 
 ROOT = _find_repository_root()
-SOURCE_ROOT = Path(os.environ.get("CDE2_SOURCE_ROOT", str(ROOT))).resolve()
+SOURCE_ROOT = Path(os.environ.get("THE_ORBIT_GAME_SOURCE_ROOT", str(ROOT))).resolve()
 for import_root in (ROOT, ROOT / "src"):
     if str(import_root) not in sys.path:
         sys.path.insert(0, str(import_root))
@@ -40,7 +40,7 @@ from tools.runtime import install_payload
 WINDOWS_ABSOLUTE_PATH = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 PUBLIC_COMMANDS = ("doctor", "build", "test", "start", "stop", "package", "version")
 BUILD_ENTRY_FILES = (
-    ROOT / "cde2.ps1",
+    ROOT / "the-orbit-game.ps1",
     ROOT / "pyproject.toml",
     ROOT / "config" / "environments" / "environment-wsl.yml",
     ROOT / "tools" / "build" / "dev.py",
@@ -48,7 +48,7 @@ BUILD_ENTRY_FILES = (
     ROOT / "tools" / "wsl" / "run.ps1",
     ROOT / "tools" / "wsl" / "dev.sh",
     ROOT / "tools" / "runtime" / "install_payload.py",
-    ROOT / "tools" / "runtime" / "cde2-runtime.ps1",
+    ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1",
     ROOT / "tools" / "runtime" / "run.ps1",
     ROOT / "tools" / "runtime" / "runtime.sh",
     ROOT / "tools" / "release" / "package_source.py",
@@ -107,7 +107,7 @@ def _run_powershell(
         # The bundled test Python can inherit a plugin module directory that
         # shadows the inbox Microsoft.PowerShell.Utility module. Exercise the
         # repository scripts against the canonical Windows PowerShell module
-        # set so Get-FileHash resolves exactly as it does from cde2.ps1.
+        # set so Get-FileHash resolves exactly as it does from the-orbit-game.ps1.
         system_root = child_env.get("SystemRoot", r"C:\Windows")
         child_env["PSModulePath"] = str(
             Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "Modules"
@@ -131,19 +131,19 @@ def _file_sha256(path: Path) -> str:
 def _create_installed_runtime_fixture(base: Path) -> tuple[Path, Path, Path]:
     """Create a minimal valid external dispatcher/launcher installation."""
 
-    install_root = base / "CDE2 Runtime"
+    install_root = base / "The Orbit Game Runtime"
     runtime_digest = "a" * 64
     binding_digest = "b" * 64
     installation = install_root / "installations" / "Release" / runtime_digest / binding_digest
     launcher = installation / "launcher" / "run.ps1"
     launcher.parent.mkdir(parents=True)
-    dispatcher = install_root / "cde2-runtime.ps1"
-    shutil.copy2(ROOT / "tools" / "runtime" / "cde2-runtime.ps1", dispatcher)
+    dispatcher = install_root / "the-orbit-game-runtime.ps1"
+    shutil.copy2(ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1", dispatcher)
     shutil.copy2(ROOT / "tools" / "runtime" / "run.ps1", launcher)
 
     record_path = installation / "installation.json"
     record = {
-        "schema": "cde2.windows-installation.v2",
+        "schema": "the_orbit_game.windows-installation.v2",
         "bindingDigest": binding_digest,
         "runtimeDigest": runtime_digest,
         "runtimeInputDigest": "c" * 64,
@@ -156,10 +156,10 @@ def _create_installed_runtime_fixture(base: Path) -> tuple[Path, Path, Path]:
         "wsl": {
             "distro": "contract-distro",
             "user": "contract-user",
-            "payloadRoot": "/opt/cde2/payload",
-            "stateRoot": "/tmp/cde2-contract-state",
+            "payloadRoot": "/opt/the_orbit_game/payload",
+            "stateRoot": "/tmp/the-orbit-game-contract-state",
             "condaBase": "/opt/conda",
-            "condaPrefix": "/opt/conda/envs/cde2-wsl",
+            "condaPrefix": "/opt/conda/envs/the-orbit-game-wsl",
         },
     }
     record_path.write_text(
@@ -171,7 +171,7 @@ def _create_installed_runtime_fixture(base: Path) -> tuple[Path, Path, Path]:
     )
     (installation / "SHA256SUMS").write_text(checksums, encoding="utf-8", newline="\n")
     current = {
-        "schema": "cde2.current-installation.v1",
+        "schema": "the_orbit_game.current-installation.v1",
         "config": "Release",
         "runtimeDigest": runtime_digest,
         "installationRecord": record_path.relative_to(install_root).as_posix(),
@@ -204,7 +204,7 @@ def _test_source_identity(root: Path, *, include_files: bool = False) -> dict[st
         digest.update(b"\0")
         records.append({"path": name, "size": len(data), "sha256": file_hash})
     payload: dict[str, object] = {
-        "schema": "cde2.source-identity.v1",
+        "schema": "the_orbit_game.source-identity.v1",
         "kind": "test",
         "contentDigest": digest.hexdigest(),
         "fileCount": len(records),
@@ -215,8 +215,9 @@ def _test_source_identity(root: Path, *, include_files: bool = False) -> dict[st
 
 
 def test_root_has_one_public_entry_and_no_tracked_static_output() -> None:
-    runner = _read(ROOT / "cde2.ps1")
-    check((ROOT / "cde2.ps1").is_file(), "cde2.ps1 is the root public entry")
+    scripts = {p.name for p in ROOT.iterdir() if p.is_file() and p.suffix.lower() == ".ps1"}
+    check(scripts == {"the-orbit-game.ps1"}, f"single PowerShell entry at the source root: {sorted(scripts)}")
+    runner = _read(ROOT / "the-orbit-game.ps1")
     for command in PUBLIC_COMMANDS:
         check(f'"{command}"' in runner, f"root runner exposes {command}")
     check("UpdateStatic" not in runner, "root runner has no -UpdateStatic compatibility mode")
@@ -238,35 +239,25 @@ def test_root_has_one_public_entry_and_no_tracked_static_output() -> None:
     ignore = _read(SOURCE_ROOT / ".gitignore")
     check("!tools/build/" in ignore and "!tools/build/**" in ignore, "Git build-output rules explicitly re-include source-owned tools/build")
     check("tools/build/" in source_digest.RUNTIME_INCLUDED_PREFIXES, "runtime input identity includes build orchestration tools")
-    for legacy in (
-        "build_all.ps1",
-        "build_jolt_consumer.ps1",
-        "run_tests.ps1",
-        "setup_gmat_worker.ps1",
-        "setup_python_env.ps1",
-        "package_source.ps1",
-        "start_gmat_bridge.ps1",
-    ):
-        check(not (ROOT / legacy).exists(), f"legacy root wrapper is absent: {legacy}")
 
 
 def test_root_runner_rejects_install_data_or_temp_roots_that_overlap_source() -> None:
-    runner = _read(ROOT / "cde2.ps1")
-    check("function Test-Cde2WindowsPathContains" in runner, "root runner centralizes case-insensitive Windows containment checks")
+    runner = _read(ROOT / "the-orbit-game.ps1")
+    check("function Test-TheOrbitGameWindowsPathContains" in runner, "root runner centralizes case-insensitive Windows containment checks")
     check(
         "foreach ($externalRoot in @($InstallRoot, $DataRoot, $TempRoot))" in runner,
         "install, persistent-data, and disposable-temp roots pass through the overlap gate",
     )
     check(
-        "Test-Cde2WindowsPathContains -Root $script:Cde2Root -Candidate $externalRoot" in runner
-        and "Test-Cde2WindowsPathContains -Root $externalRoot -Candidate $script:Cde2Root" in runner,
+        "Test-TheOrbitGameWindowsPathContains -Root $script:TheOrbitGameRoot -Candidate $externalRoot" in runner
+        and "Test-TheOrbitGameWindowsPathContains -Root $externalRoot -Candidate $script:TheOrbitGameRoot" in runner,
         "overlap gate rejects containment in both directions",
     )
     check("must not contain one another" in runner, "overlap failure is explicit and actionable")
 
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-root-overlap-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-root-overlap-") as temporary:
         external = Path(temporary)
         inside_install = ROOT / "temp" / f"contract-install-{external.name}"
         inside_data = ROOT / "temp" / f"contract-data-{external.name}"
@@ -292,7 +283,7 @@ def test_root_runner_rejects_install_data_or_temp_roots_that_overlap_source() ->
             ),
         )
         for label, arguments in cases:
-            result = _run_powershell(ROOT / "cde2.ps1", "version", *arguments)
+            result = _run_powershell(ROOT / "the-orbit-game.ps1", "version", *arguments)
             detail = result.stdout + result.stderr
             check(result.returncode != 0, f"root runner rejects {label}")
             check("must not contain one another" in detail, f"{label} reports the overlap contract")
@@ -303,11 +294,11 @@ def test_root_runner_rejects_install_data_or_temp_roots_that_overlap_source() ->
 
 def test_source_vendor_tests_and_tools_are_classified() -> None:
     required = (
-        "src/cde2/gateway",
-        "src/cde2/operator",
-        "src/cde2/runtime",
-        "src/cde2/streams",
-        "src/cde2/maneuvers",
+        "src/the_orbit_game/gateway",
+        "src/the_orbit_game/operator",
+        "src/the_orbit_game/runtime",
+        "src/the_orbit_game/streams",
+        "src/the_orbit_game/maneuvers",
         "src/frontend",
         "src/native/jolt_consumer",
         "third_party/jolt",
@@ -341,7 +332,7 @@ def test_build_entries_have_no_machine_absolute_paths() -> None:
 def test_wsl_environment_is_reproducible_and_vendored_installs_are_sequential() -> None:
     environment = _read(ROOT / "config" / "environments" / "environment-wsl.yml")
     for value in (
-        "name: cde2-wsl", "conda-forge", "nodefaults", "python=3.11",
+        "name: the-orbit-game-wsl", "conda-forge", "nodefaults", "python=3.11",
         "nodejs=24", "cmake>=", "ninja>=", "cxx-compiler", "numpy>=",
         "pip>=", "glib", "nss", "libxkbcommon", "mesalib", "fontconfig",
         "fonts-conda-ecosystem", "TMPDIR: /tmp",
@@ -364,7 +355,7 @@ def test_internal_driver_exposes_only_current_low_level_commands() -> None:
         ["bootstrap-frontend"], ["build"], ["build-jolt"], ["check"],
         ["test", "--quick"], ["test", "--full"], ["verify-build"],
         ["release-gate"], ["start"], ["run-jolt"],
-        ["exec", "--", "python", "-m", "cde2.gateway"],
+        ["exec", "--", "python", "-m", "the_orbit_game.gateway"],
     )
     for arguments in commands:
         parsed = parser.parse_args(arguments)
@@ -381,11 +372,11 @@ def test_internal_driver_exposes_only_current_low_level_commands() -> None:
 def test_hybrid_workspace_policy_and_portable_wsl_runner() -> None:
     driver = _read(ROOT / "tools" / "build" / "dev.py")
     for value in (
-        'WSL_STATE_ENV = "CDE2_WSL_STATE_ROOT"',
-        'WSL_CONDA_BASE_ENV = "CDE2_WSL_CONDA_BASE"',
-        'SOURCE_ROOT_ENV = "CDE2_SOURCE_ROOT"',
-        'RUNTIME_ROOT_ENV = "CDE2_RUNTIME_ROOT"',
-        'RELEASE_IDENTITY_FILE = "CDE2_RELEASE.json"',
+        'WSL_STATE_ENV = "THE_ORBIT_GAME_WSL_STATE_ROOT"',
+        'WSL_CONDA_BASE_ENV = "THE_ORBIT_GAME_WSL_CONDA_BASE"',
+        'SOURCE_ROOT_ENV = "THE_ORBIT_GAME_SOURCE_ROOT"',
+        'RUNTIME_ROOT_ENV = "THE_ORBIT_GAME_RUNTIME_ROOT"',
+        'RELEASE_IDENTITY_FILE = "THE_ORBIT_GAME_RELEASE.json"',
         "default_wsl_state_root", "_source_path_key", "WINDOWS_LOCAL_PATH",
         "sync_wsl_workspace", "_wsl_sync_lock", "prepare_wsl_workspace",
         "_windows_git_probe",
@@ -396,7 +387,7 @@ def test_hybrid_workspace_policy_and_portable_wsl_runner() -> None:
         "WSL synchronization is serialized by a native filesystem lock",
     )
     for allowed in (
-        "src/cde2/gateway/server.py", "src/frontend/src/operator/OperatorApp.vue",
+        "src/the_orbit_game/gateway/server.py", "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp", "third_party/rebound/setup.py",
         "examples/inputs/many_body_100.bin", "config/environments/environment-wsl.yml",
     ):
@@ -413,7 +404,7 @@ def test_hybrid_workspace_policy_and_portable_wsl_runner() -> None:
 
     wrapper = _read(ROOT / "tools" / "wsl" / "run.ps1")
     shell = _read(ROOT / "tools" / "wsl" / "dev.sh")
-    for value in ("CDE2_WSL_DISTRO", "CDE2_WSL_USER", "CDE2_WSL_STATE_ROOT", "CDE2_WSL_INSTALL_ROOT", "CDE2_WSL_CONDA_BASE"):
+    for value in ("THE_ORBIT_GAME_WSL_DISTRO", "THE_ORBIT_GAME_WSL_USER", "THE_ORBIT_GAME_WSL_STATE_ROOT", "THE_ORBIT_GAME_WSL_INSTALL_ROOT", "THE_ORBIT_GAME_WSL_CONDA_BASE"):
         check(value in wrapper, f"WSL runner supports {value}")
     check('"-d", "Debian"' not in wrapper and '"-u", "codexdev"' not in wrapper, "WSL runner pins no distro or user")
     check('"wslpath", "-a", "-u"' in wrapper, "selected WSL instance translates the Windows clone path")
@@ -455,7 +446,7 @@ def test_nested_driver_maps_shadow_back_to_windows_source() -> None:
 
 
 def test_checkout_specific_state_and_external_install_roots() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-state-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-state-") as temporary:
         base = Path(temporary)
         first = base / "clone one"
         second = base / "克隆二"
@@ -464,20 +455,39 @@ def test_checkout_specific_state_and_external_install_roots() -> None:
         old_state = os.environ.pop(dev.WSL_STATE_ENV, None)
         old_data = os.environ.get("XDG_DATA_HOME")
         old_xdg = os.environ.get("XDG_STATE_HOME")
-        old_install = os.environ.pop("CDE2_WSL_INSTALL_ROOT", None)
+        old_install = os.environ.pop("THE_ORBIT_GAME_WSL_INSTALL_ROOT", None)
         try:
             os.environ["XDG_STATE_HOME"] = str(base / "xdg state")
             os.environ["XDG_DATA_HOME"] = str(base / "xdg data")
             first_state = dev.default_wsl_state_root(first)
             second_state = dev.default_wsl_state_root(second)
             check(first_state != second_state, "different clones receive different mutable state roots")
-            check(first_state.parent == base / "xdg state" / "cde2_web", "mutable state is under XDG state")
-            check(dev.wsl_install_root() == (base / "xdg data" / "cde2" / "installations").resolve(), "immutable payloads are under XDG data")
+            check(first_state.parent == base / "xdg state" / "the-orbit-game", "new clones use the new state folder")
+            legacy = base / "xdg state" / "cde2_web" / first_state.name
+            legacy.mkdir(parents=True)
+            previous = legacy / "installed-runtime" / "operator"
+            previous.mkdir(parents=True)
+            old_config = previous / "config-v4.wsl.json"
+            old_config.write_text('{"port":1234}', encoding="utf-8")
+            manifest = legacy / "source-manifest.json"
+            state = first_state / "installed-runtime"
+            manifest.write_text(json.dumps({"source": str(second), "files": {}}), encoding="utf-8")
+            check(dev._previous_operator_directory(first, state) is None, "another checkout cannot seed settings")
+            manifest.write_text(json.dumps({"source": str(first), "files": {}}), encoding="utf-8")
+            check(dev._previous_operator_directory(first, state) == previous, "matching v4 settings can migrate")
+            check(dev._previous_operator_directory(first, base / "custom") is None, "an explicit state root stays isolated")
+            dev._seed_installed_operator_config_once(first_state / "workspace", first)
+            new_config = state / "operator" / old_config.name
+            check(new_config.read_bytes() == old_config.read_bytes(), "settings migrated to a fresh state root")
+            new_config.write_text("{}", encoding="utf-8")
+            dev._seed_installed_operator_config_once(first_state / "workspace", first)
+            check(new_config.read_text() == "{}" and old_config.read_text() == '{"port":1234}', "migration is one-way and one-time")
+            check(dev.wsl_install_root() == (base / "xdg data" / "the-orbit-game" / "installations").resolve(), "immutable payloads are under XDG data")
             check(not dev._is_relative_to(dev.wsl_install_root(), first), "immutable payload root is outside editable source")
         finally:
             for name, value in (
                 (dev.WSL_STATE_ENV, old_state), ("XDG_DATA_HOME", old_data),
-                ("XDG_STATE_HOME", old_xdg), ("CDE2_WSL_INSTALL_ROOT", old_install),
+                ("XDG_STATE_HOME", old_xdg), ("THE_ORBIT_GAME_WSL_INSTALL_ROOT", old_install),
             ):
                 if value is None:
                     os.environ.pop(name, None)
@@ -486,7 +496,7 @@ def test_checkout_specific_state_and_external_install_roots() -> None:
 
 
 def test_legacy_operator_config_is_copied_once_for_matching_source() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-legacy-operator-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-legacy-operator-") as temporary:
         base = Path(temporary)
         source = base / "source"
         source.mkdir()
@@ -518,7 +528,7 @@ def test_legacy_operator_config_is_copied_once_for_matching_source() -> None:
 
 
 def test_shadow_sync_is_authoritative_and_fail_closed() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-sync-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-sync-") as temporary:
         base = Path(temporary)
         source_root = base / "source"
         state_root = base / "state"
@@ -614,15 +624,15 @@ def test_shadow_sync_is_authoritative_and_fail_closed() -> None:
 
 
 def test_build_manifest_rejects_stale_tampered_and_escaping_artifacts() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-manifest-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-manifest-") as temporary:
         base = Path(temporary)
         runtime_root = base / "shadow"
         source_root = base / "source"
         runtime_root.mkdir()
         source_root.mkdir()
-        portable = {"schema": "cde2.source-identity.v1", "kind": "test", "contentDigest": "a" * 64}
+        portable = {"schema": "the_orbit_game.source-identity.v1", "kind": "test", "contentDigest": "a" * 64}
         runtime_identity = {
-            "schema": "cde2.runtime-input-identity.v2",
+            "schema": "the_orbit_game.runtime-input-identity.v2",
             "contentDigest": "b" * 64, "fileCount": 2,
         }
         inventory = {"python": {"version": "3.11", "executable": sys.executable}}
@@ -713,9 +723,9 @@ def test_build_manifest_rejects_stale_tampered_and_escaping_artifacts() -> None:
 
 
 def test_immutable_runtime_manifest_is_complete_and_tamper_evident() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-runtime-manifest-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-runtime-manifest-") as temporary:
         installation = Path(temporary) / ("c" * 64)
-        payload_file = installation / "python" / "cde2" / "__init__.py"
+        payload_file = installation / "python" / "the_orbit_game" / "__init__.py"
         payload_file.parent.mkdir(parents=True)
         payload_file.write_text("VERSION = 1\n", encoding="utf-8")
         manifest = {
@@ -735,7 +745,7 @@ def test_immutable_runtime_manifest_is_complete_and_tamper_evident() -> None:
 
 
 def test_quick_and_full_tests_require_current_native_artifact_and_full_runs_native_gate() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-test-gates-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-test-gates-") as temporary:
         root = Path(temporary)
         source = root / "source"
         source.mkdir()
@@ -781,7 +791,7 @@ def test_quick_and_full_tests_require_current_native_artifact_and_full_runs_nati
 
 
 def test_direct_script_test_environment_includes_workspace_import_roots() -> None:
-    with tempfile.TemporaryDirectory(prefix="cde2-direct-test-env-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-direct-test-env-") as temporary:
         root = Path(temporary)
         test_path = root / "tests" / "contract" / "test_probe.py"
         test_path.parent.mkdir(parents=True)
@@ -809,52 +819,52 @@ def test_direct_script_test_environment_includes_workspace_import_roots() -> Non
 
 
 def test_external_runtime_dispatcher_is_source_independent_and_path_safe() -> None:
-    root_runner = _read(ROOT / "cde2.ps1")
-    dispatcher = _read(ROOT / "tools" / "runtime" / "cde2-runtime.ps1")
+    root_runner = _read(ROOT / "the-orbit-game.ps1")
+    dispatcher = _read(ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1")
     launcher = _read(ROOT / "tools" / "runtime" / "run.ps1")
     runtime = _read(ROOT / "tools" / "runtime" / "runtime.sh")
-    check('Join-Path (Split-Path -Parent $script:Cde2Root) "cde2_runtime"' in root_runner, "default Windows runtime root is a sibling of source")
-    check("current.json" in root_runner and "cde2.current-installation.v1" in root_runner, "build selects a versioned external installation")
-    check('Join-Path $InstallRoot "cde2-runtime.ps1"' in root_runner, "start/stop delegate through the external stable entry")
-    check('Join-Path $script:Cde2Root "launcher.py"' not in root_runner, "public start never executes mutable checkout code")
+    check('Join-Path (Split-Path -Parent $script:TheOrbitGameRoot) "The Orbit Game Runtime"' in root_runner, "default Windows runtime root is a sibling of source")
+    check("current.json" in root_runner and "the_orbit_game.current-installation.v1" in root_runner, "build selects a versioned external installation")
+    check('Join-Path $InstallRoot "the-orbit-game-runtime.ps1"' in root_runner, "start/stop delegate through the external stable entry")
+    check('Join-Path $script:TheOrbitGameRoot "launcher.py"' not in root_runner, "public start never executes mutable checkout code")
     check("installationRecord" in dispatcher and "IsPathRooted" in dispatcher and '$_ -eq ".."' in dispatcher, "dispatcher rejects absolute/traversing installation records")
-    check("cde2.windows-installation.v2" in launcher and "runtimeDigest" in launcher, "installed launcher validates its runtime identity")
+    check("the_orbit_game.windows-installation.v2" in launcher and "runtimeDigest" in launcher, "installed launcher validates its runtime identity")
     check("$payloadRoot/tools/runtime.sh" in launcher, "installed launcher invokes the immutable WSL payload")
     for value in (
-        "CDE2_APP_ROOT",
-        "CDE2_STATIC_ROOT",
-        "CDE2_EXAMPLES_ROOT",
-        "CDE2_DATA_ROOT",
-        "CDE2_TEMP_ROOT",
-        "CDE2_EPHEMERIS_ROOT",
-        "CDE2_STATE_ROOT",
-        "CDE2_JOLT_EXECUTABLE",
+        "THE_ORBIT_GAME_APP_ROOT",
+        "THE_ORBIT_GAME_STATIC_ROOT",
+        "THE_ORBIT_GAME_EXAMPLES_ROOT",
+        "THE_ORBIT_GAME_DATA_ROOT",
+        "THE_ORBIT_GAME_TEMP_ROOT",
+        "THE_ORBIT_GAME_EPHEMERIS_ROOT",
+        "THE_ORBIT_GAME_STATE_ROOT",
+        "THE_ORBIT_GAME_JOLT_EXECUTABLE",
     ):
         check(value in runtime, f"immutable runtime exports {value}")
-    check("python -m cde2.operator" in runtime, "runtime starts packaged Python modules")
+    check("python -m the_orbit_game.operator" in runtime, "runtime starts packaged Python modules")
     check("imported outside the immutable payload" in runtime, "runtime doctor verifies Python import origins")
 
 
 def test_atomic_windows_replacement_updates_existing_targets_without_null_backups() -> None:
-    runner = _read(ROOT / "cde2.ps1")
-    atomic_block = runner.split("function Move-Cde2FileAtomic", 1)[1].split("function Write-Cde2JsonAtomic", 1)[0]
-    json_block = runner.split("function Write-Cde2JsonAtomic", 1)[1].split("function Get-Cde2StringSha256", 1)[0]
-    install_block = runner.split("function Install-Cde2WindowsRuntime", 1)[1].split("function Write-OrchestratorBuildManifest", 1)[0]
+    runner = _read(ROOT / "the-orbit-game.ps1")
+    atomic_block = runner.split("function Move-TheOrbitGameFileAtomic", 1)[1].split("function Write-TheOrbitGameJsonAtomic", 1)[0]
+    json_block = runner.split("function Write-TheOrbitGameJsonAtomic", 1)[1].split("function Get-TheOrbitGameStringSha256", 1)[0]
+    install_block = runner.split("function Install-TheOrbitGameWindowsRuntime", 1)[1].split("function Write-OrchestratorBuildManifest", 1)[0]
     replace_calls = re.findall(r"\[IO\.File\]::Replace\(([^)]*)\)", runner, flags=re.IGNORECASE | re.DOTALL)
     check(replace_calls and all("$null" not in call for call in replace_calls), "all File.Replace calls use non-empty backup paths")
     check(".replace-backup" in atomic_block, "atomic replacement creates a unique private backup")
     check("$temporaryParent.Equals($destinationParent" in atomic_block, "atomic replacement requires a same-directory temporary file")
     check("if ($replaced" in atomic_block and "[IO.File]::Delete($backup)" in atomic_block, "atomic replacement cleans only its committed private backup")
-    check("Move-Cde2FileAtomic -TemporaryPath $temporary -DestinationPath $Path" in json_block, "atomic JSON updates use the portable replacement helper")
+    check("Move-TheOrbitGameFileAtomic -TemporaryPath $temporary -DestinationPath $Path" in json_block, "atomic JSON updates use the portable replacement helper")
     check("if ($sourceHash -eq $destinationHash)" in install_block, "repeat builds skip an unchanged dispatcher replacement")
-    check("$dispatcherRollback" in install_block and "Move-Cde2FileAtomic -TemporaryPath $dispatcherRollback" in install_block, "dispatcher changes roll back if current.json cannot commit")
-    check("Move-Cde2FileAtomic" in runner.split("function Publish-Cde2StagedRelease", 1)[1], "release rollback avoids null File.Replace backups")
+    check("$dispatcherRollback" in install_block and "Move-TheOrbitGameFileAtomic -TemporaryPath $dispatcherRollback" in install_block, "dispatcher changes roll back if current.json cannot commit")
+    check("Move-TheOrbitGameFileAtomic" in runner.split("function Publish-TheOrbitGameStagedRelease", 1)[1], "release rollback avoids null File.Replace backups")
 
     if _powershell_executable() is None:
         return
-    helper_source = "function Move-Cde2FileAtomic" + runner.split("function Move-Cde2FileAtomic", 1)[1].split("function Write-Cde2JsonAtomic", 1)[0]
-    json_source = "function Write-Cde2JsonAtomic" + runner.split("function Write-Cde2JsonAtomic", 1)[1].split("function Get-Cde2StringSha256", 1)[0]
-    with tempfile.TemporaryDirectory(prefix="cde2-atomic-replace-") as temporary:
+    helper_source = "function Move-TheOrbitGameFileAtomic" + runner.split("function Move-TheOrbitGameFileAtomic", 1)[1].split("function Write-TheOrbitGameJsonAtomic", 1)[0]
+    json_source = "function Write-TheOrbitGameJsonAtomic" + runner.split("function Write-TheOrbitGameJsonAtomic", 1)[1].split("function Get-TheOrbitGameStringSha256", 1)[0]
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-atomic-replace-") as temporary:
         root = Path(temporary)
         script = root / "atomic-replace-probe.ps1"
         script.write_text(
@@ -868,15 +878,15 @@ $target = Join-Path $ProbeRoot "existing.txt"
 $temporary = Join-Path $ProbeRoot "existing.txt.tmp"
 [IO.File]::WriteAllText($target, "old", [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText($temporary, "new", [Text.UTF8Encoding]::new($false))
-Move-Cde2FileAtomic -TemporaryPath $temporary -DestinationPath $target
+Move-TheOrbitGameFileAtomic -TemporaryPath $temporary -DestinationPath $target
 if ([IO.File]::ReadAllText($target) -ne "new") { throw "Existing target was not updated." }
 if (@(Get-ChildItem -LiteralPath $ProbeRoot -Filter "*.replace-backup" -File).Count -ne 0) {
     throw "A committed replacement left its private backup behind."
 }
 
 $jsonPath = Join-Path $ProbeRoot "current.json"
-Write-Cde2JsonAtomic -Path $jsonPath -Payload ([ordered]@{ revision = 1 })
-Write-Cde2JsonAtomic -Path $jsonPath -Payload ([ordered]@{ revision = 2 })
+Write-TheOrbitGameJsonAtomic -Path $jsonPath -Payload ([ordered]@{ revision = 1 })
+Write-TheOrbitGameJsonAtomic -Path $jsonPath -Payload ([ordered]@{ revision = 2 })
 if ((Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json).revision -ne 2) {
     throw "Existing JSON target was not atomically updated."
 }
@@ -888,7 +898,7 @@ $lockedTemporary = Join-Path $ProbeRoot "locked.txt.tmp"
 $lock = [IO.File]::Open($lockedTarget, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
 $failed = $false
 try {
-    Move-Cde2FileAtomic -TemporaryPath $lockedTemporary -DestinationPath $lockedTarget
+    Move-TheOrbitGameFileAtomic -TemporaryPath $lockedTemporary -DestinationPath $lockedTarget
 }
 catch {
     $failed = $true
@@ -911,12 +921,12 @@ Write-Output "ATOMIC_REPLACE_OK"
 
 
 def test_windows_installation_is_double_addressed_and_integrity_checked() -> None:
-    root_runner = _read(ROOT / "cde2.ps1")
-    dispatcher = _read(ROOT / "tools" / "runtime" / "cde2-runtime.ps1")
+    root_runner = _read(ROOT / "the-orbit-game.ps1")
+    dispatcher = _read(ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1")
     launcher = _read(ROOT / "tools" / "runtime" / "run.ps1")
-    check('schema = "cde2.windows-host-binding.v2"' in root_runner, "host/runtime binding has a versioned canonical schema")
+    check('schema = "the_orbit_game.windows-host-binding.v2"' in root_runner, "host/runtime binding has a versioned canonical schema")
     check(
-        '$bindingDigest = Get-Cde2StringSha256 -Value ($binding | ConvertTo-Json -Depth 16 -Compress)' in root_runner,
+        '$bindingDigest = Get-TheOrbitGameStringSha256 -Value ($binding | ConvertTo-Json -Depth 16 -Compress)' in root_runner,
         "binding digest is derived from the complete canonical host binding",
     )
     check('$runtimeRoot = Join-Path $configurationRoot $RuntimeDigest' in root_runner, "runtime content digest is the first immutable address")
@@ -925,26 +935,26 @@ def test_windows_installation_is_double_addressed_and_integrity_checked() -> Non
     reuse_block = root_runner.split("if (Test-Path -LiteralPath $recordPath -PathType Leaf)", 1)[1].split("else {", 1)[0]
     check("$existing.runtimeDigest -ne $RuntimeDigest" in reuse_block, "installation reuse validates runtime digest")
     check("$existing.bindingDigest -ne $bindingDigest" in reuse_block, "installation reuse validates binding digest")
-    check("Assert-Cde2WindowsInstallationIntegrity -InstallationRoot $destination" in reuse_block, "installation reuse verifies all checksummed bytes")
+    check("Assert-TheOrbitGameWindowsInstallationIntegrity -InstallationRoot $destination" in reuse_block, "installation reuse verifies all checksummed bytes")
 
     for value in (
-        "function Assert-Cde2WindowsInstallationIntegrity",
+        "function Assert-TheOrbitGameWindowsInstallationIntegrity",
         'Join-Path $root "SHA256SUMS"',
         "checksum manifest contains an unsafe path",
         "unmanifested or missing files",
         "does not match SHA256SUMS",
     ):
         check(value in root_runner, f"source orchestrator integrity gate contains {value}")
-    check("Assert-Cde2InstallationChecksums -RecordPath $InstallationRecord" in launcher, "installed launcher verifies SHA256SUMS before reading its record")
+    check("Assert-TheOrbitGameInstallationChecksums -RecordPath $InstallationRecord" in launcher, "installed launcher verifies SHA256SUMS before reading its record")
     check("dispatcherSha256" in root_runner and "dispatcherSha256" in dispatcher, "current selection authenticates the stable dispatcher")
 
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-installed-integrity-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-installed-integrity-") as temporary:
         dispatcher_path, launcher_path, _record_path = _create_installed_runtime_fixture(Path(temporary))
         baseline = _run_powershell(dispatcher_path, "version")
         check(baseline.returncode == 0, "temporary double-addressed installation runs through dispatcher and launcher")
-        check("CDE2 installed runtime" in baseline.stdout, "installed version probe reaches the authenticated launcher")
+        check("The Orbit Game installed runtime" in baseline.stdout, "installed version probe reaches the authenticated launcher")
 
         launcher_path.write_text(_read(launcher_path) + "\n# contract tamper\n", encoding="utf-8")
         launcher_tamper = _run_powershell(dispatcher_path, "version")
@@ -961,17 +971,17 @@ def test_windows_installation_is_double_addressed_and_integrity_checked() -> Non
 
 
 def test_start_requires_live_wsl_build_verification() -> None:
-    runner = _read(ROOT / "cde2.ps1")
-    start_block = runner.split("function Invoke-Cde2Start", 1)[1].split("function Invoke-Cde2Stop", 1)[0]
+    runner = _read(ROOT / "the-orbit-game.ps1")
+    start_block = runner.split("function Invoke-TheOrbitGameStart", 1)[1].split("function Invoke-TheOrbitGameStop", 1)[0]
     check("Assert-OrchestratorBuildCurrent | Out-Null" in start_block, "start performs the full current-build assertion")
     check("SkipWslVerification" not in start_block, "start cannot bypass live WSL manifest/artifact verification")
-    assertion_block = runner.split("function Assert-OrchestratorBuildCurrent", 1)[1].split("function Invoke-Cde2Build", 1)[0]
+    assertion_block = runner.split("function Assert-OrchestratorBuildCurrent", 1)[1].split("function Invoke-TheOrbitGameBuild", 1)[0]
     check(
         'Invoke-WslDev -DevArguments @("verify-build", "--config", $Config)' in assertion_block,
         "current-build assertion delegates to the WSL content/artifact verifier",
     )
     digest_only, live_verification = assertion_block.split("if ($SkipWslVerification)", 1)[1].split("else", 1)
-    check("Get-Cde2RuntimeInputDigest" in digest_only and assertion_block.count("Get-Cde2RuntimeInputDigest") == 1,
+    check("Get-TheOrbitGameRuntimeInputDigest" in digest_only and assertion_block.count("Get-TheOrbitGameRuntimeInputDigest") == 1,
           "only the digest-only path requests a separate source scan")
     check('$verifiedRuntime -ne $runtimeDigest' in live_verification and
           '$runtimeInputDigest -ne $manifest.runtimeInputDigest' in live_verification,
@@ -980,18 +990,18 @@ def test_start_requires_live_wsl_build_verification() -> None:
 
 def test_operator_browser_failure_is_nonfatal_after_readiness() -> None:
     launcher = _read(ROOT / "tools/runtime/run.ps1")
-    browser, start = launcher.split("function Open-Cde2Operator", 1)[1].split("function Invoke-Cde2InstalledStart", 1)
+    browser, start = launcher.split("function Open-TheOrbitGameOperator", 1)[1].split("function Invoke-TheOrbitGameInstalledStart", 1)
     check(
-        start.index("$ready = $true") < start.index("if (-not $NoBrowser)") < start.index("Open-Cde2Operator -Url $operatorUrl"),
+        start.index("$ready = $true") < start.index("if (-not $NoBrowser)") < start.index("Open-TheOrbitGameOperator -Url $operatorUrl"),
         "only a ready interactive start requests the Operator URL",
     )
     check("Start-Process -FilePath $Url -Verb Open" in browser and "Write-Warning" in browser,
           "the launcher delegates the URL to the Windows shell and reports browser failures")
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-browser-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-browser-") as temporary:
         probe = Path(temporary) / "browser-probe.ps1"
-        probe.write_text("function Open-Cde2Operator" + browser + r'''
+        probe.write_text("function Open-TheOrbitGameOperator" + browser + r'''
 $ErrorActionPreference = "Stop"
 $url = "http://127.0.0.1:8787/#token=private"
 $log = Join-Path $PSScriptRoot "$PID.browser.log"
@@ -1002,13 +1012,13 @@ function Start-Process {
     if ($script:rejectUrl) { throw "No HTTP association" }
 }
 $script:rejectUrl = $false
-Open-Cde2Operator -Url $url -DiagnosticPath $log
+Open-TheOrbitGameOperator -Url $url -DiagnosticPath $log
 if (Test-Path -LiteralPath $log) { throw "Successful launch produced an error log" }
 $script:rejectUrl = $true
-Open-Cde2Operator -Url $url -DiagnosticPath $log
+Open-TheOrbitGameOperator -Url $url -DiagnosticPath $log
 $message = [IO.File]::ReadAllText($log)
 if ($message.Contains($url) -or -not $message.Contains("launcher is running")) { throw $message }
-Open-Cde2Operator -Url $url -DiagnosticPath (Join-Path $PSScriptRoot "missing/browser.log")
+Open-TheOrbitGameOperator -Url $url -DiagnosticPath (Join-Path $PSScriptRoot "missing/browser.log")
 Write-Output "BROWSER_FAILURE_RETURNED"
 ''', encoding="utf-8")
         for executable in _powershell_executables():
@@ -1018,14 +1028,14 @@ Write-Output "BROWSER_FAILURE_RETURNED"
 
 
 def test_state_root_reaches_installed_runtime_and_rejects_mounted_windows_state() -> None:
-    root_runner = _read(ROOT / "cde2.ps1")
-    dispatcher = _read(ROOT / "tools" / "runtime" / "cde2-runtime.ps1")
+    root_runner = _read(ROOT / "the-orbit-game.ps1")
+    dispatcher = _read(ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1")
     launcher = _read(ROOT / "tools" / "runtime" / "run.ps1")
     runtime = _read(ROOT / "tools" / "runtime" / "runtime.sh")
     check('[string]$StateRoot = ""' in root_runner, "root public entry accepts StateRoot")
-    check('$StateRoot = [string]$env:CDE2_WSL_STATE_ROOT' in root_runner, "root entry honors the StateRoot environment override")
-    start_block = root_runner.split("function Invoke-Cde2Start", 1)[1].split("function Invoke-Cde2Stop", 1)[0]
-    stop_block = root_runner.split("function Invoke-Cde2Stop", 1)[1].split("function Assert-PackageGitState", 1)[0]
+    check('$StateRoot = Get-TheOrbitGameOverride "WSL_STATE_ROOT"' in root_runner, "root entry honors the StateRoot environment override")
+    start_block = root_runner.split("function Invoke-TheOrbitGameStart", 1)[1].split("function Invoke-TheOrbitGameStop", 1)[0]
+    stop_block = root_runner.split("function Invoke-TheOrbitGameStop", 1)[1].split("function Assert-PackageGitState", 1)[0]
     check('$arguments += @("-StateRoot", $StateRoot)' in start_block, "start forwards StateRoot to the installed dispatcher")
     check('$arguments += @("-StateRoot", $StateRoot)' in stop_block, "stop forwards StateRoot to the installed dispatcher")
     check('[string]$StateRoot = ""' in dispatcher, "stable dispatcher accepts StateRoot")
@@ -1033,23 +1043,23 @@ def test_state_root_reaches_installed_runtime_and_rejects_mounted_windows_state(
     check('[string]$StateRoot = ""' in launcher, "versioned launcher accepts StateRoot")
     check('$StateRoot = [string]$record.wsl.stateRoot' in launcher, "launcher defaults StateRoot from the immutable binding record")
     check("$StateRoot.StartsWith('/mnt/', [StringComparison]::Ordinal)" in launcher, "launcher rejects state under Windows-mounted /mnt")
-    check("(ConvertTo-Cde2EncodedArgument $stateRoot)" in launcher, "launcher passes the selected StateRoot to runtime.sh losslessly")
+    check("(ConvertTo-TheOrbitGameEncodedArgument $stateRoot)" in launcher, "launcher passes the selected StateRoot to runtime.sh losslessly")
     check('$state_root == /mnt/*' in runtime, "runtime.sh independently rejects Windows-mounted state")
-    check('export CDE2_STATE_ROOT="$state_root"' in runtime, "runtime exports the validated mutable StateRoot")
+    check('export THE_ORBIT_GAME_STATE_ROOT="$state_root"' in runtime, "runtime exports the validated mutable StateRoot")
 
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-state-root-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-state-root-") as temporary:
         dispatcher_path, _launcher_path, _record_path = _create_installed_runtime_fixture(Path(temporary))
-        rejected = _run_powershell(dispatcher_path, "version", "-StateRoot", "/mnt/cde2-state")
+        rejected = _run_powershell(dispatcher_path, "version", "-StateRoot", "/mnt/the-orbit-game-state")
         detail = rejected.stdout + rejected.stderr
         check(rejected.returncode != 0, "installed dispatcher/launcher reject an explicit /mnt StateRoot")
         check("outside /mnt" in detail, "mounted-state rejection reports the native-filesystem requirement")
 
 
 def test_temp_and_ephemeris_roots_reach_the_installed_runtime() -> None:
-    root_runner = _read(ROOT / "cde2.ps1")
-    dispatcher = _read(ROOT / "tools" / "runtime" / "cde2-runtime.ps1")
+    root_runner = _read(ROOT / "the-orbit-game.ps1")
+    dispatcher = _read(ROOT / "tools" / "runtime" / "the-orbit-game-runtime.ps1")
     launcher = _read(ROOT / "tools" / "runtime" / "run.ps1")
     runtime = _read(ROOT / "tools" / "runtime" / "runtime.sh")
 
@@ -1057,18 +1067,18 @@ def test_temp_and_ephemeris_roots_reach_the_installed_runtime() -> None:
         check(f'[string]${parameter} = ""' in root_runner, f"root entry accepts {parameter}")
         check(f'[string]${parameter} = ""' in dispatcher, f"stable dispatcher accepts {parameter}")
         check(f'[string]${parameter} = ""' in launcher, f"versioned launcher accepts {parameter}")
-    check('$TempRoot = [string]$env:CDE2_TEMP_ROOT' in root_runner, "root entry honors CDE2_TEMP_ROOT")
-    check('$EphemerisRoot = [string]$env:CDE2_EPHEMERIS_ROOT' in root_runner, "root entry honors CDE2_EPHEMERIS_ROOT")
+    check('$TempRoot = Get-TheOrbitGameOverride "TEMP_ROOT"' in root_runner, "root entry honors THE_ORBIT_GAME_TEMP_ROOT")
+    check('$EphemerisRoot = Get-TheOrbitGameOverride "EPHEMERIS_ROOT"' in root_runner, "root entry honors THE_ORBIT_GAME_EPHEMERIS_ROOT")
     check('Join-Path $InstallRoot "temp"' in root_runner, "installed cache defaults below the external install root")
-    check('Join-Path $script:Cde2Root "third_party\\ephemeris"' in root_runner, "raw ephemeris defaults to the checkout third-party authority")
-    check('(ConvertTo-Cde2EncodedArgument $tempRootWsl)' in launcher, "launcher passes the translated temp root losslessly")
-    check('(ConvertTo-Cde2EncodedArgument $ephemerisRootWsl)' in launcher, "launcher passes the translated ephemeris root losslessly")
-    check('export CDE2_TEMP_ROOT="$temp_root"' in runtime, "runtime exports the disposable cache root")
-    check('export CDE2_EPHEMERIS_ROOT="$ephemeris_root"' in runtime, "runtime exports the upstream ephemeris root")
+    check('Join-Path $script:TheOrbitGameRoot "third_party\\ephemeris"' in root_runner, "raw ephemeris defaults to the checkout third-party authority")
+    check('(ConvertTo-TheOrbitGameEncodedArgument $tempRootWsl)' in launcher, "launcher passes the translated temp root losslessly")
+    check('(ConvertTo-TheOrbitGameEncodedArgument $ephemerisRootWsl)' in launcher, "launcher passes the translated ephemeris root losslessly")
+    check('export THE_ORBIT_GAME_TEMP_ROOT="$temp_root"' in runtime, "runtime exports the disposable cache root")
+    check('export THE_ORBIT_GAME_EPHEMERIS_ROOT="$ephemeris_root"' in runtime, "runtime exports the upstream ephemeris root")
 
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-ephemeris-roots-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-ephemeris-roots-") as temporary:
         base = Path(temporary)
         dispatcher_path, _launcher_path, _record_path = _create_installed_runtime_fixture(base)
         temp_root = base / "cache with spaces"
@@ -1094,14 +1104,14 @@ def test_jolt_build_uses_first_party_consumer_and_third_party_engine() -> None:
     for value in (
         'root / "third_party" / "jolt" / "Build"',
         'root / "src" / "native" / "jolt_consumer"',
-        'f"-DCDE2_JOLT_CONSUMER_ROOT={consumer_dir}"',
+        'f"-DTHE_ORBIT_GAME_JOLT_CONSUMER_ROOT={consumer_dir}"',
         '"-DTARGET_JOLT_CONSUMER=ON"',
         '"--target", "JoltConsumer"',
     ):
         check(value in driver, f"Jolt driver contains {value}")
     cmake = _read(ROOT / "third_party" / "jolt" / "Build" / "CMakeLists.txt")
     consumer_cmake = _read(ROOT / "src" / "native" / "jolt_consumer" / "JoltConsumer.cmake")
-    check("CDE2_JOLT_CONSUMER_ROOT" in cmake, "third-party CMake discovers the separated consumer root")
+    check("THE_ORBIT_GAME_JOLT_CONSUMER_ROOT" in cmake, "third-party CMake discovers the separated consumer root")
     check("CMAKE_CURRENT_LIST_DIR" in consumer_cmake, "consumer CMake anchors first-party sources to itself")
 
 
@@ -1135,13 +1145,13 @@ def test_package_contract_uses_new_source_layout_and_external_output() -> None:
     package = _read(ROOT / "tools" / "release" / "package_source.py")
     for value in (
         '"config/environments/conda-lock-linux-64.txt"', '"tools/release/env.sh"',
-        '"examples/inputs/many_body_100.bin"', '"src/cde2/__init__.py"',
+        '"examples/inputs/many_body_100.bin"', '"src/the_orbit_game/__init__.py"',
         '"src/frontend/package-lock.json"', '"src/native/jolt_consumer/JoltConsumer.cpp"',
         '"third_party/rebound/LICENSE"', '"third_party/reboundx/LICENSE"',
         '"third_party/jolt/LICENSE"',
     ):
         check(value in package, f"release requires new layout path {value}")
-    check('root.parent / "cde2_runtime" / "packages"' in package, "source release defaults outside checkout")
+    check('root.parent / "The Orbit Game Runtime" / "packages"' in package, "source release defaults outside checkout")
     check("git archive" in package.lower() and "require_release_identity" in package, "formal package uses the exact tagged commit")
     check("static consistency" not in package.lower() and "UpdateStatic" not in package, "release has no tracked static workflow")
     check("third_party" not in package_source.ROOT_EXCLUDED_NAMES, "tracked third-party source is included")
@@ -1150,15 +1160,15 @@ def test_package_contract_uses_new_source_layout_and_external_output() -> None:
 
 
 def test_root_generic_capture_preserves_exit_codes_across_powershell_hosts() -> None:
-    runner = _read(ROOT / "cde2.ps1")
+    runner = _read(ROOT / "the-orbit-game.ps1")
     installed = _read(ROOT / "tools/runtime/run.ps1")
     for value in ("$process.Handle", "$process.WaitForExit()", "$null -eq $exitCode", "$process.Dispose()"):
         check(value in installed, f"installed launcher preserves child exit status with {value}")
     check(installed.index("$process.Handle") < installed.index("$process.WaitForExit()"),
           "installed launcher retains the child handle before waiting")
-    native_argument_source = "function ConvertTo-Cde2ProcessArgument" + runner.split("function ConvertTo-Cde2ProcessArgument", 1)[1].split("function Read-Cde2SharedLog", 1)[0]
-    child_arguments_source = "function Get-ChildPowerShellArguments" + runner.split("function Get-ChildPowerShellArguments", 1)[1].split("function Invoke-Cde2PowerShellFile", 1)[0]
-    capture_source = "function Invoke-Cde2PowerShellFile" + runner.split("function Invoke-Cde2PowerShellFile", 1)[1].split("function Get-WslRunnerArguments", 1)[0]
+    native_argument_source = "function ConvertTo-TheOrbitGameProcessArgument" + runner.split("function ConvertTo-TheOrbitGameProcessArgument", 1)[1].split("function Read-TheOrbitGameSharedLog", 1)[0]
+    child_arguments_source = "function Get-ChildPowerShellArguments" + runner.split("function Get-ChildPowerShellArguments", 1)[1].split("function Invoke-TheOrbitGamePowerShellFile", 1)[0]
+    capture_source = "function Invoke-TheOrbitGamePowerShellFile" + runner.split("function Invoke-TheOrbitGamePowerShellFile", 1)[1].split("function Get-WslRunnerArguments", 1)[0]
     for value in (
         "-RedirectStandardOutput $stdoutPath", "-RedirectStandardError $stderrPath",
         "$process.Handle", "$process.WaitForExit()", "$process.HasExited",
@@ -1172,7 +1182,7 @@ def test_root_generic_capture_preserves_exit_codes_across_powershell_hosts() -> 
 
     if _powershell_executable() is None:
         return
-    with tempfile.TemporaryDirectory(prefix="cde2-root-generic-capture-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-root-generic-capture-") as temporary:
         root = Path(temporary)
         child = root / "capture-child.ps1"
         child.write_text(
@@ -1191,12 +1201,12 @@ def test_root_generic_capture_preserves_exit_codes_across_powershell_hosts() -> 
             "Set-StrictMode -Version 3.0\n"
             "$ErrorActionPreference = 'Stop'\n"
             "$script:PowerShellExe = (Get-Process -Id $PID -ErrorAction Stop).Path\n"
-            "$script:LocalCde2Root = Join-Path $ProbeRoot 'CDE2'\n"
+            "$script:LocalTheOrbitGameRoot = Join-Path $ProbeRoot 'The Orbit Game'\n"
             + native_argument_source
             + child_arguments_source
             + capture_source
             + r'''
-$success = @(Invoke-Cde2PowerShellFile -ScriptPath $ChildScript -Arguments @("0") -Capture)
+$success = @(Invoke-TheOrbitGamePowerShellFile -ScriptPath $ChildScript -Arguments @("0") -Capture)
 foreach ($expected in @("GENERIC_STDOUT_0", "GENERIC_STDERR_0")) {
     if ($success -notcontains $expected) {
         throw "Successful capture did not return '$expected'."
@@ -1204,7 +1214,7 @@ foreach ($expected in @("GENERIC_STDOUT_0", "GENERIC_STDERR_0")) {
 }
 $failed = $false
 try {
-    Invoke-Cde2PowerShellFile -ScriptPath $ChildScript -Arguments @("7") -Capture | Out-Null
+    Invoke-TheOrbitGamePowerShellFile -ScriptPath $ChildScript -Arguments @("7") -Capture | Out-Null
 }
 catch {
     $failed = $true
@@ -1213,7 +1223,7 @@ catch {
     }
 }
 if (-not $failed) { throw "Non-zero capture unexpectedly succeeded." }
-$captureRoot = Join-Path $script:LocalCde2Root "temp\process-capture"
+$captureRoot = Join-Path $script:LocalTheOrbitGameRoot "temp\process-capture"
 if ((Test-Path -LiteralPath $captureRoot) -and @(Get-ChildItem -LiteralPath $captureRoot -File).Count -ne 0) {
     throw "Generic capture files were not cleaned precisely."
 }
@@ -1247,7 +1257,7 @@ def test_native_maneuver_acceptance_is_required_without_windows_solver() -> None
     expected = {ROOT / "tests/unit/test_native_maneuvers.py", ROOT / "tests/integration/test_maneuver_runtime.py"}
     check(expected <= set(dev._first_party_pytest_files(ROOT)), "full tests require native numerical and TCP maneuver acceptance")
     check(all(path.is_file() for path in expected), "native maneuver acceptance files must be present")
-    root_runner = (ROOT / "cde2.ps1").read_text(encoding="utf-8")
+    root_runner = (ROOT / "the-orbit-game.ps1").read_text(encoding="utf-8")
     installed_runner = (ROOT / "tools/runtime/run.ps1").read_text(encoding="utf-8")
     check("gmat" not in (root_runner + installed_runner).casefold(), "build/start/test/package have no external solver dependency")
     check(not (ROOT / "config/environments/conda-lock-win-64.txt").exists(), "native maneuvers do not require Windows Python")
@@ -1256,7 +1266,7 @@ def test_native_maneuver_acceptance_is_required_without_windows_solver() -> None
 
 def main() -> None:
     print("=" * 72)
-    print("CDE2 build/runtime configuration contracts")
+    print("The Orbit Game build/runtime configuration contracts")
     print("=" * 72)
     tests = (
         test_root_has_one_public_entry_and_no_tracked_static_output,

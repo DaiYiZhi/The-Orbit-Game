@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.spice.body_constants.v1",
+  "schema": "the_orbit_game.spice.body_constants.v1",
   "source_note": "Masses and mean radii are local runtime constants. Positions and velocities come from the selected SPICE SPK kernel.",
   "bodies": [
     {

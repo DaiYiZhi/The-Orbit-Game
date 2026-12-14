@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 
 from orbital_p0 import fixture
-from cde2.maneuvers.preview import calculate
+from the_orbit_game.maneuvers.preview import calculate
 
 
 def main():
@@ -20,8 +20,8 @@ def main():
     parser.add_argument("--horizon", type=float, default=3600)
     parser.add_argument("--samples", type=int, default=256)
     args = parser.parse_args()
-    os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
     spec = {"id": "adopted-earth-profile", "sources": 1, "crafts": 1,
             "horizon_s": args.horizon, "samples": args.samples, "epoch_s": 0}
     with tempfile.TemporaryDirectory(prefix="p0-profile-") as folder:

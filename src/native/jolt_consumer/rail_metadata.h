@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
@@ -13,7 +14,18 @@
 
 // Strict bounded JSON for the physical v2 header. Legacy wire parsing remains
 // separate. Reject duplicate keys, malformed numbers and ambiguous structure.
-namespace cde2_rail {
+namespace the_orbit_game_rail {
+// Both generations use eight bytes. Never infer the interpolation policy from the suffix alone.
+inline bool matches_magic(const void* data, bool hermite) {
+    return std::memcmp(data, hermite ? "TOG_TRK2" : "TOG_TRK1", 8) == 0 ||
+           std::memcmp(data, hermite ? "CDE2TRK2" : "CDE2TRK1", 8) == 0;
+}
+
+inline bool matches_schema(const std::string& schema, bool hermite) {
+    return schema == (hermite ? "the_orbit_game.trajectory_rails.v2" : "the_orbit_game.trajectory_rails.v1") ||
+           schema == (hermite ? "cde2.trajectory_rails.v2" : "cde2.trajectory_rails.v1");
+}
+
 struct Json {
     char kind = 'n';
     double number = 0;
@@ -152,7 +164,7 @@ struct Metadata {
         };
         frames=count("frame_count"); bodies=count("body_count");
         dt=json.at("sample_dt_seconds").numeric(); start=json.at("t_start_seconds").numeric(); end=json.at("t_end_seconds").numeric();
-        if(json.at("schema").string()!="cde2.trajectory_rails.v2" || json.at("version").numeric()!=2 ||
+        if(!matches_schema(json.at("schema").string(), true) || json.at("version").numeric()!=2 ||
            json.at("interpolation").string()!="hermite-v1" || !geometry(frames,dt,start,end) ||
            json.at("duration_seconds").numeric()!=end-start) throw std::invalid_argument("Invalid Hermite Rail policy or coverage");
         const auto& units=json.at("units"); const auto& position=units.at("position").string();

@@ -11,9 +11,9 @@
 安装精确的测试 wheel lock，然后完成常规 Release doctor/build/test。
 
 ```powershell
-.\cde2.ps1 test -Config Release -OrbitalValidation Standard
-.\cde2.ps1 test -Config Release -OrbitalValidation Nightly
-.\cde2.ps1 test -Config Release -OrbitalValidation Nightly -ValidationBudgetMinutes 240
+.\the-orbit-game.ps1 test -Config Release -OrbitalValidation Standard
+.\the-orbit-game.ps1 test -Config Release -OrbitalValidation Nightly
+.\the-orbit-game.ps1 test -Config Release -OrbitalValidation Nightly -ValidationBudgetMinutes 240
 ```
 
 Standard 扩展预算默认 30 分钟，Nightly 默认 360 分钟；自定义预算至多 480
@@ -84,7 +84,7 @@ Taylor 方法，128/192 bit 两档；力与分段插值由测试参考独立表�
 明确的 adopted Rail 或 kernel 时记录原因并保持不完整；不下载、不生成替代
 数据、不更新 Operator 配置或正式采用目录。实际 linear 与候选 Hermite 的精度
 证据分别归属。简化动力学与 JPL 物理模型的差别不是同模型数值误差。
-旧 CDE2TRK1 若省略 `units.time`，仅按已有 `*_seconds` 格式合同确认秒并记录
+旧 TOG_TRK1 若省略 `units.time`，仅按已有 `*_seconds` 格式合同确认秒并记录
 来源；显式错误单位仍拒绝。密集轨迹读取遵守 native 每次 262144 个体×时间行
 的上限，分块消费全部查询，不改变传播窗口或丢弃探针。
 
@@ -123,7 +123,7 @@ RSS、文件描述符、队列、缓存与子进程指标。缺失的指标不�
 ### 实况网关
 
 [`live_runtime` 场景](../tools/benchmarks/orbital_validation_load.py)在
-`127.0.0.1` 临时端口启动独立的 REBOUND 数据流和 `cde2.gateway`。数据流使用
+`127.0.0.1` 临时端口启动独立的 REBOUND 数据流和 `the_orbit_game.gateway`。数据流使用
 可靠 TCP 传输，验证客户端连接网关的 `/ws`。它不占用正在运行的 Operator
 或共享实况端口，也不启动 Godot 或 Jolt。
 

@@ -2,7 +2,7 @@
 
 #include "orbit_plan.h"
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 class AdaptiveTrail;
 SimError propagate_orbit(const SimConfig&, const GravityField&, const OrbitInput&, double t0, double end,
@@ -30,4 +30,4 @@ private:
     std::vector<WorkerScratch> workers_;
 };
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

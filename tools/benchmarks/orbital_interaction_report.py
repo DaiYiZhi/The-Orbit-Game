@@ -117,7 +117,7 @@ def analyze(report):
 def heap_summary(path):
     # Import only for heap analysis; normal report summaries need no NumPy tables.
     from orbital_heap_snapshot import summarize
-    with tempfile.TemporaryDirectory(prefix='cde2-heap-') as scratch:
+    with tempfile.TemporaryDirectory(prefix='the-orbit-game-heap-') as scratch:
         return summarize(path, Path(scratch))
 
 def main():

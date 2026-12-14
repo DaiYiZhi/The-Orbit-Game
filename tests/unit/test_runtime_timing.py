@@ -7,9 +7,9 @@ import socket
 import time
 import json
 
-from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
-from cde2.gateway.server import LiveServer
-from cde2.runtime.timing import (
+from the_orbit_game.gateway.feed import StreamCommandChannel, dispatch_packet
+from the_orbit_game.gateway.server import LiveServer
+from the_orbit_game.runtime.timing import (
     RealtimePacer,
     RuntimeControlServer,
     RuntimeTimingState,

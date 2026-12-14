@@ -21,7 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = {
-    "schema": "cde2.long-horizon-l1-profile.v1", "horizon_s": 2592000, "samples": 8192,
+    "schema": "the_orbit_game.long-horizon-l1-profile.v1", "horizon_s": 2592000, "samples": 8192,
     "start_s": 0, "scene_end_s": 31536000, "ship": "l1_ship", "reference": "earth",
     "radius_m": 7000000, "dry_mass_kg": 850, "fuel_mass_kg": 100,
     "future_max_points": 24000, "request_deadline_s": 30, "poll_interval_s": .005,
@@ -40,10 +40,10 @@ def write_json(path, value):
 
 def setup(installation, scratch):
     sys.path.insert(0, str(Path(installation)/"python"))
-    os.environ.update(CDE2_FLIGHT_BACKEND="native",
-                      CDE2_FLIGHT_CORE=str(Path(installation)/"python/cde2/maneuvers/libcde2_flight_core.so"),
-                      CDE2_DATA_ROOT=str(Path(scratch)/"data"), CDE2_TEMP_ROOT=str(Path(scratch)/"temp"),
-                      CDE2_PREDICTION_RAIL_CACHE="0", CDE2_RAIL_GROUPING="single-v1")
+    os.environ.update(THE_ORBIT_GAME_FLIGHT_BACKEND="native",
+                      THE_ORBIT_GAME_FLIGHT_CORE=str(Path(installation)/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so"),
+                      THE_ORBIT_GAME_DATA_ROOT=str(Path(scratch)/"data"), THE_ORBIT_GAME_TEMP_ROOT=str(Path(scratch)/"temp"),
+                      THE_ORBIT_GAME_PREDICTION_RAIL_CACHE="0", THE_ORBIT_GAME_RAIL_GROUPING="single-v1")
 
 
 class PreviewSummary:
@@ -98,7 +98,7 @@ def future_summary(payload, expected_ids, samples, start, end):
     if len(payload) < 16:
         raise ValueError("truncated future prefix")
     magic, header_size, offset = struct.unpack_from("<8sII", payload)
-    row = {b"CDE2FT1\0": struct.Struct("<4d"), b"CDE2FT2\0": struct.Struct("<7d")}.get(magic)
+    row = {b"TOG_FT1\0": struct.Struct("<4d"), b"TOG_FT2\0": struct.Struct("<7d")}.get(magic)
     if row is None or not 0 < header_size <= 4*1024**2 or offset < 16+header_size or offset > len(payload):
         raise ValueError("invalid future header")
     header = json.loads(payload[16:16+header_size])
@@ -131,12 +131,12 @@ def future_summary(payload, expected_ids, samples, start, end):
 
 def observed_child(connection, snapshot=None, request=None):
     """Spawn target wraps installed functions; does not edit the installation."""
-    from cde2.maneuvers import preview
-    from cde2.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers import preview
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
     original_calculate, original_restore = preview.calculate, preview.restore
     original_advance = FlightDynamics.advance_to_boundary
     state = {"flight": None, "calls": 0, "rows": 0, "bytes": 0, "overhead_ms": 0., "last_emit": 0.}
-    log = open(os.environ["CDE2_LONG_HORIZON_PROBE"], "x", buffering=1)
+    log = open(os.environ["THE_ORBIT_GAME_LONG_HORIZON_PROBE"], "x", buffering=1)
 
     def record(kind, **values):
         mark = time.perf_counter()
@@ -195,11 +195,11 @@ def observed_child(connection, snapshot=None, request=None):
 
 
 def freeze(config):
-    from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
-    from cde2.streams.rails import RailTable, parse_args, rail_snapshot, source_gravity_constant
-    from cde2.maneuvers.service import ManeuverService
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.preview import FrozenSnapshot
+    from the_orbit_game.streams.rail_dynamics import RailDrivenReboundRuntime
+    from the_orbit_game.streams.rails import RailTable, parse_args, rail_snapshot, source_gravity_constant
+    from the_orbit_game.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.preview import FrozenSnapshot
     table = RailTable(Path(config["rail"]))
     try:
         if table.descriptor.to_dict()["sha256"] != config["rail_sha256"] or table.interpolation != "hermite-v1":
@@ -236,10 +236,10 @@ def freeze(config):
 def case(config, mode):
     folder = Path(config["output"])/mode
     setup(config["installation"], folder)
-    os.environ["CDE2_LONG_HORIZON_PROBE"] = str(folder/"worker.jsonl")
-    from cde2.maneuvers import preview
-    from cde2.maneuvers.service import ManeuverService
-    from cde2.maneuvers.future import ManeuverFuture
+    os.environ["THE_ORBIT_GAME_LONG_HORIZON_PROBE"] = str(folder/"worker.jsonl")
+    from the_orbit_game.maneuvers import preview
+    from the_orbit_game.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.future import ManeuverFuture
     fixture = json.loads((Path(config["output"])/"fixture.json").read_text())
     frozen = preview.FrozenSnapshot((Path(config["output"])/"snapshot.bin").read_bytes(), fixture["snapshot_id"])
     flight, table = preview.restore(frozen.restore())
@@ -257,7 +257,7 @@ def case(config, mode):
     worker_pid = None
     try:
         if mode == "preview":
-            plan = {"schema": "cde2.maneuver-plan.v1", "id": "l1-plan", "name": "L1 coast", "revision": 1,
+            plan = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "l1-plan", "name": "L1 coast", "revision": 1,
                     "body_id": PROFILE["ship"], "scene_frame": fixture["frame"], "segments": [
                         {"id": "l1-zero", "kind": "impulse", "start_s": 0, "duration_s": 0, "delta_v_m_s": 0,
                          "isp_s": 300, "direction": {"mode": "vector", "frame": "inertial", "vector": [1, 0, 0]}}]}
@@ -265,7 +265,7 @@ def case(config, mode):
                        "body_id": PROFILE["ship"], "plan": plan, "effective_time_s": 0,
                        "horizon_s": PROFILE["horizon_s"], "samples": PROFILE["samples"], "purpose": "confirm",
                        "edit_revision": 1, "reference_body_id": "earth", "view_reference_body_id": "earth",
-                       "progress_protocol": "cde2.prediction-chunks.v1"}
+                       "progress_protocol": "the_orbit_game.prediction-chunks.v1"}
             write_json(folder/"request.json", command)
             ack = service.handle(command, 0)
             if not ack.get("queued"):

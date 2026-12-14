@@ -3,10 +3,10 @@ import time
 
 import pytest
 
-from cde2.maneuvers.delivery import SCHEMA, MANIFEST_SCHEMA
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.preview import restore
-from cde2.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.delivery import SCHEMA, MANIFEST_SCHEMA
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.preview import restore
+from the_orbit_game.maneuvers.service import ManeuverService
 from tests.unit.test_native_maneuvers import definition, flight
 from tests.unit.test_orbital_p2 import StubJob
 

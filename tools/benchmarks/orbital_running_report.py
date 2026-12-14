@@ -81,7 +81,7 @@ def summarize(root):
              and browser['helper_exit']['code'] == 0 and not browser.get('failure')
              and len(ordinary) == 7 and len(native) >= 17900)
     return {
-        'schema': 'cde2.running-sentinel.summary.v1', 'valid_completed_formal': valid,
+        'schema': 'the_orbit_game.running-sentinel.summary.v1', 'valid_completed_formal': valid,
         'installation': registration['installation'], 'elapsed_wall_s': end-begin,
         'simulation_advance_s': browser['end']['snapshot_time']-start['sim_time'],
         'scope': registration['scope'], 'budgets': registration['budgets'],

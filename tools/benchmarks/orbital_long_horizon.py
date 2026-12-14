@@ -1,6 +1,6 @@
 """Bounded prerequisites for month-scale trajectories, via managed WSL.
 
-The circle is an independent analytic display model, not a CDE2 integration or
+The circle is an independent analytic display model, not The Orbit Game integration or
 browser measurement. Production reads validate the immutable install and Rail;
 the future admission probe calls the real selector with a recording worker and
 never creates a prediction process. Nothing changes the active configuration.
@@ -104,7 +104,7 @@ def coverage(start, horizon, rail_start, rail_end, scene_end, wall, scale):
 
 def admission_probe(body_ids, units, samples, horizon, budget, priority_ids):
     """Exercise installed ManeuverFuture.request admission, without physics."""
-    from cde2.maneuvers.future import ManeuverFuture
+    from the_orbit_game.maneuvers.future import ManeuverFuture
 
     class Recorder:
         closed = False
@@ -137,7 +137,7 @@ def admission_probe(body_ids, units, samples, horizon, budget, priority_ids):
 def run(args):
     from orbital_p1 import verify_installation
     profile = json.loads(args.profile.read_text(encoding="utf-8"))
-    if profile.get("schema") != "cde2.long-horizon-preflight-profile.v1":
+    if profile.get("schema") != "the_orbit_game.long-horizon-preflight-profile.v1":
         raise ValueError("unsupported profile")
     # Validate all analytic inputs before touching the production inputs.
     quality = [{"orbit_id": orbit["id"], **circle_quality(
@@ -147,10 +147,10 @@ def run(args):
         for orbit in profile["orbits"] for horizon in profile["horizons_s"]]
     identity = verify_installation(args.installation)
     sys.path.insert(0, str(Path(identity["path"])/"python"))
-    from cde2.streams.rail_table import RailTable
-    from cde2.maneuvers.model import Units
-    import cde2.maneuvers.future as future_module
-    import cde2.streams.rail_table as rail_module
+    from the_orbit_game.streams.rail_table import RailTable
+    from the_orbit_game.maneuvers.model import Units
+    import the_orbit_game.maneuvers.future as future_module
+    import the_orbit_game.streams.rail_table as rail_module
     for module in (future_module, rail_module):
         if not Path(module.__file__).resolve().is_relative_to(Path(identity["path"]).resolve()):
             raise ValueError("preflight imported an unverified product module")
@@ -194,7 +194,7 @@ def run(args):
     needed = math.ceil((mixed["short_samples"]-1)*mixed["long_horizon_s"]/mixed["short_horizon_s"]+1)
     effective = min(needed, profile["limits"]["request_samples"])
     dt = mixed["long_horizon_s"]/(effective-1)
-    report = {"schema": "cde2.long-horizon-preflight.v1", "status": "prerequisites_recorded",
+    report = {"schema": "the_orbit_game.long-horizon-preflight.v1", "status": "prerequisites_recorded",
               "performance_measured": False, "production_display_quality_measured": False,
               "profile_sha256": digest(args.profile), "tool_sha256": digest(__file__),
               "installation": identity, "rail": {"path": str(args.rail.resolve()), **descriptor},

@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from cde2.runtime.timing import send_control_command
+from the_orbit_game.runtime.timing import send_control_command
 from tests.integration.test_maneuver_runtime import streamer
 from tests.native.test_e2e_tcp import collision_begin_events, consumer_path, unused_loopback_port
 
@@ -22,7 +22,7 @@ def test_spawned_ship_contacts_only_after_confirmed_maneuver(tmp_path, commit, f
     # The second starting body crosses the target during the seek to t=10.
     scene = tmp_path / "scene.json"
     scene.write_text(json.dumps({
-        "schema": "cde2.physical-scene.v1", "frame": "simulation_inertial", "G": 0,
+        "schema": "the_orbit_game.physical-scene.v1", "frame": "simulation_inertial", "G": 0,
         "units": {"position": "cm", "velocity": "cm/s", "mass": "kg", "time": "s"},
         "bodies": [{"body_id": "target", "position": [825, 0, 0], "velocity": [0, 0, 0],
                     "radius": 30, "mass_kg": 0},
@@ -55,7 +55,7 @@ def test_spawned_ship_contacts_only_after_confirmed_maneuver(tmp_path, commit, f
                     send(name, request_id=key, stream_instance_id=instance, body_id="ship", **fields)
                     return receive(lambda p: p.get("request_id") == key and not p.get("queued") and not p.get("progress"))
 
-                plan = {"schema": "cde2.maneuver-plan.v1", "id": "crossing", "revision": 1,
+                plan = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "crossing", "revision": 1,
                         "body_id": "ship", "scene_frame": "simulation_inertial", "segments": [
                             {"id": "turn", "kind": "impulse", "start_s": 0, "duration_s": 0,
                              "isp_s": 300, "delta_v_m_s": 1, "direction": {"mode": "vector", "vector": [0, -1, 0]}}]}

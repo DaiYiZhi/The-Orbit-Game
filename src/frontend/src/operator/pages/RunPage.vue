@@ -12,8 +12,8 @@
         </g>
       </svg>
       <div class="launch-copy">
-        <p class="op-eyebrow">CDE2 &nbsp; / &nbsp; GODOT</p>
-        <h1>轨道飞行</h1>
+        <p class="op-eyebrow">轨道飞行 &nbsp; / &nbsp; GODOT</p>
+        <h1>The Orbit Game</h1>
         <p>打开飞行窗口，从月轨近距教学开始，或进入百船自由模拟。本机飞行可独立运行。</p>
         <div class="launch-actions">
           <button class="op-button op-button--primary" :disabled="!runtime.canExecute('workflow.startFlight') || busy || active"
@@ -69,10 +69,10 @@ const ready = computed(() => {
 <style scoped>
 .launch { width: min(1080px, 100%); padding-top: clamp(16px, 7vh, 86px); }
 .launch-tools > div { border-radius: var(--op-radius); border: 1px solid var(--op-line); background: var(--op-surface); min-width: 0; }
-.launch-hero { position: relative; overflow: hidden; padding: clamp(22px, 5vw, 64px); background: radial-gradient(ellipse at right, var(--cde-accent-soft), transparent 68%), var(--glass-tint-strong); }
+.launch-hero { position: relative; overflow: hidden; padding: clamp(22px, 5vw, 64px); background: radial-gradient(ellipse at right, var(--tog-accent-soft), transparent 68%), var(--glass-tint-strong); }
 .launch-hero svg { position: absolute; width: 52%; height: 100%; right: -2%; top: 0; color: var(--op-accent-strong); }
 .launch-copy { max-width: min(440px, 54%); position: relative; }
-.launch h1 { font-size: clamp(32px, 4vw, 54px); margin: 10px 0; letter-spacing: .06em; }
+.launch h1 { font-size: clamp(26px, 4.3vw, 52px); margin: 10px 0; letter-spacing: -.025em; line-height: 1.15; text-wrap: balance; }
 .launch h2 { font-size: 16px; margin: 0; }
 .launch p:not(.op-eyebrow) { color: var(--op-muted); line-height: 1.8; margin: 8px 0 16px; }
 .launch-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }

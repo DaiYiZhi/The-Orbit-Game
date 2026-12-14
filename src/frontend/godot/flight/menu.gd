@@ -25,8 +25,8 @@ var _animation_time := 0.
 
 
 func load_scenes() -> Array:
-	var raw := OS.get_environment("CDE2_FLIGHT_SCENES")
-	var path := OS.get_environment("CDE2_FLIGHT_CATALOG_FILE")
+	var raw := OS.get_environment("THE_ORBIT_GAME_FLIGHT_SCENES")
+	var path := OS.get_environment("THE_ORBIT_GAME_FLIGHT_CATALOG_FILE")
 	if raw.is_empty() and not path.is_empty():
 		var file := FileAccess.open(path,FileAccess.READ)
 		if file:
@@ -36,7 +36,7 @@ func load_scenes() -> Array:
 		if levels is Array and not levels.is_empty():
 			return levels
 	# The offline tutorial uses the same reviewed data as the launcher.
-	var root := OS.get_environment("CDE2_EXAMPLES_ROOT")
+	var root := OS.get_environment("THE_ORBIT_GAME_EXAMPLES_ROOT")
 	if not root.is_empty():
 		var file := FileAccess.open(root.path_join("levels/tutorial.json"),FileAccess.READ)
 		if file:
@@ -56,7 +56,7 @@ func lookup(id: String) -> Dictionary:
 func setup(parent) -> void:
 	ui = parent
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	custom_path = OS.get_environment("CDE2_FLIGHT_MENU_FILE")
+	custom_path = OS.get_environment("THE_ORBIT_GAME_FLIGHT_MENU_FILE")
 	_parser.compile("\\{([a-z_]+)\\}")
 	catalog = load_scenes()
 	ui.transparency_changed.connect(update_glass)
@@ -78,7 +78,7 @@ func reload_menu() -> void:
 
 
 func builtin() -> String:
-	return JSON.stringify({"schema":"cde2.flight-menu.v1"},"  ")
+	return JSON.stringify({"schema":"the_orbit_game.flight-menu.v1"},"  ")
 
 
 func warn(message: String) -> void:
@@ -153,7 +153,7 @@ func apply_json(raw: String) -> String:
 		if scenes[i].id==preferred:
 			selected = i
 	prototype.hide()
-	_warning = OS.get_environment("CDE2_FLIGHT_LEVEL_ERRORS").strip_edges()
+	_warning = OS.get_environment("THE_ORBIT_GAME_FLIGHT_LEVEL_ERRORS").strip_edges()
 	config.items.Warning.tooltip_text = _warning
 	update_glass(ui.reduced_transparency)
 	choose(selected)

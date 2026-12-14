@@ -6,17 +6,17 @@
 > 1. 仅面向 `sim_core` 预测链路与 Web Dashboard；**不触碰 `src/frontend/godot/`**，保持旧 `rebound` / `rails` 流的 `CDE2FT1` 完全向后兼容。
 > 2. 保持 `sim_core` C ABI v1 现有函数与结构体布局不变（新能力以新增入口函数/结构体扩展，`cde2_sim_abi_version()` 仍为 `1`）。
 > 3. 所有内部物理计算严格使用 SI（m, s, kg, N）与 FP64；前端仅在完成相对参考系与聚焦点 FP64 减法后才写入 `Float32Array`。
-> 4. 遵守 `AGENTS.md`：不在仓库根目录留构建产物或缓存；每阶段完成后从 Windows 源根目录 `D:\Code\cde2_web` 跑完 `.\cde2.ps1 build -Config Release`、`.\cde2.ps1 doctor`、`.\cde2.ps1 test -Config Release`（以及 C++ ASan+UBSan / TSan）。
+> 4. 遵守 `AGENTS.md`：不在仓库根目录留构建产物或缓存；每阶段完成后从 Windows 源根目录 `D:\Code\cde2_web` 跑完 `.\the-orbit-game.ps1 build -Config Release`、`.\the-orbit-game.ps1 doctor`、`.\the-orbit-game.ps1 test -Config Release`（以及 C++ ASan+UBSan / TSan）。
 
 ---
 
 ## 0. 根因总结（现状代码锚点）
 
-1. **统一等时间网格**：[src/cde2/sim_core/session.py](../src/cde2/sim_core/session.py) 的 `future_frame()` 使用单一 `np.linspace(t0, t0 + horizon, samples)` 给所有天体均匀采样。高离心率轨道近心点角速度是远心点的 $\left(\frac{1+e}{1-e}\right)^2$ 倍（$e=0.9$ 为 361 倍），短周期轨道在大 `horizon` 下每圈只有寥寥数点，必然成折线。
+1. **统一等时间网格**：[src/the_orbit_game/sim_core/session.py](../src/the_orbit_game/sim_core/session.py) 的 `future_frame()` 使用单一 `np.linspace(t0, t0 + horizon, samples)` 给所有天体均匀采样。高离心率轨道近心点角速度是远心点的 $\left(\frac{1+e}{1-e}\right)^2$ 倍（$e=0.9$ 为 361 倍），短周期轨道在大 `horizon` 下每圈只有寥寥数点，必然成折线。
 2. **已有可复用底座**：
    - C++ [src/native/sim_core/src/orbit_step.cpp](../src/native/sim_core/src/orbit_step.cpp) 已具备 DOPRI54 / DOP853 自适应积分与 DOP853 7 阶 Dense Output。
-   - 线协议 `CDE2FT1`（[src/cde2/runtime/future_wire.py](../src/cde2/runtime/future_wire.py)）的 `encode_future_trails_arrays()` 已按天体独立存储 `(offset, count)` 和 `[t, x, y, z]`，天然支持不同天体拥有不同点数与非均匀时间戳。
-   - 前端 Worker [src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts) 的 `createFutureFrameTransform()` + `futurePointForTrailAt()` 已支持对参考天体按时间戳二分对齐。
+   - 线协议 `CDE2FT1`（[src/the_orbit_game/runtime/future_wire.py](../src/the_orbit_game/runtime/future_wire.py)）的 `encode_future_trails_arrays()` 已按天体独立存储 `(offset, count)` 和 `[t, x, y, z]`，天然支持不同天体拥有不同点数与非均匀时间戳。
+   - 前端 Worker [src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts) 的 `createFutureFrameTransform()` + `futurePointForTrailAt()` 已支持对参考天体按时间戳二分对齐。
 3. **前端两处隐性劣化**：
    - `sampleWindow()` 按固定下标 `stride` 二次抽稀，会破坏后端按曲率加密的非均匀采样点。
    - `interpolateFuturePoint()` 当前是线性插值；当参考天体（如公转中的地球/月球）点稀疏而目标船近心点高频采样时，参考天体的线性折线会叠加到相对轨迹上造成微折角。
@@ -112,8 +112,8 @@ $$\Phi \mathrel{+}= \Delta\theta_r$$
 
 ### 3.1 C++ `sim_core` 接口与实现
 涉及文件：
-- [src/native/sim_core/include/cde2_sim/abi.h](../src/native/sim_core/include/cde2_sim/abi.h)
-- [src/native/sim_core/include/cde2_sim/world.h](../src/native/sim_core/include/cde2_sim/world.h)
+- [src/native/sim_core/include/the_orbit_game_sim/abi.h](../src/native/sim_core/include/the_orbit_game_sim/abi.h)
+- [src/native/sim_core/include/the_orbit_game_sim/world.h](../src/native/sim_core/include/the_orbit_game_sim/world.h)
 - [src/native/sim_core/src/orbit_step.h](../src/native/sim_core/src/orbit_step.h)
 - [src/native/sim_core/src/orbit_step.cpp](../src/native/sim_core/src/orbit_step.cpp)
 - [src/native/sim_core/src/integrator.cpp](../src/native/sim_core/src/integrator.cpp)（闭环引导回退路径）
@@ -171,9 +171,9 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(
 
 ### 3.2 Python 绑定与 `SimCoreSession` 接线
 涉及文件：
-- [src/cde2/sim_core/bindings.py](../src/cde2/sim_core/bindings.py)
-- [src/cde2/sim_core/session.py](../src/cde2/sim_core/session.py)
-- [src/cde2/dashboard/feed.py](../src/cde2/dashboard/feed.py)（`allowed_fields` 放行新命令字段）
+- [src/the_orbit_game/sim_core/bindings.py](../src/the_orbit_game/sim_core/bindings.py)
+- [src/the_orbit_game/sim_core/session.py](../src/the_orbit_game/sim_core/session.py)
+- [src/the_orbit_game/dashboard/feed.py](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/dashboard/feed.py)（`allowed_fields` 放行新命令字段）
 
 改动要点：
 1. `SimCoreWorld` 增加：
@@ -194,15 +194,15 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(
 
 ### 3.3 前端 Worker 与 UI（Phase A）
 涉及文件：
-- [src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
-- [src/frontend/src/stores/workspace.ts](../src/frontend/src/stores/workspace.ts)
-- [src/frontend/src/types/dashboard.ts](../src/frontend/src/types/dashboard.ts)
-- [src/frontend/src/components/TrajectoryPanel.vue](../src/frontend/src/components/TrajectoryPanel.vue)
+- [src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)
+- [src/frontend/src/stores/workspace.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/stores/workspace.ts)
+- [src/frontend/src/types/dashboard.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/types/dashboard.ts)
+- [src/frontend/src/components/TrajectoryPanel.vue](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/components/TrajectoryPanel.vue)
 
 改动要点：
 1. **停止破坏非均匀采样点**：
    - 在 `applyFutureTrailsBinary()` 中保存 `adaptive: header.sampling_kind?.startsWith("sim-core-adaptive")`（或直接按 `sampling_kind` 标记到每个 trail）。
-   - 在 `projectedForecast()`（[streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts#L923-L986)）中：
+   - 在 `projectedForecast()`（[streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts#L923-L986)）中：
      - 当 `trail.adaptive` 为真时，**跳过 `sampleWindow()` 的等下标 `stride` 抽稀**，直接使用 `[first, last]` 区间内的全部原始自适应点（点数已由后端严格控预算）；
      - 同时若前端处于 `adaptive_turns` 模式，不要用过小的 `settings.futureHorizon` 把后端刚算好的 1.25 圈截断（用 `Math.max(settings.futureHorizon, trailLastTime - start)` 或直接以 `trail` 实际终点为准，按用户配置的 `futureMode` 控制）。
 2. **UI 控制项（最小增量，不破坏已有 Playwright 选择器与默认值）**：
@@ -237,9 +237,9 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(
 
 ### 4.1 二进制线协议 `CDE2FT2\0`
 涉及文件：
-- [src/cde2/runtime/future_wire.py](../src/cde2/runtime/future_wire.py)
-- [src/cde2/dashboard/feed.py](../src/cde2/dashboard/feed.py)（放行 `FUTURE_MAGIC_V2`）
-- [src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
+- [src/the_orbit_game/runtime/future_wire.py](../src/the_orbit_game/runtime/future_wire.py)
+- [src/the_orbit_game/dashboard/feed.py](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/dashboard/feed.py)（放行 `FUTURE_MAGIC_V2`）
+- [src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)
 
 格式定义（与 `CDE2FT1\0` 对称，零破坏兼容）：
 - Magic：`b"CDE2FT2\x00"`（8 字节）；
@@ -254,9 +254,9 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(
 
 ### 4.3 前端 Worker：参考天体 Hermite 插值 + Bézier 平坦度屏幕空间细分
 涉及文件：
-- [src/frontend/src/workers/streamStore.worker.ts](../src/frontend/src/workers/streamStore.worker.ts)
-- [src/frontend/src/stores/workspace.ts](../src/frontend/src/stores/workspace.ts)
-- [src/frontend/src/components/ThreeOrbitView.vue](../src/frontend/src/components/ThreeOrbitView.vue)
+- [src/frontend/src/workers/streamStore.worker.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/workers/streamStore.worker.ts)
+- [src/frontend/src/stores/workspace.ts](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/stores/workspace.ts)
+- [src/frontend/src/components/ThreeOrbitView.vue](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/components/ThreeOrbitView.vue)
 
 核心算法：
 1. **参考天体三次 Hermite 对齐**：
@@ -298,8 +298,8 @@ CDE2_SIM_API int32_t cde2_sim_sample_gravity_body_adaptive(
 1. C++ `sim_core` 在 Release、ASan+UBSan、TSan 三套配置下 CTest 100% 通过。
 2. 在 Windows 源根目录 `D:\Code\cde2_web` 跑完完整门禁：
    ```powershell
-   .\cde2.ps1 build -Config Release
-   .\cde2.ps1 doctor
-   .\cde2.ps1 test -Config Release
+   .\the-orbit-game.ps1 build -Config Release
+   .\the-orbit-game.ps1 doctor
+   .\the-orbit-game.ps1 test -Config Release
    ```
 3. 汇报时给出真实测得的：短周期/大离心率轨道的点数、最大相对弦高误差、近/远心点密度比、（Phase B）`zoom=1` vs `zoom=1000` 屏幕像素误差，以及全量门禁结果。

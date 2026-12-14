@@ -14,10 +14,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.streams.rail_table import RailTable
-from cde2.streams.rails import apply_add_body_command
-from cde2.maneuvers.preview import FrozenSnapshot, PredictionCache
-from cde2.operator.rail_adoption import RailAdoption
+from the_orbit_game.streams.rail_table import RailTable
+from the_orbit_game.streams.rails import apply_add_body_command
+from the_orbit_game.maneuvers.preview import FrozenSnapshot, PredictionCache
+from the_orbit_game.operator.rail_adoption import RailAdoption
 
 
 def test_parallel_selected_queries_preserve_order_and_own_their_results(tmp_path):
@@ -26,7 +26,7 @@ def test_parallel_selected_queries_preserve_order_and_own_their_results(tmp_path
                          "bodies": [{"body_id": str(i)} for i in range(count)]}).encode()
     grid = np.arange(24*count*6, dtype="<f8").reshape(24, count, 6)
     path = tmp_path / "fleet.trk"
-    path.write_bytes(b"CDE2TRK1" + struct.pack("<I", len(header)) + header + grid.tobytes())
+    path.write_bytes(b"TOG_TRK1" + struct.pack("<I", len(header)) + header + grid.tobytes())
     table = RailTable(path)
     def check(i):
         indices = [78, 1, 78] if i % 2 else [79, 0, 65, 2, 41, 79]
@@ -44,7 +44,7 @@ def test_parallel_selected_queries_preserve_order_and_own_their_results(tmp_path
 
 def fixture(path, *, start=0., dt=10., scale=1., changes=None, nonfinite=False, legacy=False):
     times = [(start+t)-start for t in (0.,dt,17.)]
-    header = {'schema': 'cde2.trajectory_rails.v2', 'version': 2, 'interpolation': 'hermite-v1',
+    header = {'schema': 'the_orbit_game.trajectory_rails.v2', 'version': 2, 'interpolation': 'hermite-v1',
               'frame_count': 3, 'body_count': 1, 'sample_dt_seconds': dt,
               't_start_seconds': start, 't_end_seconds': start+17., 'duration_seconds': 17.,
               'units': {'time':'s','position':'m','velocity':'m/s','mass':'kg'},
@@ -52,14 +52,14 @@ def fixture(path, *, start=0., dt=10., scale=1., changes=None, nonfinite=False, 
               'frame':'ECLIPJ2000','observer':'SSB','abcorr':'NONE','source': {'test': 'cubic'},
               'bodies':[{'body_id':'earth','mass_kg':5.972168e24,'radius':6371000}]}
     if legacy:
-        header.update(schema='cde2.trajectory_rails.v1', version=1, interpolation='linear_or_hermite_runtime')
+        header.update(schema='the_orbit_game.trajectory_rails.v1', version=1, interpolation='linear_or_hermite_runtime')
     header.update(changes or {})
     states = [(scale*(1e8+t**3-2*t),0,0,scale*(3*t*t-2),0,0) for t in times]
     if nonfinite:
         states[1] = (math.nan,)*6
     encoded = json.dumps(header).encode()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes((b'CDE2TRK1' if legacy else b'CDE2TRK2')+struct.pack('<I',len(encoded))+encoded+
+    path.write_bytes((b'TOG_TRK1' if legacy else b'TOG_TRK2')+struct.pack('<I',len(encoded))+encoded+
                      b''.join(struct.pack('<6d',*row) for row in states))
     return path
 
@@ -157,10 +157,10 @@ def test_recover_adoption_at_each_crash_boundary(tmp_path, phase):
 
 
 def test_operator_config_failure_rolls_back_file_and_revision(tmp_path, monkeypatch):
-    from cde2.operator.controller import OperatorController, OperatorError
+    from the_orbit_game.operator.controller import OperatorController, OperatorError
     from tests._support import REPO_ROOT
-    monkeypatch.setenv('CDE2_DATA_ROOT',str(tmp_path/'data'))
-    monkeypatch.setenv('CDE2_TEMP_ROOT',str(tmp_path/'temp'))
+    monkeypatch.setenv('THE_ORBIT_GAME_DATA_ROOT',str(tmp_path/'data'))
+    monkeypatch.setenv('THE_ORBIT_GAME_TEMP_ROOT',str(tmp_path/'temp'))
     controller = OperatorController(REPO_ROOT,config_path=tmp_path/'operator'/'config.json')
     source = fixture(tmp_path/'temp'/'ephemeris'/'rails'/'solar_system_de440.trk')
     durable = tmp_path/'data'/'rails'/'solar_system_de440.trk'
@@ -174,10 +174,10 @@ def test_operator_config_failure_rolls_back_file_and_revision(tmp_path, monkeypa
 
 
 def operator_candidate(tmp_path, monkeypatch):
-    from cde2.operator.controller import OperatorController
+    from the_orbit_game.operator.controller import OperatorController
     from tests._support import REPO_ROOT
-    monkeypatch.setenv('CDE2_DATA_ROOT',str(tmp_path/'data'))
-    monkeypatch.setenv('CDE2_TEMP_ROOT',str(tmp_path/'temp'))
+    monkeypatch.setenv('THE_ORBIT_GAME_DATA_ROOT',str(tmp_path/'data'))
+    monkeypatch.setenv('THE_ORBIT_GAME_TEMP_ROOT',str(tmp_path/'temp'))
     controller=OperatorController(REPO_ROOT,config_path=tmp_path/'operator'/'config.json')
     source=fixture(tmp_path/'temp/ephemeris/rails/solar_system_de440.trk')
     destination=tmp_path/'data/rails/solar_system_de440.trk'
@@ -188,7 +188,7 @@ def operator_candidate(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('stage', ['prepare','promote','save'])
 def test_adoption_failure_after_mutation_restores_both_files(tmp_path,monkeypatch,stage):
-    from cde2.operator.controller import OperatorError
+    from the_orbit_game.operator.controller import OperatorError
     controller,source,destination=operator_candidate(tmp_path,monkeypatch)
     before=controller.store.path.read_bytes()
     owner=controller.store if stage=='save' else controller._rail_adoption
@@ -229,7 +229,7 @@ def test_cancel_during_config_save_waits_for_complete_rollback(tmp_path,monkeypa
 
 
 def test_adoption_uses_header_and_rejects_running_target(tmp_path,monkeypatch):
-    from cde2.operator.controller import OperatorError
+    from the_orbit_game.operator.controller import OperatorError
     controller,source,destination=operator_candidate(tmp_path,monkeypatch)
     active=dataclasses.replace(controller.config,
         streamer=dataclasses.replace(controller.config.streamer,source='rails'))
@@ -248,8 +248,8 @@ def test_adoption_uses_header_and_rejects_running_target(tmp_path,monkeypatch):
 
 
 def test_api_uses_current_default_and_explicit_operator_policy():
-    from cde2.operator.models import default_config,parse_config
-    from cde2.operator.commands import CommandFactory
+    from the_orbit_game.operator.models import default_config,parse_config
+    from the_orbit_game.operator.commands import CommandFactory
     from tests._support import REPO_ROOT
     original=default_config(REPO_ROOT).to_dict()
     original['ephemeris'].pop('railInterpolation')
@@ -308,7 +308,7 @@ def test_generator_records_actual_cspice_short_final_time(tmp_path,monkeypatch):
     finally: table.close()
     del args.rail_interpolation
     converter.write_rails(tmp_path/'default.trk',args,Spice(),[body],epoch)
-    assert (tmp_path/'default.trk').read_bytes()[:8]==b'CDE2TRK1'
+    assert (tmp_path/'default.trk').read_bytes()[:8]==b'TOG_TRK1'
 
 
 def test_access_path_is_not_physical_identity(tmp_path):
@@ -322,7 +322,7 @@ def test_access_path_is_not_physical_identity(tmp_path):
 
 @pytest.mark.parametrize('stage', ['validation','copy','replace'])
 def test_failure_before_rail_replacement_leaves_original_data(tmp_path,monkeypatch,stage):
-    from cde2.operator.controller import OperatorError
+    from the_orbit_game.operator.controller import OperatorError
     controller,source,destination=operator_candidate(tmp_path,monkeypatch)
     before=controller.store.path.read_bytes()
     if stage=='validation': fixture(source,nonfinite=True)

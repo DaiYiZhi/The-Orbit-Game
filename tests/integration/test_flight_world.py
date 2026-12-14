@@ -6,20 +6,20 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game.flight_attitude import axes
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_window import impulse
-from cde2.game.flight_world import FlightWorld, scene_index
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.native import NativeSampler
-from cde2.maneuvers.preview import restore
+from the_orbit_game.game.flight_attitude import axes
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.game.flight_world import FlightWorld, scene_index
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.native import NativeSampler
+from the_orbit_game.maneuvers.preview import restore
 
 
 PAIR = ("SC-01", "SC-02")
 
 
 def _plan(world, body, *nodes):
-    return dict(schema="cde2.maneuver-plan.v1", id="trim", revision=1, body_id=body,
+    return dict(schema="the_orbit_game.maneuver-plan.v1", id="trim", revision=1, body_id=body,
                 scene_frame=world.axes, segments=list(nodes))
 
 
@@ -188,7 +188,7 @@ def test_ten_ticks_share_one_checkpoint_but_review_each_sweep(monkeypatch):
 
         monkeypatch.setattr(fast.jolt, "shapes", trace)
         # Force a chunk boundary through the native sampler even on 100 ships.
-        monkeypatch.setattr("cde2.game.flight_world.MAX_TRAJECTORY_ROWS", 4*len(fast.bodies))
+        monkeypatch.setattr("the_orbit_game.game.flight_world.MAX_TRAJECTORY_ROWS", 4*len(fast.bodies))
         fast.step_ticks(10)
         for _ in range(10):
             single.step(.05)
@@ -254,7 +254,7 @@ def test_late_batch_failure_rolls_back_earlier_hits_and_retries(monkeypatch):
                 seen.extend(hit for group in results for hit in group)
                 yield iter(results)
         with monkeypatch.context() as patch:
-            patch.setattr("cde2.game.flight_world.MAX_BATCH_FRAMES", 2)
+            patch.setattr("the_orbit_game.game.flight_world.MAX_BATCH_FRAMES", 2)
             patch.setattr(w.jolt, "batch", interrupted)
             with pytest.raises(TimeoutError, match="late batch"):
                 w.step_window(20.)
@@ -363,7 +363,7 @@ def test_batched_ticks_record_contact_and_execute_the_later_impulse(monkeypatch)
         w.flight.schedule(parse_plan(_plan(w, other,
             impulse("first", .123, [.1, 0., 0.], 1200.), impulse("later", .48, [1., 0., 0.], 1200.))), 0.)
         w.paused = False
-        monkeypatch.setattr("cde2.game.flight_world.MAX_TRAJECTORY_ROWS", 3*len(w.bodies))
+        monkeypatch.setattr("the_orbit_game.game.flight_world.MAX_TRAJECTORY_ROWS", 3*len(w.bodies))
         w.step_ticks(10)
         event, = w.events
         assert event["kind"] == "contact" and event["source"] == "Jolt"
@@ -527,7 +527,7 @@ def test_single_ship_different_primary_and_end_of_coverage(monkeypatch):
     del level["pair"]
     level.update(count=1, reference="moon", focus="moon", primary="moon",
                  prefix="L-", goals=[], coverage_s=1.)
-    monkeypatch.setattr("cde2.game.flight_world.scene_index", lambda: [level])
+    monkeypatch.setattr("the_orbit_game.game.flight_world.scene_index", lambda: [level])
     with closing(FlightWorld()) as w:
         assert tuple(w.flight.crafts) == ("L-01",)
         assert w.bodies["L-01"]["primary"] == "moon"

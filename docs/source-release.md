@@ -1,6 +1,6 @@
-# CDE2 本地源码 Release
+# The Orbit Game 本地源码 Release
 
-CDE2 当前只生成本地、可复现的开发源码 ZIP。它不生成 Docker/OCI、Windows
+The Orbit Game 当前只生成本地、可复现的开发源码 ZIP。它不生成 Docker/OCI、Windows
 installer、binary runtime bundle 或 GitHub Release，也不上传远端。
 
 ## Release 前置条件
@@ -8,7 +8,7 @@ installer、binary runtime bundle 或 GitHub Release，也不上传远端。
 在 Windows source checkout 根目录执行：
 
 ```powershell
-.\cde2.ps1 package
+.\the-orbit-game.ps1 package
 ```
 
 命令只接受同时满足以下条件的 checkout：
@@ -50,28 +50,28 @@ installer、binary runtime bundle 或 GitHub Release，也不上传远端。
 ## 输出位置
 
 输出位于当前 Windows install root 的 `packages` 目录。默认 clone 为
-`D:\Code\cde2_web` 时：
+`D:\Code\The Orbit Game` 时：
 
 ```text
-D:\Code\cde2_runtime\packages\
-  CDE2-Source-vX.Y.Z.zip
-  CDE2-Source-vX.Y.Z.manifest.json
-  CDE2-Source-vX.Y.Z.sha256
+D:\Code\The Orbit Game Runtime\packages\
+  The-Orbit-Game-Source-vX.Y.Z.zip
+  The-Orbit-Game-Source-vX.Y.Z.manifest.json
+  The-Orbit-Game-Source-vX.Y.Z.sha256
 ```
 
 使用自定义 root：
 
 ```powershell
-.\cde2.ps1 package -InstallRoot "E:\CDE2 Releases"
+.\the-orbit-game.ps1 package -InstallRoot "E:\The Orbit Game Releases"
 ```
 
-此时输出为 `E:\CDE2 Releases\packages\...`。package 从不在 source checkout
+此时输出为 `E:\The Orbit Game Releases\packages\...`。package 从不在 source checkout
 创建 `dist/`。
 
 ZIP 内只有一个根目录：
 
 ```text
-cde2_web-vX.Y.Z/
+The-Orbit-Game-vX.Y.Z/
 ```
 
 ## Source payload
@@ -79,7 +79,7 @@ cde2_web-vX.Y.Z/
 正式 packager 读取 `git archive HEAD`，不遍历工作树；因此 ignored、
 untracked、下载或机器状态不能混入 ZIP。主要 tracked 内容包括：
 
-- `src/cde2/` first-party Python runtime；
+- `src/the_orbit_game/` first-party Python runtime；
 - `src/frontend/` frontend source 与 lockfile；
 - `src/native/jolt_consumer/` native integration；
 - `third_party/jolt/`、`third_party/rebound/`、`third_party/reboundx/` 的
@@ -92,13 +92,13 @@ untracked、下载或机器状态不能混入 ZIP。主要 tracked 内容包括�
 - `resources/` 中的第一方 metadata（包括
   `resources/ephemeris/body_constants.json`）、`config/environments/`、
   `tools/`、文档与 root runner；
-- packager 注入的 `CDE2_RELEASE.json`。
+- packager 注入的 `THE_ORBIT_GAME_RELEASE.json`。
 
 源码 ZIP 明确不包含：
 
 - `.git`、ignored/untracked files 或本机配置；
 - GMAT runtime、download cache、Windows worker/Conda env 或 token；
-- Windows `cde2_runtime` installation/data/packages；
+- Windows `The Orbit Game Runtime` installation/data/packages；
 - WSL XDG state、shadow、immutable payload cache 或 Operator 用户配置；
 - `third_party/ephemeris/kernels/` 中 ignored、manifest 校验后的本机 SPICE
   raw kernels，以及任何未完成下载；
@@ -119,15 +119,15 @@ ZIP SHA-256 必须一致。
 `.sha256` 使用通用格式：
 
 ```text
-<64 lowercase hex>  CDE2-Source-vX.Y.Z.zip
+<64 lowercase hex>  The-Orbit-Game-Source-vX.Y.Z.zip
 ```
 
-外置 `CDE2-Source-vX.Y.Z.manifest.json` 记录 archive name、size、SHA-256、
+外置 `The-Orbit-Game-Source-vX.Y.Z.manifest.json` 记录 archive name、size、SHA-256、
 tag、commit、content digest，并内嵌完整 release manifest 副本。
 
-## `CDE2_RELEASE.json`
+## `THE_ORBIT_GAME_RELEASE.json`
 
-ZIP 内置 manifest 的 schema 是 `cde2.source-release.v1`，记录：
+ZIP 内置 manifest 的 schema 是 `the_orbit_game.source-release.v1`，记录：
 
 - version、tag、40-character commit 和 tag commit UTC time；
 - source content digest；
@@ -138,7 +138,7 @@ manifest 不递归列出自身。解压目录没有 `.git` 时，runner 以该 m
 只读 release identity，并重新计算本地内容状态：
 
 ```powershell
-.\cde2.ps1 version
+.\the-orbit-game.ps1 version
 ```
 
 输出会区分 `pristine` 与 `modified`。解压后的 source 可以执行
@@ -157,9 +157,9 @@ manifest 不递归列出自身。解压目录没有 `.git` 时，runner 以该 m
 检查 ZIP checksum：
 
 ```powershell
-$PackageRoot = "D:\Code\cde2_runtime\packages"
-Get-FileHash "$PackageRoot\CDE2-Source-v1.2.3.zip" -Algorithm SHA256
-Get-Content "$PackageRoot\CDE2-Source-v1.2.3.sha256"
+$PackageRoot = "D:\Code\The Orbit Game Runtime\packages"
+Get-FileHash "$PackageRoot\The-Orbit-Game-Source-v1.2.3.zip" -Algorithm SHA256
+Get-Content "$PackageRoot\The-Orbit-Game-Source-v1.2.3.sha256"
 ```
 
 完整 ZIP manifest 验证由 `package` 自动执行，检查安全路径、唯一根、
@@ -170,7 +170,7 @@ manifest schema、文件集合、逐文件 hash 和 aggregate content digest。
 ```powershell
 .\tools\wsl\run.ps1 -DevArguments @(
   'exec', '--', 'python', 'tools/release/package_source.py',
-  '--verify', '/mnt/d/Code/cde2_runtime/packages/CDE2-Source-v1.2.3.zip'
+  '--verify', '/mnt/d/Code/The Orbit Game Runtime/packages/The-Orbit-Game-Source-v1.2.3.zip'
 )
 ```
 

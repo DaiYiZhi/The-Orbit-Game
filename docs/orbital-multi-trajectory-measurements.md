@@ -176,9 +176,9 @@ Vue flush，后者不含 GPU 完成，不能据此宣称主线程全部工作只
 不改变已执行场景或结果；本次 Rail 余量充足，六例原始实际覆盖已独立核对。
 
 可复用工具：
-[Python 运行器](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_multi.py)、
-[浏览器脚本](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_multi.mjs)、
-[边界探针](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_probe.mjs)、
+[Python 运行器](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_multi.py)、
+[浏览器脚本](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_multi.mjs)、
+[边界探针](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_probe.mjs)、
 [离线摘要](../tools/benchmarks/orbital_long_horizon_multi_report.py)、
 [防误判测试](../tests/unit/test_orbital_long_horizon_multi.py)。
 在 Windows 源根通过现有 `tools/wsl/run.ps1` 的 `exec --` 诊断入口运行，运行器显式要求

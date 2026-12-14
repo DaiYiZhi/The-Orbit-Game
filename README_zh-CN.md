@@ -1,16 +1,25 @@
-# CDE2 Web
+# The Orbit Game
 
-CDE2 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页负责启动窗口、配置共享实况与管理进程。REBOUND 负责轨道传播，Jolt 负责物理接触判定。
+The Orbit Game 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页负责启动窗口、配置共享实况与管理进程。REBOUND 负责轨道传播，Jolt 负责物理接触判定。
+
+## 从旧版升级
+
+[GitHub 仓库](https://github.com/DaiYiZhi/The-Orbit-Game)和 Windows 启动脚本已改名。
+旧脚本已移除。请将快捷方式和自动化脚本改为调用 `.\the-orbit-game.ps1`，原有参数不变。
+首次切换时，按[标识迁移说明](docs/identity-migration.md)在新 WSL 工作区安装前端依赖，
+再运行 `.\the-orbit-game.ps1 build -Config Release`。
+没有新安装目录时，启动器会沿用含安装记录或数据的同级 `cde2_runtime`。
+机动计划、Rail 文件和自定义菜单可继续读取。
 
 ## 运行模型
 
 - Windows checkout 和 Git for Windows 是源码权威；WSL 负责 Linux 依赖、
   原生构建、测试和可变 Linux 状态。
-- 根级 [`cde2.ps1`](cde2.ps1) 是唯一面向协作者的 Windows 入口。机器环境
+- 根级 [`the-orbit-game.ps1`](the-orbit-game.ps1) 是唯一面向协作者的 Windows 入口。机器环境
   仍按文档手工安装，不提供顶层 `setup` 或 `install` 命令。
 - 构建成功后，会把内容寻址的不可变可运行版本发布到 checkout 之外。默认
-  安装根是同级 `cde2_runtime`；对当前 checkout 即
-  `D:\Code\cde2_runtime`。
+  安装根是同级 `The Orbit Game Runtime`；对当前 checkout 即
+  `D:\Code\The Orbit Game Runtime`。
 - `start` 运行已安装的不可变版本，不直接运行可变源码。构建产物、缓存、
   日志、下载的 runtime 和 secret 都不属于源码树。
 - 前端 production assets 随不可变安装发布；项目不再维护 tracked
@@ -21,12 +30,12 @@ CDE2 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页�
 在仓库根目录使用 Windows PowerShell 执行：
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build
-.\cde2.ps1 test
-.\cde2.ps1 start
-.\cde2.ps1 stop
-.\cde2.ps1 package
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build
+.\the-orbit-game.ps1 test
+.\the-orbit-game.ps1 start
+.\the-orbit-game.ps1 stop
+.\the-orbit-game.ps1 package
 ```
 
 | 命令 | 合同 |
@@ -49,7 +58,7 @@ CDE2 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页�
 
 | 路径 | 归属 |
 |---|---|
-| `src/cde2/` | Python 实况网关、Operator、数据流、运行时辅助代码和 原生机动 |
+| `src/the_orbit_game/` | Python 实况网关、Operator、数据流、运行时辅助代码和 原生机动 |
 | `src/frontend/` | Godot 飞行项目与 Vue 3 / TypeScript 启动页 |
 | `src/native/` | 第一方原生集成代码，包括 JoltConsumer |
 | `third_party/` | vendored REBOUND、REBOUNDx 和 Jolt 源码，上游星历 authority |

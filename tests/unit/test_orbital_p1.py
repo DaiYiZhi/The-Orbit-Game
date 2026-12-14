@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from cde2.maneuvers import preview
-from cde2.runtime.future_wire import packet_from_prediction
+from the_orbit_game.maneuvers import preview
+from the_orbit_game.runtime.future_wire import packet_from_prediction
 from tests.unit.test_native_maneuvers import flight, reference_flight, definition
 
 

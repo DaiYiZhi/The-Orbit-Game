@@ -11,7 +11,7 @@
 两船的初始质心相同，俯仰 90° 并停稳的估计时间分别为 6.14 s 和 7.77 s。
 接管后可从天球发出转向指令。点火仍需完整预览与明确确认。
 
-复制样例时让文件名和 `id` 一致，保留 `schema=cde2.ship-type.v2`。型号、油箱和系统
+复制样例时让文件名和 `id` 一致，保留 `schema=the_orbit_game.ship-type.v2`。型号、油箱和系统
 ID 用小写英文字母开头，可含数字、下划线和连字符，显示名可以用中文。
 [字段格式](../../docs/godot-flight/ships/ship-type.schema.json)和[计算示例](../../docs/godot-flight/ships/README.md)
 供编辑时参考。安装时使用本目录下的 JSON。

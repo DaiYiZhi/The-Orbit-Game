@@ -5,10 +5,10 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers.groups import POLICY, enable
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.native import NativeSampler
-from cde2.maneuvers.preview import calculate, restore, snapshot_identity
+from the_orbit_game.maneuvers.groups import POLICY, enable
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.native import NativeSampler
+from the_orbit_game.maneuvers.preview import calculate, restore, snapshot_identity
 from tests.unit.test_orbital_p5 import plan
 
 
@@ -31,7 +31,7 @@ def kepler(time, eccentricity, radius):
 def scene(tmp_path, *, count=4, workers=1, policy=POLICY, hermite=False):
     from tools.benchmarks.maneuver_preview import scene as fixture
     import rebound
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     initial, snapshot_fn, original_table = fixture(tmp_path, 1)
     mu = 6.6743e-11*5.972168e24
     initial.sim.ri_ias15.adaptive_mode = rebound.Simulation().ri_ias15.adaptive_mode
@@ -48,14 +48,14 @@ def scene(tmp_path, *, count=4, workers=1, policy=POLICY, hermite=False):
         import struct
         path = tmp_path/'hermite.trk'
         table = RailTable(snapshot['rail']['path'])
-        header = {**table.header, 'schema': 'cde2.trajectory_rails.v2', 'version': 2,
+        header = {**table.header, 'schema': 'the_orbit_game.trajectory_rails.v2', 'version': 2,
                   'interpolation': 'hermite-v1', 't_start_seconds': 0., 't_end_seconds': 20000.,
                   'epoch': '2026-05-21 UTC', 'et_start_seconds_tdb': 832593669.1851524,
                   'observer': 'SSB', 'abcorr': 'NONE', 'source': {'test': 'stationary Earth'}}
         rows = table.sample(0)*2
         table.close()
         encoded = json.dumps(header).encode()
-        path.write_bytes(b'CDE2TRK2'+struct.pack('<I', len(encoded))+encoded+np.asarray(rows,dtype='<f8').tobytes())
+        path.write_bytes(b'TOG_TRK2'+struct.pack('<I', len(encoded))+encoded+np.asarray(rows,dtype='<f8').tobytes())
         snapshot['rail'] = {'path': str(path)}
     flight, table = restore(snapshot)
     enable(flight, policy, workers=workers)
@@ -310,8 +310,8 @@ def test_group_resource_exhaustion_never_commits_a_partial_epoch(tmp_path):
 
 
 def test_regrouping_add_remove_preserves_stable_workspace_and_outer_ledger(tmp_path):
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.native import NativeContext
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.native import NativeContext
     flight, table, _ = scene(tmp_path)
     try:
         flight.advance_to_boundary(100)
@@ -340,7 +340,7 @@ def test_regrouping_add_remove_preserves_stable_workspace_and_outer_ledger(tmp_p
 
 
 def test_group_policy_switch_revokes_previous_confirmation_context(tmp_path):
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     flight, table, source = scene(tmp_path)
     service = ManeuverService(lambda: flight, end_time=3600, snapshot=lambda: {**source, **flight.snapshot()})
     try:
@@ -357,7 +357,7 @@ def test_group_policy_switch_revokes_previous_confirmation_context(tmp_path):
 
 @pytest.mark.parametrize('hook', ['heartbeat', 'pre_timestep_modifications', 'post_timestep_modifications', 'additional_forces'])
 def test_parent_callbacks_are_rejected_before_rebound_copy_can_drop_them(tmp_path, hook):
-    from cde2.maneuvers.model import ManeuverError
+    from the_orbit_game.maneuvers.model import ManeuverError
     flight, table, _ = scene(tmp_path)
     called = []
     try:
@@ -370,7 +370,7 @@ def test_parent_callbacks_are_rejected_before_rebound_copy_can_drop_them(tmp_pat
 
 def test_grouped_prediction_crash_leaves_live_state_and_future_work_usable(tmp_path):
     import time
-    from cde2.maneuvers.preview import PredictionJob
+    from the_orbit_game.maneuvers.preview import PredictionJob
     flight, table, source = scene(tmp_path)
     job = None
     try:

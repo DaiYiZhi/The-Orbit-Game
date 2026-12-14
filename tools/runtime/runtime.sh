@@ -6,12 +6,12 @@ decode_argument() {
     local encoded
     local value_with_sentinel
     if [[ $token != b* ]]; then
-        printf 'Invalid encoded CDE2 runtime argument\n' >&2
+        printf 'Invalid encoded The Orbit Game runtime argument\n' >&2
         exit 64
     fi
     encoded=${token#b}
     if ! value_with_sentinel="$(printf '%s' "$encoded" | base64 --decode && printf x)"; then
-        printf 'Invalid Base64 CDE2 runtime argument\n' >&2
+        printf 'Invalid Base64 The Orbit Game runtime argument\n' >&2
         exit 64
     fi
     DECODED_ARGUMENT=${value_with_sentinel%x}
@@ -57,11 +57,11 @@ examples_root=$payload_root/examples
 jolt_binary=$payload_root/bin/JoltConsumer
 
 if [[ ! -f $manifest || ! -d $python_root || ! -d $frontend_root || ! -x $jolt_binary ]]; then
-    printf 'CDE2 runtime payload is incomplete: %s\n' "$payload_root" >&2
+    printf 'The Orbit Game runtime payload is incomplete: %s\n' "$payload_root" >&2
     exit 66
 fi
 if [[ $data_root != /* || $temp_root != /* || $ephemeris_root != /* || $state_root != /* || $state_root == /mnt/* ]]; then
-    printf 'CDE2 data/temp/ephemeris/state roots must be absolute WSL paths\n' >&2
+    printf 'The Orbit Game data/temp/ephemeris/state roots must be absolute WSL paths\n' >&2
     exit 64
 fi
 
@@ -78,9 +78,9 @@ fi
 
 # shellcheck disable=SC1090
 source "$conda_base/etc/profile.d/conda.sh"
-conda_target=${conda_prefix:-cde2-wsl}
+conda_target=${conda_prefix:-the-orbit-game-wsl}
 if ! conda activate "$conda_target" >/dev/null 2>&1; then
-    printf 'The configured CDE2 Conda environment is unavailable: %s\n' "$conda_target" >&2
+    printf 'The configured Conda environment is unavailable: %s\n' "$conda_target" >&2
     exit 69
 fi
 
@@ -90,24 +90,24 @@ export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="$python_root"
-export CDE2_APP_ROOT="$payload_root"
-export CDE2_ARTIFACT_ROOT="$payload_root"
-export CDE2_STATIC_ROOT="$frontend_root"
-export CDE2_EXAMPLES_ROOT="$examples_root"
-export CDE2_DATA_ROOT="$data_root"
-export CDE2_TEMP_ROOT="$temp_root"
-export CDE2_EPHEMERIS_ROOT="$ephemeris_root"
-export CDE2_STATE_ROOT="$state_root"
-export CDE2_BUILD_CONFIG="$configuration"
-export CDE2_RUNTIME_DIGEST="$runtime_digest"
-export CDE2_SOURCE_DIGEST="$runtime_digest"
-export CDE2_JOLT_EXECUTABLE="$jolt_binary"
-export CDE2_FLIGHT_CORE="$python_root/cde2/maneuvers/libcde2_flight_core.so"
-export CDE2_SIM_CORE="$python_root/cde2/sim_core/libcde2_sim_core.so"
+export THE_ORBIT_GAME_APP_ROOT="$payload_root"
+export THE_ORBIT_GAME_ARTIFACT_ROOT="$payload_root"
+export THE_ORBIT_GAME_STATIC_ROOT="$frontend_root"
+export THE_ORBIT_GAME_EXAMPLES_ROOT="$examples_root"
+export THE_ORBIT_GAME_DATA_ROOT="$data_root"
+export THE_ORBIT_GAME_TEMP_ROOT="$temp_root"
+export THE_ORBIT_GAME_EPHEMERIS_ROOT="$ephemeris_root"
+export THE_ORBIT_GAME_STATE_ROOT="$state_root"
+export THE_ORBIT_GAME_BUILD_CONFIG="$configuration"
+export THE_ORBIT_GAME_RUNTIME_DIGEST="$runtime_digest"
+export THE_ORBIT_GAME_SOURCE_DIGEST="$runtime_digest"
+export THE_ORBIT_GAME_JOLT_EXECUTABLE="$jolt_binary"
+export THE_ORBIT_GAME_FLIGHT_CORE="$python_root/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so"
+export THE_ORBIT_GAME_SIM_CORE="$python_root/the_orbit_game/sim_core/libthe_orbit_game_sim_core.so"
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}"
 
-CDE2_VERIFY_PAYLOAD_ROOT=$payload_root CDE2_VERIFY_RUNTIME_DIGEST=$runtime_digest python -B - <<'PY'
+THE_ORBIT_GAME_VERIFY_PAYLOAD_ROOT=$payload_root THE_ORBIT_GAME_VERIFY_RUNTIME_DIGEST=$runtime_digest python -B - <<'PY'
 from __future__ import annotations
 
 import hashlib
@@ -115,11 +115,11 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 
-root = Path(os.environ["CDE2_VERIFY_PAYLOAD_ROOT"]).resolve(strict=True)
-digest = os.environ["CDE2_VERIFY_RUNTIME_DIGEST"]
+root = Path(os.environ["THE_ORBIT_GAME_VERIFY_PAYLOAD_ROOT"]).resolve(strict=True)
+digest = os.environ["THE_ORBIT_GAME_VERIFY_RUNTIME_DIGEST"]
 manifest_path = root / "runtime-manifest.json"
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-if manifest.get("schema") != "cde2.runtime-manifest.v1" or manifest.get("runtimeDigest") != digest:
+if manifest.get("schema") != "the_orbit_game.runtime-manifest.v1" or manifest.get("runtimeDigest") != digest:
     raise SystemExit(f"runtime manifest identity mismatch: {manifest_path}")
 entries = manifest.get("files")
 if not isinstance(entries, list):
@@ -174,24 +174,24 @@ case "$action" in
         if [[ -n $run_id ]]; then
             arguments+=(--run-id "$run_id")
         fi
-        exec python -m cde2.operator "${arguments[@]}"
+        exec python -m the_orbit_game.operator "${arguments[@]}"
         ;;
     stop)
         arguments=(--stop)
         if [[ -n $run_id ]]; then
             arguments+=(--run-id "$run_id")
         fi
-        exec python -m cde2.operator "${arguments[@]}"
+        exec python -m the_orbit_game.operator "${arguments[@]}"
         ;;
     doctor)
         python - <<'PY'
 from pathlib import Path
-import cde2
+import the_orbit_game
 import rebound
 import reboundx
 
-root = Path(__import__('os').environ['CDE2_APP_ROOT']).resolve()
-for name, module in (("cde2", cde2), ("rebound", rebound), ("reboundx", reboundx)):
+root = Path(__import__('os').environ['THE_ORBIT_GAME_APP_ROOT']).resolve()
+for name, module in (("the_orbit_game", the_orbit_game), ("rebound", rebound), ("reboundx", reboundx)):
     origin = Path(module.__file__).resolve()
     if not origin.is_relative_to(root / "python"):
         raise SystemExit(f"{name} was imported outside the immutable payload: {origin}")
@@ -200,7 +200,7 @@ print(f"[PASS] runtime payload: {root}")
 PY
         ;;
     *)
-        printf 'Unsupported CDE2 runtime action: %s\n' "$action" >&2
+        printf 'Unsupported The Orbit Game runtime action: %s\n' "$action" >&2
         exit 64
         ;;
 esac

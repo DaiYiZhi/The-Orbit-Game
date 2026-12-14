@@ -20,10 +20,10 @@ from pathlib import Path
 
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.model import Units
-from cde2.maneuvers.preview import PredictionJob, restore
-from cde2.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.model import Units
+from the_orbit_game.maneuvers.preview import PredictionJob, restore
+from the_orbit_game.maneuvers.service import ManeuverService
 
 
 def distribution(values):
@@ -54,7 +54,7 @@ def scene(scratch, rail_bodies=0):
               "units": {"position": "m", "velocity": "m/s", "mass": "kg", "time": "s"}}
     encoded = json.dumps(header).encode()
     path = scratch / f"synthetic-{rail_bodies}.trk"
-    path.write_bytes(b"CDE2TRK1"+struct.pack("<I", len(encoded))+encoded+struct.pack(f"<{len(states)*2}d", *(states*2)))
+    path.write_bytes(b"TOG_TRK1"+struct.pack("<I", len(encoded))+encoded+struct.pack(f"<{len(states)*2}d", *(states*2)))
     original = flight.snapshot()
     original["rail"] = {"path": str(path), "softening": 0}
     original["render_indices"] = {body["body_id"]: i for i, body in enumerate(bodies)}
@@ -69,7 +69,7 @@ def scene(scratch, rail_bodies=0):
 
 def plan(long):
     nodes = [600, 5000, 10000] if long else [60]
-    return {"schema": "cde2.maneuver-plan.v1", "id": "benchmark", "name": "Benchmark",
+    return {"schema": "the_orbit_game.maneuver-plan.v1", "id": "benchmark", "name": "Benchmark",
             "revision": 1, "body_id": "ship", "scene_frame": "simulation_inertial",
             "segments": [{"id": f"node-{i}", "kind": "impulse", "start_s": start, "duration_s": 0,
                           "isp_s": 300, "delta_v_m_s": 5,
@@ -160,19 +160,19 @@ def main():
     parser.add_argument("--summary", action="store_true", help="Print distributions only; retain all runs in the report")
     parser.add_argument("--output", type=Path, help="Optional report path under managed temp/ or an explicit external location")
     args = parser.parse_args()
-    os.environ["CDE2_FLIGHT_BACKEND"] = args.backend
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = args.backend
     if args.flight_core:
-        os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
+        os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
     if args.repeats < 2:
         parser.error("--repeats must be at least 2")
-    with tempfile.TemporaryDirectory(prefix="cde2-preview-benchmark-") as path:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-preview-benchmark-") as path:
         cases = [run_case(Path(path), "earth", args.repeats),
                  run_case(Path(path), "earth-long-three-nodes", args.repeats, long=True),
                  run_case(Path(path), "rail-32-sources", args.repeats, rail_bodies=32)]
     root = Path(__file__).resolve().parents[2]
-    inputs = [*sorted((root / "src/cde2/maneuvers").glob("*.py")), root / "src/cde2/streams/rails.py",
+    inputs = [*sorted((root / "src/the_orbit_game/maneuvers").glob("*.py")), root / "src/the_orbit_game/streams/rails.py",
               *sorted((root / "src/native/jolt_consumer/flight_core").glob("*"))]
-    report = {"schema": "cde2.maneuver-benchmark.v1", "rebound_version": rebound.__version__, "cases": cases,
+    report = {"schema": "the_orbit_game.maneuver-benchmark.v1", "rebound_version": rebound.__version__, "cases": cases,
               "backend": args.backend, "python": platform.python_version(), "platform": platform.platform(),
               "cpu": Path("/proc/cpuinfo").read_text().split("model name", 1)[-1].splitlines()[0].strip().lstrip(":").strip(),
               "threads": {key: os.environ.get(key) for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")},

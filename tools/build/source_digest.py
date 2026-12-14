@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compute the cross-boundary CDE2 source identity and content digest.
+"""Compute the cross-boundary The Orbit Game source identity and content digest.
 
 Windows Git owns file discovery in a checkout. A source release without
-``.git`` uses ``CDE2_RELEASE.json`` as its baseline and includes local source
+``.git`` uses ``THE_ORBIT_GAME_RELEASE.json`` as its baseline and includes local source
 changes in the resulting digest. The digest algorithm is intentionally simple
 and shared by the WSL build manifest and the Windows installation record.
 """
@@ -24,7 +24,7 @@ from typing import Callable, Iterable, Iterator, TypeVar
 BUFFER_SIZE = 1024 * 1024
 _T = TypeVar("_T")
 _R = TypeVar("_R")
-RELEASE_MANIFEST = "CDE2_RELEASE.json"
+RELEASE_MANIFEST = "THE_ORBIT_GAME_RELEASE.json"
 GITLESS_EXCLUDED_ROOTS = {
     ".git", ".codex", ".vscode", ".vs", ".venv", ".conda", "dist",
     "node_modules", "out", "build", "static", "temp", "data",
@@ -34,7 +34,7 @@ GITLESS_EXCLUDED_PREFIXES = (
 )
 
 RUNTIME_INCLUDED_PREFIXES = (
-    "src/cde2/",
+    "src/the_orbit_game/",
     "src/frontend/",
     "src/native/jolt_consumer/",
     "src/native/sim_core/",
@@ -141,7 +141,7 @@ def source_paths(root: Path) -> list[str]:
     release_path = root / RELEASE_MANIFEST
     if release_path.is_file():
         release = json.loads(release_path.read_text(encoding="utf-8"))
-        if release.get("schema") != "cde2.source-release.v1":
+        if release.get("schema") != "the_orbit_game.source-release.v1":
             raise RuntimeError(f"unsupported {RELEASE_MANIFEST} schema")
         return _release_files(root, release)
     raise RuntimeError(
@@ -242,7 +242,7 @@ def source_identity(root: Path, include_files: bool = False) -> dict[str, object
             if value
         )
         payload: dict[str, object] = {
-            "schema": "cde2.source-identity.v1",
+            "schema": "the_orbit_game.source-identity.v1",
             "kind": "git",
             "root": str(root),
             "rootHash": hashlib.sha256(str(root).casefold().encode("utf-8")).hexdigest()[:16],
@@ -254,12 +254,12 @@ def source_identity(root: Path, include_files: bool = False) -> dict[str, object
         }
     elif release_path.is_file():
         release = json.loads(release_path.read_text(encoding="utf-8"))
-        if release.get("schema") != "cde2.source-release.v1":
+        if release.get("schema") != "the_orbit_game.source-release.v1":
             raise RuntimeError(f"unsupported {RELEASE_MANIFEST} schema")
         names = _release_files(root, release)
         digest, records = _digest_files(root, names)
         payload = {
-            "schema": "cde2.source-identity.v1",
+            "schema": "the_orbit_game.source-identity.v1",
             "kind": "release",
             "root": str(root),
             "rootHash": hashlib.sha256(str(root).casefold().encode("utf-8")).hexdigest()[:16],
@@ -306,7 +306,7 @@ def runtime_identity_from_source(
     if any(record["size"] == -1 for record in records):
         digest, records = _digest_records(record for record in records if record["size"] != -1)
     payload: dict[str, object] = {
-        "schema": "cde2.runtime-input-identity.v2",
+        "schema": "the_orbit_game.runtime-input-identity.v2",
         "contentDigest": digest,
         "fileCount": len(records),
     }

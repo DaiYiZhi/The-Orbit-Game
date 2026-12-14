@@ -17,13 +17,13 @@ import asyncio
 import numpy as np
 import pytest
 
-from cde2.runtime.future_wire import binary_envelope, binary_payload_length
-from cde2.runtime import state_frame
-from cde2.runtime.state_frame import KinematicFrame
-from cde2.runtime.timing import RuntimeTimingState, send_control_command
-from cde2.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
-from cde2.sim_core.session import SimCoreSession, body_id
-from cde2.streams import rails
+from the_orbit_game.runtime.future_wire import binary_envelope, binary_payload_length
+from the_orbit_game.runtime import state_frame
+from the_orbit_game.runtime.state_frame import KinematicFrame
+from the_orbit_game.runtime.timing import RuntimeTimingState, send_control_command
+from the_orbit_game.sim_core import GravitySourceDesc, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
+from the_orbit_game.sim_core.session import SimCoreSession, body_id
+from the_orbit_game.streams import rails
 from tests.integration.test_rails_future_hermite import decode_ft2, ellipse, moving_earth_rail
 
 
@@ -84,7 +84,7 @@ def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(10)
-        process = stack.enter_context(child("cde2.streams.sim_core_streamer", "--rails", path, "--entities", 0,
+        process = stack.enter_context(child("the_orbit_game.streams.sim_core_streamer", "--rails", path, "--entities", 0,
             "--workers", 1, "--display-limit", 3, "--port", listener.getsockname()[1], "--control-port", control,
             "--realtime", "--position-scale", .001))
         sock = stack.enter_context(listener.accept()[0])
@@ -112,7 +112,7 @@ def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
                     return packet
 
         catalog = read()
-        sock.sendall(b'{"type":"display_subscribe","kinematic_format":"cde2.kinematics.v1"}\n')
+        sock.sendall(b'{"type":"display_subscribe","kinematic_format":"the_orbit_game.kinematics.v1"}\n')
         earth, = catalog["bodies"]
         assert earth["tags"]["group"] == "planet" and earth["shape"]["radius"] == 6371
         assert catalog["time_basis"]["epoch_utcgregorian"] == "01 Jan 2026 00:00:00.000"
@@ -140,7 +140,7 @@ def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
         probe = cat["bodies"][1]
         assert (probe["body_id"], probe["display_name"], probe["tags"]["group"]) == (bid, "probe_1", "probe")
         assert probe["visual"]["geometry"] == "cone" and probe["shape"]["radius"] == .01
-        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2KIN1")),
+        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"TOG_KIN1")),
                                     cat["metadata_revision"], 2)
         assert frame.header["t"] == t0 and frame.header["sampling_kind"] == "sim-core-dop853-v1"
         np.testing.assert_allclose(frame.rows[1]-frame.rows[0], [7200,0,0,0,spawn["vy"],0], atol=1e-9)
@@ -148,19 +148,19 @@ def test_rail_spawn_paused_delivery_prediction_and_confirmed_impulse(tmp_path):
         follower = cmd("add_body", display_name="wing", frame_mode="body", frame_body_id=bid, x=-1)
         sock.sendall((json.dumps(follower)+"\n").encode())
         cat = until(lambda p: isinstance(p, dict) and p["type"] == "create_bodies" and len(p["bodies"]) == 3)
-        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2KIN1")),
+        frame = KinematicFrame.read(until(lambda p: isinstance(p, bytes) and p.startswith(b"TOG_KIN1")),
                                     cat["metadata_revision"], 3)
         np.testing.assert_allclose(frame.rows[2]-frame.rows[1], [-1,0,0,0,0,0], atol=1e-9)
         visual = direct(cmd("set_visual", body_id=bid, visual={"geometry":"box"}))
         assert visual["ok"] and until(lambda p: isinstance(p, dict) and p["type"] == "body_visuals") == visual
         assert direct(cmd("future_settings", future_priority_body_ids=[bid], reference_body_id="Earth",
                           future_horizon=86400, future_mode="adaptive_horizon", future_samples=1024))["ok"]
-        _, tracks = decode_ft2(until(lambda p: isinstance(p, bytes) and p.startswith(b"CDE2FT2")))
+        _, tracks = decode_ft2(until(lambda p: isinstance(p, bytes) and p.startswith(b"TOG_FT2")))
         track = tracks[bid]
         pos = track[:,1:4] - np.array([1.5e8+track[:,0]*0, 30*track[:,0], track[:,0]*0]).T
         errors = np.linalg.norm(pos - [ellipse(t-t0) for t in track[:,0]], axis=1)
         assert len(track) > 32 and track[-1,0] <= 86400 and max(errors) < .001*7200
-        plan = {"schema":"cde2.maneuver-plan.v1","id":"probe-plan","revision":1,"body_id":bid,
+        plan = {"schema":"the_orbit_game.maneuver-plan.v1","id":"probe-plan","revision":1,"body_id":bid,
                 "segments":[{"id":"pulse","kind":"impulse","start_s":1,"delta_v_m_s":2,"isp_s":300,
                              "direction":{"mode":"frame","frame":"RTN","reference_body_id":"earth","vector":[0,1,0]}}]}
         preview = direct(cmd("maneuver.preview", body_id=bid, plan=plan, samples=16, horizon_s=5))
@@ -200,7 +200,7 @@ def test_adaptive_future_frame_selection_and_independent_times():
                 frame = session.future_frame()
                 magic, size, offset = struct.unpack_from("<8sII", frame)
                 uniform = settings.get("future_mode") == "uniform"
-                assert magic == (b"CDE2FT1\0" if uniform else b"CDE2FT2\0") and offset % 8 == 0
+                assert magic == (b"TOG_FT1\0" if uniform else b"TOG_FT2\0") and offset % 8 == 0
                 header = json.loads(frame[16:16+size])
                 data = np.frombuffer(frame, dtype="<f8", offset=offset).reshape(-1, 4 if uniform else 7)
                 return header, {t["id"]: data[t["offset"]:t["offset"]+t["count"]] for t in header["trails"]}
@@ -243,7 +243,7 @@ def test_reordered_rail_catalog_uses_file_indices_for_states_and_references(tmp_
     rows = np.zeros((2,3,6), dtype="<f8")
     rows[:,2,0] = [100.,120.]
     rows[:,2,3] = 2.
-    path.write_bytes(b"CDE2TRK1"+struct.pack("<I",len(encoded))+encoded+rows.tobytes())
+    path.write_bytes(b"TOG_TRK1"+struct.pack("<I",len(encoded))+encoded+rows.tobytes())
     gravity = [("moon",RailGravitySource(2,1e6,10)), ("sun",RailGravitySource(0,1e9,20))]
     with SimCoreWorld(SimConfig(worker_threads=1)) as world:
         world.set_rail_gravity(path, [src for _,src in gravity])
@@ -288,7 +288,7 @@ def test_lod_snapshot_and_confirmed_boundary():
             assert decoded.header["total_sim_entities"] == 20
             assert len(host.snapshot()) == 1
             bid = body_id(ids[19])
-            plan = {"schema": "cde2.maneuver-plan.v1", "id": "transfer", "name": "Transfer", "revision": 1,
+            plan = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "transfer", "name": "Transfer", "revision": 1,
                     "body_id": bid, "segments": [{"id": "node-1", "kind": "impulse", "start_s": 0,
                     "isp_s": 300, "delta_v_m_s": .25, "direction": {"mode": "vector", "vector": [1, 0, 0]}}]}
             preview = call("maneuver.preview", body_id=bid, plan=plan, effective_time_s=1, samples=5, horizon_s=2)
@@ -328,7 +328,7 @@ def test_slow_consumer_reconnect_and_concurrent_commands():
         listener.settimeout(10)
         display_address = listener.getsockname()
         control_port = port()
-        process = stack.enter_context(child("cde2.streams.sim_core_streamer", "--port", listener.getsockname()[1],
+        process = stack.enter_context(child("the_orbit_game.streams.sim_core_streamer", "--port", listener.getsockname()[1],
             "--control-port", control_port, "--workers", 4))
 
         def connect():
@@ -337,7 +337,7 @@ def test_slow_consumer_reconnect_and_concurrent_commands():
             wire = sock.makefile("rb")
             catalog = json.loads(wire.readline())
             assert catalog["type"] == "create_bodies"
-            sock.sendall(b'{"type":"display_subscribe","kinematic_format":"cde2.kinematics.v1"}\n')
+            sock.sendall(b'{"type":"display_subscribe","kinematic_format":"the_orbit_game.kinematics.v1"}\n')
             return sock, wire, catalog
 
         def frame(wire, catalog):
@@ -391,7 +391,7 @@ def test_slow_consumer_reconnect_and_concurrent_commands():
             acks = list(pool.map(lambda _: direct("sim_core.coast", entity_id=bid, expected_revision=2), range(32)))
         assert sum(a["ok"] for a in acks) == 1
         assert next(a["revision"] for a in acks if a["ok"]) == 3
-        plan = {"schema": "cde2.maneuver-plan.v1", "id": "replay", "revision": 1, "body_id": bid,
+        plan = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "replay", "revision": 1, "body_id": bid,
                 "segments": [{"id": "n", "kind": "impulse", "start_s": 0, "isp_s": 300,
                               "delta_v_m_s": .01, "direction": {"mode": "vector", "vector": [1,0,0]}}]}
         preview = direct("maneuver.preview", body_id=bid, plan=plan, effective_time_s=paused["time_s"],
@@ -431,7 +431,7 @@ def test_slow_consumer_reconnect_and_concurrent_commands():
 
 
 def test_real_godot_client_10000_by_512(tmp_path):
-    from cde2.game import godot_binary
+    from the_orbit_game.game import godot_binary
 
     binary = godot_binary()
     assert binary, "Godot 4.6 required for the live constellation test"
@@ -444,9 +444,9 @@ def test_real_godot_client_10000_by_512(tmp_path):
         for sock in sockets:
             sock.bind(("127.0.0.1", 0))
         tcp, ws, control = (sock.getsockname()[1] for sock in sockets)
-    with child("cde2.gateway", "--listen", f"127.0.0.1:{tcp}", "--port", ws,
+    with child("the_orbit_game.gateway", "--listen", f"127.0.0.1:{tcp}", "--port", ws,
                "--control-target", f"127.0.0.1:{control}"), child(
-            "cde2.streams.sim_core_streamer", "--port", tcp, "--control-port", control, "--workers", 4):
+            "the_orbit_game.streams.sim_core_streamer", "--port", tcp, "--control-port", control, "--workers", 4):
         run = subprocess.run(
             [binary, "--headless", "--path", str(project), "--script", "res://verify.gd",
              "--", f"ws://127.0.0.1:{ws}/ws"],
@@ -458,7 +458,7 @@ def test_real_godot_client_10000_by_512(tmp_path):
 
 def test_websocket_credit_releases_only_the_latest_complete_frame():
     from tests.unit.test_gateway_delivery import gateway
-    from cde2.gateway.state_wire import STATE_FORMAT
+    from the_orbit_game.gateway.state_wire import STATE_FORMAT
 
     async def exercise():
         async with gateway() as (server, http, url), http.ws_connect(url) as ws:
@@ -466,7 +466,7 @@ def test_websocket_credit_releases_only_the_latest_complete_frame():
                                 "kinematic_format": state_frame.FORMAT, "frame_credit": 1})
             await ws.send_json({"type": "command", "command": "ping"})
             assert (await ws.receive_json())["ok"]
-            server.broadcast({"type": "init", "bodies": [], "sim_core_protocol": "cde2.sim-core.v1",
+            server.broadcast({"type": "init", "bodies": [], "sim_core_protocol": "the_orbit_game.sim-core.v1",
                               "stream_instance_id": "run", "metadata_revision": 1})
             assert (await ws.receive_json())["type"] == "init"
             def publish(seq):
@@ -484,8 +484,8 @@ def test_websocket_credit_releases_only_the_latest_complete_frame():
 
 
 def test_split_joined_and_truncated_binary_delivery():
-    from cde2.gateway.feed import _read_jsonl_socket
-    catalog = {"type": "create_bodies", "tcp_delivery": "display", "sim_core_protocol": "cde2.sim-core.v1",
+    from the_orbit_game.gateway.feed import _read_jsonl_socket
+    catalog = {"type": "create_bodies", "tcp_delivery": "display", "sim_core_protocol": "the_orbit_game.sim-core.v1",
                "metadata_revision": 1, "bodies": []}
     head = json.dumps(catalog).encode()+b"\n"
     data = state_frame.encode([], 1, 1, {"type": "state", "t": 7, "frame_sequence": 1})

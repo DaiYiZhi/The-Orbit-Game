@@ -4,11 +4,11 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_world import FlightWorld
-from cde2.maneuvers import burn_fit, native_fit
-from cde2.maneuvers.model import SCHEMA, parse_plan
-from cde2.maneuvers.preview import PredictionCache, restore
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_world import FlightWorld
+from the_orbit_game.maneuvers import burn_fit, native_fit
+from the_orbit_game.maneuvers.model import SCHEMA, parse_plan
+from the_orbit_game.maneuvers.preview import PredictionCache, restore
 from tests.integration.test_flight_advisor import scan
 from tests.integration.test_flight_fit_projection import _request
 

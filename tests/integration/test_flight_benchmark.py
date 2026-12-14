@@ -7,11 +7,11 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game.flight_levels import level_file
-from cde2.game.flight_session import FlightSession, LocalFlight
-from cde2.game.flight_world import FlightWorld, REALTIME_HZ
-from cde2.runtime.state_frame import KinematicFrame
-from cde2.maneuvers.model import G0
+from the_orbit_game.game.flight_levels import level_file
+from the_orbit_game.game.flight_session import FlightSession, LocalFlight
+from the_orbit_game.game.flight_world import FlightWorld, REALTIME_HZ
+from the_orbit_game.runtime.state_frame import KinematicFrame
+from the_orbit_game.maneuvers.model import G0
 
 PAIR = ("SC-01", "SC-02")
 
@@ -81,7 +81,7 @@ def test_regular_flight_does_not_use_benchmark_protocol(tmp_path):
 
 
 def test_fleet_preview_keeps_all_tick_edges_without_changing_propagation(tmp_path, monkeypatch):
-    from cde2.game.flight_fleet_burn import _schedule
+    from the_orbit_game.game.flight_fleet_burn import _schedule
 
     with session_at(tmp_path, "stress-burn") as session:
         world = session.world
@@ -248,7 +248,7 @@ def test_personal_json_controls_the_flight_without_changing_the_builtin(tmp_path
                   pilot="LAB-03", target="LAB-04", pair=dict(indices=[3, 4], names=["A", "B"],
                   altitude_km=420, separation_m=200, tilt_deg=0), benchmark=spec,
                   regions=[dict(primary="earth", count=5, altitude_range_km=[600, 2000])])
-    (directory/"index.json").write_text(json.dumps(dict(schema="cde2.flight-levels.v1",
+    (directory/"index.json").write_text(json.dumps(dict(schema="the_orbit_game.flight-levels.v1",
         scenes=["trial.json"])), encoding="utf-8")
     path = directory/"trial.json"
     path.write_text(json.dumps(custom), encoding="utf-8")

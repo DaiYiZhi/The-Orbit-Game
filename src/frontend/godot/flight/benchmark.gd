@@ -291,7 +291,7 @@ func fail(reason: String) -> void:
 
 func finish(data: Dictionary) -> void:
 	state = "finished" if data.ok else "failed"
-	result = {"schema":"cde2.flight-benchmark.v1","scene_id":level.id,"ok":data.ok,"error":data.error,
+	result = {"schema":"the_orbit_game.flight-benchmark.v1","scene_id":level.id,"ok":data.ok,"error":data.error,
 		"server":data,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),
 		"godot":Engine.get_version_info().string,"window":str(get_window().size),
 		"vsync":DisplayServer.window_get_vsync_mode(),"max_fps":Engine.max_fps,
@@ -350,7 +350,7 @@ func show_result() -> void:
 
 
 func save_report() -> String:
-	var folder := OS.get_environment("CDE2_FLIGHT_REPORTS")
+	var folder := OS.get_environment("THE_ORBIT_GAME_FLIGHT_REPORTS")
 	if folder.is_empty() or DirAccess.make_dir_recursive_absolute(folder)!=OK:
 		return ""
 	var name := "%s-%s-%s.json"%[str(level.id).validate_filename(),

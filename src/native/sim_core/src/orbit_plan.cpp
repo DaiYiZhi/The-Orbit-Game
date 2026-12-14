@@ -3,7 +3,7 @@
 #include <bit>
 #include <numeric>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 template<class T, class U>
@@ -42,7 +42,7 @@ SimError direction(const Segment& s, double elapsed, const OrbitState& state, do
 }
 } // namespace
 
-std::shared_ptr<const OrbitPlan> OrbitPlan::compile(const Cde2ManeuverPlan& input, double epoch) {
+std::shared_ptr<const OrbitPlan> OrbitPlan::compile(const TheOrbitGameManeuverPlan& input, double epoch) {
     if (!std::isfinite(epoch)) throw std::invalid_argument("invalid epoch");
     auto segments = copy_records<FCSegment>(input.segments, input.segment_count, 128);
     auto thrust = copy_records<FCThrustKey>(input.thrust, input.thrust_count, 128 * 256);
@@ -99,14 +99,14 @@ const Segment* OrbitPlan::burn_at(double t) const noexcept {
 }
 
 std::shared_ptr<const OrbitPlan> OrbitPlan::compile(std::span<const OpenLoopSegment> segments, double epoch) {
-    std::vector<Cde2PlanSegment> rows;
-    std::vector<Cde2ThrustKey> keys;
+    std::vector<TheOrbitGamePlanSegment> rows;
+    std::vector<TheOrbitGameThrustKey> keys;
     for (const auto& s : segments) {
         // Old callers can leave unused, zero-duration burn descriptors in a fixed-capacity buffer.
         if (!s.is_impulse && s.duration_s == 0 && s.thrust_n == 0) continue;
         if (s.is_impulse > 1 || s.reference_body > INT32_MAX || rows.size() == 128)
             throw std::invalid_argument("invalid native maneuver segment");
-        Cde2PlanSegment row{};
+        TheOrbitGamePlanSegment row{};
         row.start = s.start_s; row.duration = s.duration_s; row.isp = s.isp_s; row.dv = s.delta_v_m_s;
         row.kind = !s.is_impulse; row.frame = s.frame_mode; row.reference = static_cast<int32_t>(s.reference_body);
         row.vector[0] = s.direction.x; row.vector[1] = s.direction.y; row.vector[2] = s.direction.z;
@@ -280,4 +280,4 @@ SimError apply_plan_impulse(const OrbitPlan* plan, const OrbitInput& in, double 
     }
     return SimError::Ok;
 }
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

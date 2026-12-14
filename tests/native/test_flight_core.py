@@ -7,13 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import rebound
 
-from cde2.maneuvers.native import NativeContext, library
+from the_orbit_game.maneuvers.native import NativeContext, library
 
 
 def test_native_abi_and_atomic_buffer_validation():
     lib = library()
-    assert lib.cde2_fc_abi() == 1
-    assert len(lib.cde2_fc_rebound_header()) == 64
+    assert lib.the_orbit_game_fc_abi() == 1
+    assert len(lib.the_orbit_game_fc_rebound_header()) == 64
     sim = rebound.Simulation()
     sim.add(x=1, y=2, z=3, vx=4, vy=5, vz=6)
     native = NativeContext(sim)
@@ -21,13 +21,13 @@ def test_native_abi_and_atomic_buffer_validation():
     with pytest.raises(RuntimeError):
         native.states([0, 1])
     out = (ct.c_double*6)(*([123]*6))
-    assert lib.cde2_fc_states(ct.byref(sim), (ct.c_int32*1)(0), 1, out, 5)
+    assert lib.the_orbit_game_fc_states(ct.byref(sim), (ct.c_int32*1)(0), 1, out, 5)
     assert list(out) == [123]*6
 
 
 def test_context_ownership_copy_restore_cleanup_and_parallel_simulations():
     gc.collect()
-    before = library().cde2_fc_contexts()
+    before = library().the_orbit_game_fc_contexts()
     def run(offset):
         sim = rebound.Simulation()
         sim.G = 0
@@ -48,7 +48,7 @@ def test_context_ownership_copy_restore_cleanup_and_parallel_simulations():
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(run, range(100)))
     gc.collect()
-    assert library().cde2_fc_contexts() == before
+    assert library().the_orbit_game_fc_contexts() == before
 
 
 def test_foreign_callback_is_not_overwritten():
@@ -59,9 +59,9 @@ def test_foreign_callback_is_not_overwritten():
 
 
 def test_batch_sampling_owns_output_and_validates_before_propagation(tmp_path):
-    from cde2.maneuvers.native import NativeSampler
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeSampler
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
     table = rail_fixture(tmp_path)
     try:
         sim = rebound.Simulation()
@@ -87,7 +87,7 @@ def test_batch_sampling_owns_output_and_validates_before_propagation(tmp_path):
 def rail_fixture(tmp_path, frames=3, dt=10):
     import json
     import struct
-    from cde2.streams.rails import RailTable
+    from the_orbit_game.streams.rails import RailTable
     bodies = [{"body_id": "earth", "mass_kg": 5.972168e24}, {"body_id": "moon", "mass_kg": 7.342e22}]
     values = [[0., float(k), 0., 0., .1, 0., 384400000.+1000*k, 100.*k, 0., 100., 10., 0.]
               for k in range(frames)]
@@ -95,7 +95,7 @@ def rail_fixture(tmp_path, frames=3, dt=10):
         "bodies": bodies, "units": {"position": "m", "velocity": "m/s", "mass": "kg", "time": "s"}}).encode()
     path = tmp_path / "rail with spaces 星历.trk"
     flat = [v for row in values for v in row]
-    path.write_bytes(b"CDE2TRK1"+struct.pack("<I", len(header))+header+struct.pack(f"<{len(flat)}d", *flat))
+    path.write_bytes(b"TOG_TRK1"+struct.pack("<I", len(header))+header+struct.pack(f"<{len(flat)}d", *flat))
     return RailTable(path)
 
 
@@ -153,9 +153,9 @@ def test_rail_forces_recompute_same_time_state_and_restore_gravity_mode(tmp_path
 
 def test_rail_native_live_preview_and_python_reference_agree(tmp_path, monkeypatch):
     import copy
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units, parse_plan
-    from cde2.maneuvers.preview import restore
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units, parse_plan
+    from the_orbit_game.maneuvers.preview import restore
     from tests.unit.test_native_maneuvers import definition
     table = rail_fixture(tmp_path)
     sim = rebound.Simulation()
@@ -172,9 +172,9 @@ def test_rail_native_live_preview_and_python_reference_agree(tmp_path, monkeypat
     burn.update(id="burn", start_s=4)
     raw["segments"].append(burn)
     try:
-        monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+        monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
         reference, ref_table = restore(copy.deepcopy(snapshot))
-        monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "native")
+        monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "native")
         actual, native_table = restore(copy.deepcopy(snapshot))
         try:
             for runtime in [reference, actual]:
@@ -202,11 +202,11 @@ def test_rail_native_live_preview_and_python_reference_agree(tmp_path, monkeypat
 ])
 @pytest.mark.parametrize("length", [.01, 1, 1000])
 def test_native_thrust_matches_python_with_units_and_current_reference_state(monkeypatch, direction, length):
-    from cde2.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.model import parse_plan
     from tests.unit.test_native_maneuvers import flight, definition
     outputs = []
     for backend in ["python", "native"]:
-        monkeypatch.setenv("CDE2_FLIGHT_BACKEND", backend)
+        monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", backend)
         runtime = flight(length)
         runtime.sim.add(m=0, vx=2/length)
         runtime.body_indices["reference"] = 1
@@ -226,8 +226,8 @@ def test_native_thrust_matches_python_with_units_and_current_reference_state(mon
 def test_native_ordered_mass_prefix_dense_keys_and_nonmonotonic_queries():
     import copy
     import math
-    from cde2.maneuvers.model import parse_plan
-    from cde2.maneuvers.native import NativePlan
+    from the_orbit_game.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.native import NativePlan
     from tests.unit.test_native_maneuvers import definition
     raw = definition()
     burn = raw["segments"][0]
@@ -251,8 +251,8 @@ def test_native_ordered_mass_prefix_dense_keys_and_nonmonotonic_queries():
 
 
 def test_native_failure_restores_ias15_checkpoint_and_keeps_fuel_pure():
-    from cde2.maneuvers.model import parse_plan
-    from cde2.maneuvers.native import NativePlan
+    from the_orbit_game.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.native import NativePlan
     from tests.unit.test_native_maneuvers import definition
     sim = rebound.Simulation()
     sim.G = 0
@@ -277,10 +277,10 @@ def test_native_failure_restores_ias15_checkpoint_and_keeps_fuel_pure():
     assert sim.particles[0].x == pytest.approx(3)
 
 def test_p0_metrics_are_opt_in_exact_and_do_not_change_numerics(tmp_path):
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.native import NativeSampler
-    from cde2.maneuvers.preview import restore
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeSampler
+    from the_orbit_game.maneuvers.preview import restore
     table = rail_fixture(tmp_path)
     try:
         sim = rebound.Simulation()
@@ -316,7 +316,7 @@ def test_p0_metrics_are_opt_in_exact_and_do_not_change_numerics(tmp_path):
             measured.native.diagnostics()
             assert all(v == 0 for v in measured.native.metrics().values())
             output = (ct.c_uint64*16)(*([99]*16))
-            assert measured.native.lib.cde2_fc_metrics(ct.byref(measured.sim), output, 15) != 0
+            assert measured.native.lib.the_orbit_game_fc_metrics(ct.byref(measured.sim), output, 15) != 0
             assert list(output) == [99]*16
         finally:
             plain_table.close()

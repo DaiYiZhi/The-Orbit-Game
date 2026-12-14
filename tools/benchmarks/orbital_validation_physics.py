@@ -191,7 +191,7 @@ def rail_fixture(spec, path, deadline):
     encoded = json.dumps(header, sort_keys=True).encode()
     digest = hashlib.sha256()
     with path.open("wb") as stream:
-        block = b"CDE2TRK1"+struct.pack("<I", len(encoded))+encoded
+        block = b"TOG_TRK1"+struct.pack("<I", len(encoded))+encoded
         stream.write(block)
         digest.update(block)
         for index in range(frames_count):
@@ -207,10 +207,10 @@ def rail_fixture(spec, path, deadline):
 
 def make_runtime(spec, folder, deadline, transform="none"):
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units, parse_plan
-    from cde2.maneuvers.native import NativeContext
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units, parse_plan
+    from the_orbit_game.maneuvers.native import NativeContext
+    from the_orbit_game.streams.rail_table import RailTable
     sim = rebound.Simulation()
     sim.integrator = "ias15"
     sim.rand_seed = int(spec["seed"])
@@ -255,7 +255,7 @@ def make_runtime(spec, folder, deadline, transform="none"):
                          "isp_s": event["isp_s"], "delta_v_m_s": dv,
                          "direction": {"mode": "vector", "vector": vector}}
                         for i, (t, dv, vector) in enumerate(event["impulses"])]
-        flight.schedule(parse_plan({"schema": "cde2.maneuver-plan.v1", "id": "validation",
+        flight.schedule(parse_plan({"schema": "the_orbit_game.maneuver-plan.v1", "id": "validation",
             "name": "Validation", "revision": 1, "body_id": "ship_0", "segments": segments}), 0.)
     native.diagnostics()
     return flight, table, initial, frames, masses, metadata, epoch
@@ -361,7 +361,7 @@ def sample_query_chunks(sampler, times, *, epoch, current):
 
 
 def _execute(spec, folder, deadline, *, transform="none", comparison=None):
-    from cde2.maneuvers.native import NativeSampler
+    from the_orbit_game.maneuvers.native import NativeSampler
     start = time.monotonic()
     folder.mkdir(parents=True, exist_ok=True)
     result = {"id": spec["id"], "category": "capacity" if spec["kind"] == "capacity" else "accuracy",

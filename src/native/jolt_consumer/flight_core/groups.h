@@ -1,6 +1,6 @@
 #pragma once
 
-int cde2_fc_group_mirror(reb_simulation* parent,reb_simulation* const* groups,size_t count,
+int the_orbit_game_fc_group_mirror(reb_simulation* parent,reb_simulation* const* groups,size_t count,
                          const int32_t* indices,size_t n,int commit,uint8_t* changed) {
     if (!context(parent) || !groups || !count || count>256 || !indices || n!=parent->N || n>4096 ||
         !changed || (commit!=0 && commit!=1)) return 1;
@@ -36,7 +36,7 @@ int cde2_fc_group_mirror(reb_simulation* parent,reb_simulation* const* groups,si
     return 0;
 }
 
-int cde2_fc_group_api(void* symbol) {
+int the_orbit_game_fc_group_api(void* symbol) {
     if (!symbol) return 1;
     try {
         std::lock_guard<std::mutex> guard(api_mutex);
@@ -47,7 +47,7 @@ int cde2_fc_group_api(void* symbol) {
     } catch (...) { return 3; }
 }
 
-int cde2_fc_group_advance(reb_simulation* const* sims,size_t count,double target,
+int the_orbit_game_fc_group_advance(reb_simulation* const* sims,size_t count,double target,
                          int record,size_t workers,int32_t* failed) {
     if (!failed) return 1;
     *failed=-1;
@@ -76,7 +76,7 @@ int cde2_fc_group_advance(reb_simulation* const* sims,size_t count,double target
         std::vector<int> errors(count,0);
         for (size_t i=0;i<count;++i) {
             auto* ctx=context(sims[i]);
-            if (int code=cde2_fc_bind(sims[i],nullptr)) return code;
+            if (int code=the_orbit_game_fc_bind(sims[i],nullptr)) return code;
             Observer observer(sims[i],ctx);
             if (observer.error) return 11;
             auto transaction=std::make_unique<Transaction>(sims[i],ctx);

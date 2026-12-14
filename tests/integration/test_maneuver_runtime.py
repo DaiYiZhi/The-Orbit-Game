@@ -14,13 +14,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
+from the_orbit_game.gateway.feed import StreamCommandChannel, dispatch_packet
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def plan(frame, revision=1):
-    return {"schema": "cde2.maneuver-plan.v1", "id": "tcp-plan", "revision": revision, "name": "TCP burn",
+    return {"schema": "the_orbit_game.maneuver-plan.v1", "id": "tcp-plan", "revision": revision, "name": "TCP burn",
             "body_id": "ship", "scene_frame": frame, "segments": [
                 {"id": "burn-node", "kind": "burn", "start_s": 0, "duration_s": 20, "isp_s": 300,
                  "direction": {"mode": "frame", "frame": "RTN", "reference_body_id": "earth", "vector": [0, 1, 0]},
@@ -42,20 +42,20 @@ def streamer(tmp_path, backend, *, command_channel=None, broadcast=None, input_p
             header["bodies"].append({"body_id": f"source_{index}", "mass_kg": 1e22, "radius": 1e5, "group": "planet"})
             states.extend([1e9 * index, 2e8 * index, 0, 0, 0, 0])
         if backend == "hermite":
-            header.update(schema="cde2.trajectory_rails.v2", version=2, interpolation="hermite-v1",
+            header.update(schema="the_orbit_game.trajectory_rails.v2", version=2, interpolation="hermite-v1",
                           t_start_seconds=0., t_end_seconds=10000., epoch="2026-05-21 UTC",
                           et_start_seconds_tdb=832593669.1851524, observer="SSB", abcorr="NONE",
                           source={"test": "stationary Earth"})
         encoded = json.dumps(header).encode()
-        input_path.write_bytes((b"CDE2TRK2" if backend == "hermite" else b"CDE2TRK1") + struct.pack("<I", len(encoded)) + encoded
+        input_path.write_bytes((b"TOG_TRK2" if backend == "hermite" else b"TOG_TRK1") + struct.pack("<I", len(encoded)) + encoded
                                + struct.pack(f"<{len(states) * 2}d", *(states * 2)))
     packets = queue.Queue()
     with socket.socket() as server, (tmp_path / "stderr.log").open("w+") as stderr:
         server.bind(("127.0.0.1", 0))
         server.listen()
         server.settimeout(20)
-        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), CDE2_DATA_ROOT=str(tmp_path / "data"))
-        args = [sys.executable, "-m", f"cde2.streams.{'rails' if backend == 'hermite' else backend}", "--input", str(input_path),
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), THE_ORBIT_GAME_DATA_ROOT=str(tmp_path / "data"))
+        args = [sys.executable, "-m", f"the_orbit_game.streams.{'rails' if backend == 'hermite' else backend}", "--input", str(input_path),
                 "--mode", "tcp", "--host", "127.0.0.1", "--port", str(server.getsockname()[1]),
                 "--t-end", "10000", "--dt-out", ".1", "--realtime", "--future-horizon", "0"]
         args += ["--tcp-delivery", delivery]
@@ -142,7 +142,7 @@ def test_display_reconnect_continues_physics_and_recovers_lost_command_result(tm
         if backend in ("rails", "hermite"):
             send("add_body", body_id="ship", group="ship", x=7000000, vy=7546.053)
             receive(lambda p: p["type"] == "create_bodies" and "ship" in p["maneuver_capabilities"]["target_ids"])
-        send("maneuver.status", request_id="subscribe-status", state_protocol="cde2.maneuver-state-delta.v1")
+        send("maneuver.status", request_id="subscribe-status", state_protocol="the_orbit_game.maneuver-state-delta.v1")
         subscribed = receive(lambda p: p["type"] == "maneuver_state" and "state_revision" in p)
         assert subscribed["stream_instance_id"] == instance
         send("maneuver.abort", request_id="lost-response", body_id="ship", stream_instance_id=instance)
@@ -169,7 +169,7 @@ def test_display_reconnect_continues_physics_and_recovers_lost_command_result(tm
         recovered = receive(lambda p: p["type"] == "maneuver_state")
         assert "state_revision" not in recovered
         assert [c["body_id"] for c in recovered["crafts"]] == [c["body_id"] for c in subscribed["crafts"]]
-        send("maneuver.status", request_id="subscribe-again", state_protocol="cde2.maneuver-state-delta.v1")
+        send("maneuver.status", request_id="subscribe-again", state_protocol="the_orbit_game.maneuver-state-delta.v1")
         renewed = receive(lambda p: p["type"] == "maneuver_state" and "state_revision" in p)
         assert renewed["state_revision"] > subscribed["state_revision"]
         # Integration continues past the disconnect at 1x realtime.

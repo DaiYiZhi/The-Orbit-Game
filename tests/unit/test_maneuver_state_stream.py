@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.service import ManeuverService
-from cde2.maneuvers.state_stream import ManeuverStateCache, ManeuverStateStream, STATE_PROTOCOL
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.state_stream import ManeuverStateCache, ManeuverStateStream, STATE_PROTOCOL
 from tests.unit.test_native_maneuvers import definition, flight
 
 

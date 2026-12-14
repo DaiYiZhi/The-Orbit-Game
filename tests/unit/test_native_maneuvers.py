@@ -9,17 +9,17 @@ import time
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.model import G0, ManeuverError, Units, orbital_basis, parse_plan
-from cde2.maneuvers.preview import PredictionCache, PredictionJob, _ResultMailbox, calculate, snapshot_identity
-from cde2.maneuvers.service import ManeuverService
-from cde2.maneuvers.storage import PlanStore
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.model import G0, ManeuverError, Units, orbital_basis, parse_plan
+from the_orbit_game.maneuvers.preview import PredictionCache, PredictionJob, _ResultMailbox, calculate, snapshot_identity
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.storage import PlanStore
 
 
 @pytest.mark.parametrize("backend", ["python", "native"])
 def test_exact_thrust_telemetry_tracks_applied_force_and_cutoff(monkeypatch, backend):
-    from cde2.runtime.trajectory import endpoint_thrust
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", backend)
+    from the_orbit_game.runtime.trajectory import endpoint_thrust
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", backend)
     runtime = flight()
     runtime.schedule(parse_plan(definition(duration=10, thrust=90)), 0.)
     runtime.advance(5.)
@@ -31,7 +31,7 @@ def test_exact_thrust_telemetry_tracks_applied_force_and_cutoff(monkeypatch, bac
 
 
 def definition(*, kind="burn", duration=10, thrust=100, revision=1, direction=None):
-    return {"schema": "cde2.maneuver-plan.v1", "id": "plan1", "name": "Transfer", "revision": revision,
+    return {"schema": "the_orbit_game.maneuver-plan.v1", "id": "plan1", "name": "Transfer", "revision": revision,
             "body_id": "ship", "scene_frame": "simulation_inertial", "segments": [
                 {"id": "node1", "kind": kind, "start_s": 0, "duration_s": duration if kind == "burn" else 0,
                  "isp_s": 300, "thrust_curve": [{"t_s": 0, "thrust_n": thrust}, {"t_s": duration, "thrust_n": thrust}],
@@ -231,7 +231,7 @@ def test_interactive_prefix_reuse_matches_fresh_candidate_and_keys_fuel_and_pref
 
 
 def test_interactive_budget_returns_partial_cumulative_progress(monkeypatch):
-    from cde2.maneuvers import preview
+    from the_orbit_game.maneuvers import preview
     runtime = flight()
     clock = [0.0]
     original = FlightDynamics.advance_to_boundary
@@ -467,7 +467,7 @@ def test_impulse_and_burn_event_boundaries_do_not_depend_on_output_frames():
 
 @pytest.mark.parametrize("backend", ["native", "python"])
 def test_decimal_epoch_boundaries_match_analytic_burn_and_terminal_impulse(monkeypatch, backend):
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", backend)
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", backend)
     runtime = flight()
     epoch = 10000.0
     runtime.sim.t = epoch
@@ -520,7 +520,7 @@ def test_collapsed_burn_interval_rejected_before_scheduling():
 @pytest.mark.parametrize("backend", ["native", "python"])
 @pytest.mark.parametrize("already_fired", [False, True])
 def test_revision_at_decimal_impulse_only_keeps_executed_fuel(monkeypatch, backend, already_fired):
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", backend)
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", backend)
     runtime = flight()
     epoch = 10000.0
     runtime.sim.t = epoch
@@ -674,7 +674,7 @@ def test_physical_units_are_explicit_and_display_scaling_is_not_an_input():
 
 def test_earth_orbit_one_hour_preview_matches_live_with_different_cadence():
     from pathlib import Path
-    from cde2.streams.rebound import load_simulation
+    from the_orbit_game.streams.rebound import load_simulation
     source = Path(__file__).resolve().parents[2]
     sim = load_simulation(source/"examples/inputs/maneuver_earth_orbit.json", -1)
     runtime = FlightDynamics(sim, Units(1, "Earth-centered demonstration inertial"), {"earth": 0, "ship": 1})
@@ -723,12 +723,12 @@ def test_one_hundred_preview_commit_execute_cycles_leave_no_prediction_children(
             runtime.advance(now+1)
             assert runtime.executions["ship"].status == "completed"
             assert service.handle(command, now+1)["ok"]  # duplicate never reignites
-        children = [p for p in multiprocessing.active_children() if p.name == "cde2-prediction"]
+        children = [p for p in multiprocessing.active_children() if p.name == "the-orbit-game-prediction"]
         assert len(children) == 1 and children[0].pid == service.worker.process.pid
         assert runtime.crafts["ship"].fuel_mass_kg == pytest.approx(100-50/(300*G0), abs=1e-8)
     finally:
         service.close(wait=True)
-    assert not [p for p in multiprocessing.active_children() if p.name == "cde2-prediction"]
+    assert not [p for p in multiprocessing.active_children() if p.name == "the-orbit-game-prediction"]
 
 
 def test_pending_revision_reserves_craft_after_old_burn_completes_until_aborted():
@@ -753,7 +753,7 @@ def test_pending_revision_reserves_craft_after_old_burn_completes_until_aborted(
 
 def test_native_future_obeys_total_point_budget_without_removing_gravity_bodies():
     from types import SimpleNamespace
-    from cde2.maneuvers.future import ManeuverFuture
+    from the_orbit_game.maneuvers.future import ManeuverFuture
     runtime = flight()
     for i in range(1, 10):
         runtime.sim.add(m=0, x=i+20, vy=1)
@@ -788,8 +788,8 @@ def test_native_future_packs_binary_in_worker_with_same_units_and_epoch(monkeypa
     import json
     import struct
     from types import SimpleNamespace
-    from cde2.maneuvers.future import ManeuverFuture
-    from cde2.runtime import future_wire
+    from the_orbit_game.maneuvers.future import ManeuverFuture
+    from the_orbit_game.runtime import future_wire
     runtime = flight(length=.01)
     runtime.sim.t = 1e8
     service = ManeuverService(lambda: runtime, end_time=1e8+100)

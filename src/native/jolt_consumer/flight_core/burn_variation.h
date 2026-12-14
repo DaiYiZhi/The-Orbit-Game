@@ -208,7 +208,7 @@ bool variation_scratch(const reb_simulation& sim) noexcept {
 }
 }
 
-int cde2_fc_variation_api(void* reset) {
+int the_orbit_game_fc_variation_api(void* reset) {
     if (!reset) return 1;
     try {
         std::lock_guard<std::mutex> guard(api_mutex);
@@ -278,12 +278,12 @@ int propagate_burn_variation(const reb_simulation* source,reb_simulation* scratc
 }
 }
 
-int cde2_fc_burn_variation(const reb_simulation* source,reb_simulation* scratch,
+int the_orbit_game_fc_burn_variation(const reb_simulation* source,reb_simulation* scratch,
                            const double* params,size_t count,double* output,size_t capacity) {
     return propagate_burn_variation<6>(source,scratch,params,count,output,capacity);
 }
 
-int cde2_fc_curve_variation(const reb_simulation* source,reb_simulation* scratch,
+int the_orbit_game_fc_curve_variation(const reb_simulation* source,reb_simulation* scratch,
                             const double* params,size_t count,double* output,size_t capacity) {
     return propagate_burn_variation<9>(source,scratch,params,count,output,capacity);
 }

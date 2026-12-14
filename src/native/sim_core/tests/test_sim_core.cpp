@@ -1,5 +1,5 @@
-#include "cde2_sim/abi.h"
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/abi.h"
+#include "the_orbit_game_sim/world.h"
 
 #include <algorithm>
 #include <array>
@@ -16,13 +16,13 @@
 #include <vector>
 #include <unistd.h>
 
-using namespace cde2::sim;
+using namespace the_orbit_game::sim;
 
 #define CHECK(expr) do { if (!(expr)) { \
     std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); std::exit(1); \
 } } while (false)
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 struct EntityTableTestAccess {
     static EntityId seed_generation(EntityTable& table, EntityId id, uint32_t generation) {
         const auto slot = table.dense_slot(id);
@@ -57,7 +57,7 @@ struct RailFile {
 };
 
 const std::string legacy = R"({"frame_count":3,"body_count":1,"sample_dt_seconds":2,"duration_seconds":3,"bodies":[{"body_id":"月"}]})";
-const std::string hermite = R"({"schema":"cde2.trajectory_rails.v2","version":2,"interpolation":"hermite-v1","frame_count":3,"body_count":1,"sample_dt_seconds":2,"t_start_seconds":10,"t_end_seconds":13,"duration_seconds":3,"units":{"position":"km","velocity":"km/s","mass":"kg","time":"s"},"frame":"J2000","observer":"SSB","abcorr":"NONE","epoch":"fixture","source":{},"et_start_seconds_tdb":0,"bodies":[{"body_id":"月","radius":1}]})";
+const std::string hermite = R"({"schema":"the_orbit_game.trajectory_rails.v2","version":2,"interpolation":"hermite-v1","frame_count":3,"body_count":1,"sample_dt_seconds":2,"t_start_seconds":10,"t_end_seconds":13,"duration_seconds":3,"units":{"position":"km","velocity":"km/s","mass":"kg","time":"s"},"frame":"J2000","observer":"SSB","abcorr":"NONE","epoch":"fixture","source":{},"et_start_seconds_tdb":0,"bodies":[{"body_id":"月","radius":1}]})";
 const std::vector<Row> cubic{{1,0,0,0,0,0}, {9,0,0,12,0,0}, {28,0,0,27,0,0}};
 
 std::string changed(std::string header, std::string_view from, std::string_view to) {
@@ -72,7 +72,7 @@ void rail() {
         return RailAsset::open(file.path, scale, 1, {{body, 11, radius, "月"}}, 2);
     };
     Vec3d p, v;
-    file.write("CDE2TRK1", legacy, cubic);
+    file.write("TOG_TRK1", legacy, cubic);
     CHECK(!open()); // legacy header omits units
     {
         auto asset = open(1);
@@ -82,7 +82,7 @@ void rail() {
         CHECK(asset->sample_body(3, 0, p, v) && p.x == 18.5); // historical uniform grid
         CHECK(asset->sample_body(100, 0, p, v) && p.x == 28);
     }
-    file.write("CDE2TRK2", hermite, cubic);
+    file.write("TOG_TRK2", hermite, cubic);
     CHECK(!open(1) && !open(1000, 1) && !open(1000, 0, -1));
     {
         auto asset = open();
@@ -113,7 +113,7 @@ void rail() {
             changed(legacy, "\"frame_count\":3", "\"decoy\":{\"frame_count\":3}"),
             changed(legacy, "\"frame_count\":3", "\"frame_count\":2,\"frame_count\":3"),
             changed(legacy, "月", std::string("\xC0\x80", 2)), legacy + " null"}) {
-        file.write("CDE2TRK1", header, cubic);
+        file.write("TOG_TRK1", header, cubic);
         CHECK(!open(1));
     }
     for (const auto& header : {changed(hermite, "hermite-v1", "linear-v1"),
@@ -121,20 +121,20 @@ void rail() {
             changed(hermite, "\"t_end_seconds\":13", "\"t_end_seconds\":15"),
             changed(hermite, "\"t_start_seconds\":10", "\"t_start_seconds\":14"),
             changed(hermite, "km/s", "m/s"), changed(hermite, "\"radius\":1", "\"radius\":-1")}) {
-        file.write("CDE2TRK2", header, cubic);
+        file.write("TOG_TRK2", header, cubic);
         CHECK(!open());
     }
     file.write("BADMAGIC", legacy, cubic);
     CHECK(!open(1));
-    file.write("CDE2TRK1", legacy, cubic, UINT32_MAX);
+    file.write("TOG_TRK1", legacy, cubic, UINT32_MAX);
     CHECK(!open(1));
-    file.write("CDE2TRK1", legacy, {cubic.front()});
+    file.write("TOG_TRK1", legacy, {cubic.front()});
     CHECK(!open(1));
     auto invalid_rows = cubic;
     invalid_rows[1][2] = nan;
-    file.write("CDE2TRK2", hermite, invalid_rows);
+    file.write("TOG_TRK2", hermite, invalid_rows);
     CHECK(!open());
-    file.write("CDE2TRK1", legacy, cubic);
+    file.write("TOG_TRK1", legacy, cubic);
     { std::ofstream append(file.path, std::ios::binary | std::ios::app); append.put('\0'); }
     CHECK(!open(1));
 }
@@ -305,57 +305,57 @@ void determinism() {
 }
 
 void abi() {
-    Cde2SimConfig config{};
+    TheOrbitGameSimConfig config{};
     config.struct_size = sizeof(config);
     config.worker_threads = 4;
     config.initial_capacity = 16;
-    const auto destroy = &cde2_sim_destroy;
-    std::unique_ptr<Cde2SimWorld, decltype(destroy)> owned(cde2_sim_create(&config), destroy);
+    const auto destroy = &the_orbit_game_sim_destroy;
+    std::unique_ptr<TheOrbitGameSimWorld, decltype(destroy)> owned(the_orbit_game_sim_create(&config), destroy);
     auto* world = owned.get();
     CHECK(world);
-    Cde2SpawnDesc desc{};
+    TheOrbitGameSpawnDesc desc{};
     desc.dry_mass_kg = 100; desc.fuel_mass_kg = 10; desc.isp_s = 300;
     desc.flags = kFlagActive | kFlagCollidable; desc.bounding_radius_m = 1;
     desc.x = 4; desc.vx = -1;
-    const auto first = cde2_sim_spawn(world, &desc);
+    const auto first = the_orbit_game_sim_spawn(world, &desc);
     desc.x = 0; desc.vx = 0;
-    const auto second = cde2_sim_spawn(world, &desc);
+    const auto second = the_orbit_game_sim_spawn(world, &desc);
     CHECK(first && second);
-    CHECK(cde2_sim_set_mass(world, first, 0, 10) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_set_flags(world, 0, 0) == CDE2_SIM_NOT_FOUND);
-    CHECK(cde2_sim_set_propulsion_limits(world, first, 5, 300) == 0);
-    CHECK(cde2_sim_set_mass(world, first, 100, 5) == 0);
-    CHECK(cde2_sim_set_coast(world, first) == 0);
-    CHECK(cde2_sim_set_flags(world, first, desc.flags) == 0);
-    CHECK(cde2_sim_apply_impulse(world, first, -1,0,0, 0,0) == 0);
-    Cde2MassiveBody planet{};
+    CHECK(the_orbit_game_sim_set_mass(world, first, 0, 10) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_set_flags(world, 0, 0) == THE_ORBIT_GAME_SIM_NOT_FOUND);
+    CHECK(the_orbit_game_sim_set_propulsion_limits(world, first, 5, 300) == 0);
+    CHECK(the_orbit_game_sim_set_mass(world, first, 100, 5) == 0);
+    CHECK(the_orbit_game_sim_set_coast(world, first) == 0);
+    CHECK(the_orbit_game_sim_set_flags(world, first, desc.flags) == 0);
+    CHECK(the_orbit_game_sim_apply_impulse(world, first, -1,0,0, 0,0) == 0);
+    TheOrbitGameMassiveBody planet{};
     planet.radius_m = 0.25;
-    CHECK(cde2_sim_set_dynamic_massive_gravity(world, 0, 2, &planet, 1, 0) == 0);
-    CHECK(cde2_sim_step(world, 3, nullptr) == CDE2_SIM_OUT_OF_RANGE);
-    Cde2SoAView view{};
-    CHECK(cde2_sim_view_soa(world, &view) == 0 && view.revisions[0] == 1 && view.fuel_mass_kg[0] == 10);
-    CHECK(cde2_sim_step(world, 2, nullptr) == 0);
-    CHECK(cde2_sim_view_soa(world, &view) == 0 && view.revisions[0] == 6 && view.fuel_mass_kg[0] == 5);
+    CHECK(the_orbit_game_sim_set_dynamic_massive_gravity(world, 0, 2, &planet, 1, 0) == 0);
+    CHECK(the_orbit_game_sim_step(world, 3, nullptr) == THE_ORBIT_GAME_SIM_OUT_OF_RANGE);
+    TheOrbitGameSoAView view{};
+    CHECK(the_orbit_game_sim_view_soa(world, &view) == 0 && view.revisions[0] == 1 && view.fuel_mass_kg[0] == 10);
+    CHECK(the_orbit_game_sim_step(world, 2, nullptr) == 0);
+    CHECK(the_orbit_game_sim_view_soa(world, &view) == 0 && view.revisions[0] == 6 && view.fuel_mass_kg[0] == 5);
     size_t count;
-    CHECK(cde2_sim_get_events(world, nullptr, 0, &count) == 0 && count == 5);
-    Cde2SimEvent events[5]{};
-    CHECK(cde2_sim_get_events(world, events, 1, &count) == 0 && count == 5 && events[1].kind == 0);
-    CHECK(cde2_sim_get_events(world, events, 5, &count) == 0);
+    CHECK(the_orbit_game_sim_get_events(world, nullptr, 0, &count) == 0 && count == 5);
+    TheOrbitGameSimEvent events[5]{};
+    CHECK(the_orbit_game_sim_get_events(world, events, 1, &count) == 0 && count == 5 && events[1].kind == 0);
+    CHECK(the_orbit_game_sim_get_events(world, events, 5, &count) == 0);
     CHECK(events[1].kind == static_cast<uint16_t>(EventKind::ImpulseApplied) && events[1].entity_a == first);
-    CHECK(events[3].kind == CDE2_EVENT_PROXIMITY_CONTACT && events[3].entity_a == second);
-    CHECK(events[4].kind == CDE2_EVENT_PROXIMITY_CONTACT && events[4].entity_a == first);
-    CHECK(cde2_sim_get_events(world, nullptr, 1, &count) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_query_proximity(world, 0, nullptr, 0, &count) == 0 && count == 3);
-    Cde2ProximityHit hits[3]{};
-    CHECK(cde2_sim_query_proximity(world, 0, hits, 3, &count) == 0);
+    CHECK(events[3].kind == THE_ORBIT_GAME_EVENT_PROXIMITY_CONTACT && events[3].entity_a == second);
+    CHECK(events[4].kind == THE_ORBIT_GAME_EVENT_PROXIMITY_CONTACT && events[4].entity_a == first);
+    CHECK(the_orbit_game_sim_get_events(world, nullptr, 1, &count) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_query_proximity(world, 0, nullptr, 0, &count) == 0 && count == 3);
+    TheOrbitGameProximityHit hits[3]{};
+    CHECK(the_orbit_game_sim_query_proximity(world, 0, hits, 3, &count) == 0);
     CHECK(hits[0].entity_a == second && hits[0].planet_index == 0);
     CHECK(hits[1].entity_a == first && hits[1].entity_b == second);
     CHECK(std::abs(hits[1].t_contact_s - 1) < 1e-10 && hits[1].rel_vel_m_s[0] == -2);
-    CHECK(cde2_sim_set_dynamic_massive_gravity(world, 2, 3, &planet, 1, 0) == 0);
+    CHECK(the_orbit_game_sim_set_dynamic_massive_gravity(world, 2, 3, &planet, 1, 0) == 0);
     const double times[]{2, 2.25, 2.5};
     double states[18]{}, fuel[3]{};
-    Cde2PredictionRequest good{first, times, 3, states, 18, fuel, 3, 0, -1};
-    std::array<Cde2PredictionRequest, 5> requests;
+    TheOrbitGamePredictionRequest good{first, times, 3, states, 18, fuel, 3, 0, -1};
+    std::array<TheOrbitGamePredictionRequest, 5> requests;
     requests.fill(good);
     double stale_states[18]{};
     requests[1].entity_id = 0;
@@ -364,22 +364,22 @@ void abi() {
     requests[2].state_capacity_doubles = 17;
     requests[3].fuel_capacity = 2;
     requests[4].out_states = nullptr;
-    CHECK(cde2_sim_predict_batch(world, requests.data(), requests.size()) == 0);
-    CHECK(requests[0].status == 0 && requests[1].status == CDE2_SIM_NOT_FOUND);
-    CHECK(requests[2].status == CDE2_SIM_OUT_OF_RANGE && requests[3].status == CDE2_SIM_OUT_OF_RANGE);
-    CHECK(requests[4].status == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(std::abs(states[12] - (states[0]-1)) < 1e-10 && fuel[2] == 5 && cde2_sim_time(world) == 2);
-    CHECK(cde2_sim_predict_batch(world, nullptr, 0) == 0);
-    CHECK(cde2_sim_despawn(world, first) == 0 && cde2_sim_despawn(world, first) == CDE2_SIM_NOT_FOUND);
-    CHECK(cde2_sim_query_proximity(world, 0, hits, 3, &count) == CDE2_SIM_OUT_OF_RANGE);
-    Cde2SalvoArcQuery salvo{};
-    Cde2SalvoEncounter enc{};
-    CHECK(cde2_sim_query_salvos(world, &salvo, 1, &enc, 1, &count) == CDE2_SIM_OUT_OF_RANGE);
-    CHECK(cde2_sim_query_salvos(world, &salvo, 1, nullptr, 1, &count) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_set_external_thrust(world, first, 1, 0, 0, 1, 0) == CDE2_SIM_NOT_FOUND);
-    CHECK(cde2_sim_set_closed_loop_guidance(world, first, second, 1, 4, 1, 0) == CDE2_SIM_NOT_FOUND);
-    CHECK(cde2_sim_set_external_thrust(world, second, nan, 0, 0, 1, 0) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_set_closed_loop_guidance(world, second, first, 99, 4, 1, 0) == CDE2_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_predict_batch(world, requests.data(), requests.size()) == 0);
+    CHECK(requests[0].status == 0 && requests[1].status == THE_ORBIT_GAME_SIM_NOT_FOUND);
+    CHECK(requests[2].status == THE_ORBIT_GAME_SIM_OUT_OF_RANGE && requests[3].status == THE_ORBIT_GAME_SIM_OUT_OF_RANGE);
+    CHECK(requests[4].status == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(std::abs(states[12] - (states[0]-1)) < 1e-10 && fuel[2] == 5 && the_orbit_game_sim_time(world) == 2);
+    CHECK(the_orbit_game_sim_predict_batch(world, nullptr, 0) == 0);
+    CHECK(the_orbit_game_sim_despawn(world, first) == 0 && the_orbit_game_sim_despawn(world, first) == THE_ORBIT_GAME_SIM_NOT_FOUND);
+    CHECK(the_orbit_game_sim_query_proximity(world, 0, hits, 3, &count) == THE_ORBIT_GAME_SIM_OUT_OF_RANGE);
+    TheOrbitGameSalvoArcQuery salvo{};
+    TheOrbitGameSalvoEncounter enc{};
+    CHECK(the_orbit_game_sim_query_salvos(world, &salvo, 1, &enc, 1, &count) == THE_ORBIT_GAME_SIM_OUT_OF_RANGE);
+    CHECK(the_orbit_game_sim_query_salvos(world, &salvo, 1, nullptr, 1, &count) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_set_external_thrust(world, first, 1, 0, 0, 1, 0) == THE_ORBIT_GAME_SIM_NOT_FOUND);
+    CHECK(the_orbit_game_sim_set_closed_loop_guidance(world, first, second, 1, 4, 1, 0) == THE_ORBIT_GAME_SIM_NOT_FOUND);
+    CHECK(the_orbit_game_sim_set_external_thrust(world, second, nan, 0, 0, 1, 0) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_set_closed_loop_guidance(world, second, first, 99, 4, 1, 0) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
 }
 } // namespace
 

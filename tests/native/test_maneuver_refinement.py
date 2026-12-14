@@ -5,10 +5,10 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.preview import PredictionCache, _adaptive_future, calculate
-from cde2.maneuvers.groups import PACKED, packed_dependencies
-from cde2.maneuvers.native import NativeSampler
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.preview import PredictionCache, _adaptive_future, calculate
+from the_orbit_game.maneuvers.groups import PACKED, packed_dependencies
+from the_orbit_game.maneuvers.native import NativeSampler
 from tests.native.test_orbital_p5 import kepler, scene
 from tests.unit.test_native_maneuvers import definition
 
@@ -21,7 +21,7 @@ def test_incremental_refinement_reuses_accepted_windows(tmp_path):
         flight.schedule(parse_plan(plan), 0.)
         snapshot = {**source, **flight.snapshot(), "rail_future_frames": {"ship": "earth"}}
         request = dict(samples=2, horizon_s=19200., required_body_ids=["ship"], _diagnostics=True, _max_points=2048)
-        handles = flight.native.lib.cde2_fc_trajectory_handles
+        handles = flight.native.lib.the_orbit_game_fc_trajectory_handles
         before = handles()
         for rounds in range(7):
             value = _adaptive_future(snapshot, request, cache, lambda: None, rounds=rounds)
@@ -102,7 +102,7 @@ def test_packed_257_one_hour_against_independent_ellipses(tmp_path):
 
 
 def test_single_rail_and_read_only_lanes_preserve_bits(tmp_path):
-    from cde2.maneuvers.native import SealedTrajectory
+    from the_orbit_game.maneuvers.native import SealedTrajectory
     runs = []
     for workers in (1, 2, 4):
         flight, table, _ = scene(tmp_path, count=257, policy="single-v1")

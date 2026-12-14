@@ -53,12 +53,12 @@ def emit(value):
 def setup(config):
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
-    from cde2.maneuvers import native
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
+    from the_orbit_game.maneuvers import native
 
     lib = native.library()
-    setter = getattr(lib, "cde2_fc_force_specialization", None)
+    setter = getattr(lib, "the_orbit_game_fc_force_specialization", None)
     mode = config.get("mode", "default")
     if mode != "default":
         if setter is None:
@@ -71,7 +71,7 @@ def setup(config):
 
         native.NativeContext.__init__ = initialize
 
-    metrics = getattr(lib, "cde2_fc_force_metrics", None)
+    metrics = getattr(lib, "the_orbit_game_fc_force_metrics", None)
     if metrics is not None:
         original_metrics = native.NativeContext.metrics
 
@@ -97,7 +97,7 @@ def request(spec):
     duration = 10800 if inertial else 3000
     keys = [(0, 10), (duration, 10)] if inertial else [(0, 10), (1000, 20), (2000, 5), (3000, 15)]
     result["plan"] = {
-        "schema": "cde2.maneuver-plan.v1", "id": "h3-finite-burn", "name": "H3 finite burn",
+        "schema": "the_orbit_game.maneuver-plan.v1", "id": "h3-finite-burn", "name": "H3 finite burn",
         "revision": 1, "body_id": "ship", "scene_frame": "simulation_inertial",
         "segments": [{"id": f"burn-{i}", "kind": "burn", "start_s": start,
                       "duration_s": duration, "isp_s": 300, "direction": direction,
@@ -152,7 +152,7 @@ def physical_hashes(value):
 def measure(config):
     try:
         abi = setup(config)
-        from cde2.maneuvers.preview import calculate, FrozenSnapshot
+        from the_orbit_game.maneuvers.preview import calculate, FrozenSnapshot
         from maneuver_preview import scene
 
         spec = config["spec"]
@@ -282,7 +282,7 @@ def main():
     if frozen and any(spec["id"] not in frozen_guards for spec in specs):
         parser.error("Frozen report does not contain every selected case")
     versions = ("baseline", "generic") if args.generic_only else ("baseline", "generic", "candidate")
-    report = {"schema": "cde2.orbital-h3.v1", "installations": identities, "cases": specs,
+    report = {"schema": "the_orbit_game.orbital-h3.v1", "installations": identities, "cases": specs,
               "exit_criteria": EXIT, "blocks": args.blocks, "warm_repeats": args.repeats,
               "candidate_mode": "not measured" if args.generic_only else "specialized",
               "generic_control": "candidate installation, specialization disabled",

@@ -38,13 +38,13 @@ def configure(app: Path, scratch: Path):
     manifest = json.loads((app / "runtime-manifest.json").read_text(encoding="utf-8"))
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(app / "python"))
-    os.environ.update(CDE2_APP_ROOT=str(app), CDE2_EXAMPLES_ROOT=str(app / "examples"),
-                      CDE2_FLIGHT_BACKEND="native", CDE2_DATA_ROOT=str(scratch / "data"),
-                      CDE2_STATE_ROOT=str(scratch / "state"), CDE2_TEMP_ROOT=str(scratch / "temp"),
-                      CDE2_JOLT_EXECUTABLE=str(app / manifest["entrypoints"]["jolt"]),
-                      CDE2_FLIGHT_CORE=str(app / manifest["entrypoints"]["flightCore"]))
+    os.environ.update(THE_ORBIT_GAME_APP_ROOT=str(app), THE_ORBIT_GAME_EXAMPLES_ROOT=str(app / "examples"),
+                      THE_ORBIT_GAME_FLIGHT_BACKEND="native", THE_ORBIT_GAME_DATA_ROOT=str(scratch / "data"),
+                      THE_ORBIT_GAME_STATE_ROOT=str(scratch / "state"), THE_ORBIT_GAME_TEMP_ROOT=str(scratch / "temp"),
+                      THE_ORBIT_GAME_JOLT_EXECUTABLE=str(app / manifest["entrypoints"]["jolt"]),
+                      THE_ORBIT_GAME_FLIGHT_CORE=str(app / manifest["entrypoints"]["flightCore"]))
     import rebound
-    from cde2.game import flight_session, flight_world
+    from the_orbit_game.game import flight_session, flight_world
     for module in (flight_world, flight_session, rebound):
         if not Path(module.__file__).resolve().is_relative_to(app):
             raise RuntimeError(f"{module.__name__} did not load from the selected installation")
@@ -68,7 +68,7 @@ def timed(action, *args):
 
 def schedule_burn(world, mode):
     """Disposable benchmark world only. Both modes use the same native scheduler."""
-    from cde2.maneuvers.model import SCHEMA, parse_plan
+    from the_orbit_game.maneuvers.model import SCHEMA, parse_plan
     spec = world.scene["benchmark"]["burn"]
     thrusts = {}
     for i, key in enumerate(world.flight.crafts):
@@ -85,7 +85,7 @@ def schedule_burn(world, mode):
 
 
 def verify_burn(world, header, thrusts):
-    from cde2.maneuvers.model import G0
+    from the_orbit_game.maneuvers.model import G0
     spec = world.scene["benchmark"]["burn"]
     centers = {slot: group["com_body_m"] for group in header["com_updates"] for slot in group["slots"]}
     if len(centers)!=len(thrusts) or header["attitudes"]:
@@ -107,14 +107,14 @@ def verify_burn(world, header, thrusts):
 
 
 async def measure(scene, ships, args, scratch):
-    from cde2.game.flight_session import FlightSession
-    from cde2.game.flight_world import FlightWorld, REALTIME_HZ
-    from cde2.runtime.state_frame import KinematicFrame
+    from the_orbit_game.game.flight_session import FlightSession
+    from the_orbit_game.game.flight_world import FlightWorld, REALTIME_HZ
+    from the_orbit_game.runtime.state_frame import KinematicFrame
 
     def start():
         if not args.detailed_ships:
             return FlightWorld(scene)
-        from cde2.game.flight_levels import scene_index
+        from the_orbit_game.game.flight_levels import scene_index
         level = next(row for row in scene_index() if row["id"] == scene)
         # Keep both A1 ships, all original phases, the IAS15 differential and
         # the same Jolt participants. Only ordinary ship hardware changes.
@@ -217,12 +217,12 @@ async def measure(scene, ships, args, scratch):
 
 async def run(args):
     protected = [args.installation, Path(__file__).resolve().parents[2]]
-    if source := os.environ.get("CDE2_SOURCE_ROOT"):
+    if source := os.environ.get("THE_ORBIT_GAME_SOURCE_ROOT"):
         protected.append(directory(source))
     if any(args.output.is_relative_to(root) for root in protected):
         raise ValueError("Choose a report directory outside the installation and source")
     args.output.mkdir(parents=True, exist_ok=True)
-    report = dict(schema="cde2.flight-stress.v1", started_utc=datetime.now(timezone.utc).isoformat(),
+    report = dict(schema="the_orbit_game.flight-stress.v1", started_utc=datetime.now(timezone.utc).isoformat(),
                   installation=str(args.installation), python=platform.python_version(), platform=platform.platform(),
                   warmup_steps=args.warmup, steps=args.steps, step_s=.05, paced=not args.unpaced,
                   clock="perf_counter_ns", percentiles="nearest rank",
@@ -235,7 +235,7 @@ async def run(args):
                         "Snapshot probes repeat at the final epoch after one untimed call. "
                         "Excludes forecast, network, rendering, sleep and client acknowledgments.",
                   cases=[])
-    with tempfile.TemporaryDirectory(prefix="cde2-flight-stress-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-flight-stress-") as tmp:
         scratch = Path(tmp)
         report["identity"] = configure(args.installation, scratch)
         cases = (("stress-burn", 1000),) if args.ship_burn else (("solar", 100), ("stress", 2000))

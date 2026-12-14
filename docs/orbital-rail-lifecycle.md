@@ -34,8 +34,8 @@ p95 比值不超过 0.8，p50 不退化。其他首显/完整显示 p50、p95 �
 
 ## 工作负载和计时边界
 
-[Python 夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.py)和
-[浏览器夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.mjs)加载已验证的不可变安装，
+[Python 夹具](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.py)和
+[浏览器夹具](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_rail_lifecycle.mjs)加载已验证的不可变安装，
 使用正式生产前端、稳定 WebSocket、`ManeuverEditorPort` 和 native IAS15 worker。
 固定单船在 Earth 附近，850 kg 干质量、100 kg 燃料，`rand_seed=17`；正式 Rail
 原始单位为 cm，夹具按元数据换算。快照时间不前进，不允许 save/commit/update，
@@ -148,7 +148,7 @@ B 1566/1920（81.56%）。这一分母包含仍在编辑时已被更新输入取
 和 lock，未遗留 `.part`。32 MiB 轨迹缓存预算未改变，不能把它当进程总内存上限。
 上述是边界采样与内核高水位，不是长期无泄漏证明，没有扩展 6–8 h 长测。
 
-[实现](../src/cde2/streams/rail_cache.py)通过 `/proc/self/mountinfo` 发现 Windows 卷；
+[实现](../src/the_orbit_game/streams/rail_cache.py)通过 `/proc/self/mountinfo` 发现 Windows 卷；
 仅 Linux、显式 `CDE2_PREDICTION_RAIL_CACHE=1`、大于等于 32 MiB 的 CDE2TRK2
 输入进入实验路径。默认未设置、`0` 或其他值均沿用正式文件直读。
 `CDE2_RAIL_CACHE_ROOT` 可指定 Linux 原生绝对目录，缺省为受管 `state_root/cache/rails`；

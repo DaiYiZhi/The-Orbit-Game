@@ -6,8 +6,8 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers import burn_fit, native_fit
-from cde2.maneuvers.model import Direction, G0, Plan, Segment
+from the_orbit_game.maneuvers import burn_fit, native_fit
+from the_orbit_game.maneuvers.model import Direction, G0, Plan, Segment
 
 
 BASE = (10., 1010., 500., 350., .6, .8, 0., 0., 0., 1.)
@@ -15,7 +15,7 @@ BASE = (10., 1010., 500., 350., .6, .8, 0., 0., 0., 1.)
 
 def _schedule(base, controls, capacity=16, *, reject=False):
     output = (ct.c_double*17)(*([123.]*17))
-    status = native_fit._api().cde2_fc_curve_schedule(
+    status = native_fit._api().the_orbit_game_fc_curve_schedule(
         (ct.c_double*len(base))(*base), len(base),
         (ct.c_double*len(controls))(*controls), len(controls), output, capacity)
     if reject:

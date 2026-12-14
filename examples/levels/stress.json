@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight-level.v1",
+  "schema": "the_orbit_game.flight-level.v1",
   "id": "stress",
   "title": "太阳系 · 2000 艘压力测试",
   "summary": "四个天区同步飞行，地球轨道的 SC-01 与 SC-02 初始相距 200 米",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cde2.runtime.paths import (
+from the_orbit_game.runtime.paths import (
     APP_ROOT_ENV,
     ARTIFACT_ROOT_ENV,
     DATA_ROOT_ENV,
@@ -33,7 +33,7 @@ def test_runtime_paths_are_independent_and_environment_overridable(
     monkeypatch.setenv(EXAMPLES_ROOT_ENV, str(examples))
     monkeypatch.setenv(ARTIFACT_ROOT_ENV, str(artifacts))
 
-    resolved = runtime_paths(tmp_path / "payload/python/cde2/runtime/paths.py")
+    resolved = runtime_paths(tmp_path / "payload/python/the_orbit_game/runtime/paths.py")
 
     assert resolved.app_root == app.resolve()
     assert resolved.data_root == data.resolve()
@@ -59,7 +59,7 @@ def test_runtime_paths_infer_payload_root_without_a_checkout(
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
-    anchor = tmp_path / "runtime payload" / "python" / "cde2" / "runtime" / "paths.py"
+    anchor = tmp_path / "runtime payload" / "python" / "the_orbit_game" / "runtime" / "paths.py"
 
     resolved = runtime_paths(anchor)
 
@@ -70,4 +70,4 @@ def test_runtime_paths_infer_payload_root_without_a_checkout(
     assert resolved.ephemeris_root == (payload / "third_party" / "ephemeris").resolve()
     assert resolved.examples_root == (payload / "examples").resolve()
     assert resolved.artifact_root == payload.resolve()
-    assert resolved.state_root == (tmp_path / "xdg-state" / "cde2" / "runtime").resolve()
+    assert resolved.state_root == (tmp_path / "xdg-state" / "the-orbit-game" / "runtime").resolve()

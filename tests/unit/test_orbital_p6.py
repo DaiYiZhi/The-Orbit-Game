@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.maneuvers import preview
-from cde2.maneuvers.model import ManeuverError, parse_plan
-from cde2.runtime.future_wire import HEADER_PREFIX, encode_future_trails_arrays, packet_from_prediction
-from cde2.streams.rail_gravity import RailForces
+from the_orbit_game.maneuvers import preview
+from the_orbit_game.maneuvers.model import ManeuverError, parse_plan
+from the_orbit_game.runtime.future_wire import HEADER_PREFIX, encode_future_trails_arrays, packet_from_prediction
+from the_orbit_game.streams.rail_gravity import RailForces
 from tests.unit.test_native_maneuvers import definition, flight, reference_flight
 
 
@@ -28,13 +28,13 @@ def test_unknown_snapshot_policy_is_not_reinterpreted(policy):
 
 def test_native_failure_does_not_select_python_or_exact_fallback(monkeypatch):
     snapshot = flight().snapshot()
-    from cde2.maneuvers import native
+    from the_orbit_game.maneuvers import native
     def unavailable(*args, **kwargs):
         raise RuntimeError("native library unavailable")
     monkeypatch.setattr(native, "NativeContext", unavailable)
     with pytest.raises(RuntimeError, match="native library unavailable"):
         preview.calculate(snapshot, {})
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     with pytest.raises(ManeuverError, match="require native IAS15"):
         preview.calculate(snapshot, {"_sampling_policy": preview.SAMPLING_POLICY})
     fallback = preview.calculate(snapshot, {"samples": 8, "horizon_s": 10})
@@ -61,7 +61,7 @@ def test_prefix_cache_separates_sampling_and_backend_and_reuses_one_identity(mon
     try:
         for backend, policy in (("native", preview.SAMPLING_POLICY), ("native", preview.EXACT_POLICY),
                                 ("python", preview.EXACT_POLICY)):
-            monkeypatch.setenv("CDE2_FLIGHT_BACKEND", backend)
+            monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", backend)
             selected = {**request, "_sampling_policy": policy}
             count = len(calls)
             first = preview.calculate(snapshot, selected, cache=cache)
@@ -122,7 +122,7 @@ def test_future_shared_encoder_preserves_subset_order_events_and_float64():
             payload = packet_from_prediction(result, indices, factor, binary=True)
             assert payload == packet_from_prediction(preview.trajectory_lists(result), indices, factor, binary=True)
             magic, size, offset = HEADER_PREFIX.unpack_from(payload)
-            assert magic == b"CDE2FT2\0" and offset % 8 == 0
+            assert magic == b"TOG_FT2\0" and offset % 8 == 0
             header = json.loads(payload[HEADER_PREFIX.size:HEADER_PREFIX.size+size])
             assert [row["id"] for row in header["trails"]] == list(indices)
             assert all(set(event["left"]) == set(indices) for event in header["trajectory_events"])
@@ -135,10 +135,10 @@ def test_future_shared_encoder_preserves_subset_order_events_and_float64():
 
 
 def test_default_rail_and_group_rollback_preserve_pending_revision_and_fuel(tmp_path, monkeypatch):
-    from cde2.maneuvers.groups import SINGLE, enable
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.groups import SINGLE, enable
+    from the_orbit_game.maneuvers.service import ManeuverService
     from tests.native.test_orbital_p5 import scene
-    monkeypatch.delenv("CDE2_RAIL_GROUPING", raising=False)
+    monkeypatch.delenv("THE_ORBIT_GAME_RAIL_GROUPING", raising=False)
     runtime, table, source = scene(tmp_path)
     control_table = None
     service = ManeuverService(lambda: runtime, end_time=3600, snapshot=lambda: {**source, **runtime.snapshot()})

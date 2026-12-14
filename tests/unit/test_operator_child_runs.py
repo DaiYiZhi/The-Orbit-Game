@@ -5,8 +5,8 @@ import uuid
 
 import pytest
 
-from cde2.operator.ownership import ChildRuns
-from cde2.operator.supervisor import LogBuffer
+from the_orbit_game.operator.ownership import ChildRuns
+from the_orbit_game.operator.supervisor import LogBuffer
 
 
 def test_logs_tail_and_explicit_cursor_with_interleaved_runs():

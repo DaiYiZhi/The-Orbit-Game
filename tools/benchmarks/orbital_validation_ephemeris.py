@@ -139,7 +139,7 @@ def held_out_times(table, spec):
 
 def verify_kernels(header, root, spice, deadline):
     catalog = json.loads(MANIFEST.read_text(encoding='utf-8'))
-    if catalog.get('schema') != 'cde2.ephemeris-kernels.v1':
+    if catalog.get('schema') not in ('the_orbit_game.ephemeris-kernels.v1', 'cde2.ephemeris-kernels.v1'):
         raise ValueError('unsupported authoritative kernel manifest')
     entries = {entry['filename']: entry for entry in catalog['kernels']}
     source = header.get('source', {})
@@ -204,7 +204,7 @@ def _status(position, velocity, budget):
 
 
 def run_case(spec, output_dir, deadline):
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     start_wall = time.monotonic()
@@ -226,7 +226,7 @@ def run_case(spec, output_dir, deadline):
         header = table.header
         scale = validate_metadata(header, spec, legacy=not table.hermite)
         time_unit_source = ('explicit units.time=s' if header['units'].get('time') == 's' else
-                            'CDE2TRK1 legacy sample_dt_seconds/duration_seconds contract')
+                            'TOG_TRK1 legacy sample_dt_seconds/duration_seconds contract')
         times, interval = held_out_times(table, spec)
         result['actual'].update(rail_path=str(rail), selection=selection, interpolation=table.interpolation,
                                 rail_descriptor=table.descriptor.to_dict(), requested_interval=interval,

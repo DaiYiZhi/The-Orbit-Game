@@ -3,8 +3,8 @@ import math
 
 import pytest
 
-from cde2.game.flight_window import impulse
-from cde2.maneuvers.model import G0
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.maneuvers.model import G0
 from tests.integration.test_flight_burn_fit import BODY, commit, draft, lab, review
 
 

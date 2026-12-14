@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "CDE2 船型 v2 设计草案",
+  "title": "The Orbit Game 船型 v2 设计草案",
   "description": "一份文件描述一种船。物理可行性、资源解析、ID 引用和实例状态另见同目录设计文档。",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "id", "name", "hull", "mass", "systems"],
   "properties": {
-    "schema": { "const": "cde2.ship-type.v2" },
+    "schema": { "const": "the_orbit_game.ship-type.v2" },
     "id": { "$ref": "#/$defs/id" },
     "name": { "type": "string", "pattern": "\\S" },
     "tags": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "\\S" } },

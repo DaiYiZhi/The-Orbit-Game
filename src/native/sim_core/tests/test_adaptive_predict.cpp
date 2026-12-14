@@ -1,4 +1,4 @@
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/world.h"
 #include "../src/adaptive_trail.h"
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <numbers>
 #include <numeric>
 
-using namespace cde2::sim;
+using namespace the_orbit_game::sim;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::exit(1); } } while(false)
 
 namespace {
@@ -16,8 +16,8 @@ constexpr double mu = 3.986004418e14, tau = 2*std::numbers::pi;
 struct Track {
     std::array<double,512> times{}, fuel{};
     std::array<double,512*6> states{};
-    Cde2AdaptivePredictionRequest request(EntityId id, double horizon) {
-        Cde2AdaptivePredictionRequest r{};
+    TheOrbitGameAdaptivePredictionRequest request(EntityId id, double horizon) {
+        TheOrbitGameAdaptivePredictionRequest r{};
         r.entity_id = id.raw(); r.max_horizon_s = horizon; r.max_turns = 1;
         r.out_times_s = times.data(); r.out_states = states.data(); r.out_fuel_kg = fuel.data();
         r.capacity = times.size();
@@ -136,13 +136,13 @@ void boundaries() {
 
 void determinism() {
     std::vector<Track> baseline(32);
-    std::array<Cde2AdaptivePredictionRequest,32> previous{};
+    std::array<TheOrbitGameAdaptivePredictionRequest,32> previous{};
     for (unsigned threads : {1,16}) {
         SimWorld w({.worker_threads=threads,.initial_capacity=32,.integrator=IntegratorKind::Dop853});
         w.set_gravity_field(std::make_shared<AnalyticGravityField>(
             std::vector<AnalyticGravityField::Body>{{.mu_m3_s2=mu}}));
         std::vector<Track> tracks(32);
-        std::array<Cde2AdaptivePredictionRequest,32> req;
+        std::array<TheOrbitGameAdaptivePredictionRequest,32> req;
         for (size_t i=0; i<req.size(); ++i) {
             const double r = 6.6e6+i*1e5;
             auto id = w.spawn_entity({.position_m={r,0,0}, .velocity_m_s={0,std::sqrt(mu*(1+.01*i)/r),0}});
@@ -162,39 +162,39 @@ void determinism() {
 }
 
 void abi_and_budgets() {
-    Cde2SimConfig config{};
+    TheOrbitGameSimConfig config{};
     config.struct_size = sizeof(config); config.initial_capacity = 2; config.worker_threads = 2;
     config.max_dt_s = .01;
-    auto* world = cde2_sim_create(&config);
-    CHECK(world && cde2_sim_abi_version() == 1);
-    Cde2SpawnDesc ship{};
+    auto* world = the_orbit_game_sim_create(&config);
+    CHECK(world && the_orbit_game_sim_abi_version() == 1);
+    TheOrbitGameSpawnDesc ship{};
     ship.flags = kFlagActive | kFlagManeuverable;
     ship.dry_mass_kg = 100; ship.fuel_mass_kg = 1; ship.max_thrust_n = 20; ship.isp_s = 5;
-    const auto id = EntityId::from_raw(cde2_sim_spawn(world,&ship));
+    const auto id = EntityId::from_raw(the_orbit_game_sim_spawn(world,&ship));
     Track track;
     auto valid = track.request(id,1000);
     valid.out_fuel_kg = nullptr;
     auto invalid = valid;
     invalid.out_times_s = nullptr;
     std::array requests{valid,invalid};
-    CHECK(cde2_sim_predict_adaptive_batch(nullptr,nullptr,0) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_predict_adaptive_batch(world,nullptr,1) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(cde2_sim_predict_adaptive_batch(world,requests.data(),requests.size()) == CDE2_SIM_INVALID_ARGUMENT);
-    CHECK(requests[1].status == CDE2_SIM_INVALID_ARGUMENT && !requests[1].out_count);
+    CHECK(the_orbit_game_sim_predict_adaptive_batch(nullptr,nullptr,0) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_predict_adaptive_batch(world,nullptr,1) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_predict_adaptive_batch(world,requests.data(),requests.size()) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
+    CHECK(requests[1].status == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT && !requests[1].out_count);
     CHECK(!requests[0].status && requests[0].truncated && requests[0].out_count == 2);
     CHECK(track.times[1] > 190 && track.times[1] <= 201);
     invalid = valid; invalid.capacity = 1;
-    CHECK(cde2_sim_predict_adaptive_batch(world,&invalid,1) == CDE2_SIM_INVALID_ARGUMENT);
+    CHECK(the_orbit_game_sim_predict_adaptive_batch(world,&invalid,1) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT);
     const double end = 10;
-    CHECK(!cde2_sim_set_external_thrust(world,id.raw(),1,0,0,1,end));
-    CHECK(!cde2_sim_apply_pending_commands(world));
+    CHECK(!the_orbit_game_sim_set_external_thrust(world,id.raw(),1,0,0,1,end));
+    CHECK(!the_orbit_game_sim_apply_pending_commands(world));
     auto burn = track.request(id,end);
     burn.sampling_mode = 1;
-    CHECK(!cde2_sim_predict_adaptive_batch(world,&burn,1) && !burn.status && !burn.truncated);
+    CHECK(!the_orbit_game_sim_predict_adaptive_batch(world,&burn,1) && !burn.status && !burn.truncated);
     auto first_empty = std::find(track.fuel.begin(),track.fuel.begin()+burn.out_count,0.);
     CHECK(first_empty != track.fuel.begin()+burn.out_count);
     CHECK(std::abs(track.times[first_empty-track.fuel.begin()] - ship.isp_s*kStandardGravity/20) < 1e-10);
-    cde2_sim_destroy(world);
+    the_orbit_game_sim_destroy(world);
 }
 
 void hierarchical_satellite(double stellar_mu) {

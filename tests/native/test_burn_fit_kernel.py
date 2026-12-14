@@ -7,15 +7,15 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers import burn_fit, native_fit
-from cde2.maneuvers.model import Direction, ManeuverError, Plan, Segment
+from the_orbit_game.maneuvers import burn_fit, native_fit
+from the_orbit_game.maneuvers.model import Direction, ManeuverError, Plan, Segment
 
 
 @pytest.mark.parametrize("dv", [1.e-10, .001, 11.766, 11.768, 100., 2000.])
 def test_centroid_and_duration_match_reference(monkeypatch, dv):
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     expected = burn_fit.burn_timing(12000., 1200., 120000., dv)
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "native")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "native")
     actual = burn_fit.burn_timing(12000., 1200., 120000., dv)
     assert actual == pytest.approx(expected, rel=1.e-14, abs=0.)
     assert 0. < actual[1] < actual[0]
@@ -34,7 +34,7 @@ def test_batched_schedule_preserves_suffix_and_masses(monkeypatch, n, limit):
     schedule = native_fit.BurnSchedule(plan, 950., 850., 1000.)
     schedule.vectors[:] = vectors
     result = schedule.build(limit, -.5)
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     expected = burn_fit._powered(plan, vectors, 950., 850., 1000., limit, -.5)
     assert result.duration_s <= limit
     for x, y in zip(result.segments, expected.segments, strict=True):
@@ -60,7 +60,7 @@ def test_failed_schedule_is_atomic_and_reports_reason():
             schedule.build(limit, 0.)
         assert exc.value.code == code and np.all(schedule.rows == 123.)
     schedule.vectors.fill(1.)
-    assert native_fit._api().cde2_fc_burn_schedule(
+    assert native_fit._api().the_orbit_game_fc_burn_schedule(
         schedule.nodes, schedule.values, 2, 950., 850., 1000., 10., 0., 0, schedule.output, 9) != 0
     assert np.all(schedule.rows == 123.)
     assert schedule.build(10., 0.).duration_s < 10.
@@ -198,7 +198,7 @@ def test_solver_validates_capacity_before_calling_owner():
         calls.append(x[0])
         return -1
 
-    solve = native_fit._api().cde2_fc_burn_solve
+    solve = native_fit._api().the_orbit_game_fc_burn_solve
     assert solve(probe, 4, 1., 1, 1, invalid, output, 16) == 1 and not calls
     assert solve(probe, 4, 1., 1, 1, invalid, output, 17) == 5 and calls == [0.]
     assert list(output) == [5.]*17

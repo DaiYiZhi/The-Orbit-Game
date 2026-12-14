@@ -145,7 +145,7 @@ int32_t availability(const double* start,const double* end) noexcept {
 }
 }
 
-int cde2_fc_lambert_row(const double* states,size_t count,double mu,double radius,double clearance,
+int the_orbit_game_fc_lambert_row(const double* states,size_t count,double mu,double radius,double clearance,
                          const double* terminal,double* output,size_t capacity,int32_t* status) {
     if (count>21 || !states || !output || !status || capacity<10*count ||
         !std::isfinite(mu) || !std::isfinite(radius) || !std::isfinite(clearance)) return 1;
@@ -157,7 +157,7 @@ int cde2_fc_lambert_row(const double* states,size_t count,double mu,double radiu
     return 0;
 }
 
-int cde2_fc_min_periapsis(const double* states,size_t count,double mu,double primary_radius,
+int the_orbit_game_fc_min_periapsis(const double* states,size_t count,double mu,double primary_radius,
                           double* minimum) {
     if (!states || !minimum || !count || count>128 || !std::isfinite(mu) || mu<=0. ||
         !std::isfinite(primary_radius) || primary_radius<0.) return 1;
@@ -182,7 +182,7 @@ int cde2_fc_min_periapsis(const double* states,size_t count,double mu,double pri
 // or first contact. A non-null vector specifies the final relative velocity.
 // Per-cell output is the ten Lambert fields plus two magnitudes, minimum
 // periapsis altitude, total delta-v and fuel. Status has count entries.
-int cde2_fc_window_row(const double* departures,size_t count,const double* arrival,const double* params,
+int the_orbit_game_fc_window_row(const double* departures,size_t count,const double* arrival,const double* params,
                        const double* terminal,double* output,size_t capacity,int32_t* status) {
     if (!valid_window(departures,count,arrival,params) || !output || !status || capacity<15*count) return 1;
     if (terminal) for (int k=0;k<3;++k) if (!std::isfinite(terminal[k])) return 1;
@@ -199,7 +199,7 @@ int cde2_fc_window_row(const double* departures,size_t count,const double* arriv
     return 0;
 }
 
-int cde2_fc_window_one_rev(const double* departures,size_t count,const double* arrival,const double* params,
+int the_orbit_game_fc_window_one_rev(const double* departures,size_t count,const double* arrival,const double* params,
                            double* output,size_t capacity,int32_t* status,size_t status_capacity) {
     if (!valid_window(departures,count,arrival,params) || !(params[Clearance]>0.) ||
         !output || !status || capacity<30*count || status_capacity<2*count) return 1;
@@ -218,8 +218,8 @@ int cde2_fc_window_one_rev(const double* departures,size_t count,const double* a
         codes[0]=codes[1]=check==Estimate ? NoSolution : check;
         if (check!=Estimate || !usable) continue;
         const Vec r=read3(start+2), v=read3(start+5);
-        std::array<cde2_lambert::Arc,2> arcs{};
-        const int n=cde2_lambert::one_revolution(r,end,cross(r,v),arrival[0]-start[0],params[Mu],arcs);
+        std::array<the_orbit_game_lambert::Arc,2> arcs{};
+        const int n=the_orbit_game_lambert::one_revolution(r,end,cross(r,v),arrival[0]-start[0],params[Mu],arcs);
         if (n<0) { codes[0]=codes[1]=Failed; continue; }
         for (int j=0;j<n;++j) {
             if (!arcs[j].valid) { codes[j]=Failed; continue; }

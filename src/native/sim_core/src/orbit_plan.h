@@ -1,14 +1,14 @@
 #pragma once
 
-#include "cde2_sim/abi.h"
-#include "cde2_sim/integrator.h"
+#include "the_orbit_game_sim/abi.h"
+#include "the_orbit_game_sim/integrator.h"
 #include "../../jolt_consumer/flight_core/plan.h"
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 class OrbitPlan : public PlanGeometry {
 public:
-    static std::shared_ptr<const OrbitPlan> compile(const Cde2ManeuverPlan& input, double epoch);
+    static std::shared_ptr<const OrbitPlan> compile(const TheOrbitGameManeuverPlan& input, double epoch);
     static std::shared_ptr<const OrbitPlan> compile(std::span<const OpenLoopSegment> segments, double epoch);
     double epoch;
     double end() const noexcept { return epoch + events.back(); }
@@ -78,4 +78,4 @@ BurnInterval burn_interval(const OrbitInput&, const OrbitPlan* active, double t,
 SimError apply_plan_impulse(const OrbitPlan* plan, const OrbitInput&, double t, OrbitState& state,
                            const GravityField&, OrbitEvents* events);
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

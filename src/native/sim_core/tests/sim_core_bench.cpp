@@ -7,8 +7,8 @@
 #include <string_view>
 #include <vector>
 
-#include "cde2_sim/abi.h"
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/abi.h"
+#include "the_orbit_game_sim/world.h"
 
 #define CHECK(expr)                                                                         \
     do {                                                                                    \
@@ -18,7 +18,7 @@
         }                                                                                   \
     } while (0)
 
-using namespace cde2::sim;
+using namespace the_orbit_game::sim;
 
 namespace {
 
@@ -153,20 +153,20 @@ void test_spawn_despawn_and_guidance_and_salvo() {
 }
 
 void test_c_abi_smoke() {
-    Cde2SimConfig cfg{};
-    cfg.struct_size = sizeof(Cde2SimConfig);
+    TheOrbitGameSimConfig cfg{};
+    cfg.struct_size = sizeof(TheOrbitGameSimConfig);
     cfg.worker_threads = 4;
     cfg.initial_capacity = 128;
-    Cde2SimWorld* w = cde2_sim_create(&cfg);
+    TheOrbitGameSimWorld* w = the_orbit_game_sim_create(&cfg);
     CHECK(w != nullptr);
-    CHECK(cde2_sim_abi_version() == kSimCoreAbiVersion);
+    CHECK(the_orbit_game_sim_abi_version() == kSimCoreAbiVersion);
 
-    Cde2GravitySourceDesc earth{};
+    TheOrbitGameGravitySourceDesc earth{};
     earth.mu_m3_s2 = 3.986004418e14;
     earth.radius_m = 6.371e6;
-    CHECK(cde2_sim_set_analytic_gravity(w, &earth, 1, 0.0) == 0);
+    CHECK(the_orbit_game_sim_set_analytic_gravity(w, &earth, 1, 0.0) == 0);
 
-    Cde2SpawnDesc s{};
+    TheOrbitGameSpawnDesc s{};
     s.x = 7.0e6;
     s.vy = std::sqrt(earth.mu_m3_s2 / s.x);
     s.qw = 1.0;
@@ -176,23 +176,23 @@ void test_c_abi_smoke() {
     s.max_thrust_n = 10000.0;
     s.isp_s = 350.0;
     s.flags = kFlagActive | kFlagManeuverable | kFlagCollidable | kFlagTargetable;
-    const uint64_t eid = cde2_sim_spawn(w, &s);
+    const uint64_t eid = the_orbit_game_sim_spawn(w, &s);
     CHECK(eid != 0);
-    CHECK(cde2_sim_set_external_thrust(w, eid, 0.0, 1.0, 0.0, 1.0, 10.0) == 0);
+    CHECK(the_orbit_game_sim_set_external_thrust(w, eid, 0.0, 1.0, 0.0, 1.0, 10.0) == 0);
 
-    Cde2StepStats st{};
-    CHECK(cde2_sim_step(w, 0.25, &st) == 0);
+    TheOrbitGameStepStats st{};
+    CHECK(the_orbit_game_sim_step(w, 0.25, &st) == 0);
     CHECK(st.active_entities == 1);
 
-    Cde2SoAView view{};
-    CHECK(cde2_sim_view_soa(w, &view) == 0);
+    TheOrbitGameSoAView view{};
+    CHECK(the_orbit_game_sim_view_soa(w, &view) == 0);
     CHECK(view.count == 1 && view.entity_ids[0] == eid);
 
     double packed[6]{};
-    CHECK(cde2_sim_pack_kinematics(w, nullptr, 1, 1e-3, packed, 6) == 0);
+    CHECK(the_orbit_game_sim_pack_kinematics(w, nullptr, 1, 1e-3, packed, 6) == 0);
     CHECK(std::isfinite(packed[0]) && packed[0] > 6000.0);
 
-    cde2_sim_destroy(w);
+    the_orbit_game_sim_destroy(w);
     std::printf("[test] C ABI smoke OK\n");
 }
 

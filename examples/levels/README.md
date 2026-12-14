@@ -10,13 +10,13 @@ Jolt 并创建独立会话。月轨教学由客户端提供。连接 Operator �
 
 ## 追加个人关卡
 
-在 Windows 的 `<DataRoot>\levels\` 下保存两个 UTF-8 文件。默认目录为源码根目录旁的 `..\cde2_runtime\data\levels\`。只需重新打开 Godot 窗口，新关卡就会排在内置关卡之后。已开窗口保持原来的配置。
+在 Windows 的 `<DataRoot>\levels\` 下保存两个 UTF-8 文件。默认目录为源码根目录旁的 `..\The Orbit Game Runtime\data\levels\`。只需重新打开 Godot 窗口，新关卡就会排在内置关卡之后。已开窗口保持原来的配置。
 
 **第一步**　在 `index.json` 里列出关卡文件名。已有个人索引时把新文件名追加到 `scenes` 数组。
 
 ```json
 {
-  "schema": "cde2.flight-levels.v1",
+  "schema": "the_orbit_game.flight-levels.v1",
   "scenes": ["lunar-pair.json"]
 }
 ```
@@ -82,7 +82,7 @@ Jolt 并创建独立会话。月轨教学由客户端提供。连接 Operator �
 
 ## 随附的 24 小时样例
 
-[flight-day1.trk](flight-day1.trk) 是经核对的小型 CDE2TRK2 样例。安装时无需原始内核，
+[flight-day1.trk](flight-day1.trk) 是经核对的小型 TOG_TRK2 样例。安装时无需原始内核，
 也不读取或替换用户当前采用的 Rail。文件头记录 SPICE 输入的相对路径、字节数、
 SHA-256、采样参数、原始天体编号及来源。场景载入时核验摘要、单位、坐标系与时间覆盖。
 
@@ -118,7 +118,7 @@ import os
 import sys
 import numpy as np
 import spiceypy as spice
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.streams.rail_table import RailTable
 sys.path.insert(0, "tools/ephemeris")
 import create_solar_system_from_spice as converter
 ids = ("sun mercury venus earth moon mars jupiter_barycenter saturn_barycenter "
@@ -151,7 +151,7 @@ finally:
 
 ## 部署与近距操作
 
-[飞行部署](../../src/cde2/game/flight_levels.py)直接建立各船的局部近圆轨道。
+[飞行部署](../../src/the_orbit_game/game/flight_levels.py)直接建立各船的局部近圆轨道。
 总数由 `count` 指定，`pair` 是可选的近距部署。无接口的单船关卡
 可以省略 `pair`。单天区普通船按种子分别抽取高度、倾角、升交点经度和初相位。
 [船型文件](../../resources/ships/README.md)提供初始装载、主机、转向能力、球形船壳和可选接口。`ship_type` 指定关卡默认型号，缺省为 `flight`。`ship_types` 用船只 ID 映射到单独的型号。每艘船维护自己的实际余油和姿态。
@@ -162,7 +162,7 @@ finally:
 1. 原始星历仍以太阳系质心为原点。场景的局部惯性系原点设在历元的主星位置，随后按主星初速度匀速平移，坐标轴保持平行。原生 [Rail 读取器](../../src/native/jolt_consumer/flight_core/rail.h)在各节点先算 `(r - r0) - v0 × (t - t0)` 和 `v - v0`，再做 Hermite 插值。主星仍受星历约束，后续通常偏离原点。这个平移没有加速度或自转，不引入额外惯性力。
 2. A1 双船在同一个 IAS15 中保留一个惯性状态和一个相对状态。初始圆轨道弦用半角公式求出。[差分引力](../../src/native/jolt_consumer/flight_core/relative_pair.h)逐引力源计算，近距时用有理化的引力差，远距时直接求两端引力之差。任一船点火都会同时更新相应的相对运动。切换接管对象不改变积分布局。快照保存配对身份，预览、RTN 基向量、密集采样和回滚按同一布局恢复。
 3. 接口读数、终端观测、正式预览、实况与隔离 Jolt 扫掠都直接使用双船相对状态。先平移到同一船心，再叠加接口偏移。转动时每段最多转 0.1°。锁定后用组合质心和保持不变的局部偏移重建两个成员，相对速度为零。
-4. 每段 Jolt 查询完成且没有持续点火时，[飞行世界](../../src/cde2/game/flight_world.py)检查第二艘 A1 船到惯性原点的距离。锁定后检查组合质心，无 A1 时检查第一艘船。距离达到 2³³ m 时选取 2³² m 内最近的有质量星历天体，以它在当前时刻的位置和速度建立新的匀速原点。附近没有这类天体时使用受检查粒子本身。这个阈值控制的是该距离处约 2 微米的 FP64 坐标间隔，无法作为飞行误差上界。
+4. 每段 Jolt 查询完成且没有持续点火时，[飞行世界](../../src/the_orbit_game/game/flight_world.py)检查第二艘 A1 船到惯性原点的距离。锁定后检查组合质心，无 A1 时检查第一艘船。距离达到 2³³ m 时选取 2³² m 内最近的有质量星历天体，以它在当前时刻的位置和速度建立新的匀速原点。附近没有这类天体时使用受检查粒子本身。这个阈值控制的是该距离处约 2 微米的 FP64 坐标间隔，无法作为飞行误差上界。
 5. [原生迁移](../../src/native/jolt_consumer/flight_core/inertial_frame.h)在同一时刻变换所有惯性粒子的位置、速度和 IAS15 低位补偿，保持已有步长、加速度预测历史和 A1 差分粒子。锁定质心只变换一次。迁移保留燃料、执行记录和已确认计划。老快照使用原来的坐标系，尚未确认的预览需要重算。
 6. 客户端在 FP64 下合并参考系与相机偏移，最后才构造 Godot 的 `Vector3`。双船互为参考时优先使用差分轨迹。实时显示仅在已收到的连续状态间插值，暂停和锁定时回到权威状态。迁移后从新帧重新积累历史轨迹，清空跨原点的插值和拾取缓存。未选显示参考时仍沿用进场时的惯性系。详见[本机协议](../../docs/runtime-protocol.md#godot-flight-viewer)。
 
@@ -241,7 +241,7 @@ IAS15 粒子滑行。固定惯性偏移用于重建成员状态与预测，内�
 ## 本机 Jolt 查询协议
 
 [JoltConsumer](../../src/native/jolt_consumer/JoltConsumer.cpp) 的 `--flight-frames` 使用
-独立二进制管道，握手为八字节 `CDE2FLT1`。实况和预览使用不同进程。以下数据均小端传输。
+独立二进制管道，握手为八字节 `TOG_FLT1`。实况和预览使用不同进程。以下数据均小端传输。
 
 1. 请求由 `u32 N`、开始和结束两项 `f64` 仿真秒、N 个 `u32` 归属组及 N 行
    `f64[7]` 组成。每行依次给出半径、首末位置各三分量，单位为 m。同一请求的
@@ -250,7 +250,7 @@ IAS15 粒子滑行。固定惯性偏移用于重建成员状态与预测，内�
    普通记录的 a、b 是形状行号。fraction 在 [0,1] 内，touching 表示区间末端仍接触。
    `a=0xffffffff,b=0` 表示进度。`a=b=0xffffffff` 后跟 `u64` 候选数量才表示完成，
    无命中同样返回完成标记。超时或区间不匹配时不发布该帧。
-3. [会话物理](../../src/cde2/game/flight_world.py)按 IAS15 接受步、Rail 节点、机动边界
+3. [会话物理](../../src/the_orbit_game/game/flight_world.py)按 IAS15 接受步、Rail 节点、机动边界
    与接口转动细分查询。Jolt 在每个子区间使用线性扫掠。按对象对记录接触开始，
    用区间末端接触标志区分持续接触与再次进入。普通接触保留原推进结果。
    获准的对接口接触会重新推进至命中时刻检查锁定。该方法对曲线轨迹存在分段误差。

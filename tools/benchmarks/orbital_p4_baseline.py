@@ -21,7 +21,7 @@ def main():
         parser.error('Use a new managed temp/reports report')
     identity = p1.verify_installation(args.installation)
     profile = json.loads(p1.PROFILE.read_text())
-    report = {'schema': 'cde2.orbital-p4-baseline.v1', 'installation': identity,
+    report = {'schema': 'the_orbit_game.orbital-p4-baseline.v1', 'installation': identity,
               'profile_sha256': p1.digest(p1.PROFILE),
               'p4_profile_sha256': p1.digest(Path(__file__).with_name('orbital_p4.json')),
               'rail_sha256': p1.digest(args.rail), 'rail': str(args.rail.resolve()),

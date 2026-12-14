@@ -32,8 +32,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from cde2.runtime.paths import runtime_paths
-from cde2.streams.binary import build_snapshot_frame as build_jolt_snapshot_binary
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.streams.binary import build_snapshot_frame as build_jolt_snapshot_binary
 
 PATHS = runtime_paths()
 ROOT = PATHS.app_root

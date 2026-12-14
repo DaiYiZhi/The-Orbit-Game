@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers.native import library
+from the_orbit_game.maneuvers.native import library
 
 
 MU = 3.986004418e14
@@ -46,7 +46,7 @@ def _scan(starts, finish, params=PARAMS):
     assert departures.shape == (n, 8) and finish.shape == (8,)
     values = np.full((n, 2, 15), math.nan)
     status = np.full((n, 2), -1, dtype=np.int32)
-    rc = library().cde2_fc_window_one_rev(
+    rc = library().the_orbit_game_fc_window_one_rev(
         departures.ctypes.data_as(_Doubles), n, finish.ctypes.data_as(_Doubles), (ct.c_double*9)(*params),
         values.ctypes.data_as(_Doubles), values.size, status.ctypes.data_as(_Codes), status.size)
     assert not rc
@@ -155,7 +155,7 @@ def test_unsafe_zero_turn_does_not_exclude_safe_one_turn_solutions():
     params = list(PARAMS)
     params[3] = R/3.
     out, code = (ct.c_double*15)(), (ct.c_int32*1)()
-    assert not library().cde2_fc_window_row(
+    assert not library().the_orbit_game_fc_window_row(
         start.ctypes.data_as(_Doubles), 1, end.ctypes.data_as(_Doubles),
         (ct.c_double*9)(*params), (ct.c_double*3)(), out, 15, code)
     assert code[0] == SURFACE and out[12] < 0.
@@ -197,7 +197,7 @@ def test_surface_and_budget_filter_each_branch_independently():
 
 def test_invalid_buffers_and_rows_do_not_publish_partial_results():
     start, end, _ = _case(math.pi/2)
-    call = library().cde2_fc_window_one_rev
+    call = library().the_orbit_game_fc_window_one_rev
     rows = (ct.c_double*16)(*start, *start)
     arrival = (ct.c_double*8)(*end)
     params = (ct.c_double*9)(*PARAMS)

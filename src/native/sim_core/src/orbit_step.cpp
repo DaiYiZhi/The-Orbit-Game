@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 namespace {
 constexpr size_t width = 64;
 constexpr int components = 6;
@@ -424,4 +424,4 @@ void OrbitBatch::publish(EntityTable& e) const {
         e.az[i] = e.gz[i] + e.tz[i];
     }
 }
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

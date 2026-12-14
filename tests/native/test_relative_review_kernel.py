@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.game import native_review
-from cde2.game.flight_review import _lower_bounds, _sweep, closest
-from cde2.game.native_review import ReviewGrid, chords
+from the_orbit_game.game import native_review
+from the_orbit_game.game.flight_review import _lower_bounds, _sweep, closest
+from the_orbit_game.game.native_review import ReviewGrid, chords
 
 
 def test_control_rows_preserve_both_sides_and_large_origin_subtraction():

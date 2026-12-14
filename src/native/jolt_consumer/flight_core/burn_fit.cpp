@@ -105,7 +105,7 @@ double norm3(const double* x) {
 }
 }
 
-int cde2_fc_burn_timing(double mass,double isp,double thrust,double dv,double* out,size_t capacity) {
+int the_orbit_game_fc_burn_timing(double mass,double isp,double thrust,double dv,double* out,size_t capacity) {
     double duration,centre;
     if (!out || capacity<2 || !timing(mass,isp,thrust,dv,duration,centre)) return invalid;
     out[0]=duration;
@@ -172,12 +172,12 @@ int schedule(const double* nodes,const double* vectors,size_t count,double mass,
 }
 }
 
-int cde2_fc_burn_schedule(const double* nodes,const double* vectors,size_t count,double mass,
+int the_orbit_game_fc_burn_schedule(const double* nodes,const double* vectors,size_t count,double mass,
         double dry,double thrust,double limit,double shift,int nose,double* out,size_t capacity) {
     return schedule(nodes,vectors,count,mass,dry,thrust,limit,shift,nose,out,capacity,nullptr);
 }
 
-int cde2_fc_burn_parameters(const double* nodes,const double* vectors,double mass,double dry,
+int the_orbit_game_fc_burn_parameters(const double* nodes,const double* vectors,double mass,double dry,
         double thrust,double epoch,double arrival,double* out,size_t capacity) {
     constexpr size_t stride=FC_BURN_ARC_SIZE;
     constexpr double h=.002; // m/s, perturb the algebraic schedule only
@@ -326,19 +326,19 @@ int solve(const double* seed,size_t width,double scale,int has_timing,int match_
 }
 }
 
-int cde2_fc_burn_solve(const double* seed,size_t width,double scale,int has_timing,
+int the_orbit_game_fc_burn_solve(const double* seed,size_t width,double scale,int has_timing,
         int match_velocity,FCFitEvaluate evaluate,double* out,size_t capacity) {
     return solve(seed,width,scale,has_timing,match_velocity,evaluate,out,capacity,nullptr);
 }
 
-int cde2_fc_burn_solve_match(const double* seed,size_t width,double scale,
+int the_orbit_game_fc_burn_solve_match(const double* seed,size_t width,double scale,
         double position_tolerance_m,double speed_tolerance_m_s,
         FCFitEvaluate evaluate,double* out,size_t capacity) {
-    return cde2_fc_burn_solve_variational(seed,width,scale,position_tolerance_m,speed_tolerance_m_s,
+    return the_orbit_game_fc_burn_solve_variational(seed,width,scale,position_tolerance_m,speed_tolerance_m_s,
                                           nullptr,evaluate,out,capacity);
 }
 
-int cde2_fc_burn_solve_variational(const double* seed,size_t width,double scale,
+int the_orbit_game_fc_burn_solve_variational(const double* seed,size_t width,double scale,
         double position_tolerance_m,double speed_tolerance_m_s,FCFitJacobian derivative,
         FCFitEvaluate evaluate,double* out,size_t capacity) {
     if (width!=dimension || !std::isfinite(position_tolerance_m) || position_tolerance_m<0.
@@ -370,13 +370,13 @@ bool curve_step(CurveJacobian& jac,const Vector& error,Controls& step) {
 }
 }
 
-int cde2_fc_curve_solve(const double* base,size_t base_count,double position_tolerance_m,
+int the_orbit_game_fc_curve_solve(const double* base,size_t base_count,double position_tolerance_m,
         double speed_tolerance_m_s,FCFitEvaluate evaluate,double* out,size_t capacity) {
-    return cde2_fc_curve_solve_variational(base,base_count,position_tolerance_m,speed_tolerance_m_s,
+    return the_orbit_game_fc_curve_solve_variational(base,base_count,position_tolerance_m,speed_tolerance_m_s,
                                           nullptr,evaluate,out,capacity);
 }
 
-int cde2_fc_curve_solve_variational(const double* base,size_t base_count,double position_tolerance_m,
+int the_orbit_game_fc_curve_solve_variational(const double* base,size_t base_count,double position_tolerance_m,
         double speed_tolerance_m_s,FCFitJacobian derivative,FCFitEvaluate evaluate,double* out,size_t capacity) {
     if (!base || base_count!=10 || !out || capacity<23 || !evaluate ||
         !(position_tolerance_m>=0.) || !std::isfinite(position_tolerance_m) ||
@@ -384,7 +384,7 @@ int cde2_fc_curve_solve_variational(const double* base,size_t base_count,double 
     // The total duration already enforces both resource limits. Every
     // propagated trial, including derivative probes, stays on that surface.
     auto trial=[&](const Controls& x,CurveRows& plan,Vector& error) {
-        if (cde2_fc_curve_schedule(base,base_count,x.data(),x.size(),plan.data(),plan.size())) return 1;
+        if (the_orbit_game_fc_curve_schedule(base,base_count,x.data(),x.size(),plan.data(),plan.size())) return 1;
         const int status=evaluate(plan.data(),error.data());
         if (status) return status;
         return finite(error) ? 0 : -1;

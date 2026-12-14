@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-验证 ``python -m cde2.streams.binary`` 输出的二进制协议完整性。
+验证 ``python -m the_orbit_game.streams.binary`` 输出的二进制协议完整性。
 
 模拟 C++ JoltConsumer 端：读取二进制文件，逐帧解析并验证协议。
 
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from cde2.runtime.paths import runtime_paths
+from the_orbit_game.runtime.paths import runtime_paths
 
 PATHS = runtime_paths()
 TEMP = PATHS.state_root / "tests" / "binary-protocol"
@@ -70,7 +70,7 @@ def check(condition: bool, msg: str) -> None:
 
 def run_streamer(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
     """运行 binary streamer 并返回 (returncode, stdout, stderr)。"""
-    cmd = [PYTHON, "-m", "cde2.streams.binary", *args]
+    cmd = [PYTHON, "-m", "the_orbit_game.streams.binary", *args]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return r.returncode, r.stdout, r.stderr
 
@@ -398,7 +398,7 @@ def main() -> None:
 
     print("=" * 60)
     print("Binary Protocol Validation Tests")
-    print("Streamer: python -m cde2.streams.binary")
+    print("Streamer: python -m the_orbit_game.streams.binary")
     print(f"Python:   {PYTHON}")
     print("=" * 60)
 

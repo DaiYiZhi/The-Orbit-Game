@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-printf '%s\n' 'Git commands for CDE2 remain Windows-owned and are blocked in WSL.' >&2
+printf '%s\n' 'Git commands for The Orbit Game remain Windows-owned and are blocked in WSL.' >&2
 
-source_root=${CDE2_SOURCE_ROOT:-}
+source_root=${THE_ORBIT_GAME_SOURCE_ROOT:-}
 if [[ -n $source_root ]] && command -v wslpath >/dev/null 2>&1; then
     windows_root=$(wslpath -w -- "$source_root" 2>/dev/null || true)
     if [[ -n $windows_root ]]; then

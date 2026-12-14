@@ -1,4 +1,4 @@
-# CDE2 Runtime and Protocol Guide
+# The Orbit Game Runtime and Protocol Guide
 
 This document defines runtime ownership, component orchestration, persistent
 configuration, and wire-data behavior. The supported daily entry is the root
@@ -13,21 +13,21 @@ build/test policy, use [build-test.md](build-test.md).
 Build first, then start from the Windows source root:
 
 ```powershell
-.\cde2.ps1 build
-.\cde2.ps1 start
+.\the-orbit-game.ps1 build
+.\the-orbit-game.ps1 start
 ```
 
 `start` verifies the selected immutable installation and its Windows launcher. It stays in the foreground so `Ctrl+C` can stop components created by
 this run. To suppress browser launch:
 
 ```powershell
-.\cde2.ps1 start -NoBrowser
+.\the-orbit-game.ps1 start -NoBrowser
 ```
 
 From another PowerShell, an idempotent owned-process shutdown is:
 
 ```powershell
-.\cde2.ps1 stop
+.\the-orbit-game.ps1 stop
 ```
 
 Closing a browser tab does not stop the runtime. Runtime-input, toolchain, or
@@ -63,14 +63,14 @@ Windows source checkout
 WSL XDG data
   immutable Python/frontend/Jolt runtime payload, keyed by runtime digest
 
-Windows sibling cde2_runtime
+Windows sibling The Orbit Game Runtime
   current selection, launcher records, persistent user data, mutable cache,
   and local source packages
 ```
 
 On the current workstation, the default Windows root is
-`..\cde2_runtime` relative to the source checkout. The installed dispatcher is
-`<InstallRoot>\cde2-runtime.ps1`; root `cde2.ps1` validates source/build
+`..\The Orbit Game Runtime` relative to the source checkout. The installed dispatcher is
+`<InstallRoot>\the-orbit-game-runtime.ps1`; root `the-orbit-game.ps1` validates source/build
 freshness before delegating to it. Mutable Operator state remains in native WSL
 per-checkout state, not inside the immutable payload. Installed-runtime
 ephemeris cache is also outside the payload, physically under
@@ -82,13 +82,13 @@ data, including formally adopted Rail inputs under logical `data/rails/`.
 
 The installed Operator binds only 127.0.0.1:8787 on startup. It checks the launcher page and authenticated bootstrap identity before printing its readiness marker. Windows opens the authenticated Operator URL unless `-NoBrowser` is set. A browser launch failure leaves the service running. Repeated starts attach read-only to the same instance and preserve idle, partial and running workloads.
 
-`workflow.startRealtime` starts the gateway and producer on demand. It requires the JSONL listener, a successful CDE2 response from `/health`, the configured control listener and a fresh producer catalog. The gateway exposes `/ws` without serving HTML or loading web assets. The Operator returns only the ready gateway port or null at loopback `GET /flight/live`. Closing a client leaves the producer running. `workflow.stopRealtime` and `workflow.stopPhysicsDemo` accept `params.runs` keyed by slot and verify the observed workflow run IDs. Independent flight and processing tasks keep running.
+`workflow.startRealtime` starts the gateway and producer on demand. It requires the JSONL listener, a `200` response with the body `The Orbit Game live` from `/health`, the configured control listener and a fresh producer catalog. The gateway exposes `/ws` without serving HTML or loading web assets. The Operator returns only the ready gateway port or null at loopback `GET /flight/live`. Closing a client leaves the producer running. `workflow.stopRealtime` and `workflow.stopPhysicsDemo` accept `params.runs` keyed by slot and verify the observed workflow run IDs. Independent flight and processing tasks keep running.
 
 The optional Jolt physics demo `workflow.startPhysicsDemo` checks fixed ports and starts the following components in order.
 
 1. Start the `JoltConsumer` binary listener on `127.0.0.1:7780`.
 2. Wait for the gateway JSONL listener on `127.0.0.1:7777` and its `/health` response.
-3. Start `cde2.streams.rebound` on the installed `examples/inputs/many_body_100.bin`.
+3. Start `the_orbit_game.streams.rebound` on the installed `examples/inputs/many_body_100.bin`.
    It connects to both listeners and accepts timing and seek commands on `127.0.0.1:7778`.
 
 Readiness requires the control listener's bind confirmation, a fresh body catalog
@@ -111,7 +111,7 @@ checks.
 |---|---|---|
 | `127.0.0.1:7777` | Gateway stream listener | TCP JSONL |
 | `127.0.0.1:7778` | live REBOUND runtime control | request/response JSON |
-| `127.0.0.1:7780` | JoltConsumer stream listener | CDE2 binary frames |
+| `127.0.0.1:7780` | JoltConsumer stream listener | The Orbit Game binary frames |
 | `http://127.0.0.1:8787` | Operator UI/API | HTTP/WebSocket |
 | `ws://127.0.0.1:8788/ws` | On-demand live or replay data | WebSocket and HTTP `/health` |
 
@@ -120,7 +120,7 @@ Every endpoint is loopback-only.
 ## Live demo state and collision authority
 
 ```text
-cde2.streams.rebound (one simulation, control :7778)
+the_orbit_game.streams.rebound (one simulation, control :7778)
   ├─ display states / maneuver commands ↔ gateway :7777 → Godot :8788/ws
   └─ physical body catalog and samples → JoltConsumer :7780 → contact logs
 ```
@@ -186,7 +186,7 @@ the end of a nonzero chord, including a replacement exactly at that time.
 Only the maneuver ledger commits fuel. Worker requests contain values and
 rebuild process-local views on restore. This adds no wire fields.
 
-For `cde2.ship-type.v2`, the local catalogue includes dimensions, optional installed mesh transform,
+For `the_orbit_game.ship-type.v2`, the local catalogue includes dimensions, optional installed mesh transform,
 display radius, three-axis rate and torque limits. The instantaneous readout adds `tank_mass_kg`,
 `com_body_m`, `inertia_body_kg_m2` (3×3), `max_angular_acceleration_rad_s2` (XYZ) and `pitch_90_s`.
 The scalar inertia and acceleration refer to pitch. Missing propulsion or control gives null readings.
@@ -235,16 +235,16 @@ The fleet preview includes every 50 ms live tick in the Jolt sweep grid, plus ac
 
 **Scripted rendezvous**
 
-1. Use the level's `pilot` and `target`. At the initial paused epoch, send `flight.benchmark_preview` with `basis_frame_sequence`, `basis_context_revision` and `origin_revision` from the current KIN1. The session must have no prior executions, flight events or lock authorizations. The server builds the [draft from the selected level](../src/cde2/game/flight_benchmark.py) and returns the ordinary `maneuver.preview` response sequence correlated by request ID. Wait for the reviewed result containing `preview_token`. A queued response grants no execution authority.
+1. Use the level's `pilot` and `target`. At the initial paused epoch, send `flight.benchmark_preview` with `basis_frame_sequence`, `basis_context_revision` and `origin_revision` from the current KIN1. The session must have no prior executions, flight events or lock authorizations. The server builds the [draft from the selected level](../src/the_orbit_game/game/flight_benchmark.py) and returns the ordinary `maneuver.preview` response sequence correlated by request ID. Wait for the reviewed result containing `preview_token`. A queued response grants no execution authority.
 2. After explicit player confirmation, send `flight.benchmark_start` with the token and both `confirmed=true` and `allow_lock=true`. The server checks the recorded preview request, frame, current fixed command, plan ID and predicted A1-to-A1 contact before committing. A stale token or an unrelated manual preview cannot start the trial.
 3. On success the server acknowledges the start and resumes at 1× with the configured forecast horizon. In the bundled stress run this is 120 s. SC-01 executes `approach` at T+3 s and `brake` at T+19 s. The session arms the approved lock only after the final burn completes. During the run the player can change the track subscription or exit. KIN1 acknowledgements continue normally. Jolt supplies the authoritative contact, and the local capture checks decide whether the ports lock.
-4. The trial pauses at `stop_s` (28 s in the bundled trial) or on failure. The KIN1 header carries `benchmark_result` with `ok`, `error`, the scene ID, resolved scene digest, event and executed nodes, predicted contact time, absolute contact-time error in milliseconds, fuel consumed and server measurements. Success requires all ordered impulses and a Jolt lock of the deployment pair through the endpoint. The client adds rendered intervals and device information to its `cde2.flight-benchmark.v1` report. The arrays `intervals_ms` and `server.step_samples_ms` hold individual draw intervals and physics step costs, respectively. Starting another trial requires a fresh session.
+4. The trial pauses at `stop_s` (28 s in the bundled trial) or on failure. The KIN1 header carries `benchmark_result` with `ok`, `error`, the scene ID, resolved scene digest, event and executed nodes, predicted contact time, absolute contact-time error in milliseconds, fuel consumed and server measurements. Success requires all ordered impulses and a Jolt lock of the deployment pair through the endpoint. The client adds rendered intervals and device information to its `the_orbit_game.flight-benchmark.v1` report. The arrays `intervals_ms` and `server.step_samples_ms` hold individual draw intervals and physics step costs, respectively. Starting another trial requires a fresh session.
 
 #### Local flight observation and terminal protocol
 
-The local Rail session includes a [command dispatcher](../src/cde2/game/flight_commands.py) and a [same-frame observation service](../src/cde2/game/flight_observation.py). The Godot WebSocket carries a `console` command with a nested `request` and receives `type=console` replies. The local player can select a role or set the piloted ship's pointing. Explicit review in Godot is required before committing a terminal maneuver. This API is unavailable in the lunar tutorial and shared live mode.
+The local Rail session includes a [command dispatcher](../src/the_orbit_game/game/flight_commands.py) and a [same-frame observation service](../src/the_orbit_game/game/flight_observation.py). The Godot WebSocket carries a `console` command with a nested `request` and receives `type=console` replies. The local player can select a role or set the piloted ship's pointing. Explicit review in Godot is required before committing a terminal maneuver. This API is unavailable in the lunar tutorial and shared live mode.
 
-External access starts disabled. Enabling access creates a session-scoped descriptor with owner-only permissions, containing the random loopback TCP port, session ID and secret. The WSL command copied from F2 passes only the path to the [attach-only client](../src/cde2/game/flight_cli.py). The client sends the authentication record on a separate line before any requests. Closing access drops clients, removes the descriptor, revokes grants and invalidates pending external proposals. Changing sessions creates a new authority. No listening port or credential is shared with the Operator, gateway or game WebSocket.
+External access starts disabled. Enabling access creates a session-scoped descriptor with owner-only permissions, containing the random loopback TCP port, session ID and secret. The WSL command copied from F2 passes only the path to the [attach-only client](../src/the_orbit_game/game/flight_cli.py). The client sends the authentication record on a separate line before any requests. Closing access drops clients, removes the descriptor, revokes grants and invalidates pending external proposals. Changing sessions creates a new authority. No listening port or credential is shared with the Operator, gateway or game WebSocket.
 
 Each UTF-8 JSONL request has `v=1`, `request_id`, `session_id`, `op` and `args`. The installed client fills in a missing session ID from its descriptor. Replies echo the operation and request ID with `ok`, `status` and either `data` or `error`. The `observe` and `watch` data follow [observation v1](godot-flight/observation.schema.json). Positions and velocities use the requested moving origin, while instantaneous elements and energies use the selected primary's gravitational parameter. Unknown fields are null with a reason. Each watch is a separate subscription with a 0.1–10 Hz wall-clock limit. It sends one initial frame and then only changed frame, context or pause states. The `skipped` count covers intervening frame sequence numbers.
 
@@ -258,13 +258,13 @@ The local fleet review filter reads FP64 rows on the outgoing and incoming sides
 
 In Operator, choose **共享实况 → 实时数据链 → 轨道来源 → sim_core 轨道星座** and start the realtime workflow. If the physics demo is running, use **停止物理演示** first. The default constellation has 10,000 maneuverable spacecraft orbiting Earth. The 512-row display limit includes Earth. The Physics step setting controls the integration interval in simulation seconds. The display clock initially publishes at 30 Hz. The component's Realtime option enables wall-clock pacing.
 
-Select **加载标准 Rail 星历（太阳系）** to use an adopted CDE2TRK1 or CDE2TRK2 file. Both Operator configuration pages accept the logical path `data/rails/solar_system_de440.trk`. With zero initial spacecraft the catalog contains the Rail bodies. Positive counts start on orbital shells around the moving Earth. The native Rail world uses DOP853, inherits the file epoch and ends at coverage expiry. With realtime pacing and at most 64 spacecraft the outer tick can cover up to 60 simulation seconds.
+Select **加载标准 Rail 星历（太阳系）** to use an adopted TOG_TRK1 or TOG_TRK2 file. Both Operator configuration pages accept the logical path `data/rails/solar_system_de440.trk`. With zero initial spacecraft the catalog contains the Rail bodies. Positive counts start on orbital shells around the moving Earth. The native Rail world uses DOP853, inherits the file epoch and ends at coverage expiry. With realtime pacing and at most 64 spacecraft the outer tick can cover up to 60 simulation seconds.
 
 Use the Godot body editor to send `add_body` to the active streamer. A successful command returns the generation-qualified entity ID and publishes the new catalog and state immediately, including while paused. User-created spacecraft retain display slots and participate in future prediction and maneuver planning. The display limit counts both Rail bodies and spacecraft.
 
-The streamer owns one native world. It packs a bounded roster into FP64 `CDE2KIN1` and sends a `create_bodies` on a roster change or a new TCP connection. Body IDs include their generation. The selection prioritizes the focus and flagship, then spacecraft in the camera interest sphere, then formation representatives. The frame header includes `tick`, `frame_sequence`, `total_sim_entities`, `displayed_entities` and the last event sequence. The gateway negotiates `cde2.kinematics.v1` and acknowledges each complete snapshot with `kinematic_received`. One frame can be outstanding and one newer frame can await delivery. The owner keeps stepping while a client is stalled or disconnected.
+The streamer owns one native world. It packs a bounded roster into FP64 `TOG_KIN1` and sends a `create_bodies` on a roster change or a new TCP connection. Body IDs include their generation. The selection prioritizes the focus and flagship, then spacecraft in the camera interest sphere, then formation representatives. The frame header includes `tick`, `frame_sequence`, `total_sim_entities`, `displayed_entities` and the last event sequence. The gateway negotiates `the_orbit_game.kinematics.v1` and acknowledges each complete snapshot with `kinematic_received`. One frame can be outstanding and one newer frame can await delivery. The owner keeps stepping while a client is stalled or disconnected.
 
-The catalog advertises `sim_core_protocol=cde2.sim-core.v1` and a per-run `stream_instance_id`. The gateway sends commands to the configured sim_core control endpoint when it matches the catalog, otherwise it uses the reverse TCP channel. The independent loopback control socket accepts the same newline-delimited requests with a 1 MiB limit, 32 outstanding clients and a two-second deadline. Each command carries `type=command`, a `command_id` and the stream instance. Editor `request_id` is also accepted. Entity mutations carry a generation-qualified `entity_id` and `expected_revision`. The owner applies them at a boundary and replies with the command ID, entity ID, revision and success or error. A repeated mutation with identical contents returns its recorded reply. Reusing an ID with different contents fails. The WebSocket's immediate `command_ack` acknowledges dispatch. The owner sends `sim_core_ack`, `maneuver_result` or `runtime_timing` after processing.
+The catalog advertises `sim_core_protocol=the_orbit_game.sim-core.v1` and a per-run `stream_instance_id`. The gateway sends commands to the configured sim_core control endpoint when it matches the catalog, otherwise it uses the reverse TCP channel. The independent loopback control socket accepts the same newline-delimited requests with a 1 MiB limit, 32 outstanding clients and a two-second deadline. Each command carries `type=command`, a `command_id` and the stream instance. Editor `request_id` is also accepted. Entity mutations carry a generation-qualified `entity_id` and `expected_revision`. The owner applies them at a boundary and replies with the command ID, entity ID, revision and success or error. A repeated mutation with identical contents returns its recorded reply. Reusing an ID with different contents fails. The WebSocket's immediate `command_ack` acknowledges dispatch. The owner sends `sim_core_ack`, `maneuver_result` or `runtime_timing` after processing.
 
 The editor uses `maneuver.preview` and an explicit `maneuver.commit` or `maneuver.update`. Reference and interactive queries preserve the confirmable preview. Pause, prediction, orbital coast, timed thrust and relative-velocity matching use the same owner. `sim_core.predict` accepts up to 32 entity IDs and 4,096 result rows. Godot requests forecast tracks for its selected bodies. Ordered `sim_core_events` carry contact, impulse, completion and fuel-depletion records. A client can resume with `sim_core.events` and its last applied sequence. The producer keeps receipts and events in a process-private temporary database for the duration of the run. Operator's complete REBOUND/Jolt demo continues to use its own contact authority.
 
@@ -277,7 +277,7 @@ The owner still handles these requests synchronously.
 
 The `future_settings` command selects `adaptive_turns` (default 1.25 revolutions), `adaptive_horizon`, or `uniform`. `future_horizon` caps each forecast at seven days. `future_min_horizon` sets the earliest turns-based stop, and `future_turns=0` uses the full horizon. `future_max_angle_deg` accepts 0.5 to 45 degrees. The owner budgets up to 16,384 nodes across the selected spacecraft and their reference body. Each track has its own times and ends at its own turn, time, or node limit. The selected gravity reference covers the latest actual spacecraft endpoint.
 
-Adaptive sim_core, Rail and REBOUND binary forecasts with velocity use `CDE2FT2\0`. The little-endian prefix `<8sII` contains the magic, JSON byte count and aligned payload offset. Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Position and velocity share the stream's position scale. Impulse limits arrive as equal-time knots or as separate `trajectory_events`. Godot aligns moving references in FP64 before rendering. The four-double `CDE2FT1\0` layout supports position-only producers and the explicit sim_core uniform forecast.
+Adaptive sim_core, Rail and REBOUND binary forecasts with velocity use `TOG_FT2\0`. The little-endian prefix `<8sII` contains the magic, JSON byte count and aligned payload offset. Each track's `offset` and `count` address rows of seven little-endian doubles ordered as `t,x,y,z,vx,vy,vz`. Position and velocity share the stream's position scale. Impulse limits arrive as equal-time knots or as separate `trajectory_events`. Godot aligns moving references in FP64 before rendering. The four-double `TOG_FT1\0` layout supports position-only producers and the explicit sim_core uniform forecast.
 
 A legacy JSON subscriber to the compact kinematics stream uses a catalog prepared on first use and rebuilt after catalog or appearance changes. In the native backend the display library consumes the FP64 rows, computes orbit and gravity together, and writes the dynamic JSON fields. Modern subscribers receive the existing binary payload.
 
@@ -300,9 +300,9 @@ them as well.
 ### Streamer TCP delivery
 
 The REBOUND and Rail streamers write TCP JSONL through one bounded writer
-thread (`cde2.runtime.delivery.TCPSink`). The simulation thread hands over a
+thread (`the_orbit_game.runtime.delivery.TCPSink`). The simulation thread hands over a
 detached copy of each packet and never waits on encoding or a socket; the
-writer owns JSON/`CDE2BIN1` encoding, sending and the command reader. Pending
+writer owns JSON/`TOG_BIN1` encoding, sending and the command reader. Pending
 data, including the frame being sent, is limited to 256 packets and 64 MiB of
 charged size, one encoded frame to 16 MiB, and one frame's send to 2 seconds.
 Incoming commands are limited to 256 lines and 1 MiB.
@@ -340,7 +340,7 @@ marker and file replay retain per-packet processing. Velocity-derived display
 acceleration uses the interval between delivered states.
 
 The gateway WebSocket accepts a connection-local `display_subscribe` message
-with `state_format` set to `cde2.live-state.v1`. On this connection an ordinary
+with `state_format` set to `the_orbit_game.live-state.v1`. On this connection an ordinary
 enriched state can use binary FP64 rows. Other clients continue receiving JSON.
 A reliable JSON `state_layout` precedes the first frame for a new layout. It
 contains the format, a positive revision and each row's static metadata in wire
@@ -348,16 +348,16 @@ order, including its public index, identity, mass, radius and display fields.
 A membership, ordering or metadata change publishes a new layout. A late
 subscriber can bootstrap from a complete JSON snapshot before opting in.
 
-A display producer can advertise `kinematic_format: cde2.kinematics.v1` in
+A display producer can advertise `kinematic_format: the_orbit_game.kinematics.v1` in
 `create_bodies`. The gateway opts in for that TCP session with a
 `display_subscribe` reply naming the same format. A WebSocket subscriber can
 also include this field. Ordinary kinematic frames pass through unchanged.
-Each `CDE2KIN1` frame has a 24-byte prefix with four little-endian uint32s
+Each `TOG_KIN1` frame has a 24-byte prefix with four little-endian uint32s
 (metadata revision, body count, JSON header length, aligned data offset).
 The header contains the state time, authority and sampling metadata, including
 a sparse `thrust_acceleration` map keyed by body ID in scaled stream units.
 The payload has six little-endian FP64 values per body in the current topology's
-wire order (position followed by velocity). TCP uses the existing `CDE2BIN1`
+wire order (position followed by velocity). TCP uses the existing `TOG_BIN1`
 length envelope. A new session needs its own baseline and subscription. Exact
 two-sided events remain ordered JSON. A successful time jump carries
 `trajectory_break: true` on its destination snapshot. The snapshot is an
@@ -365,7 +365,7 @@ ordering barrier even when its seek acknowledgement follows it. Streams without
 thrust telemetry report unknown non-gravitational acceleration. REBOUND supplies its system
 energy in source units at `energy_time_s`, at most once per wall-clock second.
 
-Each binary frame starts with the eight ASCII bytes `CDE2POS1`, then four
+Each binary frame starts with the eight ASCII bytes `TOG_POS1`, then four
 little-endian uint32 values for layout revision, row count, UTF-8 JSON header
 length and data offset. The header is the original state object without its
 bodies. Its end is padded to the next eight-byte boundary. Each row contains
@@ -385,7 +385,7 @@ have a null apoapsis and period. A numerically parabolic orbit also has a null
 semimajor axis. The viewer subtracts its camera target in double precision
 before transferring body and trajectory positions as Float32 GPU vertices.
 
-A subscriber can request `state_protocol: "cde2.maneuver-state-delta.v1"`
+A subscriber can request `state_protocol: "the_orbit_game.maneuver-state-delta.v1"`
 on `maneuver.status`. A display TCP peer that accepts the request publishes a
 full `maneuver_state` with a `state_revision`. Each subsequent
 `maneuver_state_delta` carries the stream instance, context, event sequence,
@@ -543,7 +543,7 @@ Unknown request or snapshot numerical policies fail explicitly. Prefix caches
 include sampling policy and backend; a native failure never silently switches
 to Python, another interpolator, or another grouping policy. Numerical context
 changes invalidate old previews and require fresh confirmation. Existing JSON,
-`CDE2BIN1/CDE2FT1`, legacy Rail reads and C ABI v1 remain supported.
+`TOG_BIN1/TOG_FT1`, legacy Rail reads and C ABI v1 remain supported.
 
 Editing or cancelling a prediction invalidates its worker generation. The
 resident worker checks the generation at integration and delivery boundaries.
@@ -598,7 +598,7 @@ High-rate frames retain relative time:
 ```
 
 Do not replace `t`/`time` with Unix timestamps or ISO 8601 strings. Absolute
-time is optional, low-frequency stream metadata in `time_basis`; CDE2-owned
+time is optional, low-frequency stream metadata in `time_basis`; project-defined
 epochs use `UTCGregorian` in `epoch_utcgregorian`.
 
 ### Future trails
@@ -611,7 +611,7 @@ Large planetary and satellite Rail bodies remain kinematic and are sampled
 from their validated rail instead of receiving maneuvers.
 
 Operator-managed streamers use `--future-wire-format auto`. TCP future trails
-use the existing `CDE2BIN1 <byte-count>\n` envelope with the supported FT1 or FT2 payload.
+use the existing `TOG_BIN1 <byte-count>\n` envelope with the supported FT1 or FT2 payload.
 Both layouts store Float64 relative seconds and positions. FT2 adds velocity in the
 same distance units per second. Gateway forwards these bytes through grouping and WebSocket
 without decoding/re-encoding the point tree. File/stdout output and explicitly
@@ -628,7 +628,7 @@ through the managed WSL execution path; they are not substitutes for release gat
 
 #### Rolling Rail display forecasts
 
-The gateway advertises `future_format="cde2.rail-window.v1"` with its TCP
+The gateway advertises `future_format="the_orbit_game.rail-window.v1"` with its TCP
 `display_subscribe`. Clients opt in independently on their WebSocket. The
 default Rail display path keeps the visible Horizon separate from coverage.
 For a fixed grid anchored at simulation second zero, the producer aims for
@@ -640,7 +640,7 @@ suffices. Admission accounts for the whole window within the point limits.
 Insufficient room for a window falls back to the full prediction. Caps can
 shorten the margin. The display never extrapolates beyond the last knot.
 
-`CDE2FT3\0` uses the FT2 prefix and seven-double rows. The header adds
+`TOG_FT3\0` uses the FT2 prefix and seven-double rows. The header adds
 `rail_window` with a generation ID, integer `first`, `append`, `stop`,
 `capacity` and the last legal time `limit`. Grid index i denotes
 `min(i * dt, limit)`. The receiver retains the half-open range
@@ -670,7 +670,7 @@ authority.
 
 ## Binary Jolt protocol
 
-The demo enables the live output of `cde2.streams.rebound` with
+The demo enables the live output of `the_orbit_game.streams.rebound` with
 `--jolt-port 7780 --jolt-dt <simulation-seconds>`. The Operator takes this
 interval from `jolt.physics_dt`. It is independent of display FPS and
 Gateway connectivity. Sampling includes the full simulation, even when the
@@ -692,7 +692,7 @@ The first catalog and each replacement take effect with the next complete,
 validated snapshot. Omitted IDs leave the world. Surviving IDs keep their
 Jolt bodies and contact history even if the slot changes. Jolt uses
 double-precision world positions and reports the two stable IDs in
-`body_a.body_id` and `body_b.body_id` of a `cde2.jolt.collision_begin.v1`
+`body_a.body_id` and `body_b.body_id` of a `the_orbit_game.jolt.collision_begin.v1`
 event. Its `simulation_time_s` and `step` identify the completed sample. For
 streamed contacts, `contact_time_s` gives the first contact along the sampled
 segment. An endpoint-only contact uses the sample time. Begins within a sample
@@ -713,7 +713,7 @@ when the bodies are already separated at the end of the interval. First poses,
 radius changes and same-time updates are evaluated at their endpoint. Seek sends
 the discontinuity marker, publishes its destination and restarts the sampling grid there.
 
-The standalone `cde2.streams.binary` producer and existing recordings use
+The standalone `the_orbit_game.streams.binary` producer and existing recordings use
 the fixed create frame `0x4A4F4C42`, followed by f64 snapshots or legacy
 `0x4A4F4C53` snapshots with six float32 values per row, and the same end
 frame. `--snapshot-format f32` writes the legacy snapshot format.
@@ -723,7 +723,7 @@ slots in a partial fixed-catalog snapshot hold their last supplied pose.
 
 ## SPICE rails and dynamic overlays
 
-Large solar-system bodies should be converted to `CDE2TRK1` candidates,
+Large solar-system bodies should be converted to `TOG_TRK1` candidates,
 explicitly adopted as durable Rail inputs, and sampled as kinematic bodies or
 trigger volumes. Dynamically created spacecraft, probes, debris, and player
 entities remain runtime-propagated.
@@ -785,7 +785,7 @@ at the initial pose.
 
 Upstream BSP/TLS inputs are not caches: their local authority is the ignored,
 read-only `third_party/ephemeris/kernels/` directory and every accepted file
-must match the tracked kernel manifest. CDE2-authored body constants remain in
+must match the tracked kernel manifest. First-party body constants remain in
 `resources/ephemeris/body_constants.json`. Partial downloads, conversion JSON
 snapshots, REBOUND outputs, candidate Rail files, and tests use logical
 `temp/ephemeris/{downloads,outputs,rails,tests}` and may be deleted and rebuilt.
@@ -826,7 +826,7 @@ reordered, stale-generation or incomplete chunks never publish a complete
 result.
 
 The IAS15 service advertises `maneuver_capabilities.progress_protocol` as
-`cde2.prediction-chunks.v2`. A client requests this exact value in
+`the_orbit_game.prediction-chunks.v2`. A client requests this exact value in
 `progress_protocol` to receive new rows with placeholder arrays for nodes,
 events and craft records and an empty final-state map. The terminal manifest
 carries the applicable complete metadata once. The descriptor schema stays
@@ -880,7 +880,7 @@ producer applies `output_fps` to its display stream. Its Jolt samples stay on
 the configured simulation-time grid across FPS changes, time-scale changes and
 pause/resume. Standalone binary producers ignore display-scoped FPS and retain
 their direct unscoped controls. Responses with `output_role: "physical"` do not overwrite Gateway
-display FPS. `CDE2BIN1`, `CDE2FT1`, P2 generation/sequence/coverage validation,
+display FPS. `TOG_BIN1`, `TOG_FT1`, P2 generation/sequence/coverage validation,
 preview confirmation, fuel commitment, revision boundaries and Jolt contact
 authority remain unchanged. Partial prediction chunks never acquire a token.
 
@@ -892,7 +892,7 @@ Implementation and measured acceptance are recorded in
 The default is `single-v1`. Maintainer Rail-stream diagnostics can explicitly
 select `--rail-grouping rail-dependencies-v1 --rail-group-workers 1` (or 2/4
 workers); the corresponding WSL process environment overrides are
-`CDE2_RAIL_GROUPING` and `CDE2_RAIL_GROUP_WORKERS`. These are numerical diagnostic
+`THE_ORBIT_GAME_RAIL_GROUPING` and `THE_ORBIT_GAME_RAIL_GROUP_WORKERS`. These are numerical diagnostic
 settings, not new root runner commands or an Operator adoption action. A
 Windows-shell environment variable is not implicitly forwarded into WSL.
 
@@ -944,7 +944,7 @@ prints JSONL to the terminal without starting the gateway:
 ```powershell
 .\tools\wsl\run.ps1 -WorkspaceRoot $PWD.Path -DevArguments @(
   "exec", "--", "bash", "-lc",
-  'export PYTHONPATH="$PWD/src"; exec python -m cde2.streams.rebound --input examples/inputs/many_body_100.bin --include-static-source --t-end 1 --dt-out 0.2 --mode stdout'
+  'export PYTHONPATH="$PWD/src"; exec python -m the_orbit_game.streams.rebound --input examples/inputs/many_body_100.bin --include-static-source --t-end 1 --dt-out 0.2 --mode stdout'
 )
 ```
 
@@ -974,12 +974,12 @@ The flight decoder keeps FP64 coordinates until reference-frame subtraction.
 
 ## Versioned Rail ephemeris (P4)
 
-Interpolation is part of the file's physical identity. `CDE2TRK1` retains each
+Interpolation is part of the file's physical identity. `TOG_TRK1` retains each
 legacy consumer's linear interpolation and boundary behavior. Missing policy,
 `linear_or_hermite_runtime`, and `linear-v1` mean the same legacy policy; other
 policy names fail explicitly. There is no per-consumer interpolation override.
 
-Hermite files use `CDE2TRK2`, JSON `schema: cde2.trajectory_rails.v2`, `version: 2`,
+Hermite files use `TOG_TRK2`, JSON `schema: the_orbit_game.trajectory_rails.v2`, `version: 2`,
 and `interpolation: hermite-v1`. Old readers reject the distinct magic. Both
 formats have eight magic bytes, a little-endian uint32 JSON byte length, UTF-8
 JSON, and little-endian Float64 data in `[frame][body][x,y,z,vx,vy,vz]` order.
@@ -1009,7 +1009,7 @@ and [CSPICE ET/state conventions](https://naif.jpl.nasa.gov/pub/naif/toolkit_doc
 
 `streams/rail_table.py` owns Python parsing, validation and reference evaluation.
 Jolt and flight core share `rail_interpolation.h` and strict v2 metadata parsing.
-The existing C ABI remains; `cde2_fc_rail_v2` adds the versioned coverage contract,
+The struct layout is unchanged. Rebuild with the renamed C symbols. `the_orbit_game_fc_rail_v2` adds the versioned coverage contract,
 and the old entry rejects new magic. Every simulation owns its writable state
 and current-interval coefficient cache; read-only file mappings share OS pages.
 Selected-body display/reference reads do not alter the force callback cache.
@@ -1050,14 +1050,14 @@ automatic adoption is provided. P4 measurements and limitations are recorded in
 Run the exact command it prints, normally:
 
 ```powershell
-.\cde2.ps1 build -Config Release
+.\the-orbit-game.ps1 build -Config Release
 ```
 
 Do not edit manifests or switch `current.json` manually.
 
 ### A fixed port is occupied
 
-Run `cde2.ps1 stop`. If `doctor` still reports an owner, inspect that PID; CDE2
+Run `the-orbit-game.ps1 stop`. If `doctor` still reports an owner, inspect that PID; The Orbit Game
 will not stop it without ownership evidence.
 
 ### Godot cannot connect to a live stream

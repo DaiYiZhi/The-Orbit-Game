@@ -5,10 +5,10 @@ import json
 import numpy as np
 import pytest
 
-from cde2.gateway.rail_window import RailWindowCache
-from cde2.gateway.server import LiveServer, _Client, _Message
-from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX, RAIL_WINDOW_MAGIC
-from cde2.streams.rail_window import RailWindow
+from the_orbit_game.gateway.rail_window import RailWindowCache
+from the_orbit_game.gateway.server import LiveServer, _Client, _Message
+from the_orbit_game.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX, RAIL_WINDOW_MAGIC
+from the_orbit_game.streams.rail_window import RailWindow
 
 
 class Table:

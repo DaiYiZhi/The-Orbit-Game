@@ -1,2 +1,2 @@
-"""Tests for collaboration between CDE2 services and adapters."""
+"""Tests for collaboration between The Orbit Game services and adapters."""
 

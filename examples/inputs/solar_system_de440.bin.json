@@ -1,6 +1,6 @@
 {
-  "schema": "cde2.rebound_input.metadata.v1",
-  "source_schema": "cde2.solar_system.snapshot.v1",
+  "schema": "the_orbit_game.rebound_input.metadata.v1",
+  "source_schema": "the_orbit_game.solar_system.snapshot.v1",
   "frame": "ECLIPJ2000",
   "observer": "SSB",
   "source": {

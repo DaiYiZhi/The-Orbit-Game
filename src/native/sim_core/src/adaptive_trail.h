@@ -4,7 +4,7 @@
 
 #include <deque>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 struct TrailNode {
     double t;
@@ -22,12 +22,12 @@ struct TrailStep {
     OrbitState at(double t) const;
 };
 
-bool valid_trail_request(const Cde2AdaptivePredictionRequest& r, double start);
+bool valid_trail_request(const TheOrbitGameAdaptivePredictionRequest& r, double start);
 
 class AdaptiveTrail {
 public:
     using DenseOutput = std::function<SimError(TrailStep&)>;
-    AdaptiveTrail(Cde2AdaptivePredictionRequest&, const GravityField&, TrailNode start);
+    AdaptiveTrail(TheOrbitGameAdaptivePredictionRequest&, const GravityField&, TrailNode start);
     void step(const TrailStep&, const DenseOutput& dense = {});
     void boundary(TrailNode right);
     void finish(bool truncated = false);
@@ -42,7 +42,7 @@ private:
     void emit(TrailNode node, double swept, bool right = false);
     TrailNode sample(double t) const;
 
-    Cde2AdaptivePredictionRequest& r_;
+    TheOrbitGameAdaptivePredictionRequest& r_;
     const GravityField& field_;
     std::deque<TrailStep> steps_;
     TrailNode anchor_, last_;
@@ -51,8 +51,8 @@ private:
 };
 
 SimError sample_body_trail(const GravityField&, uint32_t body, double start, double end,
-                           Cde2AdaptivePredictionRequest&);
+                           TheOrbitGameAdaptivePredictionRequest&);
 SimError propagate_feedback_trail(const SimConfig&, const GravityField&, const ControllerStore&,
     const TargetSnapshotView&, const OrbitInput&, uint32_t controller_slot, double start, double end,
     AdaptiveTrail&);
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

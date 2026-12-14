@@ -12,7 +12,7 @@ RUNTIME_DIGEST = "c" * 64
 
 
 def _write_payload(installation: Path) -> tuple[Path, Path]:
-    first = installation / "python" / "cde2" / "__init__.py"
+    first = installation / "python" / "the_orbit_game" / "__init__.py"
     second = installation / "bin" / "JoltConsumer"
     first.parent.mkdir(parents=True)
     second.parent.mkdir(parents=True)

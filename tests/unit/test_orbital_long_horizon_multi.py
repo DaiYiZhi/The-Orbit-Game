@@ -13,7 +13,7 @@ def payload():
                          "trails":[{"id":"a", "idx":0, "offset":0, "count":2},
                                    {"id":"b", "idx":1, "offset":2, "count":2}]}).encode()
     offset = ((16+len(header)+7)//8)*8
-    return struct.pack("<8sII", b"CDE2FT1\0", len(header), offset)+header+b"\0"*(offset-16-len(header))+struct.pack("<16d",*(
+    return struct.pack("<8sII", b"TOG_FT1\0", len(header), offset)+header+b"\0"*(offset-16-len(header))+struct.pack("<16d",*(
         [10,1,2,3,30,4,5,6]+[10,7,8,9,30,10,11,12]))
 
 

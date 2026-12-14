@@ -4,12 +4,12 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_world import FlightWorld
-from cde2.maneuvers import burn_fit
-from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.preview import PredictionCache, budgeted_samples
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_world import FlightWorld
+from the_orbit_game.maneuvers import burn_fit
+from the_orbit_game.maneuvers.dynamics import PAIR_DELTA
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.preview import PredictionCache, budgeted_samples
 from tests.integration.test_flight_advisor import scan
 from tests.integration.test_flight_burn_fit import BODY, draft, lab
 

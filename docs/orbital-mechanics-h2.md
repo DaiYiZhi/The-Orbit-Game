@@ -60,14 +60,14 @@ H1 已有的积分复用、P2 已有的分块以及前端投影缓存不计作 H
 
 ## 实际实现与所有权
 
-[trajectory_blocks.py](../src/cde2/maneuvers/trajectory_blocks.py) 的 `TrajectoryBlocks`
+[trajectory_blocks.py](../src/the_orbit_game/maneuvers/trajectory_blocks.py) 的 `TrajectoryBlocks`
 只保存 bytes 和不可变形状信息，按范围创建短期只读数组视图。
-[delivery.py](../src/cde2/maneuvers/delivery.py) 在接收每块时校验身份、覆盖、FP64、
+[delivery.py](../src/the_orbit_game/maneuvers/delivery.py) 在接收每块时校验身份、覆盖、FP64、
 有限值和预算并封存一次；终结清单校验后转移块的所有权，服务路径不重新拼接数组。
 仍需 ndarray 的直接 worker 调用通过显式兼容物化取得完整只读数组。
 
-[preview.py](../src/cde2/maneuvers/preview.py) 的 `trajectory_lists` 支持按行范围
-从块直接生成消费者需要的列表。[service.py](../src/cde2/maneuvers/service.py)
+[preview.py](../src/the_orbit_game/maneuvers/preview.py) 的 `trajectory_lists` 支持按行范围
+从块直接生成消费者需要的列表。[service.py](../src/the_orbit_game/maneuvers/service.py)
 保留既有每次 poll 最多四块与控制交错规则：分块消费者拿尚未发送的行，终态只发
 原协议的清单与确认 token。缓存保存 `SealedPrediction`，元数据被序列化为只读
 bytes，数值块共享不可变所有权。旧 JSON、相同 request_id 重放及 `maneuver.result`

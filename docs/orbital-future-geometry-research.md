@@ -34,7 +34,7 @@ Three.js 应用。它是一个交付/消费候选；不是三个独立优化的�
 `full_frame_ms` 的实际起点是 WebSocket 发出 `maneuver.preview`，终点是验证最新完整
 SVG 几何后的下一 rAF；不应写成鼠标输入起点或 GPU 完成。定义见
 [汇总器](../tools/benchmarks/orbital_long_horizon_multi_report.py)与
-[浏览器观测器](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_browser_observer.mjs)。
+[浏览器观测器](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_browser_observer.mjs)。
 
 旧探针只保存参考系名称、点数、长度等，没有保存坐标字节、scale、focus、窗口选择或
 事件签名。因此证据证明了**同源反复生成和交付**，没有证明整条最终折线逐字节不变。
@@ -51,11 +51,11 @@ SVG 几何后的下一 rAF；不应写成鼠标输入起点或 GPU 完成。定�
 
 | 源码入口（研究时行号） | 当前工作 | 候选应减少的工作 |
 | --- | --- | --- |
-| [Worker](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) `visibleFuturePoints`，877 | 当前时间裁窗、stride 采样、事件双侧、live 首点 | 保留原选择语义，识别尾部是否相同 |
+| [Worker](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) `visibleFuturePoints`，877 | 当前时间裁窗、stride 采样、事件双侧、live 首点 | 保留原选择语义，识别尾部是否相同 |
 | 同文件 `buildViewerFrame`，1400、1465 | 每帧对所有 future 点投影并分配 Float32Array | 仅失效时构建/发送完整尾部 |
 | 同文件 `postViewer`，1710 | 每个 viewer frame 都 transfer 全部 future arrays | 保留帧发布和实时状态，仅缩小几何载荷 |
-| [stream store](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/stream.ts)，61–68 | 接收后直接用 `markRaw` 替换整个 ViewerFrame | 同步接纳版本更新，发布完整可消费视图 |
-| [ThreeOrbitView](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)，503–518 | 每个新帧对象都应用全部线集合 | 保持 meshes/history/maneuver 行为，只减少 future 写入 |
+| [stream store](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/stream.ts)，61–68 | 接收后直接用 `markRaw` 替换整个 ViewerFrame | 同步接纳版本更新，发布完整可消费视图 |
+| [ThreeOrbitView](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)，503–518 | 每个新帧对象都应用全部线集合 | 保持 meshes/history/maneuver 行为，只减少 future 写入 |
 | 同文件 `updateLine`，297–321 | 全量 `position.set`、全 live prefix upload range、bounds 扫描 | 同版本只写首点，复用尾部 bounds |
 
 现有 transfer 已经转移 ArrayBuffer 所有权，不能把它误称为每帧深拷贝整个缓冲。
@@ -138,7 +138,7 @@ Worker 仅保留源数据、依赖描述符和版本，不保留已 transfer 的
 
 ### 私有缓存与兼容读取
 
-[现有真实 Worker 回归](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-future-transform.spec.ts)会故意
+[现有真实 Worker 回归](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-future-transform.spec.ts)会故意
 `points.fill(999)`，然后检查下一帧和 Worker 源仍正确。直接把公开可写 Float32Array
 当作跨帧缓存会破坏这个合同；TypeScript `readonly` 不能隔离运行时写入。
 
@@ -190,7 +190,7 @@ IAS15、共享采样网格和显示点上限均保持原值。0.1–0.4 的失�
 
 ### 确定性正确性与组件筛选
 
-复用[真实 Worker 组件夹具](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_future_transform.mjs)，增加
+复用[真实 Worker 组件夹具](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_future_transform.mjs)，增加
 实际消息接纳和 renderer 应用端。旧完整帧 A 与 B **接纳后重建的完整几何**比较元数据、
 点序、事件拓扑、Float32 原始字节，不比较不同形状的 wire 对象是否相同。
 
@@ -249,7 +249,7 @@ A1 无效则保留并停止，不为候选寻找更慢的基线。
 
 ### 观测必须随候选一起更新
 
-原[探针](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_probe.mjs)把完整 `points.byteLength`
+原[探针](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_long_horizon_probe.mjs)把完整 `points.byteLength`
 累计为交付字节。增量后必须从 wire 统计实际 transferred buffers，和逻辑完整点数分列；
 不能读取兼容 getter 重新拼全数组，制造与优化相抵的测量开销。
 

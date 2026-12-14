@@ -37,7 +37,7 @@ struct Minimum {
         const long double duration=static_cast<long double>(t1)-t0;
         const long double lo=(static_cast<long double>(begin)-t0)/duration;
         const long double hi=(static_cast<long double>(end)-t0)/duration;
-        const cde2_rail::contact::RelativeCurve curve(p);
+        const the_orbit_game_rail::contact::RelativeCurve curve(p);
         auto check=[&](long double u,double t) {
             const auto x=curve.position(u);
             const auto d=std::hypot(x[0],x[1],x[2]);
@@ -51,7 +51,7 @@ struct Minimum {
         check(hi,end);
         // Reuse the Rail solver for the degree-five stationary-distance
         // polynomial. In particular, avoid fitting a sampled distance curve.
-        const auto extrema=cde2_rail::contact::distance_extrema(curve);
+        const auto extrema=the_orbit_game_rail::contact::distance_extrema(curve);
         for (size_t k=0;k<extrema.size;++k) {
             const auto u=extrema.values[k];
             if (lo<u && u<hi)
@@ -108,7 +108,7 @@ struct ChordBatch {
 };
 }
 
-int cde2_fc_review_curves(const double* times, const int32_t* map, size_t count,
+int the_orbit_game_fc_review_curves(const double* times, const int32_t* map, size_t count,
         const double* positions, const double* velocities, size_t rows,
         const double* events, size_t event_count, double* out, size_t capacity) {
     if (!count || count>max_intervals || rows>max_intervals || event_count>max_intervals ||
@@ -138,7 +138,7 @@ int cde2_fc_review_curves(const double* times, const int32_t* map, size_t count,
     return 0;
 }
 
-int cde2_fc_review_closest(const double* curves, const double* times, size_t count,
+int the_orbit_game_fc_review_closest(const double* curves, const double* times, size_t count,
         double start, double stop, double* distance, double* when) {
     if (!count || count>max_intervals || !curves || !times || !distance || !when ||
         !std::isfinite(start) || !std::isfinite(stop) || stop<start) return 1;
@@ -167,7 +167,7 @@ int cde2_fc_review_closest(const double* curves, const double* times, size_t cou
     return 0;
 }
 
-int cde2_fc_review_chords(const double* curves, const double* times, size_t count,
+int the_orbit_game_fc_review_chords(const double* curves, const double* times, size_t count,
         double radius, double until, uint64_t* cursor, double* out, size_t capacity, size_t* written) {
     if (!count || count>max_intervals || !curves || !times || !cursor || *cursor>count*subdivisions ||
         !out || !capacity || capacity>max_intervals || !written || !std::isfinite(radius) || radius<0 ||
@@ -183,7 +183,7 @@ int cde2_fc_review_chords(const double* curves, const double* times, size_t coun
     return 0;
 }
 
-int cde2_fc_review_candidates(size_t count, size_t pilot, size_t intervals,
+int the_orbit_game_fc_review_candidates(size_t count, size_t pilot, size_t intervals,
         const double* const* starts, const double* const* ends, const double* times,
         const double* radii, uint8_t* mask, size_t capacity) {
     if (!count || count > 262144 || intervals > 262144/count || pilot >= count ||
@@ -201,7 +201,7 @@ int cde2_fc_review_candidates(size_t count, size_t pilot, size_t intervals,
             const double* b=ends[i]+6*j;
             double squared=0.;
             for (int k=0; k<3; ++k) {
-                // Match the FP64 order used by cde2_fc_review_curves. Form each
+                // Match the FP64 order used by the_orbit_game_fc_review_curves. Form each
                 // control point before subtracting, including at large origins.
                 const double x0=p[k]-a[k], x1=(p[k]+h*p[k+3])-(a[k]+h*a[k+3]);
                 const double x2=(q[k]-h*q[k+3])-(b[k]-h*b[k+3]), x3=q[k]-b[k];

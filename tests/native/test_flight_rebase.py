@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics, PAIR_DELTA
-from cde2.maneuvers.model import ManeuverError, Units
-from cde2.maneuvers.native import NativeContext, NativeSampler, SealedTrajectory
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.maneuvers.dynamics import FlightDynamics, PAIR_DELTA
+from the_orbit_game.maneuvers.model import ManeuverError, Units
+from the_orbit_game.maneuvers.native import NativeContext, NativeSampler, SealedTrajectory
+from the_orbit_game.streams.rail_table import RailTable
 from tests.unit.test_orbital_p4 import fixture
 
 

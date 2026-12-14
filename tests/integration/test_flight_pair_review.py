@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.game import flight_world
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_window import impulse, sample_pair_preview
-from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.future import ManeuverFuture
-from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
+from the_orbit_game.game import flight_world
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_window import impulse, sample_pair_preview
+from the_orbit_game.maneuvers.dynamics import PAIR_DELTA
+from the_orbit_game.maneuvers.future import ManeuverFuture
+from the_orbit_game.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
 
 
 PAIR = ("SC-01", "SC-02")
@@ -38,7 +38,7 @@ def formation(monkeypatch):
 
 def _preview(planner, request, body, segments, **fields):
     world = planner.world
-    plan = dict(schema="cde2.maneuver-plan.v1", id="formation", revision=1, body_id=body,
+    plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="formation", revision=1, body_id=body,
                 scene_frame=world.axes, segments=segments)
     ack = planner.handle(dict(command="maneuver.preview", request_id=request, stream_instance_id=world.session_id,
                               effective_time_s=world.time_s, horizon_s=1., samples=3,

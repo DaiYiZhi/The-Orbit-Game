@@ -83,7 +83,7 @@ def test_actual_linear_rail_error_is_measured_and_kernel_tampering_fails(tmp_pat
         entries.append(entry)
         identities.append({'path': filename, 'bytes': len(payload), 'sha256': entry['sha256']})
     manifest = root/'kernels.manifest.json'
-    manifest.write_text(json.dumps({'schema': 'cde2.ephemeris-kernels.v1', 'kernels': entries}))
+    manifest.write_text(json.dumps({'schema': 'the_orbit_game.ephemeris-kernels.v1', 'kernels': entries}))
     monkeypatch.setattr(benchmark, 'MANIFEST', manifest)
     calls = []
     class Spice:
@@ -105,7 +105,7 @@ def test_actual_linear_rail_error_is_measured_and_kernel_tampering_fails(tmp_pat
                          'input_files': {'tls': identities[0], 'bsp': [identities[1]]}}}
     encoded = json.dumps(header).encode()
     rail = tmp_path/'adopted.trk'
-    rail.write_bytes(b'CDE2TRK1'+struct.pack('<I', len(encoded))+encoded+b''.join(
+    rail.write_bytes(b'TOG_TRK1'+struct.pack('<I', len(encoded))+encoded+b''.join(
         struct.pack('<6d', t*t*100000., 0., 0., 2*t*100000., 0., 0.) for t in (0., 10., 20.)))
     original = rail.read_bytes()
     spec = {'id': 'actual-linear', 'kind': 'ephemeris', 'rail_path': str(rail), 'ephemeris_root': str(root), 'max_probes': 32}
@@ -113,7 +113,7 @@ def test_actual_linear_rail_error_is_measured_and_kernel_tampering_fails(tmp_pat
     assert result['execution_status'] == 'completed'
     assert result['checks']['accuracy']['status'] == 'measured'
     assert result['actual']['interpolation'] == 'linear-v1'
-    assert result['actual']['time_unit'] == 's' and 'CDE2TRK1 legacy' in result['actual']['time_unit_source']
+    assert result['actual']['time_unit'] == 's' and 'TOG_TRK1 legacy' in result['actual']['time_unit_source']
     assert result['metrics']['body_errors'][0]['position_m']['max'] > 20000
     assert result['actual']['checked_times'] <= 32 and result['actual']['duration_s'] == 20.
     assert calls == ['test.tls', 'test.bsp'] and rail.read_bytes() == original

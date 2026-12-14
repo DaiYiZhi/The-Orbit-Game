@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from cde2.maneuvers.service import ManeuverService
-from cde2.runtime.timing import RuntimeCommandRequest
-from cde2.streams import binary, rails, rebound
-from cde2.streams.control import StreamControl
-from cde2.streams.output import Sink
-from cde2.streams.prediction import FutureSchedule, apply_future_settings
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.runtime.timing import RuntimeCommandRequest
+from the_orbit_game.streams import binary, rails, rebound
+from the_orbit_game.streams.control import StreamControl
+from the_orbit_game.streams.output import Sink
+from the_orbit_game.streams.prediction import FutureSchedule, apply_future_settings
 
 
 def command(name, **fields):

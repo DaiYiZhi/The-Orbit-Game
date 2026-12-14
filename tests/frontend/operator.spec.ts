@@ -55,13 +55,13 @@ const capabilities: OperatorCapabilities = {
 
 function commands() {
   return [
-    { kind: "workflow.gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777" },
-    { kind: "workflow.streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777" },
+    { kind: "workflow.gateway", argv: ["python", "-m", "the_orbit_game.gateway"], cwd: "/workspace", display: "python -m the_orbit_game.gateway --listen 127.0.0.1:7777" },
+    { kind: "workflow.streamer", argv: ["python", "-m", "the_orbit_game.streams.rebound"], cwd: "/workspace", display: "python -m the_orbit_game.streams.rebound --mode tcp --port 7777" },
     { kind: "workflow.demo.jolt", argv: ["/workspace/bin/JoltConsumer"], cwd: "/workspace", display: "/workspace/bin/JoltConsumer --port 7780" },
-    { kind: "workflow.demo.gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777 --port 8788" },
-    { kind: "workflow.demo.streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777 --control-port 7778 --jolt-port 7780" },
-    { kind: "gateway", argv: ["python", "-m", "cde2.gateway"], cwd: "/workspace", display: "python -m cde2.gateway --listen 127.0.0.1:7777" },
-    { kind: "streamer", argv: ["python", "-m", "cde2.streams.rebound"], cwd: "/workspace", display: "python -m cde2.streams.rebound --mode tcp --port 7777" },
+    { kind: "workflow.demo.gateway", argv: ["python", "-m", "the_orbit_game.gateway"], cwd: "/workspace", display: "python -m the_orbit_game.gateway --listen 127.0.0.1:7777 --port 8788" },
+    { kind: "workflow.demo.streamer", argv: ["python", "-m", "the_orbit_game.streams.rebound"], cwd: "/workspace", display: "python -m the_orbit_game.streams.rebound --mode tcp --port 7777 --control-port 7778 --jolt-port 7780" },
+    { kind: "gateway", argv: ["python", "-m", "the_orbit_game.gateway"], cwd: "/workspace", display: "python -m the_orbit_game.gateway --listen 127.0.0.1:7777" },
+    { kind: "streamer", argv: ["python", "-m", "the_orbit_game.streams.rebound"], cwd: "/workspace", display: "python -m the_orbit_game.streams.rebound --mode tcp --port 7777" },
     { kind: "jolt", argv: ["/workspace/bin/JoltConsumer"], cwd: "/workspace", display: "/workspace/bin/JoltConsumer --rails data/rails/solar_system_de440.trk" },
     { kind: "ephemeris", argv: ["python", "tools/ephemeris/create_solar_system_from_spice.py"], cwd: "/workspace", display: "python tools/ephemeris/create_solar_system_from_spice.py" },
   ];
@@ -124,14 +124,14 @@ async function installOperatorMock(page: Page): Promise<MockOperator> {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
-    const token = request.headers()["x-cde2-operator-token"];
+    const token = request.headers()["x-the-orbit-game-operator-token"];
     if (token !== "playwright-token") {
       await route.fulfill({ status: 401, json: { error: "missing auth token" } });
       return;
     }
     if (path.endsWith("/bootstrap")) {
       state.bootstrapCalls += 1;
-      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, authHeader: "X-CDE2-Operator-Token", platform, capabilities } });
+      await route.fulfill({ json: { schemaVersion: 4, revision, config, previews: previews(), processes, eventSeq, authHeader: "X-The-Orbit-Game-Operator-Token", platform, capabilities } });
       return;
     }
     if (path.endsWith("/preview")) {
@@ -187,6 +187,9 @@ async function openOperator(page: Page): Promise<MockOperator> {
 
 test("flight window starts without saving a configuration draft", async ({ page }) => {
   const mock = await openOperator(page);
+  await expect(page).toHaveTitle("The Orbit Game · 启动器");
+  await expect(page.getByTestId("operator-header").getByRole("link")).toContainText("The Orbit Game");
+  await expect(page.getByRole("heading", { name: "The Orbit Game", exact: true })).toBeVisible();
   await expect(page.getByTestId("operator-preview")).toHaveCount(0);
   await page.getByRole("button", { name: "管理共享实况" }).click();
   await page.getByLabel("Time scale", { exact: true }).fill("4");
@@ -211,7 +214,7 @@ test("hydrates WSL values, previews once per edit, accepts manual paths, and pre
   await page.getByLabel("Time scale", { exact: true }).fill("4");
   await expect(page.locator(".op-notice--warning")).toBeVisible();
   await expect.poll(() => mock.previewCalls).toBe(1);
-  await expect(page.getByTestId("operator-preview")).toContainText("python -m cde2.gateway");
+  await expect(page.getByTestId("operator-preview")).toContainText("python -m the_orbit_game.gateway");
   await page.waitForTimeout(800);
   expect(mock.previewCalls).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("operator-run.png"), fullPage: false });
@@ -487,6 +490,25 @@ test("native v4 config and navigation have no external maneuver service", async 
   await openOperator(page);
   await expect(page.getByRole("button", { name: "GMAT", exact: true })).toHaveCount(0);
 });
+test("the launcher imports appearance preferences without replacing newer values or tokens", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("cde2.theme", "light");
+    localStorage.setItem("cde2.glassOpacity", "40");
+    localStorage.setItem("the_orbit_game.glassOpacity", "30");
+    localStorage.setItem("cde2.operator.authToken.v1", "must-not-migrate");
+  });
+  await openOperator(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await page.evaluate(() => [
+    localStorage.getItem("the_orbit_game.theme"),
+    localStorage.getItem("the_orbit_game.glassOpacity"),
+    localStorage.getItem("the_orbit_game.operator.authToken.v1"),
+  ])).toEqual(["light", "30", null]);
+  await page.getByTestId("theme-toggle").getByRole("button", { name: "Dark", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
 test("appearance toggle switches theme and solid surfaces and persists across reload", async ({ page }) => {
   await openOperator(page);
   const html = page.locator("html");

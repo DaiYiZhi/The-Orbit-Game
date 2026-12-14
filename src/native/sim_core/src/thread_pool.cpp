@@ -1,8 +1,8 @@
-#include "cde2_sim/thread_pool.h"
+#include "the_orbit_game_sim/thread_pool.h"
 
 #include <algorithm>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 thread_local const ThreadPool* g_current_pool = nullptr;
@@ -127,4 +127,4 @@ void ThreadPool::parallel_for(size_t total_items, size_t chunk_size, const Range
     active_fn_ = nullptr;
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

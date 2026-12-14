@@ -81,7 +81,7 @@ func parse(raw: String) -> bool:
 
 
 func validate(data: Dictionary) -> String:
-	if data.get("schema")!=values.schema:
+	if data.get("schema") not in [values.schema,"cde2.flight-menu.v1"]:
 		return "需要 schema = "+values.schema
 	for section in data:
 		if section=="schema":

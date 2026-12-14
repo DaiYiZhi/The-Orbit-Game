@@ -566,7 +566,7 @@ func check_menu() -> void:
 			{"palette":{"sky":"bad"}}, {"keys":{"Enter":"bad_action"}},
 			{"nodes":{"Quit":{"action":"bad"}}}, {"nodes":{"Heading":{"size":-1}}},
 			{"background":{"image":"../outside.png"}}, {"nodes":{"Logo":{"image":"missing.png"}}}]:
-		var raw: String = bad if bad is String else JSON.stringify(bad.merged({"schema":"cde2.flight-menu.v1"}))
+		var raw: String = bad if bad is String else JSON.stringify(bad.merged({"schema":"the_orbit_game.flight-menu.v1"}))
 		check(menu.apply_json(raw)!="" and menu.config==old,"bad config replaced menu")
 	items.Customize.pressed.emit()
 	var editor = menu.editor
@@ -581,16 +581,18 @@ func check_menu() -> void:
 	check(menu.config.items.Brand.text=="轨道实验室","preview changed the disk file")
 	menu.customize()
 	editor.example()
+	editor.load_text(editor.source.text.replace("the_orbit_game.flight-menu.v1","cde2.flight-menu.v1"))
 	editor.fields.swap.button_pressed = false
 	editor.fields.swap.button_pressed = true
 	editor.store_config()
 	check(not editor.visible and menu.config.items.has("Guide"),"save failed "+editor.message.text)
 	menu.reload_menu()
 	check(menu.config.items.has("Guide") and menu.config.items.Card.get_index()==0,"saved config did not reload")
+	check(JSON.parse_string(menu.Config.read(menu.custom_path)).schema=="the_orbit_game.flight-menu.v1","old menu schema on save")
 	var icon := Image.create(10,10,false,Image.FORMAT_RGBA8)
 	icon.fill(Color.CYAN)
 	check(icon.save_png(menu.custom_path.get_base_dir().path_join("徽标 01.png"))==OK,"personal image setup")
-	var custom := {"schema":"cde2.flight-menu.v1","background":{"image":"徽标 01.png"},
+	var custom := {"schema":"the_orbit_game.flight-menu.v1","background":{"image":"徽标 01.png"},
 		"nodes":{"Logo":{"image":"徽标 01.png"},"Live":{"parent":"Footer"},"Heading":{"visible":false},
 			"Floating":{"parent":"Canvas","type":"button","action":"help","text":"帮助","rect":[.7,.8,.95,.9]},
 			"Canvas":{"type":"canvas","parent":"Layout"}}}
@@ -619,6 +621,9 @@ func check_menu() -> void:
 	win._input(key)
 	await process_frame
 	await process_frame
+	check(win.get_window().title=="The Orbit Game","wrong flight window title")
+	check(menu.config.items.Brand.text=="The Orbit Game","wrong default game title")
+	check(menu.config.items.Brand.size.x>=menu.config.items.Brand.get_minimum_size().x,"game title clipped")
 	check(menu.scenes.size()==menu.catalog.size() and menu.config.items.Browser.get_index()==0,"default menu restore")
 	check(menu.config.bindings.get(KEY_KP_ENTER)=="start" and menu.config.bindings.get(KEY_DOWN)=="next","lost default controls")
 	menu.choose(0)

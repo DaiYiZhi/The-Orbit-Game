@@ -4,10 +4,10 @@ from dataclasses import FrozenInstanceError
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import CraftInput, FlightDynamics
-from cde2.maneuvers.model import ManeuverError, Units
-from cde2.maneuvers.preview import calculate, restore
-from cde2.streams.native_maneuvers import craft_input
+from the_orbit_game.maneuvers.dynamics import CraftInput, FlightDynamics
+from the_orbit_game.maneuvers.model import ManeuverError, Units
+from the_orbit_game.maneuvers.preview import calculate, restore
+from the_orbit_game.streams.native_maneuvers import craft_input
 
 
 def test_numeric_admission_whitelists_metadata_and_preserves_mass_authority():
@@ -69,8 +69,8 @@ def test_benchmark_rail_policy_matches_production(tmp_path, monkeypatch):
     from pathlib import Path
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]/"tools/benchmarks"))
     from orbital_p0 import fixture
-    from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
-    from cde2.streams.rails import RailTable, parse_args
+    from the_orbit_game.streams.rail_dynamics import RailDrivenReboundRuntime
+    from the_orbit_game.streams.rails import RailTable, parse_args
     initial, snapshot = fixture(tmp_path, {"sources": 1})
     table = RailTable(Path(snapshot["rail"]["path"]))
     try:

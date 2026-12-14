@@ -26,7 +26,7 @@ constexpr const char* position_keys[] = {
 };
 constexpr const char* acceleration_keys[] = {",\"ax\":", ",\"ay\":", ",\"az\":"};
 constexpr const char* gravity_keys[] = {",\"gax\":", ",\"gay\":", ",\"gaz\":"};
-// Same physical layout as cde2_fc_display: fourteen orbital fields then gravity.
+// Same physical layout as the_orbit_game_fc_display: fourteen orbital fields then gravity.
 constexpr const char* orbit_keys[] = {
     "\"a\":", ",\"e\":", ",\"inc\":", ",\"Omega\":", ",\"omega\":", ",\"f\":", ",\"P\":",
     ",\"n\":", ",\"h\":", ",\"d\":", ",\"v\":", ",\"rhill\":", ",\"r_peri\":", ",\"r_apo\":"
@@ -34,9 +34,9 @@ constexpr const char* orbit_keys[] = {
 constexpr const char* zero_thrust = ",\"ngax\":0.0,\"ngay\":0.0,\"ngaz\":0.0";
 }
 
-int cde2_fc_display_json(const Cde2DisplayBody* catalog, const double* rows, size_t count,
-                         double g, const Cde2DisplayThrust* thrust, const char* header_prefix,
-                         Cde2DisplayJson* result) {
+int the_orbit_game_fc_display_json(const TheOrbitGameDisplayBody* catalog, const double* rows, size_t count,
+                         double g, const TheOrbitGameDisplayThrust* thrust, const char* header_prefix,
+                         TheOrbitGameDisplayJson* result) {
     if (!result) return 1;
     *result = {};
     if (!header_prefix || (count && (!catalog || !rows)) ||
@@ -52,7 +52,7 @@ int cde2_fc_display_json(const Cde2DisplayBody* catalog, const double* rows, siz
             state[6] = body.mass;
             ids[body.sorted_row] = body.id_group;
         }
-        int error = cde2_fc_display(states.data(), ids.data(), count, g, 0.0, 0, 3,
+        int error = the_orbit_game_fc_display(states.data(), ids.data(), count, g, 0.0, 0, 3,
                                     diagnostics.data(), diagnostics.size());
         if (error) return error;
 
@@ -96,6 +96,6 @@ int cde2_fc_display_json(const Cde2DisplayBody* catalog, const double* rows, siz
     }
 }
 
-void cde2_fc_display_json_free(void* owner) {
+void the_orbit_game_fc_display_json_free(void* owner) {
     delete static_cast<std::string*>(owner);
 }

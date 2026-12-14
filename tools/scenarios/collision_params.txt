@@ -2,7 +2,7 @@ tools/scenarios/collision.py 场景参数说明
 =========================================
 
 本文件说明内部碰撞场景生成器的参数，不是公共测试入口。日常完整验证请在
-Windows PowerShell 中运行 `.\cde2.ps1 test`。如需单独生成场景，请在已准备
+Windows PowerShell 中运行 `.\the-orbit-game.ps1 test`。如需单独生成场景，请在已准备
 好的 WSL 开发环境和源码根目录中运行以下命令。
 
 用法:
@@ -43,7 +43,7 @@ Windows PowerShell 中运行 `.\cde2.ps1 test`。如需单独生成场景，请�
 --output-prefix STRING   输出文件前缀
                           默认位于 runtime temp root 的
                           scenarios/collision；可通过
-                          CDE2_TEMP_ROOT 配置可丢弃缓存根
+                          THE_ORBIT_GAME_TEMP_ROOT 配置可丢弃缓存根
                           实际输出:
                             <prefix>_rebound.jsonl  - REBOUND 原生状态帧
                             <prefix>_jolt.jsonl     - Jolt JSONL 流

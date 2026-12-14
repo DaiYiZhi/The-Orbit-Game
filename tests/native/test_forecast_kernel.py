@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.streams.rail_future_sampling import forecast_rows, refine_columns, refined_prediction_times, refined_times
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.streams.rail_future_sampling import forecast_rows, refine_columns, refined_prediction_times, refined_times
+from the_orbit_game.streams.rail_table import RailTable
 from tests.native.test_flight_core import rail_fixture
 from tests.unit.test_orbital_p4 import fixture
 
@@ -88,7 +88,7 @@ def test_legacy_unsorted_duplicated_columns_and_omitted_primary(tmp_path, monkey
         assert refined_prediction_times(prediction, frames, initial, table, 51) == expect
         with pytest.raises(ValueError, match="Translated"):
             refined_prediction_times(prediction, frames, dict(initial, rail=dict(inertial_origin="earth")), table, 51)
-        monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+        monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
         assert refined_prediction_times(prediction, frames, initial, table, 51) == expect
 
 

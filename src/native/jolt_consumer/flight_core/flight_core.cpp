@@ -315,10 +315,10 @@ void select_forces(reb_simulation* sim,const Context& ctx) noexcept {
 }
 }
 
-uint32_t cde2_fc_abi() { return 1; }
-const char* cde2_fc_rebound_version() { return CDE2_REBOUND_VERSION; }
-const char* cde2_fc_rebound_header() { return CDE2_REBOUND_HEADER_SHA256; }
-size_t cde2_fc_layout(size_t* output, size_t capacity) {
+uint32_t the_orbit_game_fc_abi() { return 1; }
+const char* the_orbit_game_fc_rebound_version() { return THE_ORBIT_GAME_REBOUND_VERSION; }
+const char* the_orbit_game_fc_rebound_header() { return THE_ORBIT_GAME_REBOUND_HEADER_SHA256; }
+size_t the_orbit_game_fc_layout(size_t* output, size_t capacity) {
     const size_t layout[] = {
         sizeof(reb_simulation), sizeof(reb_particle),
         offsetof(reb_simulation, t), offsetof(reb_simulation, G),
@@ -333,7 +333,7 @@ size_t cde2_fc_layout(size_t* output, size_t capacity) {
     if (output && capacity >= n) std::copy(layout, layout+n, output);
     return n;
 }
-int cde2_fc_attach(reb_simulation* sim) {
+int the_orbit_game_fc_attach(reb_simulation* sim) {
     if (!sim) return 1;
     if (context(sim)) {
         if (!owned_forces(sim)) return 2;
@@ -350,13 +350,13 @@ int cde2_fc_attach(reb_simulation* sim) {
     sim->additional_forces = forces;
     return 0;
 }
-int cde2_fc_detach(reb_simulation* sim) {
+int the_orbit_game_fc_detach(reb_simulation* sim) {
     if (!context(sim)) return 2;
     sim->gravity = context(sim)->original_gravity;
     cleanup(sim);
     return 0;
 }
-int cde2_fc_states(const reb_simulation* sim, const int32_t* indices,
+int the_orbit_game_fc_states(const reb_simulation* sim, const int32_t* indices,
                    size_t count, double* output, size_t capacity) {
     if (!sim || (count && (!indices || !output)) || count > capacity/6) return 1;
     const auto* ctx=context(sim);
@@ -369,13 +369,13 @@ int cde2_fc_states(const reb_simulation* sim, const int32_t* indices,
     }
     return 0;
 }
-uint64_t cde2_fc_contexts() { return context_count.load(); }
-uint64_t cde2_fc_calls(const reb_simulation* sim) {
+uint64_t the_orbit_game_fc_contexts() { return context_count.load(); }
+uint64_t the_orbit_game_fc_calls(const reb_simulation* sim) {
     const auto* ctx = context(sim);
     return ctx ? ctx->calls : 0;
 }
 
-int cde2_fc_diagnostics(reb_simulation* sim,int enabled) {
+int the_orbit_game_fc_diagnostics(reb_simulation* sim,int enabled) {
     auto* ctx=context(sim);
     if (!ctx || (enabled!=0 && enabled!=1) || (enabled && !api.diagnostics_begin)) return 1;
     if (!owned_forces(sim)) return 2;
@@ -391,7 +391,7 @@ int cde2_fc_diagnostics(reb_simulation* sim,int enabled) {
     select_forces(sim,*ctx);
     return 0;
 }
-int cde2_fc_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) {
+int the_orbit_game_fc_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || !output || capacity<16) return 1;
     std::copy(std::begin(ctx->metrics),std::end(ctx->metrics),output);
@@ -401,7 +401,7 @@ int cde2_fc_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) 
     }
     return 0;
 }
-int cde2_fc_force_lanes(reb_simulation* sim,size_t lanes) {
+int the_orbit_game_fc_force_lanes(reb_simulation* sim,size_t lanes) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->rail || ctx->after || !owned_forces(sim) || !lanes || lanes>4 ||
         (lanes>1 && ctx->pair.active())) return 1;
@@ -409,7 +409,7 @@ int cde2_fc_force_lanes(reb_simulation* sim,size_t lanes) {
     select_forces(sim,*ctx);
     return 0;
 }
-int cde2_fc_force_specialization(reb_simulation* sim,int enabled) {
+int the_orbit_game_fc_force_specialization(reb_simulation* sim,int enabled) {
     auto* ctx=context(sim);
     if (!ctx || (enabled!=0 && enabled!=1)) return 1;
     if (!owned_forces(sim)) return 2;
@@ -423,14 +423,14 @@ int cde2_fc_force_specialization(reb_simulation* sim,int enabled) {
         return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_force_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) {
+int the_orbit_game_fc_force_metrics(const reb_simulation* sim,uint64_t* output,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || !output || capacity<6) return 1;
     std::copy(std::begin(ctx->force_metrics),std::end(ctx->force_metrics),output);
     return 0;
 }
 
-int cde2_fc_rail(reb_simulation* sim, int fd, size_t offset, size_t frames,
+int the_orbit_game_fc_rail(reb_simulation* sim, int fd, size_t offset, size_t frames,
                  size_t bodies, double dt, double g, double softening,
                  const int32_t* indices, const double* masses, size_t count) {
     auto* ctx = context(sim);
@@ -440,21 +440,21 @@ int cde2_fc_rail(reb_simulation* sim, int fd, size_t offset, size_t frames,
         auto rail = std::make_unique<Rail>(fd, offset, frames, bodies, dt, g, softening, indices, masses, count);
         rail->diagnostics=ctx->diagnostics;
         ctx->rail = std::move(rail);
-        return cde2_fc_bind(sim, ctx->after);
+        return the_orbit_game_fc_bind(sim, ctx->after);
     } catch (const std::bad_alloc&) { return 3; }
       catch (...) { return 4; }
 }
-int cde2_fc_rail_sample(reb_simulation* sim, double t, double* output, size_t capacity) {
+int the_orbit_game_fc_rail_sample(reb_simulation* sim, double t, double* output, size_t capacity) {
     auto* ctx = context(sim);
     if (!ctx || !ctx->rail || !output || capacity<ctx->rail->states.size()) return 1;
     if (!ctx->rail->sample(t)) return 5;
     std::copy(ctx->rail->states.begin(), ctx->rail->states.end(), output);
     return 0;
 }
-int cde2_fc_rail_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
+int the_orbit_game_fc_rail_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
     size_t bodies, double dt, double g, double softening,
     const int32_t* indices, const double* masses, size_t count, double start, double end) {
-    return cde2_fc_rail_inertial_v2(sim,fd,offset,frames,bodies,dt,g,softening,
+    return the_orbit_game_fc_rail_inertial_v2(sim,fd,offset,frames,bodies,dt,g,softening,
                                    indices,masses,count,start,end,-1);
 }
 static int configure_hermite(reb_simulation* sim, int fd, size_t offset, size_t frames,
@@ -470,15 +470,15 @@ static int configure_hermite(reb_simulation* sim, int fd, size_t offset, size_t 
         rail->diagnostics=ctx->diagnostics;
         ctx->rail=std::move(rail);
         ctx->trajectory.reset();
-        return cde2_fc_bind(sim,ctx->after);
+        return the_orbit_game_fc_bind(sim,ctx->after);
     } catch(const std::bad_alloc&) { return 3; } catch(...) { return 4; }
 }
-int cde2_fc_rail_inertial_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
+int the_orbit_game_fc_rail_inertial_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
     size_t bodies, double dt, double g, double softening,
     const int32_t* indices, const double* masses, size_t count, double start, double end, int32_t origin) {
     return configure_hermite(sim,fd,offset,frames,bodies,dt,g,softening,indices,masses,count,start,end,origin,nullptr);
 }
-int cde2_fc_rail_frame_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
+int the_orbit_game_fc_rail_frame_v2(reb_simulation* sim, int fd, size_t offset, size_t frames,
     size_t bodies, double dt, double g, double softening,
     const int32_t* indices, const double* masses, size_t count, double start, double end,
     double epoch, const double* origin) {
@@ -487,7 +487,7 @@ int cde2_fc_rail_frame_v2(reb_simulation* sim, int fd, size_t offset, size_t fra
         return configure_hermite(sim,fd,offset,frames,bodies,dt,g,softening,indices,masses,count,start,end,-1,&frame);
     } catch(...) { return 4; }
 }
-int cde2_fc_rebase(reb_simulation* sim,double epoch,const double* origin) {
+int the_orbit_game_fc_rebase(reb_simulation* sim,double epoch,const double* origin) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->rail || ctx->after || !owned_forces(sim) || !ctx->pair.valid(sim->N) ||
         sim->G!=0 || sim->integrator!=reb_simulation::REB_INTEGRATOR_IAS15 || sim->N_var ||
@@ -547,7 +547,7 @@ int cde2_fc_rebase(reb_simulation* sim,double epoch,const double* origin) {
         return 0;
     } catch(const std::bad_alloc&) { return 3; } catch(...) { return 4; }
 }
-int cde2_fc_rail_selected(const reb_simulation* sim, double t, size_t body, double* output, size_t capacity) {
+int the_orbit_game_fc_rail_selected(const reb_simulation* sim, double t, size_t body, double* output, size_t capacity) {
     const auto* ctx=context(sim);
     if(!ctx || !ctx->rail || !output || capacity<6) return 1;
     double row[6];
@@ -555,7 +555,7 @@ int cde2_fc_rail_selected(const reb_simulation* sim, double t, size_t body, doub
     std::copy(row,row+6,output);
     return 0;
 }
-int cde2_fc_relative_pair(reb_simulation* sim,int32_t follower,int32_t anchor) {
+int the_orbit_game_fc_relative_pair(reb_simulation* sim,int32_t follower,int32_t anchor) {
     auto* ctx=context(sim);
     const RelativePair layout{follower,anchor};
     if (!ctx || !ctx->rail || !owned_forces(sim) || ctx->after || !layout.valid(sim->N) ||
@@ -565,7 +565,7 @@ int cde2_fc_relative_pair(reb_simulation* sim,int32_t follower,int32_t anchor) {
     select_forces(sim,*ctx);
     return 0;
 }
-int cde2_fc_bind(reb_simulation* sim, void (*after)(reb_simulation*)) {
+int the_orbit_game_fc_bind(reb_simulation* sim, void (*after)(reb_simulation*)) {
     auto* ctx = context(sim);
     if (!ctx) return 2;
     if (!owned_forces(sim) || !ctx->pair.valid(sim->N) || (ctx->pair.active() && after)) return 2;
@@ -578,7 +578,7 @@ int cde2_fc_bind(reb_simulation* sim, void (*after)(reb_simulation*)) {
     select_forces(sim,*ctx);
     return 0;
 }
-int cde2_fc_error(reb_simulation* sim, int clear) {
+int the_orbit_game_fc_error(reb_simulation* sim, int clear) {
     auto* ctx = context(sim);
     if (!ctx) return 2;
     int result = ctx->error;
@@ -586,7 +586,7 @@ int cde2_fc_error(reb_simulation* sim, int clear) {
     return result;
 }
 
-int cde2_fc_rebound_api(void* const* symbols,size_t count) {
+int the_orbit_game_fc_rebound_api(void* const* symbols,size_t count) {
     if (!symbols || (count!=5 && count!=10)) return 1;
     try {
     std::lock_guard<std::mutex> lock(api_mutex);
@@ -609,7 +609,7 @@ int cde2_fc_rebound_api(void* const* symbols,size_t count) {
     return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_diagnostics_api(void* const* symbols,size_t count) {
+int the_orbit_game_fc_diagnostics_api(void* const* symbols,size_t count) {
     if (!symbols || count!=2) return 1;
     try {
         std::lock_guard<std::mutex> lock(api_mutex);
@@ -622,7 +622,7 @@ int cde2_fc_diagnostics_api(void* const* symbols,size_t count) {
         return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_plan_create(const FCSegment* segments,size_t n,const FCThrustKey* thrust,size_t nt,
+int the_orbit_game_fc_plan_create(const FCSegment* segments,size_t n,const FCThrustKey* thrust,size_t nt,
                         const FCDirectionKey* direction_keys,size_t nd,double fuel,double dry,void** output) {
     if (!output) return 1;
     *output=nullptr;
@@ -633,8 +633,8 @@ int cde2_fc_plan_create(const FCSegment* segments,size_t n,const FCThrustKey* th
     } catch (const std::bad_alloc&) { return 3; }
       catch (...) { return 4; }
 }
-void cde2_fc_plan_free(void* plan) { delete static_cast<PlanHandle*>(plan); }
-int cde2_fc_plan_frame(void* handle,double epoch,const double* state) {
+void the_orbit_game_fc_plan_free(void* plan) { delete static_cast<PlanHandle*>(plan); }
+int the_orbit_game_fc_plan_frame(void* handle,double epoch,const double* state) {
     if (!handle || !state || !std::isfinite(epoch)) return 1;
     try {
         const InertialFrame frame(epoch,state);
@@ -649,25 +649,25 @@ int cde2_fc_plan_frame(void* handle,double epoch,const double* state) {
         return 0;
     } catch (...) { return 4; }
 }
-double cde2_fc_plan_fuel(void* plan,double elapsed) {
-    return cde2_fc_plan_fuel_at(plan,elapsed,0.,0);
+double the_orbit_game_fc_plan_fuel(void* plan,double elapsed) {
+    return the_orbit_game_fc_plan_fuel_at(plan,elapsed,0.,0);
 }
-double cde2_fc_plan_fuel_at(void* plan,double now,double epoch,int left) {
+double the_orbit_game_fc_plan_fuel_at(void* plan,double now,double epoch,int left) {
     return plan ? (*static_cast<PlanHandle*>(plan))->remaining(now,epoch,left!=0) : std::numeric_limits<double>::quiet_NaN();
 }
-double cde2_fc_plan_next(void* plan,double now,double start,double target) {
+double the_orbit_game_fc_plan_next(void* plan,double now,double start,double target) {
     return plan ? (*static_cast<PlanHandle*>(plan))->next(now,start,target) : target;
 }
-int cde2_fc_plan_active(void* plan,double elapsed) {
-    return cde2_fc_plan_active_at(plan,elapsed,0.);
+int the_orbit_game_fc_plan_active(void* plan,double elapsed) {
+    return the_orbit_game_fc_plan_active_at(plan,elapsed,0.);
 }
-int cde2_fc_plan_active_at(void* plan,double now,double epoch) {
+int the_orbit_game_fc_plan_active_at(void* plan,double now,double epoch) {
     if (!plan) return -1;
     const auto& p=**static_cast<PlanHandle*>(plan);
     int i=p.index(now,epoch);
     return i>=0 && p.segments[i].data.kind && now<p.segments[i].end_at(epoch) ? i : -1;
 }
-int cde2_fc_plan_due(void* plan,double now,double start,int32_t* output,size_t capacity) {
+int the_orbit_game_fc_plan_due(void* plan,double now,double start,int32_t* output,size_t capacity) {
     if (!plan) return -1;
     const auto& p=**static_cast<PlanHandle*>(plan);
     if (!output || capacity<p.segments.size()) return -1;
@@ -679,7 +679,7 @@ int cde2_fc_plan_due(void* plan,double now,double start,int32_t* output,size_t c
     }
     return n;
 }
-int cde2_fc_burns(reb_simulation* sim,const FCBurnInput* inputs,size_t count) {
+int the_orbit_game_fc_burns(reb_simulation* sim,const FCBurnInput* inputs,size_t count) {
     auto* ctx=context(sim);
     if (!ctx || (count && !inputs)) return 1;
     try {
@@ -702,7 +702,7 @@ int cde2_fc_burns(reb_simulation* sim,const FCBurnInput* inputs,size_t count) {
         return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_sample_thrust(const reb_simulation* sim,const FCBurnInput* inputs,size_t count,
+int the_orbit_game_fc_sample_thrust(const reb_simulation* sim,const FCBurnInput* inputs,size_t count,
         const double* rows,size_t row_count,double t,double factor,double* out,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || row_count!=sim->N || count>row_count || count>capacity/3 ||
@@ -744,7 +744,7 @@ int cde2_fc_sample_thrust(const reb_simulation* sim,const FCBurnInput* inputs,si
     }
     return 0;
 }
-int cde2_fc_kick(reb_simulation* sim,void* handle,int32_t segment,int32_t particle,double meters) {
+int the_orbit_game_fc_kick(reb_simulation* sim,void* handle,int32_t segment,int32_t particle,double meters) {
     auto* ctx=context(sim);
     if (!ctx || !handle || !std::isfinite(meters) || meters<=0) return 1;
     const auto& plan=**static_cast<PlanHandle*>(handle);
@@ -860,7 +860,7 @@ int advance_unchecked(reb_simulation* sim,Context* ctx,double target,bool indepe
     return error;
 }
 }
-int cde2_fc_stage(reb_simulation* sim) {
+int the_orbit_game_fc_stage(reb_simulation* sim) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->session || !api.save || ctx->after || ctx->stage) return 1;
     try {
@@ -870,7 +870,7 @@ int cde2_fc_stage(reb_simulation* sim) {
         return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_finish_stage(reb_simulation* sim,int accept) {
+int the_orbit_game_fc_finish_stage(reb_simulation* sim,int accept) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->stage || (accept!=0 && accept!=1)) return 1;
     auto stage=std::move(ctx->stage);
@@ -883,10 +883,10 @@ int cde2_fc_finish_stage(reb_simulation* sim,int accept) {
     ctx->prepared_burns.clear();
     return stage->entry.rollback(0);
 }
-int cde2_fc_advance(reb_simulation* sim,double target) {
+int the_orbit_game_fc_advance(reb_simulation* sim,double target) {
     auto* ctx=context(sim);
     if (!ctx || !api.create || !std::isfinite(target) || target<sim->t) return 1;
-    if (int code=cde2_fc_bind(sim,nullptr)) return code;
+    if (int code=the_orbit_game_fc_bind(sim,nullptr)) return code;
     Observer observer(sim,ctx);
     if (observer.error) return 11;
     Transaction transaction(sim,ctx);
@@ -895,12 +895,12 @@ int cde2_fc_advance(reb_simulation* sim,double target) {
     int error=advance_unchecked(sim,ctx,target);
     return error && (transaction.checkpoint || transaction.legacy) ? transaction.rollback(error) : error;
 }
-int32_t cde2_fc_error_particle(const reb_simulation* sim) {
+int32_t the_orbit_game_fc_error_particle(const reb_simulation* sim) {
     const auto* ctx=context(sim);
     return ctx ? ctx->failed_particle : -1;
 }
 
-int cde2_fc_trajectory_api(void* const* symbols,size_t count) {
+int the_orbit_game_fc_trajectory_api(void* const* symbols,size_t count) {
     if (!symbols || (count!=2 && count!=3) || !symbols[0] || !symbols[1] || (count==3 && !symbols[2])) return 1;
     try {
     std::lock_guard<std::mutex> guard(api_mutex);
@@ -912,12 +912,12 @@ int cde2_fc_trajectory_api(void* const* symbols,size_t count) {
     return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_trajectory_advance(reb_simulation* sim,double target) {
+int the_orbit_game_fc_trajectory_advance(reb_simulation* sim,double target) {
     auto* ctx=context(sim);
     if (!ctx || !api.trajectory_begin || !api.create || !std::isfinite(target) || target<sim->t ||
         sim->integrator!=reb_simulation::REB_INTEGRATOR_IAS15) return 1;
     if (target==sim->t) return 0;
-    if (int code=cde2_fc_bind(sim,nullptr)) return code;
+    if (int code=the_orbit_game_fc_bind(sim,nullptr)) return code;
     Observer observer(sim,ctx);
     if (observer.error) return 11;
     try {
@@ -954,7 +954,7 @@ int cde2_fc_trajectory_advance(reb_simulation* sim,double target) {
         return 0;
     } catch (const std::bad_alloc&) { return 3; }
 }
-int cde2_fc_trajectory_info(const reb_simulation* sim,uint64_t* out,size_t capacity) {
+int the_orbit_game_fc_trajectory_info(const reb_simulation* sim,uint64_t* out,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || !out || capacity<4) return 1;
     out[0]=ctx->trajectory_steps; out[1]=ctx->trajectory_hash;
@@ -962,14 +962,14 @@ int cde2_fc_trajectory_info(const reb_simulation* sim,uint64_t* out,size_t capac
     out[3]=ctx->trajectory ? ctx->trajectory->steps.size() : 0;
     return 0;
 }
-int cde2_fc_trajectory_intervals(const reb_simulation* sim,double* out,size_t capacity) {
+int the_orbit_game_fc_trajectory_intervals(const reb_simulation* sim,double* out,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || !ctx->trajectory || ctx->trajectory->steps.size()>capacity/2 || !out) return 1;
     size_t i=0;
     for (const auto& step:ctx->trajectory->steps) { out[i++]=step.begin; out[i++]=step.end; }
     return 0;
 }
-int cde2_fc_trajectory_kinds(const reb_simulation* sim,const double* times,size_t count,uint8_t* out,size_t capacity) {
+int the_orbit_game_fc_trajectory_kinds(const reb_simulation* sim,const double* times,size_t count,uint8_t* out,size_t capacity) {
     const auto* ctx=context(sim);
     if (!ctx || count>capacity || count>262144 || (count && (!out || !times))) return 1;
     try {
@@ -984,7 +984,7 @@ int cde2_fc_trajectory_kinds(const reb_simulation* sim,const double* times,size_
     } catch (...) { return 3; }
 }
 
-int cde2_fc_trajectory_retain(const reb_simulation* sim,void** handle,size_t* bytes) {
+int the_orbit_game_fc_trajectory_retain(const reb_simulation* sim,void** handle,size_t* bytes) {
     const auto* ctx=context(sim);
     if (!ctx || !ctx->trajectory || !handle || !bytes || !ctx->pair.valid(sim->N)) return 1;
     try {
@@ -1003,8 +1003,8 @@ int cde2_fc_trajectory_retain(const reb_simulation* sim,void** handle,size_t* by
         *handle=value.release(); return 0;
     } catch (...) { return 3; }
 }
-void cde2_fc_trajectory_free(void* handle) { delete static_cast<SealedTrajectory*>(handle); }
-uint64_t cde2_fc_trajectory_handles(void) { return trajectory_handle_count; }
+void the_orbit_game_fc_trajectory_free(void* handle) { delete static_cast<SealedTrajectory*>(handle); }
+uint64_t the_orbit_game_fc_trajectory_handles(void) { return trajectory_handle_count; }
 namespace {
 struct WindowView {
     const reb_simulation* sim;
@@ -1024,7 +1024,7 @@ struct WindowView {
         if ((bodies && !ids) || !pair.valid(count)) return false;
         for (size_t j=0;j<bodies;++j) {
             const int64_t id=ids[j];
-            if (id==CDE2_FC_PAIR_DELTA) {
+            if (id==THE_ORBIT_GAME_FC_PAIR_DELTA) {
                 if (!pair.active()) return false;
             } else if (id>=0 ? size_t(id)>=count : (id==-1 || !rail || size_t(-id-2)>=rail->bodies()))
                 return false;
@@ -1052,7 +1052,7 @@ struct WindowView {
             for (size_t j=0;j<bodies;++j) {
                 double* row=out+(i*bodies+j)*6;
                 const int32_t id=ids[j];
-                if (id==CDE2_FC_PAIR_DELTA) {
+                if (id==THE_ORBIT_GAME_FC_PAIR_DELTA) {
                     if (!endpoint) {
                         if (!RelativePair{}.sample(*step,pair.follower,t,row)) return 13;
                     } else if (sealed) std::copy_n(sealed->pair_delta.data(),6,row);
@@ -1064,7 +1064,7 @@ struct WindowView {
                     if (sealed) std::copy_n(sealed->endpoint[id].data(),6,row);
                     else layout.state(sim,id,row);
                 } else if (!layout.sample(*step,id,t,row)) return 13;
-                if (pair_frame && id!=pair.follower && id!=CDE2_FC_PAIR_DELTA)
+                if (pair_frame && id!=pair.follower && id!=THE_ORBIT_GAME_FC_PAIR_DELTA)
                     for (int k=0;k<6;++k) row[k]-=anchor[k];
                 for (int k=0;k<6;++k) { row[k]*=meters; if (!std::isfinite(row[k])) return 9; }
             }
@@ -1081,7 +1081,7 @@ bool window_buffers(const double* times,size_t samples,size_t bodies,double mete
 }
 }
 
-int cde2_fc_trajectory_read_parallel(const void* handle,const double* times,size_t samples,
+int the_orbit_game_fc_trajectory_read_parallel(const void* handle,const double* times,size_t samples,
     const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity,uint8_t* kinds,size_t lanes) {
     if (!handle || !lanes || lanes>4 || (samples && !kinds) ||
         !window_buffers(times,samples,bodies,meters,out,capacity)) return 1;
@@ -1107,9 +1107,9 @@ int cde2_fc_trajectory_read_parallel(const void* handle,const double* times,size
     } catch (...) { return 3; }
 }
 
-int cde2_fc_trajectory_read(const void* handle,const double* times,size_t samples,
+int the_orbit_game_fc_trajectory_read(const void* handle,const double* times,size_t samples,
     const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity,uint8_t* kinds) {
-    return cde2_fc_trajectory_read_parallel(handle,times,samples,ids,bodies,meters,out,capacity,kinds,1);
+    return the_orbit_game_fc_trajectory_read_parallel(handle,times,samples,ids,bodies,meters,out,capacity,kinds,1);
 }
 
 namespace {
@@ -1118,7 +1118,7 @@ bool valid_indices(const reb_simulation* sim,const int32_t* ids,size_t count) no
     return ctx && WindowView(*sim,*ctx).valid(ids,count);
 }
 }
-int cde2_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double meters,double* out,size_t capacity) {
+int the_orbit_game_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double meters,double* out,size_t capacity) {
     if (count>capacity/6 || (count && !out) || !std::isfinite(meters) || meters<=0 ||
         !valid_indices(sim,ids,count)) return 1;
     auto* ctx=context(sim);
@@ -1127,7 +1127,7 @@ int cde2_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double me
     if (ctx->rail && !ctx->rail->sample(sim->t)) return 5;
     for (size_t i=0;i<count;++i) {
         double* row=out+6*i;
-        if (ids[i]==CDE2_FC_PAIR_DELTA) {
+        if (ids[i]==THE_ORBIT_GAME_FC_PAIR_DELTA) {
             RelativePair{}.state(sim,ctx->pair.follower,row);
         } else if (ids[i]>=0) {
             ctx->pair.state(sim,ids[i],row);
@@ -1142,7 +1142,7 @@ int cde2_fc_sample(reb_simulation* sim,const int32_t* ids,size_t count,double me
     }
     return 0;
 }
-int cde2_fc_trajectory_fill(const reb_simulation* sim,const void* sealed,const double* times,size_t samples,
+int the_orbit_game_fc_trajectory_fill(const reb_simulation* sim,const void* sealed,const double* times,size_t samples,
     const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity,uint8_t* kinds,
     size_t kind_capacity,int pair_frame) {
     if (!window_buffers(times,samples,bodies,meters,out,capacity) || (kinds && samples>kind_capacity) ||
@@ -1168,21 +1168,21 @@ static int sample_window(const reb_simulation* sim,const double* times,size_t sa
     if (!window_buffers(times,samples,bodies,meters,out,capacity)) return 1;
     try {
         std::unique_ptr<double[]> staged(new double[samples*bodies*6]);
-        if (int code=cde2_fc_trajectory_fill(sim,nullptr,times,samples,ids,bodies,meters,
+        if (int code=the_orbit_game_fc_trajectory_fill(sim,nullptr,times,samples,ids,bodies,meters,
                 staged.get(),capacity,nullptr,0,pair_frame)) return code;
         if (samples && bodies) std::copy_n(staged.get(),samples*bodies*6,out);
         return 0;
     } catch (...) { return 3; }
 }
-int cde2_fc_trajectory_sample(const reb_simulation* sim,const double* times,size_t samples,
+int the_orbit_game_fc_trajectory_sample(const reb_simulation* sim,const double* times,size_t samples,
     const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity) {
     return sample_window(sim,times,samples,ids,bodies,meters,out,capacity,false);
 }
-int cde2_fc_trajectory_pair_frame(const reb_simulation* sim,const double* times,size_t samples,
+int the_orbit_game_fc_trajectory_pair_frame(const reb_simulation* sim,const double* times,size_t samples,
     const int32_t* ids,size_t bodies,double meters,double* out,size_t capacity) {
     return sample_window(sim,times,samples,ids,bodies,meters,out,capacity,true);
 }
-int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const int32_t* ids,size_t bodies,
+int the_orbit_game_fc_batch(reb_simulation* sim,const double* times,size_t samples,const int32_t* ids,size_t bodies,
                   double meters,double* out,size_t capacity,size_t* completed) {
     if (!completed) return 1;
     *completed=0;
@@ -1197,7 +1197,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
     auto* ctx=context(sim);
     if (ctx->diagnostics) ++ctx->metrics[10];
     if (!samples) return 0;
-    if (int code=cde2_fc_bind(sim,nullptr)) return code;
+    if (int code=the_orbit_game_fc_bind(sim,nullptr)) return code;
     Observer observer(sim,ctx);
     if (observer.error) return 11;
     try {
@@ -1207,7 +1207,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
         if (int code=transaction.save()) return code;
         for (size_t i=0;i<samples;++i) {
             int code=advance_unchecked(sim,ctx,times[i]);
-            if (!code) code=cde2_fc_sample(sim,ids,bodies,meters,
+            if (!code) code=the_orbit_game_fc_sample(sim,ids,bodies,meters,
                 bodies ? staged.data()+6*bodies*i : nullptr,6*bodies);
             if (code) return transaction.rollback(code);
         }
@@ -1224,7 +1224,7 @@ int cde2_fc_batch(reb_simulation* sim,const double* times,size_t samples,const i
 #include "groups.h"
 #include "burn_variation.h"
 
-int cde2_fc_display(const double* states,const int32_t* ids,size_t count,double g,double softening,
+int the_orbit_game_fc_display(const double* states,const int32_t* ids,size_t count,double g,double softening,
                     int32_t primary,unsigned flags,double* output,size_t capacity) {
     if (count>capacity/17 || count>std::numeric_limits<size_t>::max()/7 || (count && (!states || !ids || !output)) ||
         !flags || flags>3 || ((flags&1) && !api.orbit)) return 1;

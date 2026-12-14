@@ -12,7 +12,7 @@ from tools.runtime import install_payload
 
 
 def _release_snapshot(root: Path, content: bytes = b"trusted-code\n") -> tuple[Path, dict[str, object]]:
-    item = package_source.PayloadFile("src/cde2/runtime.py", 0o644, content)
+    item = package_source.PayloadFile("src/the_orbit_game/runtime.py", 0o644, content)
     source = root / item.path
     source.parent.mkdir(parents=True)
     source.write_bytes(item.data)
@@ -20,7 +20,7 @@ def _release_snapshot(root: Path, content: bytes = b"trusted-code\n") -> tuple[P
         package_source.GitIdentity("v1.2.3", "a" * 40, 1_700_000_000),
         [item],
     )
-    (root / "CDE2_RELEASE.json").write_text(
+    (root / "THE_ORBIT_GAME_RELEASE.json").write_text(
         json.dumps(release),
         encoding="utf-8",
     )
@@ -58,7 +58,7 @@ def test_sync_reuses_source_snapshot_and_still_repairs_shadow_tampering(
         source_identity=snapshot,
         _lock_held=True,
     )
-    destination = workspace / "src" / "cde2" / "runtime.py"
+    destination = workspace / "src" / "the_orbit_game" / "runtime.py"
     assert destination.read_bytes() == source.read_bytes()
     assert dev._synchronized_source_identity(source_root, workspace, snapshot)["contentDigest"] == snapshot[
         "contentDigest"
@@ -81,7 +81,7 @@ def test_sync_rejects_a_file_set_change_after_snapshot(tmp_path: Path) -> None:
     source_root = tmp_path / "source"
     source_root.mkdir()
     _source, snapshot = _release_snapshot(source_root)
-    added = source_root / "src" / "cde2" / "added.py"
+    added = source_root / "src" / "the_orbit_game" / "added.py"
     added.write_text("VALUE = 1\n", encoding="utf-8")
 
     with pytest.raises(dev.DevError, match="file set changed"):
@@ -180,7 +180,7 @@ def test_case_alias_reuses_shadow_and_snapshot_without_losing_mutable_state(
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     snapshot["root"] = str(alias)
 
-    destination = workspace / "src" / "cde2" / "runtime.py"
+    destination = workspace / "src" / "the_orbit_game" / "runtime.py"
     original_stat = destination.stat()
     destination.write_bytes(b"X" * original_stat.st_size)
     os.utime(destination, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
@@ -251,7 +251,7 @@ def test_distinct_case_sensitive_roots_cannot_share_shadow_or_snapshot(tmp_path:
     with pytest.raises(dev.DevError, match="different source root"):
         dev._portable_identity_from_snapshot(other_root, snapshot)
     assert manifest_path.read_bytes() == original_manifest
-    assert (workspace / "src" / "cde2" / "runtime.py").read_bytes() == source.read_bytes()
+    assert (workspace / "src" / "the_orbit_game" / "runtime.py").read_bytes() == source.read_bytes()
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
@@ -288,7 +288,7 @@ def built_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     snapshot.update(kind="git", commit="a" * 40, dirty=True, tags=[])
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv(dev.WSL_STATE_ENV, str(tmp_path / "state"))
-    monkeypatch.setenv("CDE2_WSL_INSTALL_ROOT", str(tmp_path / "installations"))
+    monkeypatch.setenv("THE_ORBIT_GAME_WSL_INSTALL_ROOT", str(tmp_path / "installations"))
     monkeypatch.setenv(dev.SOURCE_REVISION_ENV, "a" * 40 + "-dirty")
     workspace = dev.sync_wsl_workspace(
         source_root, source_identity=snapshot, _lock_held=True,
@@ -353,7 +353,7 @@ def test_docs_and_tests_changes_preserve_existing_runtime_build(built_runtime) -
 
 def test_actual_runtime_source_change_requires_another_build(built_runtime) -> None:
     source_root, workspace, _manifest, _snapshot = built_runtime
-    (source_root / "src/cde2/runtime.py").write_text("changed runtime\n", encoding="utf-8")
+    (source_root / "src/the_orbit_game/runtime.py").write_text("changed runtime\n", encoding="utf-8")
     current = source_digest.source_identity(source_root, include_files=True)
     dev.sync_wsl_workspace(source_root, source_identity=current, _lock_held=True)
     with pytest.raises(dev.DevError, match="no build manifest matches"):

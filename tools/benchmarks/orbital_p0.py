@@ -24,8 +24,8 @@ import time
 import rebound
 
 from maneuver_preview import distribution, scene
-from cde2.maneuvers.model import G0, parse_plan
-from cde2.maneuvers.preview import calculate, restore, snapshot_identity
+from the_orbit_game.maneuvers.model import G0, parse_plan
+from the_orbit_game.maneuvers.preview import calculate, restore, snapshot_identity
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = Path(__file__).with_suffix(".json")
@@ -79,7 +79,7 @@ def make_plan(kind):
             segment["thrust_curve"] = [{"t_s": t, "thrust_n": v} for t, v in ((0, 0), (30, 10), (90, 5), (120, 0))]
             segment["direction"] = {"mode": "curve", "frame": "RTN", "reference_body_id": "earth",
                 "keys": [{"t_s": 0, "vector": [0, 1, 0]}, {"t_s": 120, "vector": [1, 0, 0]}]}
-    return {"schema": "cde2.maneuver-plan.v1", "id": "p0", "name": "P0",
+    return {"schema": "the_orbit_game.maneuver-plan.v1", "id": "p0", "name": "P0",
             "revision": 1, "body_id": "ship", "segments": [segment]}
 
 
@@ -108,14 +108,14 @@ def fixture(folder, spec, rail_path=None):
     if rail_path:
         if table:
             table.close()
-        from cde2.streams.rails import RailTable
+        from the_orbit_game.streams.rails import RailTable
         table = RailTable(Path(rail_path))
         earth = next((i for i, b in enumerate(table.bodies) if b["body_id"].lower() == "earth"), None)
         if earth is None:
             raise ValueError("adopted Rail has no Earth body; choose a separately frozen workload")
         if table.header["duration_seconds"] < epoch+spec["horizon_s"]:
             raise ValueError("adopted Rail does not cover the frozen interval")
-        from cde2.maneuvers.model import Units
+        from the_orbit_game.maneuvers.model import Units
         units = Units.from_metadata(table.header)
         state = table.sample(epoch)[earth]
         p = initial.sim.particles[index]
@@ -135,7 +135,7 @@ def fixture(folder, spec, rail_path=None):
         header["sample_dt_seconds"] = header["duration_seconds"] = epoch+20000
         encoded = json.dumps(header).encode()
         path = folder/"epoch.trk"
-        path.write_bytes(b"CDE2TRK1"+struct.pack("<I", len(encoded))+encoded+raw[12+size:])
+        path.write_bytes(b"TOG_TRK1"+struct.pack("<I", len(encoded))+encoded+raw[12+size:])
         snapshot["rail"] = {**snapshot["rail"], "path": str(path)}
     kind = spec.get("plan")
     if kind:
@@ -235,7 +235,7 @@ def case(connection, spec, repeats, rail_path):
                 phase_runs.append((export_cost, identity_cost, encoding_cost))
             rail_metadata = None
             if export_table:
-                rail_metadata = {"sha256": digest(rail["path"]), "interpolation": "CDE2TRK1/linear-v1",
+                rail_metadata = {"sha256": digest(rail["path"]), "interpolation": "TOG_TRK1/linear-v1",
                                  "body_count": export_table.body_count, "header": export_table.header}
                 export_table.close()
             warm = distribution([r["complete_ms"] for r in runs])
@@ -316,14 +316,14 @@ def sampling_errors():
         return (radius*math.cos(omega*t), radius*math.sin(omega*t), 0,
                 -radius*omega*math.sin(omega*t), radius*omega*math.cos(omega*t), 0)
     import struct
-    from cde2.streams.rails import RailTable
+    from the_orbit_game.streams.rails import RailTable
     with tempfile.TemporaryDirectory(prefix="p0-rail-error-") as folder:
         header = {"frame_count": 61, "body_count": 1, "sample_dt_seconds": dt,
                   "bodies": [{"body_id": "moon"}]}
         encoded = json.dumps(header).encode()
         path = Path(folder)/"lunar.trk"
         states = [v for i in range(61) for v in lunar(i*dt)]
-        path.write_bytes(b"CDE2TRK1"+struct.pack("<I", len(encoded))+encoded+struct.pack(f"<{len(states)}d", *states))
+        path.write_bytes(b"TOG_TRK1"+struct.pack("<I", len(encoded))+encoded+struct.pack(f"<{len(states)}d", *states))
         table = RailTable(path)
         try:
             pe, ve = [], []
@@ -362,11 +362,11 @@ def main():
         parser.error("reports must stay under the managed workspace temp/reports")
     if args.output.exists():
         parser.error("use a new report path; historical evidence must not be overwritten")
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
     manifest = json.loads(args.build_manifest.read_text())
     # The library must come from the exact selected manifest's artifact directory.
-    expected = args.build_manifest.parent/"flight/libcde2_flight_core.so"
+    expected = args.build_manifest.parent/"flight/libthe_orbit_game_flight_core.so"
     if args.flight_core.resolve() != expected.resolve() or manifest.get("config") != "Release":
         parser.error("select the Release flight artifact adjacent to the build manifest")
     if digest(args.flight_core) != manifest["artifacts"]["flight"]["sha256"]:
@@ -383,7 +383,7 @@ def main():
         if unknown:
             parser.error(f"unknown cases: {sorted(unknown)}")
         specs = [s for s in specs if s["id"] in args.case]
-    report = {"schema": "cde2.orbital-p0.v2", "profile_sha256": digest(PROFILE), "profile": profile,
+    report = {"schema": "the_orbit_game.orbital-p0.v2", "profile_sha256": digest(PROFILE), "profile": profile,
               "accuracy_semantics": "budget_passed is null when not evaluated; execution success is not accuracy certification",
               "build": manifest, "library_sha256": digest(args.flight_core),
               "rebound_library_sha256": digest(rebound.clibrebound._name),

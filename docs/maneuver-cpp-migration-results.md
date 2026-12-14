@@ -11,11 +11,11 @@
 | 批次 | 改动与验证 |
 |---|---|
 | 0 | 保留工作树基线和安装身份。先在改前版本复现省略 revision、终包尚未发完即发放令牌、同秒互相参考、同 ID 修订、换原点、sim_core 凭证等问题。[服务和事件测试](../tests/unit/test_maneuver_session.py)覆盖取消、超时、失效和幂等。 |
-| 1 | [Rail 预测](../src/cde2/maneuvers/preview.py)和[只读轨迹复用](../src/cde2/maneuvers/reuse.py)按请求保留受限前缀。FT2、滚动 FT3 细化只取新增时刻。事件可以只返回边界，或按投影列读取两侧。缓存键包含观察列。Dashboard 协商分块 v2 后只在终包收齐节点、事件与余额，v1 和完整回复兼容。 |
+| 1 | [Rail 预测](../src/the_orbit_game/maneuvers/preview.py)和[只读轨迹复用](../src/the_orbit_game/maneuvers/reuse.py)按请求保留受限前缀。FT2、滚动 FT3 细化只取新增时刻。事件可以只返回边界，或按投影列读取两侧。缓存键包含观察列。Dashboard 协商分块 v2 后只在终包收齐节点、事件与余额，v1 和完整回复兼容。 |
 | 2 | [事件队列](../src/native/jolt_consumer/flight_core/event_queue.h)按物理时刻与稳定 ID 排序。C++ 持有编译后的计划、执行游标、推力集合、预约替换、燃料余额和变化批次。固定目标绑定计划惯性系。同一时刻跨船脉冲统一读取左侧，单船紧随脉冲的燃烧节点读取右侧。 |
-| 3 | [Python 适配](../src/cde2/maneuvers/session.py)保留请求校验、确认、快照封装、历史视图与事件投影。每窗口批量返回变化。无活动计划的隔离预测可以一次推进最多八个原有滑行窗口，资源受限或累计用时达到 5 ms 时在窗口边界交还控制。精确 reference、交互、分组、保留窗口和详细诊断保留各自路径。 |
-| 4 | 只读采样、单会话引力计算、[固定分组](../src/cde2/maneuvers/groups.py)分别试验。按分量规模和稳定 ID 装入至多八组，保留旧分组策略。1/2/4 线程使用固定划分。普通多体、差分对和合并后的刚体继续共享求解。 |
-| 5 | [Flight](../src/cde2/game/flight_world.py) 在同步边界复用检查点，Jolt 复核完成才提交账本。初次点火等有两个回滚位置的情形保留外层快照。选窗交给 [C++ Lambert](../src/native/jolt_consumer/flight_core/lambert.cpp) 逐行计算。独立 [sim_core](../src/cde2/sim_core/session.py) 合批观察轨迹，校验后才发布候选凭证，单独检查实体版号和计划版号。 |
+| 3 | [Python 适配](../src/the_orbit_game/maneuvers/session.py)保留请求校验、确认、快照封装、历史视图与事件投影。每窗口批量返回变化。无活动计划的隔离预测可以一次推进最多八个原有滑行窗口，资源受限或累计用时达到 5 ms 时在窗口边界交还控制。精确 reference、交互、分组、保留窗口和详细诊断保留各自路径。 |
+| 4 | 只读采样、单会话引力计算、[固定分组](../src/the_orbit_game/maneuvers/groups.py)分别试验。按分量规模和稳定 ID 装入至多八组，保留旧分组策略。1/2/4 线程使用固定划分。普通多体、差分对和合并后的刚体继续共享求解。 |
+| 5 | [Flight](../src/the_orbit_game/game/flight_world.py) 在同步边界复用检查点，Jolt 复核完成才提交账本。初次点火等有两个回滚位置的情形保留外层快照。选窗交给 [C++ Lambert](../src/native/jolt_consumer/flight_core/lambert.cpp) 逐行计算。独立 [sim_core](../src/the_orbit_game/sim_core/session.py) 合批观察轨迹，校验后才发布候选凭证，单独检查实体版号和计划版号。 |
 
 保留 vendored REBOUND 的 IAS15 和浮点编译选项。Web、旧交会与本机 Flight 使用同一执行器。
 预测进程持有隔离状态。Jolt 继续负责物理接触，未订阅船也参与正式复核。
@@ -177,7 +177,7 @@ A 请求 v1，B 协商 v2。下表从 `ManeuverService.handle` 计到首个至�
 独立开启计数器的正式样本两侧均为
 47 个接受步、13 份检查点、65536 个输出状态，计数器耗时单列。
 
-[Dashboard 实测](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts)包含输入、绘图路径更新和确认状态变化。
+[Dashboard 实测](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts)包含输入、绘图路径更新和确认状态变化。
 以下为新版完整门禁的两次独立手势，每次拖动至少五秒。每步移动等待 84 ms 后读取 DOM，
 另有浏览器操作与调度开销，首个可见时间是对首次有效预览延迟的上界。
 

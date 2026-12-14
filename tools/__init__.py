@@ -1,1 +1,1 @@
-"""Internal CDE2 build and runtime tooling."""
+"""Internal The Orbit Game build and runtime tooling."""

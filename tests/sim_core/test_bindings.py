@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.sim_core import (
+from the_orbit_game.sim_core import (
     GravitySourceDesc, MassiveBody, MassiveState, RailGravitySource, SimConfig, SimCoreWorld, SpawnDesc,
 )
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.streams.rail_table import RailTable
 
 
 def make_world():
@@ -89,7 +89,8 @@ def test_ias15_windows_and_isolated_previews():
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_rail_file_units_force_and_planet_indices(tmp_path, version):
+@pytest.mark.parametrize("prefix,namespace", [("TOG_", "the_orbit_game"), ("CDE2", "cde2")])
+def test_rail_file_units_force_and_planet_indices(tmp_path, version, prefix, namespace):
     path = tmp_path / "两颗 天体.trk"
     header = {
         "frame_count": 2, "body_count": 2, "sample_dt_seconds": 2, "duration_seconds": 2,
@@ -97,16 +98,17 @@ def test_rail_file_units_force_and_planet_indices(tmp_path, version):
         "units": {"position": "km", "velocity": "km/s", "time": "s", "mass": "kg"},
     }
     if version == 2:
-        header.update(schema="cde2.trajectory_rails.v2", version=2, interpolation="hermite-v1",
+        header.update(schema=f"{namespace}.trajectory_rails.v2", version=2, interpolation="hermite-v1",
                       t_start_seconds=0, t_end_seconds=2, frame="J2000", observer="SSB", abcorr="NONE",
                       epoch="fixture", et_start_seconds_tdb=0, source={})
     encoded = json.dumps(header).encode()
     frames = np.zeros((2, 2, 6), dtype="<f8")
     frames[:, 1, 0] = [1.0, 1.25]
     frames[:, 1, 3] = 0.125
-    path.write_bytes(f"CDE2TRK{version}".encode() + struct.pack("<I", len(encoded)) + encoded + frames.tobytes())
+    path.write_bytes(f"{prefix}TRK{version}".encode() + struct.pack("<I", len(encoded)) + encoded + frames.tobytes())
     table = RailTable(path)
     try:
+        assert table.descriptor.to_dict()["format"] == f"{prefix}TRK{version}"
         state = np.asarray(table.sample_selected(0, [1])[0]) * 1000
     finally:
         table.close()

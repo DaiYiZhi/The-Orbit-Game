@@ -9,7 +9,7 @@
 #include <numeric>
 #include <vector>
 
-namespace cde2_encounter {
+namespace the_orbit_game_encounter {
 
 using std::size_t;
 using Point = std::array<double, 3>;
@@ -145,4 +145,4 @@ public:
     }
 };
 
-} // namespace cde2_encounter
+} // namespace the_orbit_game_encounter

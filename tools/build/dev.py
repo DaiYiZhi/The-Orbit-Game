@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WSL developer entry point for the hybrid CDE2 workspace.
+"""WSL developer entry point for the hybrid The Orbit Game workspace.
 
 The authoritative source and Git checkout live on the Windows filesystem.
 Linux commands synchronize portable source into a native-ext4 shadow workspace
@@ -31,9 +31,9 @@ from typing import Sequence
 
 def _find_default_root() -> Path:
     for candidate in Path(__file__).resolve().parents:
-        if (candidate / "cde2.ps1").is_file() and (candidate / "src" / "cde2").is_dir():
+        if (candidate / "the-orbit-game.ps1").is_file() and (candidate / "src" / "the_orbit_game").is_dir():
             return candidate
-    raise RuntimeError("could not locate the CDE2 source root from the build driver")
+    raise RuntimeError("could not locate The Orbit Game source root from the build driver")
 
 
 DEFAULT_ROOT = _find_default_root()
@@ -43,16 +43,17 @@ for import_root in (DEFAULT_ROOT, DEFAULT_ROOT / "src"):
 from tools.build.source_digest import map_source_reads
 
 
-WSL_ENV_NAME = "cde2-wsl"
-WSL_STATE_ENV = "CDE2_WSL_STATE_ROOT"
-WSL_CONDA_BASE_ENV = "CDE2_WSL_CONDA_BASE"
-BUILD_CONFIG_ENV = "CDE2_BUILD_CONFIG"
-SOURCE_ROOT_ENV = "CDE2_SOURCE_ROOT"
-RUNTIME_ROOT_ENV = "CDE2_RUNTIME_ROOT"
-SOURCE_REVISION_ENV = "CDE2_SOURCE_REVISION_SNAPSHOT"
+WSL_ENV_NAME = "the-orbit-game-wsl"
+SUPPORTED_ENV_NAMES = (WSL_ENV_NAME, "cde2-wsl")
+WSL_STATE_ENV = "THE_ORBIT_GAME_WSL_STATE_ROOT"
+WSL_CONDA_BASE_ENV = "THE_ORBIT_GAME_WSL_CONDA_BASE"
+BUILD_CONFIG_ENV = "THE_ORBIT_GAME_BUILD_CONFIG"
+SOURCE_ROOT_ENV = "THE_ORBIT_GAME_SOURCE_ROOT"
+RUNTIME_ROOT_ENV = "THE_ORBIT_GAME_RUNTIME_ROOT"
+SOURCE_REVISION_ENV = "THE_ORBIT_GAME_SOURCE_REVISION_SNAPSHOT"
 SHARED_WINDOWS_FILESYSTEMS = frozenset(("9p", "drvfs", "fuseblk"))
 WINDOWS_LOCAL_PATH = re.compile(r"^[A-Za-z]:[\\/]")
-RELEASE_IDENTITY_FILE = "CDE2_RELEASE.json"
+RELEASE_IDENTITY_FILE = "THE_ORBIT_GAME_RELEASE.json"
 BUILD_MANIFEST_SCHEMA = 3
 SOURCE_EXCLUDED_DIRECTORIES = frozenset((
     ".claude",
@@ -173,10 +174,10 @@ def _xdg_data_home() -> Path:
 
 
 def wsl_install_root() -> Path:
-    configured = os.environ.get("CDE2_WSL_INSTALL_ROOT", "").strip()
-    path = Path(configured).expanduser() if configured else _xdg_data_home() / "cde2" / "installations"
+    configured = os.environ.get("THE_ORBIT_GAME_WSL_INSTALL_ROOT", "").strip()
+    path = Path(configured).expanduser() if configured else _xdg_data_home() / "the-orbit-game" / "installations"
     if not path.is_absolute():
-        raise DevError(f"CDE2_WSL_INSTALL_ROOT must be an absolute WSL path: {path}")
+        raise DevError(f"THE_ORBIT_GAME_WSL_INSTALL_ROOT must be an absolute WSL path: {path}")
     return path.resolve()
 
 
@@ -212,7 +213,7 @@ def _source_path_key(source_root: Path) -> str:
 def default_wsl_state_root(source_root: Path) -> Path:
     """Return a checkout-specific native-state path under XDG state."""
 
-    return _xdg_state_home() / "cde2_web" / _source_path_key(source_root)
+    return _xdg_state_home() / "the-orbit-game" / _source_path_key(source_root)
 
 
 def wsl_state_root(source_root: Path | None = None) -> Path:
@@ -389,7 +390,7 @@ def _read_sync_manifest(path: Path) -> tuple[str, dict[str, dict[str, int | str]
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise DevError(
             f"the WSL source manifest is invalid: {path}; "
-            "use a fresh CDE2_WSL_STATE_ROOT or repair the manifest after reviewing the shadow"
+            "use a fresh THE_ORBIT_GAME_WSL_STATE_ROOT or repair the manifest after reviewing the shadow"
         ) from exc
 
 
@@ -446,7 +447,7 @@ def _release_identity(root: Path) -> tuple[str, str] | None:
 def _source_revision(root: Path) -> tuple[str, str]:
     """Return a Git revision or the checked release descriptor identity."""
 
-    from cde2.runtime.source_revision import git_source_revision
+    from the_orbit_game.runtime.source_revision import git_source_revision
 
     revision = git_source_revision(root)
     if revision:
@@ -454,7 +455,7 @@ def _source_revision(root: Path) -> tuple[str, str]:
     release = _release_identity(root)
     if release is not None:
         return release
-    return "", "neither Windows Git nor CDE2_RELEASE.json supplied an identity"
+    return "", "neither Windows Git nor THE_ORBIT_GAME_RELEASE.json supplied an identity"
 
 
 def _portable_source_identity(root: Path, *, include_files: bool = False) -> dict[str, object]:
@@ -588,7 +589,7 @@ def _artifact_file(path: Path, root: Path) -> dict[str, int | str]:
 def _directory_artifact(path: Path, root: Path) -> dict[str, object]:
     files = [candidate for candidate in path.rglob("*") if candidate.is_file()]
     entries = [_artifact_file(candidate, root) for candidate in sorted(files)]
-    digest = hashlib.sha256(b"cde2-directory-artifact-v1\0")
+    digest = hashlib.sha256(b"the-orbit-game-directory-artifact-v1\0")
     for entry in entries:
         relative = str(entry["path"]).encode("utf-8")
         digest.update(len(relative).to_bytes(8, "big"))
@@ -697,7 +698,7 @@ def _atomic_copy_source(
     """Replace a managed leaf without ever following a destination symlink."""
 
     descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".cde2-sync-",
+        prefix=".the-orbit-game-sync-",
         dir=destination.parent,
     )
     os.close(descriptor)
@@ -783,6 +784,26 @@ def _migrate_legacy_operator_config_once(
     )
 
 
+def _previous_operator_directory(source_root: Path, state: Path) -> Path | None:
+    """Import only settings belonging to this checkout, never an old build or run."""
+    default = default_wsl_state_root(source_root)
+    if state != default / "installed-runtime":
+        return None
+    parent = _xdg_state_home() / "cde2_web"
+    legacy = parent / default.name
+    manifest = legacy / "source-manifest.json"
+    installed = legacy / "installed-runtime"
+    directory = installed / "operator"
+    if any(p.is_symlink() for p in (parent, legacy, manifest, installed, directory)):
+        return None
+    if not directory.is_dir():
+        return None
+    source, _, _ = _read_sync_manifest(manifest)
+    if source and _same_source_root(Path(source), source_root):
+        return directory
+    return None
+
+
 def _seed_installed_operator_config_once(root: Path, source_root: Path) -> None:
     """Seed installed state from shadow config without changing legacy files."""
 
@@ -791,8 +812,11 @@ def _seed_installed_operator_config_once(root: Path, source_root: Path) -> None:
     if marker.exists():
         return
     names = ("config-v4.wsl.json", "config-v3.wsl.json", "config-v2.wsl.json", "config-v1.json")
-    source = next((root / "temp/operator" / name for name in names
-                   if (root / "temp/operator" / name).is_file()), root / "temp/operator" / names[0])
+    previous = _previous_operator_directory(source_root, state)
+    locations = (previous, root / "temp/operator")
+    source = next((folder / name for folder in locations if folder is not None for name in names
+                   if (folder / name).is_file() and not (folder / name).is_symlink()),
+                  root / "temp/operator" / names[0])
     target = state / "operator" / source.name
     outcome = "source-config-not-found"
     copied_from = ""
@@ -920,7 +944,7 @@ def sync_wsl_workspace(
             except OSError as exc:
                 raise DevError(
                     f"stale managed WSL shadow path became a non-empty directory: {destination}; "
-                    "use a fresh CDE2_WSL_STATE_ROOT"
+                    "use a fresh THE_ORBIT_GAME_WSL_STATE_ROOT"
                 ) from exc
             _prune_empty_parents(destination.parent, workspace)
             removed += 1
@@ -954,7 +978,7 @@ def sync_wsl_workspace(
             except OSError as exc:
                 raise DevError(
                     f"managed source changed from a directory to a file but the shadow directory "
-                    f"is not empty: {destination}; use a fresh CDE2_WSL_STATE_ROOT"
+                    f"is not empty: {destination}; use a fresh THE_ORBIT_GAME_WSL_STATE_ROOT"
                 ) from exc
         record = record_by_key[key]
         _atomic_copy_source(
@@ -1076,7 +1100,7 @@ def build_jolt(root: Path, config: str, jobs: int | None = None) -> Path:
         "-DTARGET_JOLT_CONSUMER=ON",
         "-DTARGET_SAMPLES=OFF",
         "-DTARGET_VIEWER=OFF",
-        f"-DCDE2_JOLT_CONSUMER_ROOT={consumer_dir}",
+        f"-DTHE_ORBIT_GAME_JOLT_CONSUMER_ROOT={consumer_dir}",
     ]
     # The WSL Conda environment supplies Ninja. Reuse an existing generator if
     # the build tree was already configured; otherwise select Ninja explicitly
@@ -1099,7 +1123,7 @@ def build_jolt(root: Path, config: str, jobs: int | None = None) -> Path:
 
 
 def _first_party_python_sources(root: Path) -> list[Path]:
-    sources = list((root / "src" / "cde2").rglob("*.py"))
+    sources = list((root / "src" / "the_orbit_game").rglob("*.py"))
     for tool_root in (root / "tools" / "build", root / "tools" / "runtime", root / "tools" / "release"):
         if tool_root.is_dir():
             sources.extend(tool_root.rglob("*.py"))
@@ -1116,9 +1140,9 @@ def build_flight_core(root: Path, config: str) -> Path:
     run_checked([cmake, "-S", str(root / "src/native/jolt_consumer/flight_core"),
                  "-B", str(directory), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={config}"],
                 root=root, label="configure C++ flight core")
-    run_checked([cmake, "--build", str(directory), "--target", "cde2_flight_core", "--parallel"],
+    run_checked([cmake, "--build", str(directory), "--target", "the_orbit_game_flight_core", "--parallel"],
                 root=root, label="build C++ flight core")
-    result = directory / "libcde2_flight_core.so"
+    result = directory / "libthe_orbit_game_flight_core.so"
     if not result.is_file():
         raise DevError(f"C++ flight core was not produced: {result}")
     return result
@@ -1132,10 +1156,10 @@ def build_sim_core(root: Path, config: str, version: str) -> Path:
     directory = sim_core_build_dir(root, config, version)
     cmake = _tool("cmake")
     run_checked([cmake, "-S", str(root / "src/native/sim_core"), "-B", str(directory),
-                 "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={config}", "-DCDE2_SIM_BUILD_TESTS=ON"],
+                 "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={config}", "-DTHE_ORBIT_GAME_SIM_BUILD_TESTS=ON"],
                 root=root, label="configure sim_core")
     run_checked([cmake, "--build", str(directory), "--parallel"], root=root, label="build sim_core")
-    return directory / "libcde2_sim_core.so"
+    return directory / "libthe_orbit_game_sim_core.so"
 
 
 def _dev_env(root: Path, config: str, *, jolt: Path | None = None) -> dict[str, str]:
@@ -1145,13 +1169,13 @@ def _dev_env(root: Path, config: str, *, jolt: Path | None = None) -> dict[str, 
     env["PYTHONPYCACHEPREFIX"] = str(pycache)
     consumer = jolt
     if consumer is not None and consumer.is_file():
-        env["CDE2_JOLT_CONSUMER"] = str(consumer.resolve())
-        env["CDE2_JOLT_EXECUTABLE"] = str(consumer.resolve())
-        env["CDE2_FLIGHT_CORE"] = str(consumer.parent.parent / "flight" / "libcde2_flight_core.so")
-        env["CDE2_SIM_CORE"] = str(consumer.parent.parent / "sim-core" / "libcde2_sim_core.so")
+        env["THE_ORBIT_GAME_JOLT_CONSUMER"] = str(consumer.resolve())
+        env["THE_ORBIT_GAME_JOLT_EXECUTABLE"] = str(consumer.resolve())
+        env["THE_ORBIT_GAME_FLIGHT_CORE"] = str(consumer.parent.parent / "flight" / "libthe_orbit_game_flight_core.so")
+        env["THE_ORBIT_GAME_SIM_CORE"] = str(consumer.parent.parent / "sim-core" / "libthe_orbit_game_sim_core.so")
     else:
-        env.pop("CDE2_JOLT_CONSUMER", None)
-        env.pop("CDE2_JOLT_EXECUTABLE", None)
+        env.pop("THE_ORBIT_GAME_JOLT_CONSUMER", None)
+        env.pop("THE_ORBIT_GAME_JOLT_EXECUTABLE", None)
     # Directly executed test files put their own directory, not the workspace
     # root, at sys.path[0].  Keep both import roots explicit so first-party
     # packages resolve from src/ and shared helpers resolve from tests/.
@@ -1174,7 +1198,7 @@ def compile_python(root: Path, config: str) -> None:
 def bootstrap_python(root: Path) -> None:
     """Build vendored REBOUND before REBOUNDx inside the active Conda env."""
     conda_name = os.environ.get("CONDA_DEFAULT_ENV", "")
-    if conda_name != WSL_ENV_NAME:
+    if Path(conda_name).name not in SUPPORTED_ENV_NAMES:
         raise DevError(f"activate the {WSL_ENV_NAME!r} Conda environment before bootstrapping native Python packages")
     install = [sys.executable, "-m", "pip", "install", "--no-index", "--no-build-isolation",
                "--no-deps", "--force-reinstall"]
@@ -1284,11 +1308,11 @@ def _toolchain_fingerprint(inventory: dict[str, object]) -> dict[str, object]:
 
 def _runtime_digest(runtime_input_digest: str, config: str, toolchain: dict[str, object]) -> str:
     payload = {
-        "schema": "cde2.runtime-id.v1",
+        "schema": "the_orbit_game.runtime-id.v1",
         "runtimeInputDigest": runtime_input_digest,
         "config": config,
         "toolchain": toolchain,
-        "manifestSchema": "cde2.runtime-manifest.v1",
+        "manifestSchema": "the_orbit_game.runtime-manifest.v1",
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -1341,8 +1365,8 @@ def command_build(
     artifact_root = root / "temp" / "artifacts" / config / artifact_version
     frontend_artifact = artifact_root / "frontend"
     jolt_artifact = artifact_root / "jolt" / "JoltConsumer"
-    flight_artifact = artifact_root / "flight" / "libcde2_flight_core.so"
-    sim_artifact = artifact_root / "sim-core" / "libcde2_sim_core.so"
+    flight_artifact = artifact_root / "flight" / "libthe_orbit_game_flight_core.so"
+    sim_artifact = artifact_root / "sim-core" / "libthe_orbit_game_sim_core.so"
 
     # Build owns compilation and strict static analysis, but deliberately does
     # not own dependency bootstrap or the test suite.  Keep these probes in the
@@ -1427,9 +1451,9 @@ def command_build(
     print(f"[build] runtime-installation: {runtime_installation}", flush=True)
     print(f"[build] runtime-manifest: {runtime_manifest}", flush=True)
     print(f"[build] runtime-state-root: {installed_state_root(source_root)}", flush=True)
-    print(f"[build] wsl-distro: {os.environ.get('CDE2_WSL_DISTRO', '').strip()}", flush=True)
-    print(f"[build] wsl-user: {os.environ.get('CDE2_WSL_USER', '').strip()}", flush=True)
-    print(f"[build] conda-base: {os.environ.get('CDE2_WSL_CONDA_BASE', '').strip()}", flush=True)
+    print(f"[build] wsl-distro: {os.environ.get('THE_ORBIT_GAME_WSL_DISTRO', '').strip()}", flush=True)
+    print(f"[build] wsl-user: {os.environ.get('THE_ORBIT_GAME_WSL_USER', '').strip()}", flush=True)
+    print(f"[build] conda-base: {os.environ.get('THE_ORBIT_GAME_WSL_CONDA_BASE', '').strip()}", flush=True)
     print(f"[build] conda-prefix: {os.environ.get('CONDA_PREFIX', '').strip()}", flush=True)
     return manifest_path
 
@@ -1698,7 +1722,7 @@ def command_test(
         # Collect only first-party root tests. Recursing from the repository
         # root would accidentally execute the vendored projects' own upstream
         # suites, whose optional dependencies and collection conventions are
-        # not CDE2 release gates. Run each file in a fresh interpreter so test
+        # not The Orbit Game release gates. Run each file in a fresh interpreter so test
         # modules that intentionally reload protocol/runtime modules cannot
         # invalidate exception/dataclass identities in later files.
         for path in _first_party_pytest_files(root):
@@ -1802,21 +1826,21 @@ def command_start(
     except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise DevError(f"cannot select frontend artifact from {manifest_path}") from exc
     start_env = _dev_env(root, config)
-    start_env["CDE2_STATIC_ROOT"] = str(frontend_path)
-    start_env["CDE2_SOURCE_DIGEST"] = str(
+    start_env["THE_ORBIT_GAME_STATIC_ROOT"] = str(frontend_path)
+    start_env["THE_ORBIT_GAME_SOURCE_DIGEST"] = str(
         payload["source"]["contentDigest"]["value"]
     )
     start_env["PYTHONPATH"] = str(root / "src")
-    start_env["CDE2_APP_ROOT"] = str(root)
-    start_env["CDE2_ARTIFACT_ROOT"] = str(root)
-    start_env["CDE2_EXAMPLES_ROOT"] = str(root / "examples")
-    start_env["CDE2_DATA_ROOT"] = str(root / "temp" / "runtime-data")
-    start_env["CDE2_STATE_ROOT"] = str(root / "temp" / "operator")
-    start_env["CDE2_JOLT_EXECUTABLE"] = str(_manifest_jolt_artifact(root, manifest_path))
-    arguments = [sys.executable, "-m", "cde2.operator"]
+    start_env["THE_ORBIT_GAME_APP_ROOT"] = str(root)
+    start_env["THE_ORBIT_GAME_ARTIFACT_ROOT"] = str(root)
+    start_env["THE_ORBIT_GAME_EXAMPLES_ROOT"] = str(root / "examples")
+    start_env["THE_ORBIT_GAME_DATA_ROOT"] = str(root / "temp" / "runtime-data")
+    start_env["THE_ORBIT_GAME_STATE_ROOT"] = str(root / "temp" / "operator")
+    start_env["THE_ORBIT_GAME_JOLT_EXECUTABLE"] = str(_manifest_jolt_artifact(root, manifest_path))
+    arguments = [sys.executable, "-m", "the_orbit_game.operator"]
     if run_id:
         arguments.extend(("--run-id", run_id))
-    run_checked(arguments, root=root, label="start CDE2 Operator", env=start_env)
+    run_checked(arguments, root=root, label="start The Orbit Game Operator", env=start_env)
 
 
 def run_jolt(root: Path, config: str, arguments: Sequence[str]) -> None:
@@ -1999,7 +2023,7 @@ def _require_wsl_toolchain() -> None:
         raise DevError("Linux build, test, package, and runtime commands must run through WSL")
     conda_prefix = os.environ.get("CONDA_PREFIX", "")
     conda_name = os.environ.get("CONDA_DEFAULT_ENV", "") or (Path(conda_prefix).name if conda_prefix else "")
-    if not conda_prefix or conda_name != WSL_ENV_NAME:
+    if not conda_prefix or Path(conda_name).name not in SUPPORTED_ENV_NAMES:
         raise DevError(f"activate the Anaconda environment {WSL_ENV_NAME!r} before running this command")
     prefix = Path(conda_prefix).resolve()
     if Path(sys.prefix).resolve() != prefix:
@@ -2034,8 +2058,8 @@ def prepare_wsl_workspace(source_root: Path) -> PreparedWorkspace:
     # excluded from the tracked-only WSL shadow. Direct maintainer tools still
     # need explicit access to that read-mostly authority, while all rebuildable
     # outputs stay under the checkout's ignored temp tree.
-    os.environ.setdefault("CDE2_EPHEMERIS_ROOT", str(source_root / "third_party" / "ephemeris"))
-    os.environ.setdefault("CDE2_TEMP_ROOT", str(source_root / "temp"))
+    os.environ.setdefault("THE_ORBIT_GAME_EPHEMERIS_ROOT", str(source_root / "third_party" / "ephemeris"))
+    os.environ.setdefault("THE_ORBIT_GAME_TEMP_ROOT", str(source_root / "temp"))
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(state_root / "playwright")
 
     with _wsl_sync_lock(state_root):
@@ -2115,8 +2139,8 @@ def doctor(root: Path, profile: str = "wsl") -> int:
 
     conda_prefix = os.environ.get("CONDA_PREFIX", "")
     conda_name = os.environ.get("CONDA_DEFAULT_ENV", "") or (Path(conda_prefix).name if conda_prefix else "")
-    result(bool(conda_prefix), "Conda activation", conda_prefix, "CONDA_PREFIX is not set; activate cde2-wsl")
-    result(conda_name == WSL_ENV_NAME, "Conda environment", conda_name, f"expected active environment {WSL_ENV_NAME!r}, got {conda_name or 'none'!r}")
+    result(bool(conda_prefix), "Conda activation", conda_prefix, "CONDA_PREFIX is not set; activate the-orbit-game-wsl")
+    result(Path(conda_name).name in SUPPORTED_ENV_NAMES, "Conda environment", conda_name, f"expected active environment {WSL_ENV_NAME!r}, got {conda_name or 'none'!r}")
     active_python = bool(conda_prefix) and Path(sys.prefix).resolve() == Path(conda_prefix).resolve()
     result(active_python, "Conda Python", sys.executable, f"{sys.executable} is not from the active Conda prefix")
     result(sys.version_info[:2] == (3, 11), "Python", platform.python_version(), f"expected Python 3.11, got {platform.python_version()}")

@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.maneuvers.native import NativeContext
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.maneuvers.native import NativeContext
+from the_orbit_game.streams.rail_table import RailTable
 from tests.unit.test_orbital_p4 import fixture
 
 
@@ -28,7 +28,7 @@ def test_inertial_origin_is_constant_velocity_across_irregular_last_interval(tmp
             np.testing.assert_array_equal(core.external_state('earth', start+t), core.rail_sample(start+t))
         with pytest.raises(ValueError):
             core.configure_rail(table, 0, [], 0, 'missing')
-        assert core.lib.cde2_fc_rail_inertial_v2(ct.byref(sim), table._file.fileno(), table.data_offset,
+        assert core.lib.the_orbit_game_fc_rail_inertial_v2(ct.byref(sim), table._file.fileno(), table.data_offset,
             3, 1, 10., 0., 0., None, None, 0, start, start+17, 1) != 0
         assert core.external_state('earth', start)[0] == 0.
         # The source and a legacy-configured context still use the SSB frame.
@@ -51,11 +51,11 @@ def test_python_flight_and_jolt_match_and_old_abi_rejects(tmp_path,start,dt):
     try:
         native=np.asarray([list(core.rail_sample(t)) for t in times])[:,None,:]
         assert np.array_equal(native,expected)
-        binary=os.environ['CDE2_JOLT_CONSUMER']
+        binary=os.environ['THE_ORBIT_GAME_JOLT_CONSUMER']
         result=subprocess.run([binary,'--rail-query',str(path),*map(str,times)],capture_output=True,text=True,check=True)
         jolt=np.asarray([json.loads(line) for line in result.stdout.splitlines()])
         assert np.array_equal(jolt,expected)
-        assert core.lib.cde2_fc_rail(ct.byref(sim),table._file.fileno(),table.data_offset,
+        assert core.lib.the_orbit_game_fc_rail(ct.byref(sim),table._file.fileno(),table.data_offset,
             table.frame_count,table.body_count,table.sample_dt,0,0,None,None,0) != 0
         previous=list(core.rail_sample(start+5))
         with pytest.raises(RuntimeError): core.rail_sample(start+18)
@@ -71,7 +71,7 @@ def test_python_flight_and_jolt_match_and_old_abi_rejects(tmp_path,start,dt):
     {'interpolation':'future-v2'},{'duration_seconds':18},{'bodies':[{'body_id':''}]}])
 def test_jolt_rejects_malformed_v2(tmp_path,changes):
     path=fixture(tmp_path/'bad.trk',changes=changes)
-    result=subprocess.run([os.environ['CDE2_JOLT_CONSUMER'],'--rail-query',str(path),'0'],capture_output=True)
+    result=subprocess.run([os.environ['THE_ORBIT_GAME_JOLT_CONSUMER'],'--rail-query',str(path),'0'],capture_output=True)
     assert result.returncode!=0
 
 
@@ -88,8 +88,8 @@ def test_jolt_validates_every_chunk_and_final_row_before_serving(tmp_path, bad_r
         states[bad_row, 5] = np.nan
     encoded = json.dumps(header).encode()
     path = tmp_path/'chunked.trk'
-    path.write_bytes(b'CDE2TRK2'+struct.pack('<I',len(encoded))+encoded+states.tobytes())
-    result = subprocess.run([os.environ['CDE2_JOLT_CONSUMER'],'--rail-query',str(path),'0','49999'],
+    path.write_bytes(b'TOG_TRK2'+struct.pack('<I',len(encoded))+encoded+states.tobytes())
+    result = subprocess.run([os.environ['THE_ORBIT_GAME_JOLT_CONSUMER'],'--rail-query',str(path),'0','49999'],
                             capture_output=True,text=True)
     if bad_row is None:
         assert result.returncode == 0, result.stderr
@@ -100,8 +100,8 @@ def test_jolt_validates_every_chunk_and_final_row_before_serving(tmp_path, bad_r
 
 
 def rail_flight(tmp_path):
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
     table=RailTable(fixture(tmp_path/'flight.trk'))
     sim=rebound.Simulation();sim.G=0;sim.integrator='ias15'
     sim.add(x=107000000,vy=7546)
@@ -114,7 +114,7 @@ def rail_flight(tmp_path):
 
 
 def test_hermite_failure_restores_pending_state_and_retains_published_fuel(tmp_path):
-    from cde2.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.model import parse_plan
     from tests.unit.test_native_maneuvers import definition
     flight,table,snapshot=rail_flight(tmp_path)
     try:
@@ -132,8 +132,8 @@ def test_hermite_failure_restores_pending_state_and_retains_published_fuel(tmp_p
 
 
 def test_hermite_display_sampling_and_prediction_crash_are_isolated(tmp_path):
-    from cde2.maneuvers.model import parse_plan
-    from cde2.maneuvers.preview import PredictionJob,calculate
+    from the_orbit_game.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.preview import PredictionJob,calculate
     from tests.unit.test_native_maneuvers import definition
     flight,table,snapshot=rail_flight(tmp_path)
     job=None
@@ -152,7 +152,7 @@ def test_hermite_display_sampling_and_prediction_crash_are_isolated(tmp_path):
 
 
 def test_rail_policy_or_time_context_revokes_existing_token(tmp_path):
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     from tests.unit.test_native_maneuvers import definition,wait_result
     flight,table,snapshot=rail_flight(tmp_path)
     current=snapshot()

@@ -121,11 +121,11 @@ func poll() -> void:
 	if socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	if not subscribed and not scene.is_empty():
-		subscribed = send({"auth":OS.get_environment("CDE2_FLIGHT_KEY"),"scene":scene})
+		subscribed = send({"auth":OS.get_environment("THE_ORBIT_GAME_FLIGHT_KEY"),"scene":scene})
 	elif not subscribed:
-		subscribed = send({"type":"display_subscribe", "state_format":"cde2.live-state.v1",
-				"kinematic_format":"cde2.kinematics.v1", "frame_credit":1,
-				"future_format":"cde2.rail-window.v1"})
+		subscribed = send({"type":"display_subscribe", "state_format":"the_orbit_game.live-state.v1",
+				"kinematic_format":"the_orbit_game.kinematics.v1", "frame_credit":1,
+				"future_format":"the_orbit_game.rail-window.v1"})
 	var start := Time.get_ticks_usec()
 	while socket and socket.get_available_packet_count() > 0:
 		var data := socket.get_packet()
@@ -411,11 +411,11 @@ func binary(data: PackedByteArray) -> bool:
 	if data.size() < 16:
 		return false
 	var magic := data.slice(0,8).get_string_from_ascii()
-	if magic in ["CDE2FT1","CDE2FT2","CDE2FT3"]:
+	if magic in ["TOG_FT1","TOG_FT2","TOG_FT3"]:
 		return forecast(data, magic)
-	if data.size() < 24 or magic not in ["CDE2KIN1","CDE2POS1"]:
+	if data.size() < 24 or magic not in ["TOG_KIN1","TOG_POS1"]:
 		return false
-	var kin := magic == "CDE2KIN1"
+	var kin := magic == "TOG_KIN1"
 	var count := data.decode_u32(12)
 	var length := data.decode_u32(16)
 	var offset := data.decode_u32(20)
@@ -473,14 +473,14 @@ func forecast(data: PackedByteArray, magic: String) -> bool:
 	if not p is Dictionary or not p.get("trails") is Array:
 		return false
 	var w: Dictionary = p.get("rail_window", {})
-	if magic == "CDE2FT3" and w.is_empty():
+	if magic == "TOG_FT3" and w.is_empty():
 		return false
 	var delta: bool = not w.is_empty() and w.first != w.append
 	if delta and (window.is_empty() or w.generation != window.generation or w.append != window.stop or w.first < window.first or w.capacity != window.capacity or w.limit != window.limit or window.dt != p.dt):
 		return resync()
 	var next := {}
 	var grid := {}
-	var stride := 4 if magic == "CDE2FT1" else 7
+	var stride := 4 if magic == "TOG_FT1" else 7
 	var at := 0
 	for item in p.trails:
 		var id = by_index.get(int(item.idx))

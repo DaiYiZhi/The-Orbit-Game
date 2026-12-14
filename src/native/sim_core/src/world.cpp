@@ -1,4 +1,4 @@
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/world.h"
 #include "orbit_step.h"
 #include "adaptive_trail.h"
 
@@ -6,7 +6,7 @@
 #include <chrono>
 #include <cmath>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 uint64_t steady_now_ns() noexcept {
@@ -337,11 +337,11 @@ void SimWorld::predict_batch(PredictionRequest* requests, size_t count) {
     });
 }
 
-void SimWorld::predict_adaptive_batch(Cde2AdaptivePredictionRequest* requests, size_t count) {
+void SimWorld::predict_adaptive_batch(TheOrbitGameAdaptivePredictionRequest* requests, size_t count) {
     auto cfg = config_;
     cfg.max_substeps_per_tick = std::max(cfg.max_substeps_per_tick, 20000u);
     const TargetSnapshotView snapshot{&entities_, time_s_, true};
-    auto predict = [&](Cde2AdaptivePredictionRequest& r) {
+    auto predict = [&](TheOrbitGameAdaptivePredictionRequest& r) {
         if (!valid_trail_request(r, time_s_)) return SimError::InvalidArgument;
         const auto slot = entities_.dense_slot(EntityId::from_raw(r.entity_id));
         if (slot == EntityTable::kInvalidSlot) return SimError::NotFound;
@@ -369,7 +369,7 @@ void SimWorld::predict_adaptive_batch(Cde2AdaptivePredictionRequest* requests, s
             r.out_count = 0; r.out_swept_rad = 0; r.truncated = 0;
             try { r.status = static_cast<int32_t>(predict(r)); }
             catch (SimError err) { r.status = static_cast<int32_t>(err); }
-            catch (const std::bad_alloc&) { r.status = CDE2_SIM_OUT_OF_MEMORY; }
+            catch (const std::bad_alloc&) { r.status = THE_ORBIT_GAME_SIM_OUT_OF_MEMORY; }
             if (r.status) { r.out_count = 0; r.out_swept_rad = 0; r.truncated = 0; }
         }
     });
@@ -460,4 +460,4 @@ void SimWorld::query_radius(Vec3d center, double radius, std::vector<EntityId>& 
     else out.clear();
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

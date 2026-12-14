@@ -1,12 +1,12 @@
 {
-  "schema": "cde2.orbital-p0-profile.v2",
+  "schema": "the_orbit_game.orbital-p0-profile.v2",
   "frozen": "2026-09-24",
   "case_deadline_s": 120,
   "warm_repetitions": 20,
   "policy": {
     "integrator": "vendored IAS15",
     "epsilon": "unchanged default 1e-9",
-    "rail_interpolation": "CDE2TRK1 linear-v1",
+    "rail_interpolation": "TOG_TRK1 linear-v1",
     "position_unit": "m",
     "velocity_unit": "m/s",
     "time_unit": "relative seconds",

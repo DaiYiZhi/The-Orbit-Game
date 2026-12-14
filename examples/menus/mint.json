@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight-menu.v1",
+  "schema": "the_orbit_game.flight-menu.v1",
   "palette": {
     "accent": "#95f2d4",
     "primary": "#a7dbff",

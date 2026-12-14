@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from cde2.game.flight_attitude import axes
-from cde2.game.flight_commands import FlightCommands, parse_line
-from cde2.game.flight_observation import Sample
+from the_orbit_game.game.flight_attitude import axes
+from the_orbit_game.game.flight_commands import FlightCommands, parse_line
+from the_orbit_game.game.flight_observation import Sample
 
 
 MU = 398600408823999.94

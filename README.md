@@ -1,19 +1,32 @@
-# CDE2 Web
+# The Orbit Game
 
-CDE2 runs a Godot flight interface and a local orbital simulation on Windows
+The Orbit Game runs a Godot flight interface and a local orbital simulation on Windows
 and WSL2. The Vue launcher starts flight sessions and shared streams on demand.
 REBOUND handles orbital propagation and Jolt handles physical contacts.
+
+## Upgrading an existing checkout
+
+The [GitHub repository](https://github.com/DaiYiZhi/The-Orbit-Game) and the Windows
+runner now use the game title. Update shortcuts and automation to use
+`.\the-orbit-game.ps1` with the same arguments. The previous script has been removed.
+When the new runtime directory is absent, the runner reuses a sibling
+`cde2_runtime` with an installation or a data folder. The Python package is
+`the_orbit_game`. Use `THE_ORBIT_GAME_*` for environment overrides. Saved plans
+and existing Rail files remain readable. Before building in the new WSL
+workspace, [install frontend dependencies](docs/windows-wsl-install.md#5-安装-frontend-依赖与-playwright-chromium).
+Then run `.\the-orbit-game.ps1 build -Config Release` once before starting.
+See the [migration guide](docs/identity-migration.md) for external clients.
 
 ## Operating model
 
 - The Windows checkout and Git for Windows are the source authority. WSL owns
   Linux dependencies, native builds, tests, and mutable Linux state.
-- Root-level [`cde2.ps1`](cde2.ps1) is the only collaborator-facing Windows
+- Root-level [`the-orbit-game.ps1`](the-orbit-game.ps1) is the only collaborator-facing Windows
   entry point. Machine provisioning remains an explicit manual process; there
   is no top-level `setup` or `install` command.
 - A successful build publishes a content-addressed, immutable runnable version
   outside the checkout. By default, the installation root is the sibling
-  `cde2_runtime` directory—for this checkout, `D:\Code\cde2_runtime`.
+  `The Orbit Game Runtime` directory—for this checkout, `D:\Code\The Orbit Game Runtime`.
 - `start` runs the installed immutable version, not mutable source files.
   Build products, caches, logs, downloaded runtimes, and secrets do not belong
   in the source tree.
@@ -25,12 +38,12 @@ REBOUND handles orbital propagation and Jolt handles physical contacts.
 Run the following commands from the repository root in Windows PowerShell:
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build
-.\cde2.ps1 test
-.\cde2.ps1 start
-.\cde2.ps1 stop
-.\cde2.ps1 package
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build
+.\the-orbit-game.ps1 test
+.\the-orbit-game.ps1 start
+.\the-orbit-game.ps1 stop
+.\the-orbit-game.ps1 package
 ```
 
 | Command | Contract |
@@ -55,7 +68,7 @@ and dependency provisioning.
 
 | Path | Ownership |
 |---|---|
-| `src/cde2/` | Python stream gateway, Operator, streams, runtime helpers, and native maneuvers |
+| `src/the_orbit_game/` | Python stream gateway, Operator, streams, runtime helpers, and native maneuvers |
 | `src/frontend/` | Godot flight project and Vue 3 / TypeScript launcher |
 | `src/native/` | First-party native integration code, including JoltConsumer |
 | `third_party/` | Vendored REBOUND, REBOUNDx, and Jolt source; upstream ephemeris authority |

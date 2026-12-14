@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock
 from aiohttp import ClientSession, WSMsgType
 import pytest
 
-from cde2.game.flight_session import FlightClock, FlightSession, LocalFlight
-from cde2.game.flight_world import FlightWorld, REALTIME_HZ
-from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
-from cde2.runtime.state_frame import KinematicFrame
+from the_orbit_game.game.flight_session import FlightClock, FlightSession, LocalFlight
+from the_orbit_game.game.flight_world import FlightWorld, REALTIME_HZ
+from the_orbit_game.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
+from the_orbit_game.runtime.state_frame import KinematicFrame
 
 
 def test_fleet_state_published_once_for_cutoff_and_event_only_abort(tmp_path, monkeypatch):
-    from cde2.game.flight_fleet_burn import _schedule
+    from the_orbit_game.game.flight_fleet_burn import _schedule
 
     async def exercise():
         session = FlightSession(FlightWorld("stress-burn"), tmp_path)
@@ -68,7 +68,7 @@ def test_fleet_state_published_once_for_cutoff_and_event_only_abort(tmp_path, mo
 
 
 def test_fleet_preview_replacement_and_invalidation_reply_once(tmp_path, monkeypatch):
-    from cde2.game import flight_fleet_burn
+    from the_orbit_game.game import flight_fleet_burn
 
     class Job:
         def __init__(self, *args, **kwargs):
@@ -123,7 +123,7 @@ def test_fleet_preview_replacement_and_invalidation_reply_once(tmp_path, monkeyp
 
 
 def test_fleet_surface_events_reach_the_live_socket_once_and_kinematics_continue(tmp_path, monkeypatch):
-    from cde2.game import flight_world
+    from the_orbit_game.game import flight_world
 
     deploy = flight_world.deploy
 
@@ -175,9 +175,9 @@ def test_fleet_surface_events_reach_the_live_socket_once_and_kinematics_continue
         env = await host.start()
         try:
             async with ClientSession() as client:
-                url = f"ws://127.0.0.1:{env['CDE2_FLIGHT_PORT']}/flight"
+                url = f"ws://127.0.0.1:{env['THE_ORBIT_GAME_FLIGHT_PORT']}/flight"
                 async with client.ws_connect(url, max_msg_size=32*1024*1024) as ws:
-                    await asyncio.wait_for(exercise(ws, env["CDE2_FLIGHT_KEY"]), 20.)
+                    await asyncio.wait_for(exercise(ws, env["THE_ORBIT_GAME_FLIGHT_KEY"]), 20.)
         finally:
             await host.close()
     asyncio.run(run())
@@ -322,9 +322,9 @@ def test_local_tenfold_flight(tmp_path, monkeypatch, stall):
         env = await host.start()
         try:
             async with ClientSession() as client:
-                url = f"ws://127.0.0.1:{env['CDE2_FLIGHT_PORT']}/flight"
+                url = f"ws://127.0.0.1:{env['THE_ORBIT_GAME_FLIGHT_PORT']}/flight"
                 async with client.ws_connect(url, max_msg_size=32*1024*1024) as ws:
-                    await asyncio.wait_for(play(ws, env["CDE2_FLIGHT_KEY"]), 60.)
+                    await asyncio.wait_for(play(ws, env["THE_ORBIT_GAME_FLIGHT_KEY"]), 60.)
         finally:
             await host.close()
 

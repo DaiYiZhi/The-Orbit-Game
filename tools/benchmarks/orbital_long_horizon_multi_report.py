@@ -27,7 +27,7 @@ def binary_info(payload):
     if len(payload) < 16:
         raise ValueError("truncated future prefix")
     magic, size, offset = struct.unpack_from("<8sII", payload)
-    stride = {b"CDE2FT1\0": 32, b"CDE2FT2\0": 56}.get(magic)
+    stride = {b"TOG_FT1\0": 32, b"TOG_FT2\0": 56}.get(magic)
     if not stride or size <= 0 or offset < 16+size or offset > len(payload):
         raise ValueError("invalid future payload")
     header = json.loads(payload[16:16+size])
@@ -240,7 +240,7 @@ def main():
                 raise ValueError('Duplicate measured case; do not select a better run')
             seen.add(case)
             cases.append(summarize(root))
-    output=dict(schema='cde2.long-horizon-multi.summary.v1',cases=cases,excluded=excluded,
+    output=dict(schema='the_orbit_game.long-horizon-multi.summary.v1',cases=cases,excluded=excluded,
         interpretation=[
             'One diagnostic observation per case, not independent repeated performance samples or an adoption A/B.',
             'Worker task-to-post includes decode/configure when applicable; timer-to-post mostly bounds viewer construction, not isolated kernel time.',

@@ -5,11 +5,11 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game.flight_attitude import Attitude, axes
-from cde2.game.flight_geometry import SweepLayout
-from cde2.game.flight_steering import Steering, earliest_ignition, time_burns
-from cde2.game.flight_window import impulse
-from cde2.maneuvers.model import Direction, ManeuverError, Plan, Segment
+from the_orbit_game.game.flight_attitude import Attitude, axes
+from the_orbit_game.game.flight_geometry import SweepLayout
+from the_orbit_game.game.flight_steering import Steering, earliest_ignition, time_burns
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.maneuvers.model import Direction, ManeuverError, Plan, Segment
 from tests.integration.test_flight_burn_fit import BODY, commit, draft, lab, review
 
 

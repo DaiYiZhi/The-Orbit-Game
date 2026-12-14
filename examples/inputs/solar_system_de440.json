@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.solar_system.snapshot.v1",
+  "schema": "the_orbit_game.solar_system.snapshot.v1",
   "type": "post_jolt_state",
   "source": {
     "bsp": [

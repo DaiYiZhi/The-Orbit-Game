@@ -20,8 +20,8 @@ import orbital_p3 as p3
 def measure(config):
     installation = Path(config['installation'])
     sys.path.insert(0, str(installation/'python'))
-    os.environ['CDE2_FLIGHT_CORE'] = str(installation/'python/cde2/maneuvers/libcde2_flight_core.so')
-    os.environ['CDE2_RAIL_GROUP_WORKERS'] = str(config.get('workers', 1))
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE'] = str(installation/'python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so')
+    os.environ['THE_ORBIT_GAME_RAIL_GROUP_WORKERS'] = str(config.get('workers', 1))
     import orbital_p0 as p0
     original = p0.fixture
     def fixture(*args, **kwargs):
@@ -59,7 +59,7 @@ def main():
     specs = [s for s in profile['cases'] if not args.case or s['id'] in args.case]
     if not specs or args.case and set(args.case)-{s['id'] for s in specs}:
         parser.error('Unknown workload')
-    report = {'schema': 'cde2.orbital-p5.v1', 'installations': identities,
+    report = {'schema': 'the_orbit_game.orbital-p5.v1', 'installations': identities,
               'profile_sha256': p1.digest(p1.PROFILE), 'baseline_report_sha256': args.baseline_sha256,
               'code_sha256': {name: p1.digest(Path(__file__).with_name(name)) for name in
                              ('orbital_p5.py', 'orbital_p0.py', 'orbital_p1.py', 'orbital_p3.py')},

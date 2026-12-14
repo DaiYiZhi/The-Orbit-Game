@@ -1,4 +1,4 @@
-"""Versioned, budgeted validation. Public entry: cde2.ps1 test -OrbitalValidation.
+"""Versioned, budgeted validation. Public entry: the-orbit-game.ps1 test -OrbitalValidation.
 
 Every case runs in its own owned Linux process group against a verified immutable
 installation. Execution, correctness, accuracy and completeness are separate.
@@ -46,7 +46,7 @@ def write_json(path: Path, value: object) -> None:
 
 def load_profile(path: Path, name: str) -> tuple[dict, list[dict]]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    if manifest.get("schema") != "cde2.orbital-validation-profile.v1":
+    if manifest.get("schema") != "the_orbit_game.orbital-validation-profile.v1":
         raise ValueError("unsupported orbital validation profile schema")
     profiles = manifest["profiles"]
     selected = profiles[name]
@@ -244,10 +244,10 @@ def worker(request_path: Path, deadline: float) -> int:
     spec = json.loads(request_path.read_text(encoding="utf-8"))
     installation = Path(spec["installation"])
     sys.path.insert(0, str(installation / "python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation / "python/cde2/maneuvers/libcde2_flight_core.so")
-    os.environ["CDE2_JOLT_CONSUMER"] = str(installation / "bin/JoltConsumer")
-    os.environ["CDE2_JOLT_EXECUTABLE"] = str(installation / "bin/JoltConsumer")
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation / "python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
+    os.environ["THE_ORBIT_GAME_JOLT_CONSUMER"] = str(installation / "bin/JoltConsumer")
+    os.environ["THE_ORBIT_GAME_JOLT_EXECUTABLE"] = str(installation / "bin/JoltConsumer")
     try:
         if spec["kind"] in PHYSICS:
             from orbital_validation_physics import run_case
@@ -257,7 +257,7 @@ def worker(request_path: Path, deadline: float) -> int:
             from orbital_validation_load import run_case
         result = run_case(spec, request_path.parent, deadline)
         result["loaded_runtime"] = {}
-        for name in ("cde2", "rebound"):
+        for name in ("the_orbit_game", "rebound"):
             module = sys.modules.get(name)
             if module is not None:
                 result["loaded_runtime"][name] = getattr(module, "__file__", None)
@@ -306,7 +306,7 @@ def run(installation: Path, profile: str, *, budget_minutes: float | None = None
             dependency_versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             dependency_versions[name] = None
-    report = {"schema": "cde2.orbital-validation.v1", "profile": profile, "subset": bool(case_ids),
+    report = {"schema": "the_orbit_game.orbital-validation.v1", "profile": profile, "subset": bool(case_ids),
               "created_utc": datetime.now(timezone.utc).isoformat(), "installation": identity,
               "profile_sha256": digest(profile_path), "profile_manifest": json.loads(profile_path.read_text()),
               "profile_origin": "frozen" if digest(profile_path) == digest(PROFILE) else "custom",

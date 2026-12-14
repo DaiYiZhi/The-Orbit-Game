@@ -1,1 +1,1 @@
-"""Immutable CDE2 runtime installation helpers."""
+"""Immutable The Orbit Game runtime installation helpers."""

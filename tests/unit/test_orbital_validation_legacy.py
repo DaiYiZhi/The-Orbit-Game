@@ -28,7 +28,7 @@ def test_missing_reference_and_nonfinite_error_never_pass(benchmarks):
 
 def test_spacecraft_profile_controls_real_execution_and_short_final_boundary(tmp_path, monkeypatch, benchmarks):
     import orbital_p4_spice as benchmark
-    from cde2.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
     class EarthReference:
         header = {'body_count': 1, 'bodies': [{'body_id': 'earth', 'mass_kg': 5.972168e24,
                    'radius': 637100000.}], 'epoch': 'test', 'et_start_seconds_tdb': 0.,

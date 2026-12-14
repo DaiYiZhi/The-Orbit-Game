@@ -1,4 +1,4 @@
-#include "cde2_sim/integrator.h"
+#include "the_orbit_game_sim/integrator.h"
 #include "orbit_step.h"
 #include "adaptive_trail.h"
 
@@ -8,7 +8,7 @@
 #include <limits>
 #include <numeric>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 
@@ -723,4 +723,4 @@ SimError ParallelIntegrator::propagate_single_trajectory(
     return SimError::Ok;
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

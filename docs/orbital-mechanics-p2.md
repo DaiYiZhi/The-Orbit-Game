@@ -20,7 +20,7 @@ revision 与确认语义均不变；显示点数仍决定积分终点，解耦�
 
 ## 预测分块
 
-- 预测进程（[delivery.py](../src/cde2/maneuvers/delivery.py)）把每次发布的新增行切成约
+- 预测进程（[delivery.py](../src/the_orbit_game/maneuvers/delivery.py)）把每次发布的新增行切成约
   256 KiB 的块，带 `job_id / generation / sequence / start_index / coverage`；终结帧只含
   元数据、实体集合、总点数和最终覆盖，不再附带第二份轨迹。单帧 pickle 最大 32 MiB，
   写入限时 2 秒；无法写完整帧时进程直接退出，不在半帧后追加错误帧，服务报告崩溃并重建。
@@ -29,18 +29,18 @@ revision 与确认语义均不变；显示点数仍决定积分终点，解耦�
   覆盖，并用独立字节保存状态；单代累计不超过 32 MiB 和 262144 个位置点，邮箱待处理
   不超过 32 MiB 和 512 条。增量块按序保留，绝不“只留最新”；只有已校验的终结可以替换
   尚未交付的增量，服务随后只发送线上切点之后的后缀。
-- 服务（[service.py](../src/cde2/maneuvers/service.py)）对声明 `progress_protocol` 的
+- 服务（[service.py](../src/the_orbit_game/maneuvers/service.py)）对声明 `progress_protocol` 的
   客户端按相同行数发 JSON 块，每次轮询最多 4 块；未声明的旧客户端只收到一个完整终结。
   取消或上下文变化时，以一个失败终结关闭当前代并丢弃未发片段；等待中的预测无法启动或
   交付不变量被破坏时，返回失败结果，不向权威仿真循环抛出异常。按 request_id 重放
   返回完整旧式结果。
-- 前端 [`PredictionAssembly`](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/predictionDelivery.ts) 执行同样
+- 前端 [`PredictionAssembly`](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/predictionDelivery.ts) 执行同样
   校验；任何故障都以 `prediction_delivery_incomplete` 终止该请求，关闭后拒收迟到片段。
   参考查询只在完整后生效，正式预览的中间覆盖只用于显示，不获得 token。
 
 ## 展示 TCP 交付
 
-- [`TCPSink`](../src/cde2/runtime/delivery.py) 取代两个 streamer 中各自的同步 `sendall`。
+- [`TCPSink`](../src/the_orbit_game/runtime/delivery.py) 取代两个 streamer 中各自的同步 `sendall`。
   仿真线程只提交独立副本并按保守字节计费；编码、发送、命令读取和 socket 关闭都由唯一
   写线程完成。待发与在途合计不超过 256 条、64 MiB，单帧 16 MiB，单帧发送 2 秒，命令
   256 行、1 MiB。关闭时只要写线程仍在推进就等待排空。
@@ -74,7 +74,7 @@ revision 与确认语义均不变；显示点数仍决定积分终点，解耦�
 
 测试集中在 [P2 单元测试](../tests/unit/test_orbital_p2.py)、
 [机动运行集成测试](../tests/integration/test_maneuver_runtime.py) 与
-[前端组装测试](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/prediction-delivery.spec.ts)。
+[前端组装测试](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/prediction-delivery.spec.ts)。
 
 ## 测量
 

@@ -109,7 +109,7 @@ func send(action: String, fields := {}) -> void:
 func make_plan(copy := false) -> Dictionary:
 	var updating := not copy and not revision_of.is_empty()
 	var key := "flight-%d-%d" % [int(Time.get_unix_time_from_system()*1000000),randi()]
-	return {"schema":"cde2.maneuver-plan.v1","id":revision_of.plan_id if updating else key,
+	return {"schema":"the_orbit_game.maneuver-plan.v1","id":revision_of.plan_id if updating else key,
 			"body_id":editor.pilot,"scene_frame":editor.feed.info.maneuver_capabilities.scene_frame,
 			"revision":revision_of.revision+1 if updating else 1,
 			"name":name.strip_edges() if not name.strip_edges().is_empty() else "Godot · "+editor.pilot,

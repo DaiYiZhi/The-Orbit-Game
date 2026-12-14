@@ -7,20 +7,20 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_window import impulse, sample_pair_preview
-from cde2.game.flight_world import FlightWorld
-from cde2.maneuvers.dynamics import PAIR_DELTA
-from cde2.maneuvers.future import ManeuverFuture
-from cde2.maneuvers.model import parse_plan
-from cde2.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_window import impulse, sample_pair_preview
+from the_orbit_game.game.flight_world import FlightWorld
+from the_orbit_game.maneuvers.dynamics import PAIR_DELTA
+from the_orbit_game.maneuvers.future import ManeuverFuture
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
 
 
 PAIR = ("SC-01", "SC-02")
 
 
 def _plan(world, body):
-    return dict(schema="cde2.maneuver-plan.v1", id="trial", revision=1, body_id=body,
+    return dict(schema="the_orbit_game.maneuver-plan.v1", id="trial", revision=1, body_id=body,
                 scene_frame=world.axes, segments=[impulse("start", 3., [.01, 0., 0.], 1200.),
                                                   impulse("end", 19., [-.01, 0., 0.], 1200.)])
 

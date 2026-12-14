@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.orbital-p4-profile.v1",
+  "schema": "the_orbit_game.orbital-p4-profile.v1",
   "frozen": "2026-09-29",
   "policy": {"default": "linear-v1", "candidate": "hermite-v1", "integrator": "vendored IAS15", "epsilon": 1e-9, "adoption": "stopped consumers only"},
   "spice": {"epoch": "2026-05-21 00:00:00 UTC", "duration_s": 31536000, "frame": "ECLIPJ2000", "observer": "SSB", "abcorr": "NONE", "body_selection": "28 bodies from the frozen adopted Rail", "intervals_s": [3600, 1800, 900, 300, 120, 60, 30], "fractions": [0.21132486540518713, 0.5, 0.7886751345948129], "stratified_intervals": 4096, "seed": 20260929, "knot_side_fraction": 1e-7, "windows": ["year", "mercury-perihelion", "fast-satellites", "first", "last", "short-final"]},

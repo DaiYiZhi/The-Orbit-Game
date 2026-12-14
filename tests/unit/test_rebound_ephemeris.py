@@ -8,7 +8,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from cde2.streams.ephemeris import EphemerisTable, precompute
+from the_orbit_game.streams.ephemeris import EphemerisTable, precompute
 
 def check(condition: bool, message: str) -> None:
     if not condition:
@@ -94,7 +94,7 @@ def main() -> None:
     print("=" * 60)
     print("REBOUND ephemeris tests")
     print("=" * 60)
-    with tempfile.TemporaryDirectory(prefix="cde2-ephemeris-test-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-ephemeris-test-") as temporary:
         cache_path, header, sample = make_collision_cache(Path(temporary))
         check_precompute_collision_warning_and_sampling(cache_path, header, sample)
     print("\nAll ephemeris tests passed.")

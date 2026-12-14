@@ -6,10 +6,10 @@ from io import StringIO
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.groups import POLICY, enable
-from cde2.maneuvers.model import Units, parse_plan
-from cde2.maneuvers.native import NativeContext, NativePlan, NativeSampler
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.groups import POLICY, enable
+from the_orbit_game.maneuvers.model import Units, parse_plan
+from the_orbit_game.maneuvers.native import NativeContext, NativePlan, NativeSampler
 from tests.native.test_flight_core import rail_fixture
 from tests.unit.test_native_maneuvers import definition, flight
 

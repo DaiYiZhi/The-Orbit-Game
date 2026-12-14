@@ -47,7 +47,7 @@ for encoded in "$@"; do
     decode_argument "$encoded"
     arguments+=("$DECODED_ARGUMENT")
 done
-conda_env=cde2-wsl
+conda_env=the-orbit-game-wsl
 
 if [[ ! -d "$workspace" ]]; then
     printf 'WSL workspace does not exist: %s\n' "$workspace" >&2
@@ -86,11 +86,11 @@ if [[ -z $conda_base ]]; then
     done
 fi
 if [[ -n $conda_base && $conda_base != /* ]]; then
-    printf 'CDE2_WSL_CONDA_BASE must be an absolute WSL path: %s\n' "$conda_base" >&2
+    printf 'THE_ORBIT_GAME_WSL_CONDA_BASE must be an absolute WSL path: %s\n' "$conda_base" >&2
     exit 64
 fi
 if [[ -n $conda_prefix && $conda_prefix != /* ]]; then
-    printf 'CDE2_WSL_CONDA_PREFIX must be an absolute WSL path: %s\n' "$conda_prefix" >&2
+    printf 'THE_ORBIT_GAME_WSL_CONDA_PREFIX must be an absolute WSL path: %s\n' "$conda_prefix" >&2
     exit 64
 fi
 
@@ -99,6 +99,11 @@ if [[ -n $conda_base && -f "$conda_base/etc/profile.d/conda.sh" ]]; then
     # shellcheck disable=SC1090
     source "$conda_base/etc/profile.d/conda.sh"
     conda_target=${conda_prefix:-$conda_env}
+    # Only use the old named environment when no prefix was requested and
+    # the new environment is absent. A broken new environment must fail.
+    if [[ -z $conda_prefix && ! -d $conda_base/envs/$conda_env && -d $conda_base/envs/cde2-wsl ]]; then
+        conda_target=cde2-wsl
+    fi
     if conda activate "$conda_target" >/dev/null 2>&1; then
         project_env_active=true
         # Persist the resolved prefix rather than the user-facing environment
@@ -108,7 +113,7 @@ if [[ -n $conda_base && -f "$conda_base/etc/profile.d/conda.sh" ]]; then
 fi
 
 if [[ $project_env_active == false && $environment_free == false ]]; then
-    printf 'The %s Conda environment is unavailable. Create it from config/environments/conda-lock-linux-64.txt as documented in docs/windows-wsl-install.md, then set CDE2_WSL_CONDA_BASE if Conda is not discoverable.\n' "$conda_env" >&2
+    printf 'The %s Conda environment is unavailable. Create it from config/environments/conda-lock-linux-64.txt as documented in docs/windows-wsl-install.md, then set THE_ORBIT_GAME_WSL_CONDA_BASE if Conda is not discoverable.\n' "$conda_env" >&2
     exit 69
 fi
 
@@ -129,29 +134,29 @@ hash -r
 export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
-export CDE2_BUILD_CONFIG=$build_config
-export CDE2_WSL_DISTRO=${wsl_distro:-${WSL_DISTRO_NAME:-}}
-export CDE2_WSL_USER=${wsl_user:-$(id -un)}
+export THE_ORBIT_GAME_BUILD_CONFIG=$build_config
+export THE_ORBIT_GAME_WSL_DISTRO=${wsl_distro:-${WSL_DISTRO_NAME:-}}
+export THE_ORBIT_GAME_WSL_USER=${wsl_user:-$(id -un)}
 if [[ -n $conda_prefix ]]; then
-    export CDE2_WSL_CONDA_PREFIX=$conda_prefix
+    export THE_ORBIT_GAME_WSL_CONDA_PREFIX=$conda_prefix
 else
-    unset CDE2_WSL_CONDA_PREFIX || true
+    unset THE_ORBIT_GAME_WSL_CONDA_PREFIX || true
 fi
 if [[ -n $state_root ]]; then
-    export CDE2_WSL_STATE_ROOT=$state_root
+    export THE_ORBIT_GAME_WSL_STATE_ROOT=$state_root
 else
-    unset CDE2_WSL_STATE_ROOT || true
+    unset THE_ORBIT_GAME_WSL_STATE_ROOT || true
 fi
 if [[ -n $install_root ]]; then
-    export CDE2_WSL_INSTALL_ROOT=$install_root
+    export THE_ORBIT_GAME_WSL_INSTALL_ROOT=$install_root
 else
-    unset CDE2_WSL_INSTALL_ROOT || true
+    unset THE_ORBIT_GAME_WSL_INSTALL_ROOT || true
 fi
 if [[ -n $conda_base ]]; then
-    export CDE2_WSL_CONDA_BASE=$conda_base
+    export THE_ORBIT_GAME_WSL_CONDA_BASE=$conda_base
     # Temporary compatibility for local callers that used the pre-standard
     # variable while the root dispatcher migrated.
-    export CDE2_CONDA_BASE=$conda_base
+    export THE_ORBIT_GAME_CONDA_BASE=$conda_base
 fi
 # Node's proxy bypass matching does not consistently understand `127.*`.
 # Put exact loopback hosts first so Playwright can reach its WSL Vite server.

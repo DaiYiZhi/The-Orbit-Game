@@ -1,8 +1,8 @@
 # Third-party source, metadata, and upstream inputs
 
 This directory contains upstream source, immutable distribution metadata, and
-manifest-verified upstream data inputs used by CDE2. It is intentionally
-separate from CDE2 first-party code under `src/` and first-party metadata under
+manifest-verified upstream data inputs used by The Orbit Game. It is intentionally
+separate from The Orbit Game first-party code under `src/` and first-party metadata under
 `resources/`.
 
 | Component | Repository content | Version source | License/notice source |
@@ -12,7 +12,7 @@ separate from CDE2 first-party code under `src/` and first-party metadata under
 | REBOUNDx | Vendored source in `reboundx/` | `reboundx/setup.py` (`4.6.1`) | `reboundx/LICENSE` |
 | NAIF/JPL ephemeris | Tracked manifest/documentation in `ephemeris/`; ignored local raw files in `ephemeris/kernels/` | `ephemeris/kernels.manifest.json` | Manifest entries and `ephemeris/README.md` |
 
-The CDE2-specific Jolt consumer is first-party integration code and lives in
+The Jolt consumer for The Orbit Game is first-party integration code and lives in
 `src/native/jolt_consumer/`; it is not part of the vendored Jolt tree.
 
 `ephemeris/kernels/` is a narrow exception to the normal no-download rule: it
@@ -25,7 +25,7 @@ belong under logical `temp/ephemeris/`, never beside the raw kernels.
 Do not place generated build trees, arbitrary downloaded archives, runtime
 installations, Conda environments, credentials, tokens, or caches in this
 directory. Preserve each upstream component's license, notice, provenance,
-expected byte length, and SHA-256 when updating vendored content. CDE2-authored
+expected byte length, and SHA-256 when updating vendored content. The Orbit Game-authored
 body constants remain in `resources/ephemeris/body_constants.json`.
 
 The controlled download procedure and its copy-pasteable WSL invocation are

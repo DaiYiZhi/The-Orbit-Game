@@ -2,8 +2,8 @@
   <header v-liquid-glass="{ chrome: true, refraction: 0.6 }" class="op-header glass-chrome" data-testid="operator-header">
     <div class="op-header__primary">
       <a class="op-brand" href="#run" @click.prevent="ui.setRoute('run')">
-        <span class="op-brand__mark">C2</span>
-        <span><strong>CDE2 Operator</strong><small>LOCAL RUNTIME CONTROL</small></span>
+        <img class="op-brand__mark" src="../../orbit.svg" alt="">
+        <span><strong>The Orbit Game</strong><small>OPERATOR</small></span>
       </a>
       <nav class="op-nav" aria-label="Operator workspace">
         <button v-for="item in routes" :key="item.id" type="button" :class="{ active: ui.route === item.id }" @click="ui.setRoute(item.id)">{{ item.label }}</button>

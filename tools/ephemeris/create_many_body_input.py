@@ -9,7 +9,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from cde2.runtime.paths import runtime_paths
+from the_orbit_game.runtime.paths import runtime_paths
 
 PATHS = runtime_paths()
 DEFAULT_OUTPUT = PATHS.temp_root / "ephemeris" / "outputs" / "many_body_100.bin"
@@ -21,7 +21,7 @@ def load_rebound_module() -> Any:
     except Exception as exc:
         raise SystemExit(
             "Could not import the vendored REBOUND build. Follow "
-            "docs/windows-wsl-install.md, then run `.\\cde2.ps1 doctor`."
+            "docs/windows-wsl-install.md, then run `.\\the-orbit-game.ps1 doctor`."
         ) from exc
     return rebound_module
 

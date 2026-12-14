@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight-menu.v1",
+  "schema": "the_orbit_game.flight-menu.v1",
   "palette": {
     "text": "#f4f6f8", "muted": "#b6c3cf", "primary": "#8ad6ff", "accent": "#ff995b",
     "edge": "#bdcede38", "panel": "#0c1219", "border": "#3b4957",

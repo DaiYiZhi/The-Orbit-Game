@@ -443,8 +443,8 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
 
 		if (TARGET_JOLT_CONSUMER)
 			# Jolt Consumer — receives REBOUND binary stream
-			set(CDE2_JOLT_CONSUMER_ROOT "${PHYSICS_REPO_ROOT}/../../src/native/jolt_consumer" CACHE PATH "CDE2 JoltConsumer source directory")
-			include("${CDE2_JOLT_CONSUMER_ROOT}/JoltConsumer.cmake")
+			set(THE_ORBIT_GAME_JOLT_CONSUMER_ROOT "${PHYSICS_REPO_ROOT}/../../src/native/jolt_consumer" CACHE PATH "The Orbit Game JoltConsumer source directory")
+			include("${THE_ORBIT_GAME_JOLT_CONSUMER_ROOT}/JoltConsumer.cmake")
 			add_executable(JoltConsumer ${JOLT_CONSUMER_SRC_FILES})
 			target_include_directories(JoltConsumer PUBLIC "${JOLT_CONSUMER_ROOT}")
 			target_link_libraries(JoltConsumer LINK_PUBLIC Jolt)

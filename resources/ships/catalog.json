@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.ship-types.v1",
+  "schema": "the_orbit_game.ship-types.v1",
   "flight": {
     "dry_mass_kg": 4000,
     "fuel_mass_kg": 8000,

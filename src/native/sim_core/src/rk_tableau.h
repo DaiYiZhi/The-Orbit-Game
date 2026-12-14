@@ -1,6 +1,6 @@
 #pragma once
 
-namespace cde2::sim::rk {
+namespace the_orbit_game::sim::rk {
 
 // Hairer's DOP853 tableau and continuous extension, rounded once to binary64.
 // Numeric reference: https://github.com/scipy/scipy/blob/v1.15.3/scipy/integrate/_ivp/dop853_coefficients.py
@@ -52,4 +52,4 @@ struct Dopri54 {
     static constexpr double e5[7] = {71./57600, 0, -71./16695, 71./1920, -17253./339200, 22./525, -1./40};
 };
 
-} // namespace cde2::sim::rk
+} // namespace the_orbit_game::sim::rk

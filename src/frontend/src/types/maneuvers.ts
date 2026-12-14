@@ -21,7 +21,7 @@ export interface ManeuverSegment {
   delta_v_m_s: number;
 }
 export interface ManeuverPlan {
-  schema: "cde2.maneuver-plan.v1";
+  schema: "the_orbit_game.maneuver-plan.v1";
   id: string;
   name: string;
   revision: number;
@@ -97,7 +97,7 @@ export interface CraftManeuverState {
   error: string;
 }
 export interface ManeuverEditorSnapshot {
-  schema: "cde2.maneuver-editor.v1";
+  schema: "the_orbit_game.maneuver-editor.v1";
   plan: ManeuverPlan;
   effectiveTimeS: number;
   selectedSegmentId: string;

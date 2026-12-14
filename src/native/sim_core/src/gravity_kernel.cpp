@@ -1,13 +1,13 @@
-#include "cde2_sim/gravity_field.h"
+#include "the_orbit_game_sim/gravity_field.h"
 
 #include <cmath>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 namespace {
 // Only this translation unit opts out of math errno. Keep strict FP64
 // sqrt/division, finite-state handling, source order and contraction policy.
 #if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
-#define CDE2_DISPATCH_AVX2
+#define THE_ORBIT_GAME_DISPATCH_AVX2
 __attribute__((always_inline))
 #endif
 inline void accumulate_gravity(
@@ -50,7 +50,7 @@ inline void accumulate_gravity(
     }
 }
 
-#ifdef CDE2_DISPATCH_AVX2
+#ifdef THE_ORBIT_GAME_DISPATCH_AVX2
 __attribute__((target("avx2")))
 void gravity_avx2(const GravitySourcesSoA& sources,
                   const double* __restrict x, const double* __restrict y, const double* __restrict z,
@@ -63,10 +63,10 @@ void gravity_avx2(const GravitySourcesSoA& sources,
 void compute_gravity_soa(const GravitySourcesSoA& sources,
                          const double* __restrict x, const double* __restrict y, const double* __restrict z,
                          double* __restrict gx, double* __restrict gy, double* __restrict gz, size_t n) noexcept {
-#ifdef CDE2_DISPATCH_AVX2
+#ifdef THE_ORBIT_GAME_DISPATCH_AVX2
     if (__builtin_cpu_supports("avx2"))
         return gravity_avx2(sources, x, y, z, gx, gy, gz, n);
 #endif
     accumulate_gravity(sources, x, y, z, gx, gy, gz, n);
 }
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

@@ -25,7 +25,7 @@ func pair_packet(t: float) -> PackedByteArray:
 		"pair_delta":{"ids":["ship","anchor"],"offset":4,"count":2}}
 	var metadata := JSON.stringify(header).to_utf8_buffer()
 	var start := (16+metadata.size()+7) & ~7
-	var data := "CDE2FT2".to_ascii_buffer()
+	var data := "TOG_FT2".to_ascii_buffer()
 	data.resize(16)
 	data.encode_u32(8,metadata.size())
 	data.encode_u32(12,start)

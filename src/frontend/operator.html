@@ -4,26 +4,36 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="dark light">
-    <link rel="icon" href="data:,">
-    <title>CDE2 Operator</title>
+    <link rel="icon" href="./src/orbit.svg" type="image/svg+xml">
+    <title>The Orbit Game · 启动器</title>
     <script>
       // Apply the stored appearance before first paint; src/appearance.ts owns it afterwards.
       try {
+        // Carry over only known preferences. Session credentials stay out of this migration.
+        var settings = ["theme", "transparency", "refraction", "glassMode", "glassPanelAberration",
+          "glassQuality", "glassOpacity", "glassBlur", "glassRefraction", "glassAberration",
+          "glassRadius", "glassEdge", "glassBevel", "glassCurvature", "operator.logsOpen.v1", "operator.advanced.v1"];
+        settings.forEach(function (key) {
+          var current = "the_orbit_game." + key;
+          if (localStorage.getItem(current) !== null) return;
+          var legacy = localStorage.getItem("cde2." + key);
+          if (legacy !== null) localStorage.setItem(current, legacy);
+        });
         var root = document.documentElement;
-        root.dataset.theme = localStorage.getItem("cde2.theme") === "light" ? "light" : "dark";
-        var transparency = localStorage.getItem("cde2.transparency");
+        root.dataset.theme = localStorage.getItem("the_orbit_game.theme") === "light" ? "light" : "dark";
+        var transparency = localStorage.getItem("the_orbit_game.transparency");
         if (transparency !== "normal" && transparency !== "reduced") {
           transparency = matchMedia("(prefers-reduced-transparency: reduce), (prefers-contrast: more)").matches ? "reduced" : "normal";
         }
         root.dataset.transparency = transparency;
-        var opacity = Number(localStorage.getItem("cde2.glassOpacity"));
-        if (localStorage.getItem("cde2.glassOpacity") && isFinite(opacity)) root.style.setProperty("--glass-alpha", String(Math.min(100, Math.max(0, opacity)) / 100));
-        var blur = Number(localStorage.getItem("cde2.glassBlur"));
-        if (localStorage.getItem("cde2.glassBlur") && isFinite(blur)) root.style.setProperty("--glass-blur-user", Math.min(40, Math.max(0, blur)) + "px");
-        var radius = Number(localStorage.getItem("cde2.glassRadius"));
-        if (localStorage.getItem("cde2.glassRadius") && isFinite(radius)) root.style.setProperty("--radius-panel", Math.min(32, Math.max(0, radius)) + "px");
-        var edge = Number(localStorage.getItem("cde2.glassEdge"));
-        if (localStorage.getItem("cde2.glassEdge") && isFinite(edge)) root.style.setProperty("--glass-edge-k", String(Math.min(100, Math.max(0, edge)) / 100));
+        var opacity = Number(localStorage.getItem("the_orbit_game.glassOpacity"));
+        if (localStorage.getItem("the_orbit_game.glassOpacity") && isFinite(opacity)) root.style.setProperty("--glass-alpha", String(Math.min(100, Math.max(0, opacity)) / 100));
+        var blur = Number(localStorage.getItem("the_orbit_game.glassBlur"));
+        if (localStorage.getItem("the_orbit_game.glassBlur") && isFinite(blur)) root.style.setProperty("--glass-blur-user", Math.min(40, Math.max(0, blur)) + "px");
+        var radius = Number(localStorage.getItem("the_orbit_game.glassRadius"));
+        if (localStorage.getItem("the_orbit_game.glassRadius") && isFinite(radius)) root.style.setProperty("--radius-panel", Math.min(32, Math.max(0, radius)) + "px");
+        var edge = Number(localStorage.getItem("the_orbit_game.glassEdge"));
+        if (localStorage.getItem("the_orbit_game.glassEdge") && isFinite(edge)) root.style.setProperty("--glass-edge-k", String(Math.min(100, Math.max(0, edge)) / 100));
       } catch (error) {}
     </script>
   </head>

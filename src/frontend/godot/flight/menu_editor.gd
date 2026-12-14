@@ -204,7 +204,7 @@ func expand_document() -> void:
 
 
 func example() -> void:
-	var path := OS.get_environment("CDE2_EXAMPLES_ROOT").path_join("menus/mint.json")
+	var path := OS.get_environment("THE_ORBIT_GAME_EXAMPLES_ROOT").path_join("menus/mint.json")
 	var raw: String = menu.Config.read(path)
 	if raw.is_empty():
 		message.text = "未找到示例配置 menus/mint.json"
@@ -245,10 +245,15 @@ func store_config() -> void:
 	if DirAccess.make_dir_recursive_absolute(path.get_base_dir())!=OK:
 		message.text = "无法创建菜单目录，当前仅为预览。"
 		return
+	var saved: String = source.text
+	var data: Dictionary = JSON.parse_string(saved)
+	if data.get("schema")=="cde2.flight-menu.v1":
+		data.schema = menu.config.values.schema
+		saved = JSON.stringify(data,"  ",false)
 	var temporary := path+"."+str(Time.get_ticks_usec())+".tmp"
 	var file := FileAccess.open(temporary,FileAccess.WRITE)
 	if file:
-		file.store_string(source.text)
+		file.store_string(saved)
 		file.flush()
 		var success := file.get_error()==OK
 		file.close()

@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers import native_fit
+from the_orbit_game.maneuvers import native_fit
 
 
 BASE = (10., 1010., 500., 350., .6, .8, 0., 0., 0., 1.)
@@ -14,7 +14,7 @@ BASE = (10., 1010., 500., 350., .6, .8, 0., 0., 0., 1.)
 def _parameters(x, *, base=BASE, epoch=52., arrival=1112., mass=12000., thrust=120000.,
                 isp=1200., capacity=166, reject=False):
     out = (ct.c_double*167)(*([123.]*167))
-    code = native_fit._api().cde2_fc_curve_parameters(
+    code = native_fit._api().the_orbit_game_fc_curve_parameters(
         (ct.c_double*len(base))(*base), len(base), (ct.c_double*len(x))(*x), len(x),
         epoch, arrival, mass, thrust, isp, out, capacity)
     if reject:
@@ -29,7 +29,7 @@ def _parameters(x, *, base=BASE, epoch=52., arrival=1112., mass=12000., thrust=1
 
 def _schedule(x):
     rows = (ct.c_double*16)()
-    assert native_fit._api().cde2_fc_curve_schedule(
+    assert native_fit._api().the_orbit_game_fc_curve_schedule(
         (ct.c_double*10)(*BASE), 10, (ct.c_double*9)(*x), 9, rows, len(rows)) == 0
     values = np.array(rows).reshape(2, 8)
     values[:, 1] += values[:, 0]

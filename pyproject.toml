@@ -3,24 +3,24 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cde2"
+name = "the-orbit-game"
 version = "0.1.2"
-description = "CDE2 Godot flight simulator and local orbital runtime"
+description = "Orbital simulation and local runtime for The Orbit Game"
 requires-python = ">=3.11"
 
 [project.scripts]
-cde2-gateway = "cde2.gateway.__main__:main"
-cde2-operator = "cde2.operator.__main__:main"
-cde2-rebound-stream = "cde2.streams.rebound:main"
-cde2-binary-stream = "cde2.streams.binary:main"
-cde2-rails-stream = "cde2.streams.rails:main"
+the-orbit-game-gateway = "the_orbit_game.gateway.__main__:main"
+the-orbit-game-operator = "the_orbit_game.operator.__main__:main"
+the-orbit-game-rebound-stream = "the_orbit_game.streams.rebound:main"
+the-orbit-game-binary-stream = "the_orbit_game.streams.binary:main"
+the-orbit-game-rails-stream = "the_orbit_game.streams.rails:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["cde2*"]
+include = ["the_orbit_game*"]
 
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider"

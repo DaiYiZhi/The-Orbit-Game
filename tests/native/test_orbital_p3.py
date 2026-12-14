@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.model import Units
-from cde2.maneuvers.native import NativeSampler
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.model import Units
+from the_orbit_game.maneuvers.native import NativeSampler
 
 MU = 6.6743e-11 * 5.972168e24
 
@@ -25,7 +25,7 @@ def orbit():
 
 def test_dense_queries_are_accurate_read_only_and_order_independent():
     flight = orbit()
-    from cde2.maneuvers.preview import restore
+    from the_orbit_game.maneuvers.preview import restore
     control, _ = restore(flight.snapshot())
     sampler = NativeSampler(flight, ["ship"])
     flight.native.diagnostics()
@@ -54,7 +54,7 @@ def test_query_failure_is_atomic_and_does_not_revoke_sealed_state(bad_index):
     before = flight.sim.__reduce__()[1][0]
     out = (ct.c_double*18)(*([123.]*18))
     times = [50., 150., 250.]; times[bad_index] = 301.
-    code = flight.native.lib.cde2_fc_trajectory_sample(ct.byref(flight.sim),
+    code = flight.native.lib.the_orbit_game_fc_trajectory_sample(ct.byref(flight.sim),
         (ct.c_double*3)(*times), 3, (ct.c_int32*1)(1), 1, 1, out, 18)
     assert code == 13 and list(out) == [123.]*18
     assert flight.sim.__reduce__()[1][0] == before

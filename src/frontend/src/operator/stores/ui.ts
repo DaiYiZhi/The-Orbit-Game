@@ -10,8 +10,8 @@ const routeFromHash = (): OperatorRoute => {
 export const useOperatorUiStore = defineStore("operatorUi", {
   state: () => ({
     route: routeFromHash(),
-    logsOpen: localStorage.getItem("cde2.operator.logsOpen.v1") === "true",
-    advanced: JSON.parse(localStorage.getItem("cde2.operator.advanced.v1") || "{}") as Record<string, boolean>,
+    logsOpen: localStorage.getItem("the_orbit_game.operator.logsOpen.v1") === "true",
+    advanced: JSON.parse(localStorage.getItem("the_orbit_game.operator.advanced.v1") || "{}") as Record<string, boolean>,
   }),
   actions: {
     setRoute(route: OperatorRoute) {
@@ -21,11 +21,11 @@ export const useOperatorUiStore = defineStore("operatorUi", {
     syncRoute() { this.route = routeFromHash(); },
     toggleLogs(force?: boolean) {
       this.logsOpen = force ?? !this.logsOpen;
-      localStorage.setItem("cde2.operator.logsOpen.v1", String(this.logsOpen));
+      localStorage.setItem("the_orbit_game.operator.logsOpen.v1", String(this.logsOpen));
     },
     toggleAdvanced(key: string) {
       this.advanced[key] = !this.advanced[key];
-      localStorage.setItem("cde2.operator.advanced.v1", JSON.stringify(this.advanced));
+      localStorage.setItem("the_orbit_game.operator.advanced.v1", JSON.stringify(this.advanced));
     },
   },
 });

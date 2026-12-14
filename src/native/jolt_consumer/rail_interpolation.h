@@ -11,27 +11,27 @@
 #pragma GCC optimize ("fp-contract=off")
 #endif
 #if defined(__clang__)
-#define CDE2_RAIL_NO_CONTRACT _Pragma("clang fp contract(off)")
+#define THE_ORBIT_GAME_RAIL_NO_CONTRACT _Pragma("clang fp contract(off)")
 #else
-#define CDE2_RAIL_NO_CONTRACT
+#define THE_ORBIT_GAME_RAIL_NO_CONTRACT
 #endif
 
 // Shared by the numerical flight core and Jolt's kinematic ephemeris reader.
 // No simulation state, allocation, or monotonic-query assumption.
-namespace cde2_rail {
+namespace the_orbit_game_rail {
 struct Interval { size_t left; double u, h; };
 inline void coefficients(double p0,double p1,double v0,double v1,double h,double* c) noexcept {
-    CDE2_RAIL_NO_CONTRACT
+    THE_ORBIT_GAME_RAIL_NO_CONTRACT
     const double d=p1-p0;c[0]=p0;c[1]=h*v0;
     c[2]=3*d-2*c[1]-h*v1;c[3]=-2*d+c[1]+h*v1;
 }
 inline void component(const double* c,double u,double h,double& p,double& v) noexcept {
-    CDE2_RAIL_NO_CONTRACT
+    THE_ORBIT_GAME_RAIL_NO_CONTRACT
     p=c[0]+u*(c[1]+u*(c[2]+u*c[3]));
     v=(c[1]+u*(2*c[2]+3*u*c[3]))/h;
 }
 inline bool geometry(size_t frames, double dt, double start, double end) noexcept {
-    CDE2_RAIL_NO_CONTRACT
+    THE_ORBIT_GAME_RAIL_NO_CONTRACT
     const double magnitude=std::max(std::abs(start),std::abs(end));
     const double ulp=std::nextafter(magnitude,INFINITY)-magnitude;
     return frames>=2 && std::isfinite(dt) && dt>0 && std::isfinite(start) &&
@@ -40,7 +40,7 @@ inline bool geometry(size_t frames, double dt, double start, double end) noexcep
 }
 inline bool interval(double t, size_t frames, double dt, bool hermite,
                      double start, double end, Interval& out) noexcept {
-    CDE2_RAIL_NO_CONTRACT
+    THE_ORBIT_GAME_RAIL_NO_CONTRACT
     if (!std::isfinite(t)) return false;
     if (hermite) {
         if (t<start || t>end) return false;
@@ -59,7 +59,7 @@ inline bool interval(double t, size_t frames, double dt, bool hermite,
 }
 inline bool evaluate(const double* a, const double* b, const Interval& q,
                      bool hermite, double* out) noexcept {
-    CDE2_RAIL_NO_CONTRACT
+    THE_ORBIT_GAME_RAIL_NO_CONTRACT
     if (hermite && (q.u==0 || q.u==1)) {
         std::memcpy(out,q.u==0?a:b,6*sizeof(double));
     } else if (hermite) {
@@ -74,7 +74,7 @@ inline bool evaluate(const double* a, const double* b, const Interval& q,
     return true;
 }
 }
-#undef CDE2_RAIL_NO_CONTRACT
+#undef THE_ORBIT_GAME_RAIL_NO_CONTRACT
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif

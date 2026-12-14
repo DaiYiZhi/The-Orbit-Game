@@ -33,7 +33,7 @@ def test_gitless_release_uses_embedded_identity_and_detects_changes(tmp_path: Pa
         path = tmp_path / item.path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(item.data)
-    (tmp_path / "CDE2_RELEASE.json").write_text(
+    (tmp_path / "THE_ORBIT_GAME_RELEASE.json").write_text(
         json.dumps(release), encoding="utf-8"
     )
 
@@ -53,7 +53,7 @@ def test_gitless_release_new_source_file_changes_digest(tmp_path: Path) -> None:
     identity = package_source.GitIdentity("v1.0.0", "d" * 40, 1_700_000_000)
     release = package_source.build_release_manifest(identity, [item])
     (tmp_path / item.path).write_bytes(item.data)
-    (tmp_path / "CDE2_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
+    (tmp_path / "THE_ORBIT_GAME_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
     baseline = source_digest.source_identity(tmp_path)["contentDigest"]
 
     (tmp_path / "new_module.py").write_text("value = 1\n", encoding="utf-8")
@@ -65,7 +65,7 @@ def test_gitless_release_ignores_generated_dist(tmp_path: Path) -> None:
     identity = package_source.GitIdentity("v1.0.0", "e" * 40, 1_700_000_000)
     release = package_source.build_release_manifest(identity, [item])
     (tmp_path / item.path).write_bytes(item.data)
-    (tmp_path / "CDE2_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
+    (tmp_path / "THE_ORBIT_GAME_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
     baseline = source_digest.source_identity(tmp_path)["contentDigest"]
 
     (tmp_path / "dist").mkdir()
@@ -80,7 +80,7 @@ def _write_release(tmp_path: Path, files: list[package_source.PayloadFile]) -> N
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(item.data)
     release = package_source.build_release_manifest(identity, files)
-    (tmp_path / "CDE2_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
+    (tmp_path / "THE_ORBIT_GAME_RELEASE.json").write_text(json.dumps(release), encoding="utf-8")
 
 
 def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_path: Path) -> None:
@@ -88,7 +88,7 @@ def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_
         package_source.PayloadFile("README.md", 0o644, b"overview\n"),
         package_source.PayloadFile("docs/build-test.md", 0o644, b"guide\n"),
         package_source.PayloadFile("tests/unit/test_example.py", 0o644, b"assert True\n"),
-        package_source.PayloadFile("src/cde2/runtime/core.py", 0o644, b"VALUE = 1\n"),
+        package_source.PayloadFile("src/the_orbit_game/runtime/core.py", 0o644, b"VALUE = 1\n"),
         package_source.PayloadFile("src/frontend/src/operator/OperatorApp.vue", 0o644, b"<template/>\n"),
         package_source.PayloadFile("src/native/jolt_consumer/JoltConsumer.cpp", 0o644, b"// consumer\n"),
         package_source.PayloadFile("third_party/rebound/LICENSE", 0o644, b"license\n"),
@@ -99,10 +99,10 @@ def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_
         package_source.PayloadFile("third_party/ephemeris/kernels.manifest.json", 0o644, b"{}\n"),
         package_source.PayloadFile("tools/build/dev.py", 0o644, b"# build\n"),
         package_source.PayloadFile("tools/runtime/runtime.sh", 0o755, b"#!/bin/sh\n"),
-        package_source.PayloadFile("src/cde2/maneuvers/dynamics.py", 0o644, b"# worker\n"),
+        package_source.PayloadFile("src/the_orbit_game/maneuvers/dynamics.py", 0o644, b"# worker\n"),
         package_source.PayloadFile("examples/inputs/example.bin", 0o644, b"fixture"),
         package_source.PayloadFile("config/environments/lock.txt", 0o644, b"lock\n"),
-        package_source.PayloadFile("pyproject.toml", 0o644, b"[project]\nname='cde2'\n"),
+        package_source.PayloadFile("pyproject.toml", 0o644, b"[project]\nname='the_orbit_game'\n"),
     ]
     _write_release(tmp_path, files)
     source_before = source_digest.source_identity(tmp_path)["contentDigest"]
@@ -111,20 +111,20 @@ def test_runtime_identity_includes_new_runtime_layout_but_not_docs_or_tests(tmp_
     assert "README.md" not in runtime_paths
     assert "docs/build-test.md" not in runtime_paths
     assert "tests/unit/test_example.py" not in runtime_paths
-    assert "src/cde2/runtime/core.py" in runtime_paths
+    assert "src/the_orbit_game/runtime/core.py" in runtime_paths
     assert "src/frontend/src/operator/OperatorApp.vue" in runtime_paths
     assert "src/native/jolt_consumer/JoltConsumer.cpp" in runtime_paths
     assert "third_party/rebound/rebound.c" in runtime_paths
     assert "resources/maneuver-profile.json" in runtime_paths
     assert "third_party/ephemeris/kernels.manifest.json" in runtime_paths
     assert "tools/runtime/runtime.sh" in runtime_paths
-    assert "src/cde2/maneuvers/dynamics.py" in runtime_paths
+    assert "src/the_orbit_game/maneuvers/dynamics.py" in runtime_paths
 
     (tmp_path / "README.md").write_text("revised overview\n", encoding="utf-8")
     assert source_digest.source_identity(tmp_path)["contentDigest"] != source_before
     assert source_digest.runtime_identity(tmp_path, include_files=True) == runtime_before
 
-    (tmp_path / "src" / "cde2" / "runtime" / "core.py").write_text("VALUE = 2\n", encoding="utf-8")
+    (tmp_path / "src" / "the_orbit_game" / "runtime" / "core.py").write_text("VALUE = 2\n", encoding="utf-8")
     after_first_party = source_digest.runtime_identity(tmp_path)["contentDigest"]
     assert after_first_party != runtime_before["contentDigest"]
 
@@ -138,7 +138,7 @@ def test_runtime_identity_reuses_the_source_snapshot_hashes(
 ) -> None:
     files = [
         package_source.PayloadFile("README.md", 0o644, b"overview\n"),
-        package_source.PayloadFile("src/cde2/runtime/core.py", 0o644, b"VALUE = 1\n"),
+        package_source.PayloadFile("src/the_orbit_game/runtime/core.py", 0o644, b"VALUE = 1\n"),
         package_source.PayloadFile("tools/runtime/runtime.sh", 0o755, b"#!/bin/sh\n"),
     ]
     _write_release(tmp_path, files)
@@ -155,7 +155,7 @@ def test_runtime_identity_reuses_the_source_snapshot_hashes(
     assert len(reads) == len(files)
     assert len(set(reads)) == len(files)
     assert {record["path"] for record in runtime["files"]} == {
-        "src/cde2/runtime/core.py",
+        "src/the_orbit_game/runtime/core.py",
         "tools/runtime/runtime.sh",
     }
 
@@ -163,7 +163,7 @@ def test_runtime_identity_reuses_the_source_snapshot_hashes(
 def test_runtime_identity_from_snapshot_preserves_the_byte_contract(tmp_path: Path) -> None:
     files = [
         package_source.PayloadFile("README.md", 0o644, b"overview\n"),
-        package_source.PayloadFile("src/cde2/runtime/core.py", 0o644, b"VALUE = 1\n"),
+        package_source.PayloadFile("src/the_orbit_game/runtime/core.py", 0o644, b"VALUE = 1\n"),
         package_source.PayloadFile("tools/runtime/runtime.sh", 0o755, b"#!/bin/sh\n"),
     ]
     _write_release(tmp_path, files)
@@ -171,7 +171,7 @@ def test_runtime_identity_from_snapshot_preserves_the_byte_contract(tmp_path: Pa
     derived = source_digest.runtime_identity_from_source(snapshot, include_files=True)
     expected_digest, expected_records = source_digest._digest_files(
         tmp_path,
-        ["src/cde2/runtime/core.py", "tools/runtime/runtime.sh"],
+        ["src/the_orbit_game/runtime/core.py", "tools/runtime/runtime.sh"],
     )
 
     assert derived["contentDigest"] == expected_digest
@@ -180,8 +180,8 @@ def test_runtime_identity_from_snapshot_preserves_the_byte_contract(tmp_path: Pa
 
 def test_committing_a_deleted_file_does_not_change_runtime_inputs(tmp_path: Path) -> None:
     files = [
-        package_source.PayloadFile("src/cde2/runtime/core.py", 0o644, b"VALUE = 1\n"),
-        package_source.PayloadFile("src/cde2/runtime/obsolete.py", 0o644, b"OLD = 1\n"),
+        package_source.PayloadFile("src/the_orbit_game/runtime/core.py", 0o644, b"VALUE = 1\n"),
+        package_source.PayloadFile("src/the_orbit_game/runtime/obsolete.py", 0o644, b"OLD = 1\n"),
     ]
     _write_release(tmp_path, files)
     before = source_digest.runtime_identity(tmp_path, include_files=True)
@@ -198,7 +198,7 @@ def test_committing_a_deleted_file_does_not_change_runtime_inputs(tmp_path: Path
 
 
 def test_gitless_release_ignores_all_external_and_generated_roots(tmp_path: Path) -> None:
-    item = package_source.PayloadFile("src/cde2/__init__.py", 0o644, b"\n")
+    item = package_source.PayloadFile("src/the_orbit_game/__init__.py", 0o644, b"\n")
     _write_release(tmp_path, [item])
     baseline = source_digest.source_identity(tmp_path)["contentDigest"]
     runtime_baseline = source_digest.runtime_identity(tmp_path)
@@ -209,7 +209,7 @@ def test_gitless_release_ignores_all_external_and_generated_roots(tmp_path: Path
         "third_party/ephemeris/kernels/naif0012.tls": b"KPL/LSK",
         "static/index.html": b"generated frontend",
         "temp/logs/run.log": b"log",
-        "dist/CDE2-Source-v3.4.5.zip": b"archive",
+        "dist/The-Orbit-Game-Source-v3.4.5.zip": b"archive",
         "node_modules/pkg/index.js": b"dependency",
         ".conda/pkgs/cache": b"environment",
         ".codex/config.toml": b"local agent state",

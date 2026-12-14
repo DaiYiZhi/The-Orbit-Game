@@ -156,7 +156,7 @@ def analyze(report_path, registration_path):
             'workers_closed': len(service['events'][-1]['resource']), 'latest_visible_captures': len(result['rows']),
             'completed_previews': completed, 'latest_at_receipt': latest, 'latest_final_ratio': latest/completed,
             'terminal_error_codes': dict(codes)})
-    return {'schema': 'cde2.delivery-analysis.v1', 'report': str(report_path), 'registration': str(registration_path),
+    return {'schema': 'the_orbit_game.delivery-analysis.v1', 'report': str(report_path), 'registration': str(registration_path),
         'registration_sha256': hashlib.sha256(Path(registration_path).read_bytes()).hexdigest(),
         'paired_requests': paired, 'equal_projected_paths': paths, 'frozen_gate_passed': not failures,
         'failures': failures, 'comparisons': comparisons, 'run_checks': checks,

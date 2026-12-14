@@ -20,11 +20,11 @@ static func difference(a: Array, b: Array) -> Vector3:
 
 
 func _init() -> void:
-	var root := OS.get_environment("CDE2_EXAMPLES_ROOT")
+	var root := OS.get_environment("THE_ORBIT_GAME_EXAMPLES_ROOT")
 	var file := root.path_join("inputs/solar_system_de440.json")
 	if not root.is_empty() and FileAccess.file_exists(file):
 		var source = JSON.parse_string(FileAccess.get_file_as_string(file))
-		if source is Dictionary and source.get("schema")=="cde2.solar_system.snapshot.v1":
+		if source is Dictionary and source.get("schema") in ["the_orbit_game.solar_system.snapshot.v1","cde2.solar_system.snapshot.v1"]:
 			var rows := {}
 			for item in source.bodies:
 				rows[item.body_id] = item

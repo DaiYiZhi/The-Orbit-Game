@@ -5,7 +5,7 @@
 #include <numeric>
 #include <queue>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 namespace {
 double turn(Vec3d a, Vec3d b) {
     if (a.norm_sq() <= 1e-18 || b.norm_sq() <= 1e-18) return 0;
@@ -19,10 +19,10 @@ OrbitState relative(const GravityField& field, const TrailNode& node, int source
     return {node.state.p - p, node.state.v - v, node.state.fuel};
 }
 
-double angle_limit(const Cde2AdaptivePredictionRequest& r) {
+double angle_limit(const TheOrbitGameAdaptivePredictionRequest& r) {
     return r.max_angle_rad > 0 ? r.max_angle_rad : (r.sampling_mode ? .45 : .06);
 }
-double error_limit(const Cde2AdaptivePredictionRequest& r) {
+double error_limit(const TheOrbitGameAdaptivePredictionRequest& r) {
     return r.rel_chord_tol > 0 ? r.rel_chord_tol : (r.sampling_mode ? 1e-4 : 5e-4);
 }
 
@@ -37,7 +37,7 @@ double interval_error(const OrbitState& a, const OrbitState& m, const OrbitState
                      deviation.norm() / (tol * scale)});
 }
 
-void write(Cde2AdaptivePredictionRequest& r, size_t i, const TrailNode& node) {
+void write(TheOrbitGameAdaptivePredictionRequest& r, size_t i, const TrailNode& node) {
     r.out_times_s[i] = node.t;
     const auto& [p,v,fuel] = node.state;
     const double row[]{p.x, p.y, p.z, v.x, v.y, v.z};
@@ -46,7 +46,7 @@ void write(Cde2AdaptivePredictionRequest& r, size_t i, const TrailNode& node) {
 }
 } // namespace
 
-bool valid_trail_request(const Cde2AdaptivePredictionRequest& r, double start) {
+bool valid_trail_request(const TheOrbitGameAdaptivePredictionRequest& r, double start) {
     return std::isfinite(start) && std::isfinite(r.min_horizon_s) && r.min_horizon_s >= 0 &&
         std::isfinite(r.max_horizon_s) && r.max_horizon_s >= r.min_horizon_s &&
         std::isfinite(start + r.max_horizon_s) && std::isfinite(r.max_turns) && r.max_turns >= 0 &&
@@ -80,7 +80,7 @@ OrbitState TrailStep::at(double t) const {
             (c1 + (c2*2 + (c3*3 + (c4*4 + c5*(5*u))*u)*u)*u)*(1/h), fuel};
 }
 
-AdaptiveTrail::AdaptiveTrail(Cde2AdaptivePredictionRequest& r, const GravityField& field, TrailNode start)
+AdaptiveTrail::AdaptiveTrail(TheOrbitGameAdaptivePredictionRequest& r, const GravityField& field, TrailNode start)
     : r_(r), field_(field), anchor_(start), last_(start), min_end_(start.t + r.min_horizon_s),
       goal_(2*std::numbers::pi*r.max_turns),
       angle_(angle_limit(r)), tol_(error_limit(r)) {
@@ -226,7 +226,7 @@ void AdaptiveTrail::step(const TrailStep& step, const DenseOutput& dense) {
 }
 
 SimError sample_body_trail(const GravityField& field, uint32_t body, double start, double end,
-                           Cde2AdaptivePredictionRequest& r) {
+                           TheOrbitGameAdaptivePredictionRequest& r) {
     if (!field.covers(start,end)) return SimError::OutOfRange;
     auto node = [&](double t) {
         TrailNode n{t, {}};
@@ -291,4 +291,4 @@ SimError sample_body_trail(const GravityField& field, uint32_t body, double star
     write(r, r.out_count++, last);
     return SimError::Ok;
 }
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

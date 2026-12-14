@@ -5,10 +5,10 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game import flight_review
-from cde2.game.flight_window import estimate_row, minimum_periapsis, scan_rows
-from cde2.maneuvers.model import G0
-from cde2.maneuvers.native import library
+from the_orbit_game.game import flight_review
+from the_orbit_game.game.flight_window import estimate_row, minimum_periapsis, scan_rows
+from the_orbit_game.maneuvers.model import G0
+from the_orbit_game.maneuvers.native import library
 
 
 MU = 3.986004418e14
@@ -107,7 +107,7 @@ def test_budget_only_window_without_surface_geometry():
 
 
 def test_window_rejects_bad_buffers_before_writing():
-    call = library().cde2_fc_window_row
+    call = library().the_orbit_game_fc_window_row
     params = (ct.c_double*9)(MU, 10., 1., 6371.e3, 5., 300., 900., 50., 100.)
     start = (ct.c_double*16)(0.,1.,7.e6,0.,0.,0.,7546.,0.,1.,1.,7.e6,0.,0.,0.,7546.,0.)
     end = (ct.c_double*8)(1500.,1.,0.,7.e6,0.,-7546.,0.,0.)
@@ -131,7 +131,7 @@ def test_periapsis_batch_matches_scalar_for_all_conics(monkeypatch):
     radius = P["primary_radius"]
     expected = min(periapsis_altitude(p, v, MU, radius) for p, v in states[:, 0]-states[:, 1])
     assert minimum_periapsis(states, MU, radius) == pytest.approx(expected, abs=1.e-8)
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     assert minimum_periapsis(states, MU, radius) == pytest.approx(expected, abs=1.e-8)
 
 
@@ -157,7 +157,7 @@ def test_cutoffs_index_exact_right_limits_once_and_preserve_fallback(monkeypatch
 
 
 def test_invalid_periapsis_batch_never_publishes_partial_minimum():
-    call = library().cde2_fc_min_periapsis
+    call = library().the_orbit_game_fc_min_periapsis
     raw = (ct.c_double*24)()
     out = ct.c_double(39.)
     for count, mu, radius in [(0, MU, 0.), (129, MU, 0.), (1, 0., 0.), (1, MU, -1.)]:

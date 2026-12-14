@@ -9,13 +9,13 @@ import subprocess
 
 import pytest
 
-from cde2.game import godot_binary
-from cde2.game.flight_commands import FlightCommands
+from the_orbit_game.game import godot_binary
+from the_orbit_game.game.flight_commands import FlightCommands
 
 
 def test_godot_console(tmp_path):
     binary = godot_binary()
-    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
+    assert binary, "Godot 4.6 is required in WSL (or set THE_ORBIT_GAME_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = tmp_path / "client"
     (stage / "flight").mkdir(parents=True)
@@ -34,8 +34,8 @@ def test_flight_subprocess_cli(tmp_path):
 
 
 async def _attach(tmp_path):
-    from cde2.game.flight_world import FlightWorld
-    from cde2.game.flight_planner import FlightPlanner
+    from the_orbit_game.game.flight_world import FlightWorld
+    from the_orbit_game.game.flight_planner import FlightPlanner
     world = FlightWorld()
     planner = FlightPlanner(world)
     commands = FlightCommands(world, planner, tmp_path / "中文 session")

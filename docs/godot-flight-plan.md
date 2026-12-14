@@ -233,20 +233,20 @@ point SC-37 --frame RTN --ref earth --az 21.2deg --el 13.8deg
 
 | 当前落点 | 保留与改造 |
 | --- | --- |
-| [Operator 运行页](../src/frontend/src/operator/pages/RunPage.vue)、[启动器](../src/cde2/game/flight.py)、[Godot 项目](../src/frontend/godot/project.godot) | 以 `workflow.startFlight` 为「启动 Godot」主入口，进入菜单。保留受管临时副本、端口发现和按运行 ID 关闭。同步让[旧启动器](../src/cde2/game/launcher.py)显式加载 `encounter.tscn`，把原十船场景放到兼容入口，保留旧 G3P1 回放 |
+| [Operator 运行页](../src/frontend/src/operator/pages/RunPage.vue)、[启动器](../src/the_orbit_game/game/flight.py)、[Godot 项目](../src/frontend/godot/project.godot) | 以 `workflow.startFlight` 为「启动 Godot」主入口，进入菜单。保留受管临时副本、端口发现和按运行 ID 关闭。同步让[旧启动器](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/game/launcher.py)显式加载 `encounter.tscn`，把原十船场景放到兼容入口，保留旧 G3P1 回放 |
 | [飞行窗口](../src/frontend/godot/flight/main.gd)、[模型](../src/frontend/godot/flight/model.gd) | 从集中构建界面和 `live` 分支拆出菜单、会话、对象选择、轨道、姿态和近距工具。现有 `selected` 同时承担查看和机动，`reference` 同时决定显示和点火，按第 2 节拆开。固定月轨、`@own`、`@target` 和练习步进只存在于教学数据源 |
-| [镜头输入](../src/frontend/godot/flight/field.gd)、[场景投影](../src/frontend/godot/flight/chart.gd)、[舰队绘制](../src/frontend/godot/ship_fleet.gd) | 保留连续缩放、深度遮挡、天球投影和方向立方体。轨道图双击改为聚焦，移除按 160/260 m 自动切工具的逻辑。天球将原来双击或拖动标记的定向方式改为单击，移除天球内的 Δv 编辑。把仅为两船绘制模型的分支扩到任意可见对象，近景按船型复用实例，普通标记与交互命中分开 |
+| [镜头输入](../src/frontend/godot/flight/field.gd)、[场景投影](../src/frontend/godot/flight/chart.gd)、[舰队绘制](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/godot/ship_fleet.gd) | 保留连续缩放、深度遮挡、天球投影和方向立方体。轨道图双击改为聚焦，移除按 160/260 m 自动切工具的逻辑。天球将原来双击或拖动标记的定向方式改为单击，移除天球内的 Δv 编辑。把仅为两船绘制模型的分支扩到任意可见对象，近景按船型复用实例，普通标记与交互命中分开 |
 | [数据接收](../src/frontend/godot/flight/stream.gd)、[相对轨迹](../src/frontend/godot/flight/geometry.gd) | 统一名册、同帧位置速度、轨迹、能力、时间、命令回执和事件。保留实况 JSON、POS1、KIN1 和 FT1/2/3 支持。按能力隐藏不可用操作，无单位时显示原始单位，不能开放米制对接 |
-| [现有根数计算](../src/cde2/dashboard/orbital.py)、[状态编码](../src/cde2/dashboard/state_wire.py)、[粒子输出](../src/cde2/streams/rebound.py) | 从同帧权威位置、速度、质量和姿态生成按需观测。显式选择主星，核对单位和轴向。把未提供姿态、旧传输的占位单位四元数与真实零旋转区分开。AI 接口和 Pro 数据页共用一次求值 |
+| [现有根数计算](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/dashboard/orbital.py)、[状态编码](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/dashboard/state_wire.py)、[粒子输出](../src/the_orbit_game/streams/rebound.py) | 从同帧权威位置、速度、质量和姿态生成按需观测。显式选择主星，核对单位和轴向。把未提供姿态、旧传输的占位单位四元数与真实零旋转区分开。AI 接口和 Pro 数据页共用一次求值 |
 | [飞行窗口输入](../src/frontend/godot/flight/main.gd)、[方向换算](../src/frontend/godot/flight/geometry.gd)、[控制消息](../src/frontend/godot/flight/stream.gd) | 鼠标、数值和 CLI 共用一套具名操作。命令定义包含参数类型、单位、适用能力、权限和返回字段。Godot 处理视图选择，场景会话或实况服务裁定物理动作。外部 CLI 只能连接已有会话。当前实况窗口的本地姿态参数不能回报为仿真执行结果 |
-| [游戏世界](../src/cde2/game/world.py)、[Rail 运行时](../src/cde2/streams/rails.py)、[原生机动接入](../src/cde2/streams/native_maneuvers.py) | 在 `src/cde2/game/` 增加通用场景会话。复用 Rail 外力、原生 REBOUND IAS15、[机动服务](../src/cde2/maneuvers/service.py)及预览隔离。旧 `Encounter` 的固定玩家、目标、胜负和删除策略不进入通用世界 |
-| [Rail 接触桥](../src/cde2/streams/rail_contacts.py)、[Jolt](../src/native/jolt_consumer/JoltConsumer.cpp) | 现有 Rail 接触写到诊断日志，旧游戏的[接触桥](../src/cde2/game/contacts.py)只返回船体球形扫掠结果。为场景增加有版本的结构化请求和回执，含检测区间、完成标志、双方 ID、形状或接口 ID 和接触时刻。区间无命中也要明确回执。保留原协议和日志，不解析日志作判定 |
+| [游戏世界](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/game/world.py)、[Rail 运行时](../src/the_orbit_game/streams/rails.py)、[原生机动接入](../src/the_orbit_game/streams/native_maneuvers.py) | 在 `src/the_orbit_game/game/` 增加通用场景会话。复用 Rail 外力、原生 REBOUND IAS15、[机动服务](../src/the_orbit_game/maneuvers/service.py)及预览隔离。旧 `Encounter` 的固定玩家、目标、胜负和删除策略不进入通用世界 |
+| [Rail 接触桥](../src/the_orbit_game/streams/rail_contacts.py)、[Jolt](../src/native/jolt_consumer/JoltConsumer.cpp) | 现有 Rail 接触写到诊断日志，旧游戏的[接触桥](../src/the_orbit_game/game/contacts.py)只返回船体球形扫掠结果。为场景增加有版本的结构化请求和回执，含检测区间、完成标志、双方 ID、形状或接口 ID 和接触时刻。区间无命中也要明确回执。保留原协议和日志，不解析日志作判定 |
 
 ### 时间预览和机动窗口如何接入
 
-- **轨迹拾取。** [Godot 相对轨迹](../src/frontend/godot/flight/geometry.gd)目前输出绘制顶点。另存每段对应的对象、分支、时间区间、有效范围与事件侧，投影裁剪和简化时保留映射。借鉴 [Web 轨迹拾取](../src/frontend/src/domain/maneuverProjection.ts)处理重复时间分支。先在屏幕上定位近邻线段，再在该段按时间采样、重投影并细化。禁止用整条轨迹的长度比例换算时间。
+- **轨迹拾取。** [Godot 相对轨迹](../src/frontend/godot/flight/geometry.gd)目前输出绘制顶点。另存每段对应的对象、分支、时间区间、有效范围与事件侧，投影裁剪和简化时保留映射。借鉴 [Web 轨迹拾取](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/frontend/src/domain/maneuverProjection.ts)处理重复时间分支。先在屏幕上定位近邻线段，再在该段按时间采样、重投影并细化。禁止用整条轨迹的长度比例换算时间。
 - **同刻取样。** 从[已有预测帧](../src/frontend/godot/flight/stream.gd)和[预测事件](runtime-protocol.md)读取带版本的覆盖区间。FT1 仅有位置，只提供位置插值。FT2/3 在连续区间内使用同一 Hermite 曲线及其导数。节点时刻优先用精确事件的 `left` / `right`，不能跨事件或缺口插值。位置、速度、姿态和燃料分别标明是否可用。沿线移动优先查缓存，按需合并补取，禁止逐像素请求一次完整预测。
-- **多对象覆盖。** 当前[交互预览](native-maneuvers.md)只覆盖本船与相关参考体，[机动服务](../src/cde2/maneuvers/service.py)限制样本与总点数。扩展为按需请求目标及关注对象的同刻状态，优先取操控船、目标、参考体和已勾选对象。按预算批量获取其他可见对象。每次显示绑定会话、权威快照、计划修订、原轨迹或候选分支和事件侧。覆盖不齐时标出缺失对象，不能拼接不同预测版本或混用当前状态。
+- **多对象覆盖。** 当前[交互预览](native-maneuvers.md)只覆盖本船与相关参考体，[机动服务](../src/the_orbit_game/maneuvers/service.py)限制样本与总点数。扩展为按需请求目标及关注对象的同刻状态，优先取操控船、目标、参考体和已勾选对象。按预算批量获取其他可见对象。每次显示绑定会话、权威快照、计划修订、原轨迹或候选分支和事件侧。覆盖不齐时标出缺失对象，不能拼接不同预测版本或混用当前状态。
 - **同一种机动。** 共用条件包括对象对、主星、出发与相遇窗口、距离条件（到达净距、最近净距或全程下限）、末端相对速度约束（自由或指定向量）、允许误差及 Δv 上限。快捷按钮只填条件。目标轨迹计入已确认的未来机动。距离条件和速度条件独立校验，最近点与区间下限需要检查整个约束区间。预设切换后仅重算受影响的候选，不另建一套执行流程。
 - **快速估算与正式预览。** 首批针对同一主星下的可控航天器，后台分批扫描时间组合，可用解析二体转移估计初值，随后细化所选区域。缓存并允许取消，分清未计算、无解、超预算和求解失败。图上最低值仅对当前采样范围成立。粗估不推进世界、不产生执行令牌。用既有 REBOUND IAS15 隔离预测复核选中方案，检查终点误差、覆盖、燃料和沿途接触。轨迹穿越天体、提前接触或目标状态发生变化时，原候选不可执行。
 - **节点与能力。** 当前[客户端模型](../src/frontend/godot/flight/model.gd)只构造一次脉冲、读取第一个节点。实现时按稳定 ID 读取完整节点列表。允许快捷机动生成含出发与到达匹配的同一份多节点计划，一次预览、一次明确确认。只支持单脉冲的会话不得静默丢弃到达节点，可保留只读候选并说明限制。接入沿用[机动接口](../src/frontend/src/types/maneuvers.ts)的修订和预览语义，不移植整个 Web 编辑器。
@@ -254,7 +254,7 @@ point SC-37 --frame RTN --ref earth --az 21.2deg --el 13.8deg
 ### 会话与物理边界
 
 - **通用视图**以每个会话的能力清单决定可用操作。场景只描述初值、角色和目标，不提供专属 HUD 脚本。选中、聚焦、参考、接管和比较只存稳定 ID。舰体的轮廓生成、遮挡和固定尾视共用[姿态与模型轴约定](../src/frontend/godot/flight/proximity.gd)，着色和图例从通用主题读取。
-- **本机场景**由飞行启动器托管独立场景会话，使用鉴权的 `127.0.0.1` 动态端口。复用现有 [KIN1](../src/cde2/runtime/state_frame.py) 六分量 FP64 状态帧与预测格式，姿态、接口、锁定关系按同一帧序号配套提交。名册带版本，局标识重开必换。可覆盖过时显示帧，命令回执、锁定和燃料事件按序可靠传递。超时暂停并恢复或回菜单。仅回收本次拥有的资源。
+- **本机场景**由飞行启动器托管独立场景会话，使用鉴权的 `127.0.0.1` 动态端口。复用现有 [KIN1](../src/the_orbit_game/runtime/state_frame.py) 六分量 FP64 状态帧与预测格式，姿态、接口、锁定关系按同一帧序号配套提交。名册带版本，局标识重开必换。可覆盖过时显示帧，命令回执、锁定和燃料事件按序可靠传递。超时暂停并恢复或回菜单。仅回收本次拥有的资源。
 - **实况**沿用 Dashboard WebSocket。未声明接口、姿态和权威锁定能力的流仅开放相应观察功能。明确提交的机动、共享时间和预测设置仍走原服务。退出不重放未确认命令。现有实况事件转发范围保持不变。
 - **同一时刻，同一原点。** 当前物体绘制以相机锚点为浮动原点。轨迹上每一时刻都先求 `p_i(t) − p_ref(t)` 和 `v_i(t) − v_ref(t)`，再按当前参考体相对镜头锚点的位置放回画面。保留有界的原始双精度历史，先在 FP64 中完成抵消再转 Godot 局部向量。参考缺样时断线，机动前后分段，禁止跨断点平滑。以自身为参考允许零轨迹。全景和接口视图切换不修改时钟或姿态。
 - **天球输入。** [天球图层](../src/frontend/godot/flight/sky.gd)使用主相机投影。自由定向时，将空白处的点击位置反投影为场景惯性系单位向量。吸附到对象时，取从本船到该对象的同刻方向，消除外部观察位置带来的视差。用该向量和当前舰背求目标姿态。反向 180° 时选当前舰背为转轴，避免翻滚。简单模式下 RTN 网格用作读数基准，退化时显式切换到惯性轴。Pro 指定 RTN 数值时，在标明的采样时刻换算为惯性指向。RTN 退化则拒绝该输入，禁止悄悄更换坐标系。拆开现有 `edit_pose` 下的朝向与 Δv 写入路径。按会话、`pilot_id` 和序号接收最新有效指令，丢弃过时回执。场景运行时维护四元数与受限转速，按仿真时间回传当前姿态和已接受的指向。首版简化姿态保持，不模拟完整姿控推进剂系统。
@@ -288,14 +288,14 @@ point SC-37 --frame RTN --ref earth --az 21.2deg --el 13.8deg
 
 **验证安排**
 
-- 扩展 [Godot 客户端检查](../tests/godot/flight_client.gd)和[真实 Dashboard 连接测试](../tests/integration/test_godot_flight.py)，保留[旧交会回归](../tests/integration/test_godot_encounter.py)。把旧的「缩放自动切入对接」断言改为「仅显式进入」。覆盖 1 AU 背景下毫米级相对位移、参考切换后的历史和预测重算、失效令牌、换局和掉线。新增由真实场景进程、IAS15、Jolt 和 Godot 共同参与的端到端测试。
+- 扩展 [Godot 客户端检查](../tests/godot/flight_client.gd)和[真实 Dashboard 连接测试](../tests/integration/test_godot_flight.py)，保留[旧交会回归](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/tests/integration/test_godot_encounter.py)。把旧的「缩放自动切入对接」断言改为「仅显式进入」。覆盖 1 AU 背景下毫米级相对位移、参考切换后的历史和预测重算、失效令牌、换局和掉线。新增由真实场景进程、IAS15、Jolt 和 Godot 共同参与的端到端测试。
 - 在 1060 × 650、1280 × 760、1920 × 1080 下看实际窗口，检查中文、列表滚动、浮层、焦点和视野。地球百船、跨尺度飞行、轨迹比较、连续滑动与窗口重算、天球定向、姿态回放、Pro 终端与近距操作各跑至少 60 秒，记录帧间隔 P50/P95、选择反馈、物理步耗时、预览延迟和内存。首轮目标为硬件渲染 1280 × 760 下 P95 帧间隔 ≤ 33 ms、选中反馈 ≤ 100 ms、1× 仿真不持续积压。记录实际适配器，软件渲染、无头结果分列。旧回放不能替代百船实机验收。
 - 每批代码改动按[构建与测试](build-test.md)从 Windows 源根执行下列完整门禁。缺失、跳过 Playwright、真实 Jolt TCP 或原生机动验收均不通过。包括 REBOUND/Rail 预览与实况一致性、修订、燃料、崩溃隔离和 100 次循环。额外确认本批 Godot 用例实际执行。涉及编排时再验证 `start -NoBrowser`、Ctrl+C 和连续两次 `stop`。
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 **本轮边界**　这份计划以轨道、姿态和通用操作为先，保留百船自由模拟和可选对接。前几个版本沿用线框与三棱台舰体。首版交付目标包括同刻预览、交会 / 飞掠 / 碰撞三种边界预设、机动窗口、可由外部进程调用的 CLI 和 JSONL。规避入口先预留条件，开放前须完成全程净距校验。暂缓实际 AI 模型接入、写实模型、场景编辑器、跨局存档、多人、完整刚体关节及 Web 多段机动编辑器移植。

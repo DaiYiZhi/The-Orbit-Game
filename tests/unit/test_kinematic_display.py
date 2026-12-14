@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.gateway.server import LiveServer, _Client
-from cde2.gateway.feed import StreamCommandChannel, _read_jsonl_socket
-from cde2.gateway.state_wire import legacy_kinematics
-from cde2.runtime.delivery import TCPSink
-from cde2.runtime.state_frame import KinematicFrame, encode
-from cde2.runtime.trajectory import TrajectorySchedule
+from the_orbit_game.gateway.server import LiveServer, _Client
+from the_orbit_game.gateway.feed import StreamCommandChannel, _read_jsonl_socket
+from the_orbit_game.gateway.state_wire import legacy_kinematics
+from the_orbit_game.runtime.delivery import TCPSink
+from the_orbit_game.runtime.state_frame import KinematicFrame, encode
+from the_orbit_game.runtime.trajectory import TrajectorySchedule
 
 
 def test_display_uses_catalog_order_and_preserves_absolute_precision():
@@ -49,7 +49,7 @@ def test_high_warp_control_uses_wall_clock_window():
 
 def test_exact_output_serializes_current_rebound_rows_in_catalog_order():
     import rebound
-    from cde2.streams.rebound import write_current_snapshot
+    from the_orbit_game.streams.rebound import write_current_snapshot
     sim = rebound.Simulation()
     sim.add(m=1.)
     sim.add(x=1e10+.125, vy=-3.)

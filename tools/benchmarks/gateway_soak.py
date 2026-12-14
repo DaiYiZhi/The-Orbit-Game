@@ -34,11 +34,11 @@ def main():
     args = parser.parse_args()
     if args.frames < 1 or args.window < 1 or args.dt <= 0:
         parser.error('frames, window and dt must be positive')
-    os.environ['CDE2_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
-    from cde2.gateway.__main__ import _broadcast_with_grouping
-    from cde2.gateway.feed import dispatch_packet
-    from cde2.gateway.server import LiveServer
-    from cde2.streams.rails import RailTable, create_packet, future_trails_packet, parse_args, snapshot_packet
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
+    from the_orbit_game.gateway.__main__ import _broadcast_with_grouping
+    from the_orbit_game.gateway.feed import dispatch_packet
+    from the_orbit_game.gateway.server import LiveServer
+    from the_orbit_game.streams.rails import RailTable, create_packet, future_trails_packet, parse_args, snapshot_packet
     stream_args = parse_args(['--input', str(args.rail), '--future-horizon', '86400',
                               '--future-samples', '720', '--future-max-points', '24000'])
     table = RailTable(args.rail)

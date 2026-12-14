@@ -27,13 +27,13 @@
 
 | 位置 | 当前行为 | 本轮处理 |
 | --- | --- | --- |
-| [preview.py](../src/cde2/maneuvers/preview.py)、[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) | 输出时刻逐个传给 `advance`；`cde2_fc_batch` 内仍逐点精确积分 | 把事件推进、接受步记录、输出重采样分开 |
+| [preview.py](../src/the_orbit_game/maneuvers/preview.py)、[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) | 输出时刻逐个传给 `advance`；`cde2_fc_batch` 内仍逐点精确积分 | 把事件推进、接受步记录、输出重采样分开 |
 | `cde2_fc_advance`、[rebound.c](../third_party/rebound/src/rebound.c) | Rail/有限燃烧推进先复制完整仿真；REBOUND copy 经二进制保存/恢复，批次内重复执行 | 保留完整回滚能力，把检查点放到有界事务入口 |
-| [rail.h](../src/native/jolt_consumer/flight_core/rail.h)、[rails.py](../src/cde2/streams/rails.py) | 位置和速度分别线性插值，位置导数通常不等于输出速度 | 对比验证三次 Hermite，版本化插值语义 |
+| [rail.h](../src/native/jolt_consumer/flight_core/rail.h)、[rails.py](../src/the_orbit_game/streams/rails.py) | 位置和速度分别线性插值，位置导数通常不等于输出速度 | 对比验证三次 Hermite，版本化插值语义 |
 | `rails.py`、[integrator_ias15.c](../third_party/rebound/src/integrator_ias15.c) | 多个 Rail 动态体共用一个 simulation；IAS15 使用整个 simulation 的共同步长 | 按真实物理依赖分组，各组独立 IAS15 |
-| `preview.py`、[service.py](../src/cde2/maneuvers/service.py) | 快照身份、IPC、缓存涉及重复编码/复制；进度反复复制并发送完整轨迹前缀 | 明确缓冲区所有权，改为有界增量进度 |
-| `rails.py`、[rebound.py](../src/cde2/streams/rebound.py) 的 TCP sink | `sendall()` 在调用方同步执行，慢接收端可能阻塞推进 | 单写者有界发送，展示数据合并，可靠消息保序 |
-| [future.py](../src/cde2/maneuvers/future.py)、前端轨迹消费 | 输出预算仍可能按实体顺序分配；显示更新可能重新处理整段轨迹 | 显示实体优先级、版本化轨迹与按需重采样 |
+| `preview.py`、[service.py](../src/the_orbit_game/maneuvers/service.py) | 快照身份、IPC、缓存涉及重复编码/复制；进度反复复制并发送完整轨迹前缀 | 明确缓冲区所有权，改为有界增量进度 |
+| `rails.py`、[rebound.py](../src/the_orbit_game/streams/rebound.py) 的 TCP sink | `sendall()` 在调用方同步执行，慢接收端可能阻塞推进 | 单写者有界发送，展示数据合并，可靠消息保序 |
+| [future.py](../src/the_orbit_game/maneuvers/future.py)、前端轨迹消费 | 输出预算仍可能按实体顺序分配；显示更新可能重新处理整段轨迹 | 显示实体优先级、版本化轨迹与按需重采样 |
 
 这些是代码路径和待验证的性能假设，不是已经测出的耗时占比。特别是 Rail 线性位置在 knot 处连续，但其导数不连续；不能直接描述成“引力值跳变”，也不能预先断言换插值一定提速。精确输出会截短最后一步，但现有 REBOUND 会恢复 `last_full_dt`，并非永久锁死小步长。
 
@@ -245,9 +245,9 @@ IAS15 继续使用现有精度策略；不能通过放宽 epsilon、少算物理
 代码、测试或运行配置修改后，按 [AGENTS.md](../AGENTS.md) 从 Windows 源码根执行完整门禁：
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 项目 Python/Node/CMake/测试均通过受管理 WSL 运行；保持构建期间源码稳定，不编辑 shadow 或不可变安装。直接 benchmark 只用于诊断，不能替代完整门禁。发送线程/worker 生命周期或编排变更还要验证 `start -NoBrowser`、`Ctrl+C` 与幂等 `stop`。

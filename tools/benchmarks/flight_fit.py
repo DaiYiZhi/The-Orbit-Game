@@ -45,11 +45,11 @@ def measure(app, scratch, edits):
     # Load production modules from the installation and only fixtures from the runner.
     sys.path.insert(1, str(Path(__file__).resolve().parents[2]))
     import numpy as np
-    from cde2.game.flight_planner import FlightPlanner
-    from cde2.game.flight_world import FlightWorld
-    from cde2.maneuvers import burn_fit
-    from cde2.maneuvers.model import parse_plan
-    from cde2.maneuvers.preview import FrozenSnapshot, PredictionCache, restore
+    from the_orbit_game.game.flight_planner import FlightPlanner
+    from the_orbit_game.game.flight_world import FlightWorld
+    from the_orbit_game.maneuvers import burn_fit
+    from the_orbit_game.maneuvers.model import parse_plan
+    from the_orbit_game.maneuvers.preview import FrozenSnapshot, PredictionCache, restore
     from tests.integration.test_flight_burn_fit import BODY, draft, review
     from tests.integration.test_flight_fit_projection import _request
 
@@ -109,7 +109,7 @@ def measure(app, scratch, edits):
 def compare(args):
     roots = {"A": args.baseline, "B": args.installation}
     protected = [*roots.values(), Path(__file__).resolve().parents[2]]
-    if source := os.environ.get("CDE2_SOURCE_ROOT"):
+    if source := os.environ.get("THE_ORBIT_GAME_SOURCE_ROOT"):
         protected.append(directory(source))
     if any(args.output.is_relative_to(p) for p in protected):
         raise ValueError("Choose an external report directory")
@@ -121,7 +121,7 @@ def compare(args):
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
                PYTHONHASHSEED="7", PYTHONDONTWRITEBYTECODE="1")
     for label in "ABBA"*args.rounds:
-        with tempfile.TemporaryDirectory(prefix="cde2-fit-") as folder:
+        with tempfile.TemporaryDirectory(prefix="the-orbit-game-fit-") as folder:
             path = Path(folder)/"result.json"
             subprocess.run([sys.executable, "-c",
                 "import sys, json, pathlib, flight_fit as f; p=pathlib.Path(sys.argv[2]); "
@@ -146,7 +146,7 @@ def compare(args):
                 row[key] for run in runs if run["version"] == label for row in run["samples"][section])
                 for label in roots}
     with target.open("x", encoding="utf-8") as file:
-        json.dump(dict(schema="cde2.flight-fit.v1", medians=medians, mismatches=mismatches, runs=runs),
+        json.dump(dict(schema="the_orbit_game.flight-fit.v1", medians=medians, mismatches=mismatches, runs=runs),
                   file, indent=2, allow_nan=False)
     print(json.dumps(medians, indent=2), target, sep="\n")
     if mismatches:

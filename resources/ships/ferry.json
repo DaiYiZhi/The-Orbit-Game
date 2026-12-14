@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.ship-type.v2",
+  "schema": "the_orbit_game.ship-type.v2",
   "id": "ferry",
   "name": "渡舟 · 单舱",
   "tags": ["transport"],

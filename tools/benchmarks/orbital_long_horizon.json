@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.long-horizon-preflight-profile.v1",
+  "schema": "the_orbit_game.long-horizon-preflight-profile.v1",
   "frozen": "2026-10-28",
   "scope": "Analytic display characterization and read-only production input preflight; no runtime performance or adoption claim",
   "horizons_s": [3600, 86400, 2592000, 7776000],

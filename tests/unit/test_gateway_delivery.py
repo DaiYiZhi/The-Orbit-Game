@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 from aiohttp import ClientSession, WSMsgType, web
 import pytest
 
-from cde2.gateway import server as server_module
-from cde2.gateway.server import LiveServer
-from cde2.gateway.__main__ import _broadcast_with_grouping
-from cde2.gateway.feed import _read_jsonl_socket
-from cde2.runtime.future_wire import binary_envelope, encode_future_trails_packet
+from the_orbit_game.gateway import server as server_module
+from the_orbit_game.gateway.server import LiveServer
+from the_orbit_game.gateway.__main__ import _broadcast_with_grouping
+from the_orbit_game.gateway.feed import _read_jsonl_socket
+from the_orbit_game.runtime.future_wire import binary_envelope, encode_future_trails_packet
 
 
 @asynccontextmanager
@@ -70,8 +70,8 @@ def test_paused_visual_edits_survive_browser_reconnect_with_existing_forecast():
 
 
 def test_live_fp64_state_negotiates_per_socket_and_recovers_full_metadata():
-    from cde2.runtime.orbital import ORBIT_KEYS
-    from cde2.gateway.state_wire import FIELDS, STATE_FORMAT
+    from the_orbit_game.runtime.orbital import ORBIT_KEYS
+    from the_orbit_game.gateway.state_wire import FIELDS, STATE_FORMAT
 
     async def run():
         async with gateway() as (server, session, url):
@@ -90,7 +90,7 @@ def test_live_fp64_state_negotiates_per_socket_and_recovers_full_metadata():
                     {k: v for k, v in row.items() if k not in FIELDS and k != "orbit"}]
                 wire = await modern.receive_bytes()
                 magic, revision, count, length, offset = struct.unpack_from("<8sIIII", wire)
-                assert (magic, revision, count) == (b"CDE2POS1", layout["revision"], 1)
+                assert (magic, revision, count) == (b"TOG_POS1", layout["revision"], 1)
                 assert json.loads(wire[24:24+length]) == {k: v for k, v in state.items() if k != "bodies"}
                 assert len(wire) == offset + 29*8
                 assert struct.unpack_from("<d", wire, offset)[0] == row["x"]
@@ -124,7 +124,7 @@ def test_live_fp64_state_negotiates_per_socket_and_recovers_full_metadata():
 
 
 def test_sparse_status_mixed_clients_late_join_and_disconnect():
-    from cde2.maneuvers.state_stream import STATE_PROTOCOL
+    from the_orbit_game.maneuvers.state_stream import STATE_PROTOCOL
 
     async def run():
         async with gateway() as (server, session, url):
@@ -191,7 +191,7 @@ def test_binary_future_crosses_real_tcp_grouping_and_websocket_before_following_
 
 @pytest.mark.parametrize('mode,window', [('display', 60), ('display', 0), ('reliable', 60), (None, 60)])
 def test_tcp_backlog_only_replaces_opted_in_telemetry_between_barriers(mode, window, monkeypatch):
-    from cde2.gateway import feed
+    from the_orbit_game.gateway import feed
 
     # Hold the drain deadline fixed so this checks the wire order, independent of CPU load.
     monkeypatch.setattr(feed, '_DISPLAY_DRAIN_SECONDS', window)

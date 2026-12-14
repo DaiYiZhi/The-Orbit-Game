@@ -86,7 +86,7 @@ bool arm_at(const double* port,double seconds,double* position) noexcept {
 }
 }
 
-int cde2_fc_ship_sweep(const FCShipMount* items,size_t count,double epoch,double start,double end,
+int the_orbit_game_fc_ship_sweep(const FCShipMount* items,size_t count,double epoch,double start,double end,
                        double* rows,size_t capacity) {
     if (!items || !rows || count>65536 || count>capacity/7 || !(end>=start) ||
         !std::isfinite(epoch+start) || !std::isfinite(epoch+end)) return 1;
@@ -100,7 +100,7 @@ int cde2_fc_ship_sweep(const FCShipMount* items,size_t count,double epoch,double
     return 0;
 }
 
-int cde2_fc_ship_edges(const FCShipMount* items,size_t count,double epoch,double start,double end,
+int the_orbit_game_fc_ship_edges(const FCShipMount* items,size_t count,double epoch,double start,double end,
                        double* out,size_t capacity,size_t* written) {
     if (!items || !written || (capacity && !out) || count>65536 || !std::isfinite(epoch) || !std::isfinite(start) ||
         !std::isfinite(end) || end<start) return 1;
@@ -169,11 +169,11 @@ int cde2_fc_ship_edges(const FCShipMount* items,size_t count,double epoch,double
     return size>capacity ? 12 : 0;
 }
 
-int cde2_fc_sweep_candidates(const double* states,size_t epochs,size_t bodies,
+int the_orbit_game_fc_sweep_candidates(const double* states,size_t epochs,size_t bodies,
         const double* extents,const uint32_t* owners,uint8_t* mask,size_t capacity) try {
     if (!states || !extents || !owners || !mask || !bodies || bodies>65536 ||
         epochs<2 || epochs>262144/bodies || capacity<(epochs-1)*bodies) return 1;
-    using namespace cde2_encounter;
+    using namespace the_orbit_game_encounter;
     std::vector<SpherePath> boxes(bodies);
     const size_t stride=6*bodies;
     for (size_t i=0;i<bodies;++i) {
@@ -227,7 +227,7 @@ int cde2_fc_sweep_candidates(const double* states,size_t epochs,size_t bodies,
     return 1;
 }
 
-int cde2_fc_sweep_batch(const double* states,size_t epochs,size_t bodies,
+int the_orbit_game_fc_sweep_batch(const double* states,size_t epochs,size_t bodies,
         const int32_t* indices,const double* radii,size_t count,const double* ports,size_t port_count,
         const double* offsets,const int32_t* slots,size_t shapes,const int32_t* chords,
         const double* times,size_t frames,double* output,size_t capacity) {
@@ -268,7 +268,7 @@ int cde2_fc_sweep_batch(const double* states,size_t epochs,size_t bodies,
     return 0;
 }
 
-int cde2_fc_sweep_rows(const double* before,const double* after,size_t bodies,size_t stride,
+int the_orbit_game_fc_sweep_rows(const double* before,const double* after,size_t bodies,size_t stride,
         const int32_t* indices,const double* radii,size_t count,const double* ports,size_t port_count,
         double start,double end,double* out,size_t capacity) {
     if (!before || !after || !indices || !radii || !out || !bodies || count>65536 || count>capacity/7 ||
@@ -302,7 +302,7 @@ int cde2_fc_sweep_rows(const double* before,const double* after,size_t bodies,si
     return 0;
 }
 
-int cde2_fc_port_state(const double* delta,const double* own,const double* target,
+int the_orbit_game_fc_port_state(const double* delta,const double* own,const double* target,
                        double speed,double* out,size_t capacity) {
     if (!delta || !own || !target || !out || capacity<14 || !std::isfinite(speed) || !(speed>0) ||
         !finite_row(own,10) || !finite_row(target,10) || !finite_row(delta,6)) return 1;

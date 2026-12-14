@@ -142,11 +142,11 @@ def validate_interval(reference,dt,profile,report):
 
 
 def generate(reference,path,dt,duration,*,linear=False):
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     if not math.isfinite(dt) or dt <= 0 or not math.isfinite(duration) or duration <= 0:
         raise ValueError('Rail duration and interval must be finite and positive')
     header=copy.deepcopy(reference.header)
-    header.update(schema='cde2.trajectory_rails.v1' if linear else 'cde2.trajectory_rails.v2',
+    header.update(schema='the_orbit_game.trajectory_rails.v1' if linear else 'the_orbit_game.trajectory_rails.v2',
         version=1 if linear else 2,interpolation='linear-v1' if linear else 'hermite-v1',
         t_start_seconds=0.,t_end_seconds=duration,duration_seconds=duration,
         sample_dt_seconds=dt,frame_count=math.ceil(duration/dt)+1)
@@ -161,7 +161,7 @@ def generate(reference,path,dt,duration,*,linear=False):
     part=path.with_suffix('.part')
     path.parent.mkdir(parents=True,exist_ok=True)
     with part.open('xb') as out:
-        out.write(b'CDE2TRK1' if linear else b'CDE2TRK2'); out.write(struct.pack('<I',len(encoded))); out.write(encoded)
+        out.write(b'TOG_TRK1' if linear else b'TOG_TRK2'); out.write(struct.pack('<I',len(encoded))); out.write(encoded)
         for start in range(0,header['frame_count'],4096):
             times=np.minimum(np.arange(start,min(start+4096,header['frame_count']))*dt,duration)
             states=np.stack([reference.km(b,times) for b in header['bodies']],axis=1)*100000
@@ -206,10 +206,10 @@ def spacecraft_budget_passed(position,velocity,budget):
 
 def spacecraft(reference,dt,directory,profile,raw_directory):
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.native import NativeContext,NativeSampler
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeContext,NativeSampler
+    from the_orbit_game.streams.rail_table import RailTable
     parameters=[spacecraft_parameters(spec,profile) for spec in profile['spacecraft']]
     if not parameters:
         raise ValueError('spacecraft validation requires at least one case')
@@ -293,10 +293,10 @@ def main():
         parser.error('Use a new managed temp/reports report')
     installation=p1.verify_installation(args.installation)
     sys.path.insert(0,str(args.installation/'python'))
-    os.environ['CDE2_FLIGHT_CORE']=str(args.installation/'python/cde2/maneuvers/libcde2_flight_core.so')
-    os.environ['CDE2_FLIGHT_BACKEND']='native'
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE']=str(args.installation/'python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so')
+    os.environ['THE_ORBIT_GAME_FLIGHT_BACKEND']='native'
     import spiceypy as spice
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     table=RailTable(args.rail); header=table.header; descriptor=table.descriptor.to_dict(); table.close()
     profile=json.loads(args.profile.read_text())
     if header['body_count']!=28 or header['epoch']!=profile['spice']['epoch']:
@@ -322,7 +322,7 @@ def main():
             text=path.read_text()
             if 'KPL/LSK' not in text or 'DELTET' not in text: raise ValueError('Invalid LSK '+name)
         spice.furnsh(str(path)); provenance.append({**entry,'spk_objects':objects})
-    report={'schema':'cde2.orbital-p4-spice.v2','profile_sha256':p1.digest(args.profile),'profile':profile,
+    report={'schema':'the_orbit_game.orbital-p4-spice.v2','profile_sha256':p1.digest(args.profile),'profile':profile,
         'installation':installation,'adopted_rail':descriptor,'kernels':provenance,
         'kernel_manifest_sha256':p1.digest(manifest_path),'spice_version':spice.tkvrsn('TOOLKIT'),
         'machine':platform.platform(),'subset':bool(args.interval),'intervals':[],'selected_interval_s':None}

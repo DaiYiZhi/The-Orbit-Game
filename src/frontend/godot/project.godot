@@ -1,7 +1,7 @@
 config_version=5
 
 [application]
-config/name="轨道模拟器 · CDE2"
+config/name="The Orbit Game"
 run/main_scene="res://flight/main.tscn"
 run/max_fps=60
 

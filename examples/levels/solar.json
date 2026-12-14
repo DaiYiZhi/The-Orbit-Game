@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight-level.v1",
+  "schema": "the_orbit_game.flight-level.v1",
   "id": "solar",
   "title": "太阳系 · 自由模拟",
   "summary": "地球近圆轨道，含一组相邻的 A1 航天器",

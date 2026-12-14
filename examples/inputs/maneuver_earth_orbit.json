@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.physical-scene.v1",
+  "schema": "the_orbit_game.physical-scene.v1",
   "frame": "Earth-centered demonstration inertial",
   "units": { "position": "m", "velocity": "m/s", "mass": "kg", "time": "s" },
   "G": 6.6743e-11,

@@ -10,15 +10,15 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game import flight_world
-from cde2.game.flight_observation import Sample
-from cde2.game.flight_session import FlightSession
-from cde2.game.flight_window import impulse, sample_pair_preview
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.native import NativeSampler
-from cde2.maneuvers.preview import FrozenSnapshot, rail_identity, restore
-from cde2.runtime.state_frame import KinematicFrame
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.game import flight_world
+from the_orbit_game.game.flight_observation import Sample
+from the_orbit_game.game.flight_session import FlightSession
+from the_orbit_game.game.flight_window import impulse, sample_pair_preview
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.native import NativeSampler
+from the_orbit_game.maneuvers.preview import FrozenSnapshot, rail_identity, restore
+from the_orbit_game.runtime.state_frame import KinematicFrame
+from the_orbit_game.streams.rail_table import RailTable
 
 
 A, B = "SC-01", "SC-02"
@@ -40,7 +40,7 @@ def arrival(tmp_path, monkeypatch):
     data = json.dumps(header).encode()
     knots = np.array([[4.5e12, 0., 0., 0., v, 0.] for v in (-5400., 5400.)], dtype="<f8")
     path = tmp_path/"arrival.trk"
-    path.write_bytes(b"CDE2TRK2"+struct.pack("<I", len(data))+data+knots.tobytes())
+    path.write_bytes(b"TOG_TRK2"+struct.pack("<I", len(data))+data+knots.tobytes())
     with closing(RailTable(path)) as table:
         scene.update(coverage_s=end, count=2, sha256=table.descriptor.to_dict()["sha256"])
     monkeypatch.setattr(flight_world, "scene_index", lambda: [scene])
@@ -75,7 +75,7 @@ def _preview(session, header):
     return dict(type="command", command="maneuver.preview", request_id="approach",
                 stream_instance_id=w.session_id, body_id=A, target_body_id=B, reference_body_id=NEPTUNE,
                 effective_time_s=math.nextafter(w.time_s, -math.inf), horizon_s=600., samples=121,
-                plan=dict(schema="cde2.maneuver-plan.v1", id="trim", revision=1, body_id=A,
+                plan=dict(schema="the_orbit_game.maneuver-plan.v1", id="trim", revision=1, body_id=A,
                           scene_frame=w.axes, segments=[]),
                 port_mm_s=w.proximity(A, B)["suggested_mm_s"], **_basis(header))
 
@@ -101,7 +101,7 @@ def test_delayed_target_is_bound_to_scheduling_frame(arrival, kind):
                    direction=dict(mode="target", point_m=point))
     if kind == "burn":
         segment.update(duration_s=2., thrust_curve=[dict(t_s=t, thrust_n=100.) for t in (0., 2.)])
-    w.flight.schedule(parse_plan(dict(schema="cde2.maneuver-plan.v1", id="target", body_id=A,
+    w.flight.schedule(parse_plan(dict(schema="the_orbit_game.maneuver-plan.v1", id="target", body_id=A,
                                       scene_frame=w.axes, segments=[segment])), start)
     original, table = restore(w.service.snapshot())
     with closing(table):
@@ -226,7 +226,7 @@ def test_rebase_waits_for_thrust_and_preserves_next_impulse(arrival):
                      thrust_curve=[dict(t_s=t, thrust_n=100.) for t in (0., .1)],
                      direction=dict(mode="vector", vector=[0., 0., 1.])),
                 impulse("later", .2, [0., 0., .01], 1200.)]
-    plan = parse_plan(dict(schema="cde2.maneuver-plan.v1", id="move", revision=1, body_id=A,
+    plan = parse_plan(dict(schema="the_orbit_game.maneuver-plan.v1", id="move", revision=1, body_id=A,
                            scene_frame=w.axes, segments=segments))
     w.flight.schedule(plan, T)
     initial = w.flight.crafts[A].fuel_mass_kg

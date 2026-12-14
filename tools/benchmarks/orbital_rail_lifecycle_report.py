@@ -168,7 +168,7 @@ def analyze(report_path, registration_path):
                            "cancel_commands": len(cancels),
                            "cancel_active_job": sum(e["request"].get("prediction_request_id") == e["pending"] for e in cancels),
                            "cancel_delivery": sum(e["request"].get("prediction_request_id") == e["delivery"] for e in cancels)})
-    return {"schema": "cde2.rail-lifecycle-analysis.v1", "report": str(report_path),
+    return {"schema": "the_orbit_game.rail-lifecycle-analysis.v1", "report": str(report_path),
             "registration": str(registration_path), "registration_sha256": hashlib.sha256(registration_path.read_bytes()).hexdigest(),
             "paired_requests": paired, "equal_projected_paths": path_equal, "failures": failures,
             "frozen_gate_passed": not failures, "comparisons": comparisons, "run_checks": run_checks,

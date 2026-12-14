@@ -65,8 +65,8 @@ Python 兼容和实验分组保留原路径。完整分支按精确身份命中�
 
 ### 实际落地的依赖与所有权
 
-[reuse.py](../src/cde2/maneuvers/reuse.py)定义物理分支身份、不可变元数据和封存
-窗口集合；[preview.py](../src/cde2/maneuvers/preview.py)在恢复求解器之前查询完成
+[reuse.py](../src/the_orbit_game/maneuvers/reuse.py)定义物理分支身份、不可变元数据和封存
+窗口集合；[preview.py](../src/the_orbit_game/maneuvers/preview.py)在恢复求解器之前查询完成
 分支。身份包含完整快照标识、规范化计划、revision、有效/局部/结束时刻、
 purpose、required bodies、替换标志及数值策略/后端。purpose 决定物理窗口
 长度，因此也必须参与身份。已有 `FrozenSnapshot` 承担大快照封存；每次查询
@@ -76,7 +76,7 @@ purpose、required bodies、替换标志及数值策略/后端。purpose 决定�
 `trajectory_retain/read/free`：接受步多项式用只读共享所有权保留，另存事件后
 精确端点和 Rail 映射所有权。读取使用原有多项式求值器，结果暂存后一次发布；
 失败不能部分覆盖调用方输出。Python 的
-[SealedTrajectory](../src/cde2/maneuvers/native.py)不持有 Simulation/FlightDynamics。
+[SealedTrajectory](../src/the_orbit_game/maneuvers/native.py)不持有 Simulation/FlightDynamics。
 Native 的新共享所有权在事务提交前分配，保持既有失败回滚边界。
 
 完整分支命中返回重新采样的调用方独立结果；元数据由只读序列化快照恢复，
@@ -184,7 +184,7 @@ bodies、策略失效，以及 Rail 替换、预算、驱逐、部分结果、�
 
 ### 浏览器可见行为
 
-[相机 A/B/A 测试](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-h1.spec.ts)验证原轨迹未改变、视角 B
+[相机 A/B/A 测试](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/orbital-h1.spec.ts)验证原轨迹未改变、视角 B
 投影改变、返回 A 复用原投影对象；三点夹具耗时 0.400 ms，仅作功能观测。
 复用的是已经存在的投影缓存，不把它算作新增加速。
 

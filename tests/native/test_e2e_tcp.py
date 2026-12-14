@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from cde2.runtime.paths import runtime_paths
-from cde2.streams.binary import build_snapshot_frame
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.streams.binary import build_snapshot_frame
 
 PATHS = runtime_paths()
 TEMP = PATHS.state_root / "tests" / "native"
@@ -31,7 +31,7 @@ MAGIC_END           = 0x4A4F4C45
 
 
 def consumer_path() -> Path:
-    env_path = os.environ.get("CDE2_JOLT_CONSUMER")
+    env_path = os.environ.get("THE_ORBIT_GAME_JOLT_CONSUMER")
     if env_path:
         return Path(env_path)
     for candidate in FALLBACK_CONSUMERS:
@@ -72,7 +72,7 @@ def collision_begin_events(stdout: str) -> list[dict]:
             continue
         if (
             isinstance(packet, dict)
-            and packet.get("schema") == "cde2.jolt.collision_begin.v1"
+            and packet.get("schema") == "the_orbit_game.jolt.collision_begin.v1"
             and packet.get("type") == "collision_begin"
         ):
             events.append(packet)
@@ -407,7 +407,7 @@ def check_jolt_contact(origin: float, snapshot_format: str) -> None:
 
 
 def test_streamer_to_consumer() -> None:
-    """运行 ``cde2.streams.binary`` 将数据发送到 JoltConsumer。"""
+    """运行 ``the_orbit_game.streams.binary`` 将数据发送到 JoltConsumer。"""
     print()
     print("=" * 50)
     print("test_streamer_to_consumer")
@@ -427,7 +427,7 @@ def test_streamer_to_consumer() -> None:
 
     # 2. 运行 streamer (TCP 模式)
     streamer_proc = subprocess.run(
-        [PYTHON, "-m", "cde2.streams.binary", "--mode", "tcp", "--host", "127.0.0.1",
+        [PYTHON, "-m", "the_orbit_game.streams.binary", "--mode", "tcp", "--host", "127.0.0.1",
          "--port", str(port), "--t-end", "1.0", "--dt-out", "0.5"],
         capture_output=True,
         text=True,

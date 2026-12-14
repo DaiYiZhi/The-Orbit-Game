@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from cde2.runtime import source_revision as source_revision_module
-from cde2.runtime.source_revision import (
+from the_orbit_game.runtime import source_revision as source_revision_module
+from the_orbit_game.runtime.source_revision import (
     RUNTIME_ROOT_ENV,
     SOURCE_ROOT_ENV,
     SOURCE_REVISION_ENV,

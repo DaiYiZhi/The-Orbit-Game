@@ -1,27 +1,28 @@
-# AGENTS.md — cde2_web
+# AGENTS.md — The Orbit Game
 
-CDE2 contains a Godot flight UI, a Vue/TypeScript launcher, Python simulation/runtime tooling,
-and a native Jolt consumer. Keep first-party Python in `src/cde2/`, frontend
+The Orbit Game contains a Godot flight UI, a Vue/TypeScript launcher, Python simulation/runtime tooling,
+and a native Jolt consumer. Keep first-party Python in `src/the_orbit_game/`, frontend
 code in `src/frontend/`, native integration in `src/native/jolt_consumer/`,
 tests in `tests/`, and tooling in `tools/`.
 
 ## Source and execution authority
 
 On this workstation, the only writable source/Git root is
-`D:\Code\cde2_web`. Before development, verify in Windows PowerShell that the
+`D:\Code\cde2_web`, also accessible as `D:\Code\The Orbit Game` through a
+directory junction. Before development, verify in Windows PowerShell that the
 current directory and `git rev-parse --show-toplevel` resolve to that checkout.
 Preserve unrelated worktree changes.
 
 Windows owns source editing, Git, browser launch, and the root runner. WSL owns
 Linux Python/Node/CMake/Ninja, dependency installation, builds, tests, and runtime
-processes. Use `cde2.ps1` from the Windows source root. Do not run project
+processes. Use `the-orbit-game.ps1` from the Windows source root. Do not run project
 Python, pip, npm/npx, CMake, native binaries, or tests with Windows development
 runtimes, or use the WSL shadow or `/mnt/...` view as an interactive checkout.
 Never use Linux Git; managed read-only Windows `git.exe` interop is permitted.
 Old WSL/OneDrive checkouts are rollback copies.
 
 Public tooling must discover machine locations or honor documented parameters
-and `CDE2_*` overrides. Support Windows paths with spaces and Unicode; do not
+and `THE_ORBIT_GAME_*` overrides. The Windows root runner accepts the previous `CDE2_*` public options as fallbacks. Support Windows paths with spaces and Unicode; do not
 encode this workstation's clone, distro, user, home, or Conda path as a default.
 
 ## Complete the requested work
@@ -63,18 +64,17 @@ their old commands and machine paths are not operating instructions.
 
 ## Validation and public commands
 
-The public entry is `.\cde2.ps1` with `doctor/build/test/start/stop/package`;
-`version` is the read-only identity query. Compatibility wrappers may only
-forward with a deprecation warning for the migration cycle. Do not add a second
-bootstrap path, top-level `setup/install`, or `build -UpdateStatic`.
+The only root PowerShell entry is `.\the-orbit-game.ps1`. It supports
+`doctor/build/test/start/stop/package` and the read-only `version` query.
+Do not add a second bootstrap path, top-level `setup/install`, or `build -UpdateStatic`.
 
 For code, test, dependency, or build/runtime configuration changes, complete the
 documented gate from Windows:
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 `test` needs a current matching build; it does not rebuild. `test -Quick` is
@@ -116,8 +116,8 @@ tamper detection. Source/state must not contain each other; install/data/temp
 roots stay outside source. Never edit shadow files, immutable installations,
 or manifests, or copy artifacts between clones or back into source.
 
-The Windows install root defaults to the source sibling `cde2_runtime`;
-`-InstallRoot` overrides it. Durable data defaults to `<InstallRoot>/data`
+The Windows install root defaults to the source sibling `The Orbit Game Runtime`;
+a pre-existing `cde2_runtime` with data or a selection is reused if the new root is absent. `-InstallRoot` overrides it. Durable data defaults to `<InstallRoot>/data`
 (`-DataRoot`), disposable cache to `<InstallRoot>/temp` (`-TempRoot`).
 Operator state uses `operator/config-v4.wsl.json` under installed runtime state;
 v1/v2/v3 are preserved read-only migration inputs.
@@ -184,6 +184,6 @@ A Gitless source release can run the other public commands, but cannot package.
 Exclude machine state, secrets, environments, raw kernels, caches, and generated
 artifacts from source releases.
 
-GMAT is not a CDE2 dependency. Preserve legacy installations, workers,
+GMAT is not a dependency of The Orbit Game. Preserve legacy installations, workers,
 credentials, runtime state, and rollback checkouts; do not delete or reactivate
 them automatically. Unreal-specific code belongs in `cde2_unreal`.

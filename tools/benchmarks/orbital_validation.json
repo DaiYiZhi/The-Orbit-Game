@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.orbital-validation-profile.v1",
+  "schema": "the_orbit_game.orbital-validation-profile.v1",
   "frozen": "2026-12-13",
   "policy": {
     "production": "vendored IAS15, unchanged epsilon and default linear-v1 Rail",

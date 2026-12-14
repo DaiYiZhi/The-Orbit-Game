@@ -42,8 +42,8 @@ func open(id: String, scene: Dictionary, shared_port: int) -> String:
 			source = Source.SHARED
 			feed.url = "ws://127.0.0.1:%d/ws"%shared_port
 		"rail":
-			var port := OS.get_environment("CDE2_FLIGHT_PORT").to_int()
-			if port<1 or port>65535 or OS.get_environment("CDE2_FLIGHT_KEY").is_empty():
+			var port := OS.get_environment("THE_ORBIT_GAME_FLIGHT_PORT").to_int()
+			if port<1 or port>65535 or OS.get_environment("THE_ORBIT_GAME_FLIGHT_KEY").is_empty():
 				return "需要从启动页启动本机场景"
 			source = Source.LOCAL
 			feed.scene = id
@@ -74,7 +74,7 @@ func poll() -> bool:
 
 
 func discover(parent: Node) -> int:
-	var operator_port := OS.get_environment("CDE2_OPERATOR_PORT").to_int()
+	var operator_port := OS.get_environment("THE_ORBIT_GAME_OPERATOR_PORT").to_int()
 	if operator_port<1 or operator_port>65535:
 		return 0
 	discovering = true

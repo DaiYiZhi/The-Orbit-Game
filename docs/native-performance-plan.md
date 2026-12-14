@@ -229,7 +229,7 @@ Rail 正式预览的积分阶段中位数约 334.8 ms，外部引力回调约 32
 
 已新增独立的共享库目标 `cde2_flight_core`，按现有原生目录约定将代码放在
 `src/native/jolt_consumer/flight_core/`。该目标与 JoltConsumer 分开编译、链接，
-数值核心不依赖 Jolt 的碰撞实现。Python 适配器放在 `src/cde2/maneuvers/`，
+数值核心不依赖 Jolt 的碰撞实现。Python 适配器放在 `src/the_orbit_game/maneuvers/`，
 原生/集成测试放在 `tests/native/`、`tests/integration/`，性能工具放在 `tools/benchmarks/`。
 这些位置现已有实现和测试；下面保留各阶段设计要求，实际采用/未采用部分以上面的实施记录为准。
 
@@ -340,7 +340,7 @@ C++ 为首选，原因是现有 C/C++ 工具链、REBOUND C 结构与回调、�
 3. 显式处理 C/Fortran 的行列存储次序、索引和数组 stride；禁止隐式临时拷贝进入力评估循环。
    context/scratch 由调用方持有，避免可变 `SAVE` 全局状态和并发串扰。
 4. 锁定 Fortran 编译器及运行库，纳入 managed WSL 工具链、共享库依赖验证和 immutable payload。
-   CMake 的 Fortran 目标继续由同一个 `cde2.ps1 build` 驱动，不新增 bootstrap 路径。
+   CMake 的 Fortran 目标继续由同一个 `the-orbit-game.ps1 build` 驱动，不新增 bootstrap 路径。
 5. 通过相同的数值/性能验收后只选定一套生产数值实现；另一套作为有界诊断参考，
    不在运行失败时自动切换引擎或重放已执行机动。
 
@@ -384,9 +384,9 @@ M0 固定比较场景和统计方法，再据此评审切换。建议初始目�
 - 每个可运行实现阶段均须执行 Windows 公共门禁：
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 涉及预测进程/运行时编排的阶段另外验证 `start -NoBrowser`、`Ctrl+C` 和幂等 `stop`。

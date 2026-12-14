@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.flight-level.v1",
+  "schema": "the_orbit_game.flight-level.v1",
   "id": "tutorial",
   "title": "月球轨道 · 近距操作练习",
   "summary": "月轨双船，支持天球定向、接口相机与毫米步进",

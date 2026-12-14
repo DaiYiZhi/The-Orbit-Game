@@ -8,9 +8,9 @@ import subprocess
 import numpy as np
 import pytest
 
-from cde2.game import godot_binary
-from cde2.game.flight_window import boundary, lambert, periapsis_altitude, sample_preview, scan_rows
-from cde2.game.flight_review import closest
+from the_orbit_game.game import godot_binary
+from the_orbit_game.game.flight_window import boundary, lambert, periapsis_altitude, sample_preview, scan_rows
+from the_orbit_game.game.flight_review import closest
 
 
 def test_endpoint_conditions_are_independent():
@@ -68,7 +68,7 @@ def test_periapsis_is_relative_to_the_surface_for_all_conics():
 
 @pytest.mark.parametrize("terminal", [None, [0., 0., 0.]])
 def test_native_lambert_row_matches_reference(terminal):
-    from cde2.game.flight_window import estimate, estimate_row
+    from the_orbit_game.game.flight_window import estimate, estimate_row
     initial = np.array([7.e6, 0., 0., 0., 7546., 0.])
     final = np.array([1.e6, 8.e6, 2000., -6850., 10., 0.])
     physical = dict(mu=3.986004418e14, radius=30.)
@@ -98,7 +98,7 @@ def test_impulse_sides_and_continuous_closest_approach():
 
 def test_godot_flight_planner(tmp_path):
     binary = godot_binary()
-    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
+    assert binary, "Godot 4.6 is required in WSL (or set THE_ORBIT_GAME_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))

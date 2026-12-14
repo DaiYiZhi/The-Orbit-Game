@@ -5,9 +5,9 @@ import math
 import numpy as np
 import pytest
 
-from cde2.maneuvers.model import parse_plan, G0
-from cde2.maneuvers.native import NativeSampler, SealedTrajectory
-from cde2.maneuvers.preview import calculate, restore
+from the_orbit_game.maneuvers.model import parse_plan, G0
+from the_orbit_game.maneuvers.native import NativeSampler, SealedTrajectory
+from the_orbit_game.maneuvers.preview import calculate, restore
 from tests.native.test_orbital_p5 import scene
 from tests.unit.test_native_maneuvers import definition
 

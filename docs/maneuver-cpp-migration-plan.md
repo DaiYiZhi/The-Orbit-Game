@@ -16,18 +16,18 @@
 
 | 入口 | 已有原生能力 | Python 仍然承担的工作 |
 |---|---|---|
-| Web REBOUND / Rail | vendored REBOUND 的 IAS15 在 C 中积分。[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) 的 `forces`、`detailed_forces`、`cde2_fc_kick`、`Transaction` 和轨迹 API 负责外力、冲量、完整检查点与采样。[plan.h](../src/native/jolt_consumer/flight_core/plan.h) 已编译关键帧、方向、燃料积分和事件表 | [接入](../src/cde2/streams/native_maneuvers.py) → [ManeuverService](../src/cde2/maneuvers/service.py) → [FlightDynamics](../src/cde2/maneuvers/dynamics.py) → [ctypes 适配](../src/cde2/maneuvers/native.py)。Python 决定推进边界、哪一版生效、何时扣油、哪些事件已执行，维护历史与快照 |
-| 交互、确认、参考查询、后台 future | 已有连续 Float64 数组、已接受步插值、批量精确停步、只读轨迹句柄 | [preview.py](../src/cde2/maneuvers/preview.py) 组装隔离作业、恢复、推进、采样和分块。[future.py](../src/cde2/maneuvers/future.py) 另有预测进程。[reuse.py](../src/cde2/maneuvers/reuse.py) 有前缀之外的整段轨迹复用。正式 reference 走精确停步，不能改成展示插值 |
-| Godot 本机 Flight 和旧交会模式 | 本机 [FlightWorld](../src/cde2/game/flight_world.py) 59–75 强制 native Rail、`single-v1`，已有原点平移、双船差分和 Jolt。旧 [world.py](https://github.com/DaiYiZhi/cde2_web/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/game/world.py) 也接入 IAS15 机动服务 | 新 [FlightPlanner](../src/cde2/game/flight_planner.py) 分玩家与 CLI 服务，承担选窗、复核和确认。[FlightWorld._window](../src/cde2/game/flight_world.py) 控制接触回滚。共享 Dashboard 走原流，月轨练习独立 |
-| Operator 独立的 `sim_core` | [orbit_plan.h](../src/native/sim_core/src/orbit_plan.h) 复用 `PlanGeometry`，已有按实体并行推进、批量预测和私有暂存。[streamer](../src/cde2/streams/sim_core_streamer.py) 69–100 在 Rail 模式选择 DOP853，默认星座为 DOPRI54 | [SimCoreSession](../src/cde2/sim_core/session.py) 负责计划、回执、参考轨迹和节点投影。正式预览和 future 在 streamer 循环同步调用，单个实体的原生预览也写确认记录 |
+| Web REBOUND / Rail | vendored REBOUND 的 IAS15 在 C 中积分。[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) 的 `forces`、`detailed_forces`、`cde2_fc_kick`、`Transaction` 和轨迹 API 负责外力、冲量、完整检查点与采样。[plan.h](../src/native/jolt_consumer/flight_core/plan.h) 已编译关键帧、方向、燃料积分和事件表 | [接入](../src/the_orbit_game/streams/native_maneuvers.py) → [ManeuverService](../src/the_orbit_game/maneuvers/service.py) → [FlightDynamics](../src/the_orbit_game/maneuvers/dynamics.py) → [ctypes 适配](../src/the_orbit_game/maneuvers/native.py)。Python 决定推进边界、哪一版生效、何时扣油、哪些事件已执行，维护历史与快照 |
+| 交互、确认、参考查询、后台 future | 已有连续 Float64 数组、已接受步插值、批量精确停步、只读轨迹句柄 | [preview.py](../src/the_orbit_game/maneuvers/preview.py) 组装隔离作业、恢复、推进、采样和分块。[future.py](../src/the_orbit_game/maneuvers/future.py) 另有预测进程。[reuse.py](../src/the_orbit_game/maneuvers/reuse.py) 有前缀之外的整段轨迹复用。正式 reference 走精确停步，不能改成展示插值 |
+| Godot 本机 Flight 和旧交会模式 | 本机 [FlightWorld](../src/the_orbit_game/game/flight_world.py) 59–75 强制 native Rail、`single-v1`，已有原点平移、双船差分和 Jolt。旧 [world.py](https://github.com/DaiYiZhi/The-Orbit-Game/blob/7b277fcb562d6752e0ca9a4992ec1c7c482bcb25/src/cde2/game/world.py) 也接入 IAS15 机动服务 | 新 [FlightPlanner](../src/the_orbit_game/game/flight_planner.py) 分玩家与 CLI 服务，承担选窗、复核和确认。[FlightWorld._window](../src/the_orbit_game/game/flight_world.py) 控制接触回滚。共享 Dashboard 走原流，月轨练习独立 |
+| Operator 独立的 `sim_core` | [orbit_plan.h](../src/native/sim_core/src/orbit_plan.h) 复用 `PlanGeometry`，已有按实体并行推进、批量预测和私有暂存。[streamer](../src/the_orbit_game/streams/sim_core_streamer.py) 69–100 在 Rail 模式选择 DOP853，默认星座为 DOPRI54 | [SimCoreSession](../src/the_orbit_game/sim_core/session.py) 负责计划、回执、参考轨迹和节点投影。正式预览和 future 在 streamer 循环同步调用，单个实体的原生预览也写确认记录 |
 
-**复用边界。** 两条后端共用 [plan_buffers.py](../src/cde2/maneuvers/plan_buffers.py)，可继续共用计划结构、调度设计和测试向量。直接把 IAS15 机动改派给 `sim_core` 会改变算法与行为。[其编译器](../src/cde2/sim_core/maneuver_compiler.py) 27–43 只把引力场实体解析成轨道参考，[燃料预算](../src/native/sim_core/src/orbit_plan.cpp) 152–174 按发动机推力上限截断曲线。IAS15 支持动态参考体，按给定推力曲线积分。两个后端分别做回归，保留各自数值标识。
+**复用边界。** 两条后端共用 [plan_buffers.py](../src/the_orbit_game/maneuvers/plan_buffers.py)，可继续共用计划结构、调度设计和测试向量。直接把 IAS15 机动改派给 `sim_core` 会改变算法与行为。[其编译器](../src/the_orbit_game/sim_core/maneuver_compiler.py) 27–43 只把引力场实体解析成轨道参考，[燃料预算](../src/native/sim_core/src/orbit_plan.cpp) 152–174 按发动机推力上限截断曲线。IAS15 支持动态参考体，按给定推力曲线积分。两个后端分别做回归，保留各自数值标识。
 
 **工作树中需要一起保留的变化**
 
-- 已修改的六个机动模块为 `dynamics / native / groups / preview / future / service`。对应的 [原点变换](../src/native/jolt_consumer/flight_core/inertial_frame.h)、[差分双船](../src/native/jolt_consumer/flight_core/relative_pair.h)、[Rail 细化](../src/cde2/streams/rail_future_sampling.py)、[滚动窗口](../src/cde2/streams/rail_window.py) 在审查时尚未跟踪。仅按 HEAD 或只看 `git diff` 会漏掉依赖。
-- 同时检查 [Rail streamer](../src/cde2/streams/rails.py)、[REBOUND streamer](../src/cde2/streams/rebound.py)、[future 编码](../src/cde2/runtime/future_wire.py)、[Dashboard 窗口重组](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/rail_window.py)、[浏览器 Worker](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) 及 `sim_core` 的 Rail、动态建船和自适应预报修改。轨迹交付与物理推进是两项独立成本。
-- 未跟踪的 [本机命令](../src/cde2/game/flight_commands.py)、[会话](../src/cde2/game/flight_session.py)、[选窗](../src/cde2/game/flight_window.py)、[接触复核](../src/cde2/game/flight_review.py)、[关卡](../examples/levels/README.md)、[压力基准](../src/cde2/game/flight_benchmark.py) 和配套测试都是迁移约束。关卡解析、练习参数校验、界面绘制留在原层。
+- 已修改的六个机动模块为 `dynamics / native / groups / preview / future / service`。对应的 [原点变换](../src/native/jolt_consumer/flight_core/inertial_frame.h)、[差分双船](../src/native/jolt_consumer/flight_core/relative_pair.h)、[Rail 细化](../src/the_orbit_game/streams/rail_future_sampling.py)、[滚动窗口](../src/the_orbit_game/streams/rail_window.py) 在审查时尚未跟踪。仅按 HEAD 或只看 `git diff` 会漏掉依赖。
+- 同时检查 [Rail streamer](../src/the_orbit_game/streams/rails.py)、[REBOUND streamer](../src/the_orbit_game/streams/rebound.py)、[future 编码](../src/the_orbit_game/runtime/future_wire.py)、[Dashboard 窗口重组](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/cde2/dashboard/rail_window.py)、[浏览器 Worker](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts) 及 `sim_core` 的 Rail、动态建船和自适应预报修改。轨迹交付与物理推进是两项独立成本。
+- 未跟踪的 [本机命令](../src/the_orbit_game/game/flight_commands.py)、[会话](../src/the_orbit_game/game/flight_session.py)、[选窗](../src/the_orbit_game/game/flight_window.py)、[接触复核](../src/the_orbit_game/game/flight_review.py)、[关卡](../examples/levels/README.md)、[压力基准](../src/the_orbit_game/game/flight_benchmark.py) 和配套测试都是迁移约束。关卡解析、练习参数校验、界面绘制留在原层。
 
 ## 2. 优先处理的性能问题
 
@@ -35,25 +35,25 @@
 
 ### A. 一次 Rail 预报最多从头计算七遍
 
-[preview.py](../src/cde2/maneuvers/preview.py) 的 `_rolling_future` 672–700 和 `_child` 753–765 都可能先算一遍，再做六轮网格细化。两条路径互斥。每轮把原快照重新传入 `calculate`，343–346 的轨迹分支缓存只接收 `maneuver.preview`。即使 C++ 单步很快，这里仍可能为新增展示点重复恢复、积分和处理事件。实际轮数受曲率、点数与参考体影响。有活动或预约计划时，[future.py](../src/cde2/maneuvers/future.py) 90–130 禁用滚动窗口，普通二进制预报仍可能细化。
+[preview.py](../src/the_orbit_game/maneuvers/preview.py) 的 `_rolling_future` 672–700 和 `_child` 753–765 都可能先算一遍，再做六轮网格细化。两条路径互斥。每轮把原快照重新传入 `calculate`，343–346 的轨迹分支缓存只接收 `maneuver.preview`。即使 C++ 单步很快，这里仍可能为新增展示点重复恢复、积分和处理事件。实际轮数受曲率、点数与参考体影响。有活动或预约计划时，[future.py](../src/the_orbit_game/maneuvers/future.py) 90–130 禁用滚动窗口，普通二进制预报仍可能细化。
 
 **先做的改动**是保留一次推进得到的已接受轨迹，细化只查询新增时刻。复用 `cde2_fc_trajectory_retain/read`，保存事件左右极限和右端状态，按全局预算做稳定排序。超出缓存时按窗口释放或从最近的完整检查点重算缺失区间，报告重算次数与范围。不可把整月所有粒子的轨迹无限留在内存，也不可从稀疏显示点反推物理状态。
 
 ### B. 一个物理边界仍触发多轮 Python 遍历和跨语言调用
 
-[dynamics.py](../src/cde2/maneuvers/dynamics.py) 289–353、400–423、489–524 在推进前后调用 `_due`，`_next_boundary` 扫描执行表和替换表。每个有效计划可分别调用 `due / remaining / active / next_boundary`。[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) 630–640 的 `cde2_fc_plan_due` 每次扫描全部段，把过去的脉冲再次传回 Python 按 `applied` 去重。每船 128 段时，历史脉冲也持续占用边界处理时间。默认原生力回调本身已经脱离 Python。
+[dynamics.py](../src/the_orbit_game/maneuvers/dynamics.py) 289–353、400–423、489–524 在推进前后调用 `_due`，`_next_boundary` 扫描执行表和替换表。每个有效计划可分别调用 `due / remaining / active / next_boundary`。[flight_core.cpp](../src/native/jolt_consumer/flight_core/flight_core.cpp) 630–640 的 `cde2_fc_plan_due` 每次扫描全部段，把过去的脉冲再次传回 Python 按 `applied` 去重。每船 128 段时，历史脉冲也持续占用边界处理时间。默认原生力回调本身已经脱离 Python。
 
 **迁移目标**是每份计划持有事件游标，会话只维护各计划的下一事件、待切换版本与当前燃烧集合。无事件滑行不遍历已结束的执行记录。一次 ABI 调用处理一个受限物理窗口，返回批量结果。另给预测进程提供可跨多个窗口的有界调用，保留取消检查点。
 
 ### C. 只看几艘船的请求也会构造全船状态
 
-[dynamics.py](../src/cde2/maneuvers/dynamics.py) 517–523 每个事件先对所有飞船分别构建左右两份字典。[preview.py](../src/cde2/maneuvers/preview.py) 449–485、548–561 才针对部分舰队请求裁列，部分进度包还会深拷贝累计事件与节点，重新生成终态和各船计划。[delivery.py](../src/cde2/maneuvers/delivery.py) 83–115 按轨迹行切块，其他元数据可随每块重复传输。[service.py](../src/cde2/maneuvers/service.py) 87–115 对携带全量 `state` 的状态和确认回复只估算固定开销与签名，32 MiB 缓存计费未覆盖这些嵌套对象。
+[dynamics.py](../src/the_orbit_game/maneuvers/dynamics.py) 517–523 每个事件先对所有飞船分别构建左右两份字典。[preview.py](../src/the_orbit_game/maneuvers/preview.py) 449–485、548–561 才针对部分舰队请求裁列，部分进度包还会深拷贝累计事件与节点，重新生成终态和各船计划。[delivery.py](../src/the_orbit_game/maneuvers/delivery.py) 83–115 按轨迹行切块，其他元数据可随每块重复传输。[service.py](../src/the_orbit_game/maneuvers/service.py) 87–115 对携带全量 `state` 的状态和确认回复只估算固定开销与签名，32 MiB 缓存计费未覆盖这些嵌套对象。
 
-**迁移目标**是分开物理参与者、复核参与者、交付列。普通投影按需收集，事件用列式缓冲区和变更索引表示，最终状态与计划元数据只传一次。保留 [状态增量协议](../src/cde2/maneuvers/state_stream.py) 和老客户端重放。Flight 正式预览须先覆盖全部参与者，经过保守剔除与 Jolt 复核才可裁减输出，未订阅船仍能阻止确认。
+**迁移目标**是分开物理参与者、复核参与者、交付列。普通投影按需收集，事件用列式缓冲区和变更索引表示，最终状态与计划元数据只传一次。保留 [状态增量协议](../src/the_orbit_game/maneuvers/state_stream.py) 和老客户端重放。Flight 正式预览须先覆盖全部参与者，经过保守剔除与 Jolt 复核才可裁减输出，未订阅船仍能阻止确认。
 
 ### D. 超过 256 个独立分量会合回一组
 
-[groups.py](../src/cde2/maneuvers/groups.py) 19–85 默认 `single-v1`。即使显式打开实验分组，257 个独立分量也会走 `(ids,)`，1024 艘互相独立的船只剩一组可调度。分组最多 4096 粒子，主进程 1–4 个计算线程，预测子进程固定 1 个。差分双船不允许启用当前分组。不能把 2000 船 Flight 现状描述为已使用分组并行。
+[groups.py](../src/the_orbit_game/maneuvers/groups.py) 19–85 默认 `single-v1`。即使显式打开实验分组，257 个独立分量也会走 `(ids,)`，1024 艘互相独立的船只剩一组可调度。分组最多 4096 粒子，主进程 1–4 个计算线程，预测子进程固定 1 个。差分双船不允许启用当前分组。不能把 2000 船 Flight 现状描述为已使用分组并行。
 
 `GroupSession._synchronize` 209–257 对每组遍历每个燃烧项，又线性反查全船索引。G 组、B 个燃烧项、N 艘船，最坏查找量为 O(G×B×N)。成功后 279–285 还逐粒子回写九个字段。[groups.h](../src/native/jolt_consumer/flight_core/groups.h) 先串行保存各组检查点，随后才让固定线程池按组号分工。
 
@@ -61,9 +61,9 @@
 
 ### E. Flight 的实时回滚、复核与选窗各有独立成本
 
-- [FlightWorld._window](../src/cde2/game/flight_world.py) 463–528 先保存整份仿真、账本和历史，再调用原生 [Transaction::save](../src/native/jolt_consumer/flight_core/flight_core.cpp) 702–725、802–826。外层用于 Jolt 首触回放和错误恢复，内层用于数值失败，两次快照之间还有 `_due`。合并存储前先证明两个回滚位置都能精确恢复。
-- [FlightPlanner.poll](../src/cde2/game/flight_planner.py) 312–344 每轮重扫最多 2048 个节点，逐一在 deque 里查重，饱和时近似二次复杂度。改为已提交事件序号和消费游标。玩家与 CLI 的复核共用单线程执行器，`reviews` 没有显式数量及内存上限。对已失效作业尽早取消，结果返回前再次校验代号。
-- `FlightPlanner._row` 154–177 在会话循环中执行每行 Lambert 扫描。传播已有独立进程。可将最多 21×21 个格点分块移交 C++，按行列顺序返回。Jolt 查询仍受[同一连接的锁](../src/cde2/game/contacts.py)约束，优先合批候选，保留首触和同刻船体接触优先规则。
+- [FlightWorld._window](../src/the_orbit_game/game/flight_world.py) 463–528 先保存整份仿真、账本和历史，再调用原生 [Transaction::save](../src/native/jolt_consumer/flight_core/flight_core.cpp) 702–725、802–826。外层用于 Jolt 首触回放和错误恢复，内层用于数值失败，两次快照之间还有 `_due`。合并存储前先证明两个回滚位置都能精确恢复。
+- [FlightPlanner.poll](../src/the_orbit_game/game/flight_planner.py) 312–344 每轮重扫最多 2048 个节点，逐一在 deque 里查重，饱和时近似二次复杂度。改为已提交事件序号和消费游标。玩家与 CLI 的复核共用单线程执行器，`reviews` 没有显式数量及内存上限。对已失效作业尽早取消，结果返回前再次校验代号。
+- `FlightPlanner._row` 154–177 在会话循环中执行每行 Lambert 扫描。传播已有独立进程。可将最多 21×21 个格点分块移交 C++，按行列顺序返回。Jolt 查询仍受[同一连接的锁](../src/the_orbit_game/game/contacts.py)约束，优先合批候选，保留首触和同刻船体接触优先规则。
 
 ## 3. 迁移前需要固定的行为
 
@@ -71,12 +71,12 @@
 
 | 优先级 | 触发方式与证据 | 回归预期 |
 |---|---|---|
-| 高 | [model.py](../src/cde2/maneuvers/model.py) 267–272 接受省略 revision 并默认 1。[service.py](../src/cde2/maneuvers/service.py) 263–292 只规范化 worker 请求，402–409 在正式预览成功后对原命令直接索引 `revision`，可在 `poll` 抛出 `KeyError` | 正式预览省略 revision，返回 1 并可确认、重放。执行和复核读同一份规范化计划，保留原命令签名做幂等检查 |
-| 高 | [邮箱](../src/cde2/maneuvers/preview.py) 836–846 收到完整结果可用它覆盖未发增量。[服务](../src/cde2/maneuvers/service.py) 387–433 在发完剩余块前已清 `pending`、登记 token 和缓存成功，185–214 的取消只匹配在算或等待的请求 | 构造完整结果仍有超过 4 块待发，首轮后取消、查询、切上下文。未终结时不暴露可用 token，取消后只有一个失败终结且无迟到块。现有 [P2 测试](../tests/unit/test_orbital_p2.py) 283–322 模拟的是 `progress=True` |
-| 高 | 两船同秒脉冲，A 用 B 作 VNB 参考。[默认事件循环](../src/cde2/maneuvers/dynamics.py) 289–327 按字典顺序，分组时按 ID 排序。[kick](../src/native/jolt_consumer/flight_core/flight_core.cpp) 665–684 即读方向并原地改速度。B 先执行可能改变 A 的方向 | 用非共线速度、逆序排程、互相引用验证。建议同批跨船参考读统一的脉冲前状态，先算方向再写入，保留单船段内次序。该约定可能改变旧结果，须以单独的行为修复记录和版本化用例明确后再采用 |
-| 高 | [快照](../src/cde2/maneuvers/dynamics.py) 463–487 与 [restore](../src/cde2/maneuvers/preview.py) 218–266 未恢复单组 `_forces`。中途燃烧恢复后第一次 `_due` 可因空集合变为活动集合重置 IAS15。相反，同 ID 的新版本改推力，343 行仅比较段 ID 又可能漏掉力变化 | 比较连续推进、燃烧中途恢复、同 ID 换曲线和冲量后恢复。保存有效力签名、dt、积分器工作区、映射及已执行位，区分重新绑定与真实受力变化。检查步序、终态、燃料和节点，数值差异尚未实测 |
-| 高 | [原点切换](../src/cde2/game/flight_world.py) 125–146 仅在当前有推力时延后。滑行中已确认的未来 `target` 仍可能跨原点，[方向计算](../src/native/jolt_consumer/flight_core/plan.h) 62–65 直接取 `point - position` | 固定目标点绑定计划惯性系，按查询时刻转换平移和速度。验证换原点后的延迟脉冲、有限燃烧与未换原点的物理方向一致，覆盖差分双船和旧帧只读轨迹 |
-| 中 | [SimCoreSession](../src/cde2/sim_core/session.py) 495–509、546–597、628–632 校验实体版本，但没有 IAS15 的同计划 ID 与 revision 加一检查。原生 [preview_plan](../src/native/sim_core/src/world.cpp) 382–418 在外层验证观察参考与预算前已换 token | 先成功预览 A，再让 B 因未知观察参考失败，检查两层 A 凭证一致。分开验证错 ID、跳版、无活动计划的 update，实体版本与计划版本分别处理 |
+| 高 | [model.py](../src/the_orbit_game/maneuvers/model.py) 267–272 接受省略 revision 并默认 1。[service.py](../src/the_orbit_game/maneuvers/service.py) 263–292 只规范化 worker 请求，402–409 在正式预览成功后对原命令直接索引 `revision`，可在 `poll` 抛出 `KeyError` | 正式预览省略 revision，返回 1 并可确认、重放。执行和复核读同一份规范化计划，保留原命令签名做幂等检查 |
+| 高 | [邮箱](../src/the_orbit_game/maneuvers/preview.py) 836–846 收到完整结果可用它覆盖未发增量。[服务](../src/the_orbit_game/maneuvers/service.py) 387–433 在发完剩余块前已清 `pending`、登记 token 和缓存成功，185–214 的取消只匹配在算或等待的请求 | 构造完整结果仍有超过 4 块待发，首轮后取消、查询、切上下文。未终结时不暴露可用 token，取消后只有一个失败终结且无迟到块。现有 [P2 测试](../tests/unit/test_orbital_p2.py) 283–322 模拟的是 `progress=True` |
+| 高 | 两船同秒脉冲，A 用 B 作 VNB 参考。[默认事件循环](../src/the_orbit_game/maneuvers/dynamics.py) 289–327 按字典顺序，分组时按 ID 排序。[kick](../src/native/jolt_consumer/flight_core/flight_core.cpp) 665–684 即读方向并原地改速度。B 先执行可能改变 A 的方向 | 用非共线速度、逆序排程、互相引用验证。建议同批跨船参考读统一的脉冲前状态，先算方向再写入，保留单船段内次序。该约定可能改变旧结果，须以单独的行为修复记录和版本化用例明确后再采用 |
+| 高 | [快照](../src/the_orbit_game/maneuvers/dynamics.py) 463–487 与 [restore](../src/the_orbit_game/maneuvers/preview.py) 218–266 未恢复单组 `_forces`。中途燃烧恢复后第一次 `_due` 可因空集合变为活动集合重置 IAS15。相反，同 ID 的新版本改推力，343 行仅比较段 ID 又可能漏掉力变化 | 比较连续推进、燃烧中途恢复、同 ID 换曲线和冲量后恢复。保存有效力签名、dt、积分器工作区、映射及已执行位，区分重新绑定与真实受力变化。检查步序、终态、燃料和节点，数值差异尚未实测 |
+| 高 | [原点切换](../src/the_orbit_game/game/flight_world.py) 125–146 仅在当前有推力时延后。滑行中已确认的未来 `target` 仍可能跨原点，[方向计算](../src/native/jolt_consumer/flight_core/plan.h) 62–65 直接取 `point - position` | 固定目标点绑定计划惯性系，按查询时刻转换平移和速度。验证换原点后的延迟脉冲、有限燃烧与未换原点的物理方向一致，覆盖差分双船和旧帧只读轨迹 |
+| 中 | [SimCoreSession](../src/the_orbit_game/sim_core/session.py) 495–509、546–597、628–632 校验实体版本，但没有 IAS15 的同计划 ID 与 revision 加一检查。原生 [preview_plan](../src/native/sim_core/src/world.cpp) 382–418 在外层验证观察参考与预算前已换 token | 先成功预览 A，再让 B 因未知观察参考失败，检查两层 A 凭证一致。分开验证错 ID、跳版、无活动计划的 update，实体版本与计划版本分别处理 |
 
 ## 4. 目标架构与数据所有权
 
@@ -93,9 +93,9 @@
 
 1. **建立会话并提交命令。** `attach / rebind / schedule / revise / abort` 接收定长记录和连续数组。稳定 ID 映射到带代号的槽位，计划和段 ID 不随粒子重排变化。C++ 自持不可变计划数据，记录当前及唯一待生效版本、剩余燃料、已执行脉冲与已观察节点。正常 UI 请求仍须通过服务审核 token。热路径不回调 Python。
 2. **推进到已接受边界。** `advance_window(target, projection, budget)` 取最早事件、物理窗口终点和资源边界。以历元加偏移的双精度绝对时刻比较，拒绝不可区分的时刻。燃烧含起点、不含终点，关机结清后再处理同刻脉冲。预约替换继承旧计划左侧余额，已执行脉冲不能撤销。IAS15 试探和拒步只读燃料。失败区分数值回滚、单船失败及重试，保持原错误码。
-3. **有条件提交。** 普通 Web 的 [publish_trajectory](../src/cde2/runtime/trajectory.py) 与 [Rail 接触采样](../src/cde2/streams/rail_contacts.py) 仍逐个消费封存窗口。Flight 本机用 `stage / accept / rollback` 保留 Jolt 查询前的暂存窗口，按已接受步、Rail 节点、机动和姿态边界拆分。首次接触时回退再推进到命中时刻，仅发布一次。失败不得泄漏临时扣油、节点或序号。保持天体沿星历运行，天体之间不生成接触。
+3. **有条件提交。** 普通 Web 的 [publish_trajectory](../src/the_orbit_game/runtime/trajectory.py) 与 [Rail 接触采样](../src/the_orbit_game/streams/rail_contacts.py) 仍逐个消费封存窗口。Flight 本机用 `stage / accept / rollback` 保留 Jolt 查询前的暂存窗口，按已接受步、Rail 节点、机动和姿态边界拆分。首次接触时回退再推进到命中时刻，仅发布一次。失败不得泄漏临时扣油、节点或序号。保持天体沿星历运行，天体之间不生成接触。
 4. **读结果与恢复。** `snapshot / restore / read_events / sample_into / release` 采用版本、结构大小、容量、实际写入行数和错误码。跨进程只传自包含字节或带生命周期的只读块，禁传指针。快照包括完整 IAS15 内部状态、执行游标与力签名、时间单位、粒子映射、分组、Rail 身份、原点、相对对、刚体偏移与各 revision。恢复重绑回调。相同暂停帧可共享基础快照，任何物理依赖变化须使复用失效，不能仅凭 `context_revision` 判定两份实况相同。
-5. **交付与取消。** 内部用 `request_id + snapshot_id + worker generation` 标识作业，覆盖等待、计算、复核、交付、终结。取消、超时或上下文变化只允许一次失败终结。服务在完整结果校验及适用复核结束后，随成功终结发布可确认 token 和成功回执。客户端仍须核对整代块序与覆盖，再由用户显式确认。保留 150 ms 协作预算、30 s 进程超时、262144 点和现有字节上限。旧式重放按需物化。若改变线上元数据或编码，先协商新版本，同时更新 [前端组装](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/predictionDelivery.ts)、[编辑器](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts)、Godot 对应消费者、[运行协议](runtime-protocol.md) 与两端测试。
+5. **交付与取消。** 内部用 `request_id + snapshot_id + worker generation` 标识作业，覆盖等待、计算、复核、交付、终结。取消、超时或上下文变化只允许一次失败终结。服务在完整结果校验及适用复核结束后，随成功终结发布可确认 token 和成功回执。客户端仍须核对整代块序与覆盖，再由用户显式确认。保留 150 ms 协作预算、30 s 进程超时、262144 点和现有字节上限。旧式重放按需物化。若改变线上元数据或编码，先协商新版本，同时更新 [前端组装](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/domain/predictionDelivery.ts)、[编辑器](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/maneuvers.ts)、Godot 对应消费者、[运行协议](runtime-protocol.md) 与两端测试。
 
 ### 并行顺序与边界
 
@@ -146,18 +146,18 @@
 
 [历史 P6](orbital-mechanics-p6.md) 的 7 个 Rail 源、8192 点用例从服务请求到 worker 首次结果中位数为 20.560 ms，完整返回为 269.250 ms，均不含浏览器和外部网络。新的测量应保留这两个指标，再加客户端可见时间，避免用首块代替完成时间。
 
-- 以 [maneuver_preview.py](../tools/benchmarks/maneuver_preview.py)、[orbital_p5.py](../tools/benchmarks/orbital_p5.py) 和 [运行中交互诊断](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.py) 为起点。扩展 [Rail 近心点测试](../tests/integration/test_rails_future_hermite.py) 统计每轮推进次数，并验证 FT2、FT3、滚动窗口重同步和事件左右侧。
+- 以 [maneuver_preview.py](../tools/benchmarks/maneuver_preview.py)、[orbital_p5.py](../tools/benchmarks/orbital_p5.py) 和 [运行中交互诊断](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.py) 为起点。扩展 [Rail 近心点测试](../tests/integration/test_rails_future_hermite.py) 统计每轮推进次数，并验证 FT2、FT3、滚动窗口重同步和事件左右侧。
 - [flight_stress.py](../tools/benchmarks/flight_stress.py) 明确测无机动基线。另跑[配置驱动的 2000 船交会](../tests/integration/test_flight_benchmark.py)、[未选船阻止确认](../tests/integration/test_flight_stress_prediction.py)、[换原点](../tests/integration/test_flight_frames.py)、[差分精度](../tests/integration/test_flight_precision.py)和[独立 CLI 授权](../tests/integration/test_flight_console.py)。新增多船同时燃烧压力用例，区分总船数、活动计划数和可见船数。
-- [机动单测](../tests/unit/test_native_maneuvers.py)、[轨迹事务](../tests/native/test_orbital_p3.py)、[分组事务](../tests/native/test_orbital_p5.py)、[真实 TCP](../tests/integration/test_maneuver_runtime.py)、[浏览器机动](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts)、[分块交付](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/prediction-delivery.spec.ts)、[独立星座](../tests/sim_core/test_streamer.py) 分别验证。相同算法与分组检查 1/2/4 线程逐位一致及事件顺序。改变分组的结果按独立参考和原误差预算核验。地球一小时预览与实况偏差保持位置小于 0.1 m、速度小于 1e-4 m/s，已有更严格用例不降级。
+- [机动单测](../tests/unit/test_native_maneuvers.py)、[轨迹事务](../tests/native/test_orbital_p3.py)、[分组事务](../tests/native/test_orbital_p5.py)、[真实 TCP](../tests/integration/test_maneuver_runtime.py)、[浏览器机动](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/maneuver-runtime.spec.ts)、[分块交付](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/frontend/prediction-delivery.spec.ts)、[独立星座](../tests/sim_core/test_streamer.py) 分别验证。相同算法与分组检查 1/2/4 线程逐位一致及事件顺序。改变分组的结果按独立参考和原误差预算核验。地球一小时预览与实况偏差保持位置小于 0.1 m、速度小于 1e-4 m/s，已有更严格用例不降级。
 
 ### 每批代码变更的工程门禁
 
 按 [AGENTS.md](../AGENTS.md)、[构建与测试](build-test.md) 和 [机动验收合同](native-maneuvers.md) 执行。Windows 源根保持稳定，由根入口管理 WSL 同步、构建和测试。诊断脚本使用文档中的受管 WSL 路径，报告放在受管临时目录。
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 Playwright、真实 Jolt TCP、REBOUND/Rail 预览与实况一致、未来版本边界、燃料、预测崩溃隔离和 100 次预览/确认/执行循环均不可跳过。改动进程编排时另做 `start -NoBrowser`、真实 Ctrl+C 和幂等 `stop`。执行记录见[实施结果](maneuver-cpp-migration-results.md)。

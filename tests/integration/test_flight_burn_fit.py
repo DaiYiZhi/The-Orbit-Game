@@ -6,12 +6,12 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game.flight_attitude import axes
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_window import impulse, sample_preview
-from cde2.game.flight_world import FlightWorld, scene_index
-from cde2.maneuvers.burn_fit import burn_timing
-from cde2.maneuvers.model import G0, SCHEMA, parse_plan
+from the_orbit_game.game.flight_attitude import axes
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_window import impulse, sample_preview
+from the_orbit_game.game.flight_world import FlightWorld, scene_index
+from the_orbit_game.maneuvers.burn_fit import burn_timing
+from the_orbit_game.maneuvers.model import G0, SCHEMA, parse_plan
 
 
 BODY = "SC-03"

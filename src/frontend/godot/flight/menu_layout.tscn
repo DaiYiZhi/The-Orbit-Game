@@ -29,13 +29,13 @@ metadata/art = "logo"
 [node name="Brand" type="Label" parent="Home/Header"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 31
-text = "CDE²"
+text = "The Orbit Game"
 
 [node name="Subtitle" type="Label" parent="Home/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "   /   轨道模拟器    ORBITAL SIMULATOR"
+text = "轨道模拟器"
 clip_text = true
 metadata/ink = "muted"
 

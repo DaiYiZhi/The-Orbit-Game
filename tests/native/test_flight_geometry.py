@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game.flight_attitude import Attitude, axes, rotation
-from cde2.game.flight_geometry import SweepLayout, port_state
+from the_orbit_game.game.flight_attitude import Attitude, axes, rotation
+from the_orbit_game.game.flight_geometry import SweepLayout, port_state
 
 
 def _poses():

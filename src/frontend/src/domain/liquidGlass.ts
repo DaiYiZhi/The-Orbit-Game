@@ -301,7 +301,7 @@ function listen(active: boolean): void {
 function attach(target: HTMLElement, value: LiquidGlassOptions = {}): Glass {
   const options = { chrome: value.chrome ?? false, refraction: value.refraction ?? 1 };
   const filter = svg("filter", {
-    id: `cde-liquid-glass-${(nextId += 1)}`,
+    id: `tog-liquid-glass-${(nextId += 1)}`,
     filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB",
   });
   ensureDefs().append(filter);

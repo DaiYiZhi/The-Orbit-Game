@@ -5,7 +5,7 @@
 #include <cmath>
 #include <numeric>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 namespace {
 
 uint32_t interleave(uint32_t bits) noexcept {
@@ -232,4 +232,4 @@ bool SpatialTree::refit(ThreadPool& pool, bool new_topology) {
     return !escaped.load(std::memory_order_relaxed);
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.rail-accuracy-repair-profile.v1",
+  "schema": "the_orbit_game.rail-accuracy-repair-profile.v1",
   "frozen": "2026-10-15",
   "accuracy_profile": "orbital_p4.json",
   "accuracy_profile_sha256": "54c116a35f02eed92031a54f0ac6e88c0eb2fe17243d88a24e371a6fbb1c7d10",

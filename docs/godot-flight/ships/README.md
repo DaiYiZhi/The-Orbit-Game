@@ -32,7 +32,7 @@
 
 | 字段 | 约定 |
 |---|---|
-| `schema`、`id`、`name`、`tags` | `cde2.ship-type.v2`。安装时文件名为 `<id>.json`。`id` 稳定，`name` 可改，`tags` 可省略。标签用于检索和展示，物理能力由实际设备决定。 |
+| `schema`、`id`、`name`、`tags` | `the_orbit_game.ship-type.v2`。安装时文件名为 `<id>.json`。`id` 稳定，`name` 可改，`tags` 可省略。标签用于检索和展示，物理能力由实际设备决定。 |
 | `hull.dimensions_m` | 基准构型的船体外廓全长、全宽、全高。固定原点 O 取外廓包围盒中心，伸出的对接口单独给位置。 |
 | `hull.collision`、`hull.ports` | 显式给出碰撞代理及可选接口。接口键如 `bow` 区分同船位置，`standard` 如 `A1` 表示兼容规格。接触由 Jolt 裁定。 |
 | `visual` | 可选的模型资源路径、统一比例、旋转、偏移。无模型时按实际尺寸画占位外形。 |
@@ -42,7 +42,7 @@
 
 ### 坐标与模型
 
-沿用[现有姿态约定](../../../src/cde2/game/flight_attitude.py)。船头朝 −Z，船背朝 +Y，右舷朝 +X。三分量按 X、Y、Z 排列，分别对应绕轴俯仰、偏航、滚转。所有位置都相对固定的 O，以米计。**燃料消耗时，质心在这套坐标中移动，模型原点、舱位、发动机安装点和对接口的配置坐标保持不变。**
+沿用[现有姿态约定](../../../src/the_orbit_game/game/flight_attitude.py)。船头朝 −Z，船背朝 +Y，右舷朝 +X。三分量按 X、Y、Z 排列，分别对应绕轴俯仰、偏航、滚转。所有位置都相对固定的 O，以米计。**燃料消耗时，质心在这套坐标中移动，模型原点、舱位、发动机安装点和对接口的配置坐标保持不变。**
 
 | 沿船头至船尾排列 | 头端 | 干船质心 | 原点 O | 满油质心 | 单舱中心 | 尾端 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -159,10 +159,10 @@ E₃ 为三阶单位矩阵。舱离转轴的距离翻倍，同样质量贡献的
 
 ### 与当前实现的衔接
 
-1. **先保持旧船行为。** [关卡部署](../../../src/cde2/game/flight_levels.py)已有 `ship_type` 和按船号覆盖的 `ship_types`。现有扁平文件及旧 [catalog.json](../../../resources/ships/catalog.json) 继续走原格式。旧船只有半径或转速时，不推测长宽高、扭矩和惯量。旧的等效横向惯量已包含其燃料系数，不能直接当成逐舱自身惯量再加一次平行轴项。
-2. **再接入分舱状态和性能。** [性能查询](../../../src/cde2/game/flight_session.py)已有 `flight.performance` 和本船 `pilot_performance`。沿用按型号发送静态摘要、按需取单船动态读数的方式。建议新增 `com_body_m`、`inertia_body_kg_m2`（3×3 矩阵）、`max_angular_acceleration_rad_s2`（三轴）、`pitch_90_s`，不改变旧标量字段的含义。物理干质量和燃料质量与 REBOUND 试验粒子的引力质量保持独立。
+1. **先保持旧船行为。** [关卡部署](../../../src/the_orbit_game/game/flight_levels.py)已有 `ship_type` 和按船号覆盖的 `ship_types`。现有扁平文件及旧 [catalog.json](../../../resources/ships/catalog.json) 继续走原格式。旧船只有半径或转速时，不推测长宽高、扭矩和惯量。旧的等效横向惯量已包含其燃料系数，不能直接当成逐舱自身惯量再加一次平行轴项。
+2. **再接入分舱状态和性能。** [性能查询](../../../src/the_orbit_game/game/flight_session.py)已有 `flight.performance` 和本船 `pilot_performance`。沿用按型号发送静态摘要、按需取单船动态读数的方式。建议新增 `com_body_m`、`inertia_body_kg_m2`（3×3 矩阵）、`max_angular_acceleration_rad_s2`（三轴）、`pitch_90_s`，不改变旧标量字段的含义。物理干质量和燃料质量与 REBOUND 试验粒子的引力质量保持独立。
 3. **让预览与实飞使用同一份计算。** 快照冻结分舱余量和供油顺序，修订从确认边界的旧计划余额起算。总油量始终等于分舱之和。姿态与自动排程共用能力计算，保留 IAS15、隔离预览、显式确认和已执行历史。仅有总余量的历史帧不能凭空补出舱位。
-4. **统一几何参考点后再接入移动质心。** [近景绘制](../../../src/frontend/godot/flight/proximity.gd)目前按半径缩放通用模型，[接口与扫掠](../../../src/cde2/game/flight_geometry.py)使用固定臂长。建议 v2 轨道位置代表瞬时质心，模型、接口、碰撞代理及预览在同一时刻全部使用下式。切换前保持旧几何一致，避免只在画面上移动一遍。
+4. **统一几何参考点后再接入移动质心。** [近景绘制](../../../src/frontend/godot/flight/proximity.gd)目前按半径缩放通用模型，[接口与扫掠](../../../src/the_orbit_game/game/flight_geometry.py)使用固定臂长。建议 v2 轨道位置代表瞬时质心，模型、接口、碰撞代理及预览在同一时刻全部使用下式。切换前保持旧几何一致，避免只在画面上移动一遍。
 
 ```text
 r_world(p) = r_cm + R (p_body − c)

@@ -87,7 +87,7 @@ func layout_rail() -> void:
 
 
 func _ready() -> void:
-	get_window().title = "CDE²   /   轨道模拟器"
+	get_window().title = ProjectSettings.get_setting("application/config/name")
 	get_window().min_size = Vector2i(960,540)
 	get_window().size_changed.connect(func(): resize_canvas.call_deferred())
 	resized.connect(layout_rail)
@@ -97,7 +97,8 @@ func _ready() -> void:
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack.add_theme_constant_override("separation",5)
 	header = row(surface(stack,8),6)
-	var brand := button(header,"CDE²    菜单",in_game)
+	var brand := button(header,"主菜单",in_game)
+	brand.tooltip_text = get_window().title
 	brand.add_theme_font_size_override("font_size",16)
 	for item in [["sky","天球  2",CYAN],["dock","对接  3",CYAN],["engage","交战  4",AMBER]]:
 		var key: String = item[0]
@@ -288,7 +289,7 @@ func _ready() -> void:
 			pause_flight())
 	timeline.setup(self)
 	stack.hide()
-	print("CDE2 flight ready")
+	print("The Orbit Game flight ready")
 
 
 func return_menu() -> void:

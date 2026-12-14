@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.maneuver-plan.v1",
+  "schema": "the_orbit_game.maneuver-plan.v1",
   "id": "earth-transfer", "name": "Earth orbit demonstration", "revision": 1,
   "body_id": "ship", "scene_frame": "Earth-centered demonstration inertial",
   "segments": [

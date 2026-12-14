@@ -5,9 +5,9 @@ const frontendDir = fileURLToPath(new URL("./", import.meta.url));
 const frontendTestDir = fileURLToPath(new URL("../../tests/frontend/", import.meta.url));
 const reportDir = fileURLToPath(new URL("../../temp/test-output/playwright-report/", import.meta.url));
 const artifactDir = fileURLToPath(new URL("../../temp/test-output/playwright-artifacts/", import.meta.url));
-const testPort = Number(process.env.CDE2_PLAYWRIGHT_PORT || 15173);
+const testPort = Number(process.env.THE_ORBIT_GAME_PLAYWRIGHT_PORT || 15173);
 if (!Number.isInteger(testPort) || testPort < 1 || testPort > 65535) {
-  throw new Error("CDE2_PLAYWRIGHT_PORT must be an integer in the range 1..65535");
+  throw new Error("THE_ORBIT_GAME_PLAYWRIGHT_PORT must be an integer in the range 1..65535");
 }
 const testBaseUrl = `http://127.0.0.1:${testPort}`;
 const testReadyUrl = `${testBaseUrl}/static/operator.html`;

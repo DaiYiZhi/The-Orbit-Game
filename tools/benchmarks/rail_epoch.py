@@ -25,16 +25,16 @@ def synthetic_rail(path: Path, epoch: float, end: float) -> None:
               "bodies": [{"body_id": "earth", "mass_kg": 5.972168e24, "radius": 6371000}]}
     encoded = json.dumps(header).encode()
     with path.open('wb') as output:
-        output.write(b'CDE2TRK1' + struct.pack('<I', len(encoded)) + encoded)
+        output.write(b'TOG_TRK1' + struct.pack('<I', len(encoded)) + encoded)
         for i in range(count):
             output.write(struct.pack('<6d', 1.5e11, (i * dt - epoch) * 30000, 0, 0, 30000, 0))
 
 
 def measure(connection, spec, rail_path, steps, crafts, future):
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.service import ManeuverService
-    from cde2.streams.native_maneuvers import rail_snapshot
-    from cde2.streams.rails import RailTable, RailDrivenReboundRuntime, apply_add_body_command, parse_args
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.service import ManeuverService
+    from the_orbit_game.streams.native_maneuvers import rail_snapshot
+    from the_orbit_game.streams.rails import RailTable, RailDrivenReboundRuntime, apply_add_body_command, parse_args
     epoch, dt_out = spec
     try:
         with tempfile.TemporaryDirectory(prefix='rail-epoch-') as scratch:
@@ -87,7 +87,7 @@ def measure(connection, spec, rail_path, steps, crafts, future):
                       'rail_duration': table.header['duration_seconds'], 'rail_bodies': table.body_count,
                       'within_rail_coverage': epoch + steps * dt_out <= table.header['duration_seconds']}
             if future:
-                from cde2.maneuvers.preview import calculate
+                from the_orbit_game.maneuvers.preview import calculate
                 start = time.perf_counter()
                 try:
                     preview = calculate(rail_snapshot(args, table, bodies),
@@ -123,7 +123,7 @@ def main():
         parser.error('steps, crafts and timeout must be positive')
     if any(not math.isfinite(t) or t < 0 for t in epochs) or any(not math.isfinite(dt) or dt <= 0 for dt in intervals):
         parser.error('epochs must be finite and nonnegative; dt-out must be finite and positive')
-    os.environ['CDE2_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
     ctx = mp.get_context('spawn')
     rows = []
     for epoch in epochs:

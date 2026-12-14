@@ -21,8 +21,8 @@ import pytest
 from aiohttp import WSCloseCode, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
-import cde2.operator.app as operator_app
-from cde2.operator.app import (
+import the_orbit_game.operator.app as operator_app
+from the_orbit_game.operator.app import (
     AUTH_HEADER,
     CONTROLLER_KEY,
     INSTANCE_KEY,
@@ -33,16 +33,16 @@ from cde2.operator.app import (
     create_operator_app,
     stop_operator,
 )
-from cde2.operator.commands import CommandFactory, CommandSpec
-from cde2.operator.controller import (
+from the_orbit_game.operator.commands import CommandFactory, CommandSpec
+from the_orbit_game.operator.controller import (
     OperatorController,
     OperatorError,
     _port_available,
 )
-from cde2.operator.events import EventHub
-from cde2.operator.models import default_config, parse_config
-from cde2.operator.persistence import ConfigStore
-from cde2.operator.supervisor import ProcessSupervisor, RunConflict, SupervisorError
+from the_orbit_game.operator.events import EventHub
+from the_orbit_game.operator.models import default_config, parse_config
+from the_orbit_game.operator.persistence import ConfigStore
+from the_orbit_game.operator.supervisor import ProcessSupervisor, RunConflict, SupervisorError
 from tests._support import REPO_ROOT
 
 
@@ -70,7 +70,7 @@ def test_sim_core_rail_configuration_and_command(tmp_path):
 def _minimal_rail_bytes() -> bytes:
     header = json.dumps(
         {
-            "schema": "cde2.trajectory_rails.v1",
+            "schema": "the_orbit_game.trajectory_rails.v1",
             "frame_count": 1,
             "body_count": 1,
             "sample_dt_seconds": 3600.0,
@@ -78,7 +78,7 @@ def _minimal_rail_bytes() -> bytes:
         },
         separators=(",", ":"),
     ).encode("utf-8")
-    return b"CDE2TRK1" + struct.pack("<I", len(header)) + header + struct.pack("<6d", *([0.0] * 6))
+    return b"TOG_TRK1" + struct.pack("<I", len(header)) + header + struct.pack("<6d", *([0.0] * 6))
 
 
 async def _wait_until(predicate, timeout: float, message: str) -> None:
@@ -133,8 +133,8 @@ def test_use_generated_rails_requires_the_temp_output_before_committing(
     async def scenario() -> None:
         temp_root = tmp_path / "runtime-temp"
         data_root = tmp_path / "runtime-data"
-        monkeypatch.setenv("CDE2_TEMP_ROOT", str(temp_root))
-        monkeypatch.setenv("CDE2_DATA_ROOT", str(data_root))
+        monkeypatch.setenv("THE_ORBIT_GAME_TEMP_ROOT", str(temp_root))
+        monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(data_root))
         controller = OperatorController(ROOT, config_path=tmp_path / "config.json")
         try:
             assert controller.config.streamer.rails_path == "data/rails/solar_system_de440.trk"
@@ -158,7 +158,7 @@ def test_use_generated_rails_requires_the_temp_output_before_committing(
             canonical = data_root / "rails" / "solar_system_de440.trk"
             canonical.parent.mkdir(parents=True)
             canonical.write_bytes(b"previous canonical Rail")
-            generated.write_bytes(b"CDE2TRK1")
+            generated.write_bytes(b"TOG_TRK1")
             with pytest.raises(OperatorError) as invalid:
                 await controller._use_ephemeris_output(rails=True)
             assert invalid.value.code == "invalid_rail_output"
@@ -687,10 +687,10 @@ def test_operator_serves_versioned_frontend_from_static_root_environment(
             encoding="utf-8",
         )
         (assets / "operator-test.js").write_text(
-            "globalThis.CDE2_STATIC_TEST = true;",
+            "globalThis.THE_ORBIT_GAME_STATIC_TEST = true;",
             encoding="utf-8",
         )
-        monkeypatch.setenv("CDE2_STATIC_ROOT", str(artifact))
+        monkeypatch.setenv("THE_ORBIT_GAME_STATIC_ROOT", str(artifact))
         token = "static-artifact-token"
         app = create_operator_app(
             ROOT,
@@ -709,7 +709,7 @@ def test_operator_serves_versioned_frontend_from_static_root_environment(
             assert token in content
             asset = await client.get("/static/assets/operator-test.js")
             assert asset.status == 200
-            assert "CDE2_STATIC_TEST" in await asset.text()
+            assert "THE_ORBIT_GAME_STATIC_TEST" in await asset.text()
         finally:
             await client.close()
 
@@ -723,8 +723,8 @@ def test_operator_rejects_incomplete_static_root_environment(
     artifact = tmp_path / "incomplete-frontend"
     artifact.mkdir()
 
-    monkeypatch.setenv("CDE2_STATIC_ROOT", str(artifact))
-    with pytest.raises(ValueError, match=r"CDE2_STATIC_ROOT.*operator\.html"):
+    monkeypatch.setenv("THE_ORBIT_GAME_STATIC_ROOT", str(artifact))
+    with pytest.raises(ValueError, match=r"THE_ORBIT_GAME_STATIC_ROOT.*operator\.html"):
         create_operator_app(ROOT, config_path=tmp_path / "config.json")
 
 
@@ -805,8 +805,8 @@ def test_static_asset_alias_and_host_origin_guard(
             encoding="utf-8",
         )
 
-        monkeypatch.setenv("CDE2_ARTIFACT_ROOT", str(root))
-        monkeypatch.delenv("CDE2_STATIC_ROOT", raising=False)
+        monkeypatch.setenv("THE_ORBIT_GAME_ARTIFACT_ROOT", str(root))
+        monkeypatch.delenv("THE_ORBIT_GAME_STATIC_ROOT", raising=False)
         app = create_operator_app(root, config_path=tmp_path / "config.json", token="static-token")
         client = TestClient(TestServer(app))
         await client.start_server()
@@ -903,7 +903,7 @@ def test_complete_demo_uses_listener_first_order_and_fixed_control_readiness(
             "ready:gateway",
             "start:streamer",
             "log:streamer:[rebound_to_jolt] runtime control listening on 127.0.0.1:7778",
-            "log:gateway:[gateway] CDE2 producer baseline received",
+            "log:gateway:[gateway] The Orbit Game producer baseline received",
             "log:jolt:[JoltConsumer] Live collision stream ready.",
             "ready:jolt",
             "ready:streamer",
@@ -1010,7 +1010,7 @@ def test_complete_demo_force_restart_accepts_port_owned_by_same_managed_slot(
             argv=(
                 sys.executable,
                 "-m",
-                "cde2.streams.rebound",
+                "the_orbit_game.streams.rebound",
                 "--control-port",
                 "7778",
             ),
@@ -1409,8 +1409,8 @@ def test_legacy_upgrade_requires_actual_process_birth_and_config_location(tmp_pa
     config_path = Path(configured) if configured else Path("operator/config-v4.wsl.json")
     if not config_path.is_absolute():
         config_path = state_root / config_path
-    env = dict(os.environ, CDE2_APP_ROOT=str(old_root), CDE2_STATE_ROOT=str(state_root),
-               CDE2_OPERATOR_CONFIG=configured)
+    env = dict(os.environ, THE_ORBIT_GAME_APP_ROOT=str(old_root), THE_ORBIT_GAME_STATE_ROOT=str(state_root),
+               THE_ORBIT_GAME_OPERATOR_CONFIG=configured)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], env=env)
     try:
         state = {"pid": child.pid, "processStartTicks": operator_app._process_start_ticks(child.pid),
@@ -1490,7 +1490,7 @@ def test_stop_all_reports_unstopped_process_and_shutdown_closes_admission(tmp_pa
 
 def test_maneuver_plan_api_is_authenticated_atomic_and_never_starts_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
-        monkeypatch.setenv("CDE2_DATA_ROOT", str(tmp_path / "data"))
+        monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(tmp_path / "data"))
         app = create_operator_app(ROOT, config_path=tmp_path / "config.json", token="plans-test-token")
         client = TestClient(TestServer(app))
         await client.start_server()
@@ -1527,7 +1527,7 @@ def test_live_gateway_owns_only_its_streams_and_needs_no_web_assets(tmp_path, mo
         root = tmp_path / "static"
         root.mkdir()
         (root / "operator.html").write_text("<html><head></head><body>Launcher</body></html>")
-        monkeypatch.setenv("CDE2_STATIC_ROOT", str(root))
+        monkeypatch.setenv("THE_ORBIT_GAME_STATIC_ROOT", str(root))
         app = create_operator_app(ROOT, config_path=tmp_path / "operator/config-v4.wsl.json", workflow_timeout=20.)
         controller = app[CONTROLLER_KEY]
         client = TestClient(TestServer(app))
@@ -1547,15 +1547,15 @@ def test_live_gateway_owns_only_its_streams_and_needs_no_web_assets(tmp_path, mo
                 streamer=dataclasses.replace(c.streamer, control_port=control, source="rebound",
                     input_path=str(ROOT / "examples/inputs/maneuver_earth_orbit.json"),
                     future=dataclasses.replace(c.streamer.future, horizon=0)))
-            from cde2.game import godot_binary
+            from the_orbit_game.game import godot_binary
             binary = godot_binary()
             assert binary, "Godot 4.6 required"
             wrapper = tmp_path / "headless-godot"
-            wrapper.write_text('#!/bin/sh\nexec "$CDE2_TEST_GODOT" --headless "$@"\n')
+            wrapper.write_text('#!/bin/sh\nexec "$THE_ORBIT_GAME_TEST_GODOT" --headless "$@"\n')
             wrapper.chmod(0o700)
-            monkeypatch.setenv("CDE2_TEST_GODOT", binary)
-            monkeypatch.setenv("CDE2_GODOT", str(wrapper))
-            monkeypatch.setenv("CDE2_TEMP_ROOT", str(tmp_path / "game temp"))
+            monkeypatch.setenv("THE_ORBIT_GAME_TEST_GODOT", binary)
+            monkeypatch.setenv("THE_ORBIT_GAME_GODOT", str(wrapper))
+            monkeypatch.setenv("THE_ORBIT_GAME_TEMP_ROOT", str(tmp_path / "game temp"))
             controller.factory.operator_port = client.port
             await controller.action({"action": "workflow.startFlight", "configRevision": controller.revision,
                                      "previewHash": controller.current_preview().preview_hash})

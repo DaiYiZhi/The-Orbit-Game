@@ -63,7 +63,7 @@ def test_capacity_sentinel_plot_contains_only_independently_checked_times(physic
 
 
 def test_dense_multi_craft_output_chunks_native_reads_without_dropping_requested_points(physics, tmp_path, monkeypatch):
-    from cde2.maneuvers.native import NativeSampler
+    from the_orbit_game.maneuvers.native import NativeSampler
     original = NativeSampler.sample_trajectory
     call_rows = []
     def record(self, times, **kwargs):
@@ -94,7 +94,7 @@ def test_moving_rail_uses_independent_two_precision_taylor_reference(physics, tm
 
 
 def test_midpoint_fault_in_real_sampler_is_rejected_with_unchanged_endpoints(physics, tmp_path, monkeypatch):
-    from cde2.maneuvers.native import NativeSampler
+    from the_orbit_game.maneuvers.native import NativeSampler
     original = NativeSampler.sample_trajectory
     def corrupt(self, times, **kwargs):
         rows = original(self, times, **kwargs)

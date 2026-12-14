@@ -38,7 +38,7 @@ def synthetic(path,hermite):
     moon=np.column_stack((384400000*np.cos(rate*times),384400000*np.sin(rate*times),times*0,
         -384400000*rate*np.sin(rate*times),384400000*rate*np.cos(rate*times),times*0))
     states=np.stack((np.zeros_like(moon),moon),axis=1)
-    header={'schema':'cde2.trajectory_rails.v2' if hermite else 'cde2.trajectory_rails.v1',
+    header={'schema':'the_orbit_game.trajectory_rails.v2' if hermite else 'the_orbit_game.trajectory_rails.v1',
         'version':2 if hermite else 1,'interpolation':'hermite-v1' if hermite else 'linear-v1',
         'frame_count':121,'body_count':2,'sample_dt_seconds':dt,'duration_seconds':7200.,
         't_start_seconds':0.,'t_end_seconds':7200.,'units':{'position':'m','velocity':'m/s','mass':'kg','time':'s'},
@@ -51,7 +51,7 @@ def synthetic(path,hermite):
 
 def write(path,header,states,hermite):
     encoded=json.dumps(header,separators=(',',':')).encode()
-    data=(b'CDE2TRK2' if hermite else b'CDE2TRK1')+struct.pack('<I',len(encoded))+encoded+states
+    data=(b'TOG_TRK2' if hermite else b'TOG_TRK1')+struct.pack('<I',len(encoded))+encoded+states
     if path.exists():
         if p1.digest(path)!=hashlib.sha256(data).hexdigest(): raise ValueError('Fixture changed: '+str(path))
     else: path.write_bytes(data)
@@ -59,9 +59,9 @@ def write(path,header,states,hermite):
 
 def equivalent_knots(source,destination):
     with source.open('rb') as stream:
-        if stream.read(8)!=b'CDE2TRK1': raise ValueError('Expected frozen legacy Rail')
+        if stream.read(8) not in (b'TOG_TRK1', b'CDE2TRK1'): raise ValueError('Expected frozen legacy Rail')
         length,=struct.unpack('<I',stream.read(4));header=json.loads(stream.read(length))
-        header.update(schema='cde2.trajectory_rails.v2',version=2,interpolation='hermite-v1',
+        header.update(schema='the_orbit_game.trajectory_rails.v2',version=2,interpolation='hermite-v1',
                       t_start_seconds=0.,t_end_seconds=header['duration_seconds'])
         header['units']['time']='s'
         for key,value in {'epoch':'2026-05-21 UTC','et_start_seconds_tdb':0.,'observer':'Earth','abcorr':'NONE',
@@ -91,15 +91,15 @@ def measure_target(config):
 def measure(config):
     installation=Path(config['installation'])
     sys.path.insert(0,str(installation/'python'))
-    os.environ['CDE2_FLIGHT_CORE']=str(installation/'python/cde2/maneuvers/libcde2_flight_core.so')
-    os.environ['CDE2_FLIGHT_BACKEND']='native'
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE']=str(installation/'python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so')
+    os.environ['THE_ORBIT_GAME_FLIGHT_BACKEND']='native'
     import numpy as np
     import rebound
-    from cde2.streams.rails import RailTable,gravity_sources,source_gravity_constant
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.native import NativeContext
-    from cde2.maneuvers.preview import PredictionCache,calculate,restore
+    from the_orbit_game.streams.rails import RailTable,gravity_sources,source_gravity_constant
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeContext
+    from the_orbit_game.maneuvers.preview import PredictionCache,calculate,restore
     began=time.perf_counter();table=RailTable(Path(config['rail']));load=(time.perf_counter()-began)*1000
     units=Units.from_metadata(table.header)
     center_id='moon' if config['case']=='moon-flyby' else 'earth'
@@ -177,7 +177,7 @@ def main():
     if p1.digest(paired_linear)!=frozen['rail_sha256']: raise ValueError('Paired Rail copy changed')
     synthetic(directory/'linear.trk',False);synthetic(directory/'hermite.trk',True)
     equivalent_knots(Path(frozen['rail']),directory/'adopted-hermite-same-knots.trk')
-    report={'schema':'cde2.orbital-p4-performance.v1','installations':ids,'profile_sha256':p1.digest(PROFILE),
+    report={'schema':'the_orbit_game.orbital-p4-performance.v1','installations':ids,'profile_sha256':p1.digest(PROFILE),
         'p0_profile_sha256':p1.digest(p1.PROFILE),'baseline_report_sha256':args.baseline_sha256,
         'script_sha256':p1.digest(__file__),'source_manifest_sha256':p1.digest(ROOT.parent/'source-manifest.json'),
         'machine':{'platform':platform.platform(),'affinity':sorted(os.sched_getaffinity(0))},
@@ -227,7 +227,7 @@ def main():
                 row.pop('comparison_states',None)
                 if row['status']!='ok': raise RuntimeError(row)
                 if config := row.get('rail'):
-                    config['interpolation']='CDE2TRK2/hermite-v1' if version=='candidate' else 'CDE2TRK1/linear-v1'
+                    config['interpolation']='TOG_TRK2/hermite-v1' if version=='candidate' else 'TOG_TRK1/linear-v1'
                 report['targets'].append({'round':round_index,'version':version,**row});save()
                 print(json.dumps({'phase':'target-same-knots','round':round_index,'version':version,'case':spec['id'],'warm':row['warm']}),flush=True)
     for round_index in range(2): target_round(round_index,targets)

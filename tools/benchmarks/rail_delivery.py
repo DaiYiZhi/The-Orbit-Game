@@ -27,12 +27,12 @@ import time
 from aiohttp import ClientSession, WSMsgType, web
 
 from maneuver_preview import distribution
-from cde2.gateway.__main__ import _broadcast_with_grouping
-from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
-from cde2.gateway.server import LiveServer
-from cde2.maneuvers.model import Units
-from cde2.runtime.future_wire import binary_payload_length
-from cde2.streams.rails import RailTable
+from the_orbit_game.gateway.__main__ import _broadcast_with_grouping
+from the_orbit_game.gateway.feed import StreamCommandChannel, dispatch_packet
+from the_orbit_game.gateway.server import LiveServer
+from the_orbit_game.maneuvers.model import Units
+from the_orbit_game.runtime.future_wire import binary_payload_length
+from the_orbit_game.streams.rails import RailTable
 
 
 async def measure(args, epoch, samples):
@@ -106,9 +106,9 @@ async def measure(args, epoch, samples):
             listener.listen()
             listener.settimeout(20)
             with (Path(scratch) / 'stderr.log').open('w+') as stderr:
-                env = dict(os.environ, CDE2_DATA_ROOT=str(Path(scratch) / 'data'))
+                env = dict(os.environ, THE_ORBIT_GAME_DATA_ROOT=str(Path(scratch) / 'data'))
                 process = subprocess.Popen([
-                    sys.executable, '-m', 'cde2.streams.rails', '--input', str(args.rail),
+                    sys.executable, '-m', 'the_orbit_game.streams.rails', '--input', str(args.rail),
                     '--mode', 'tcp', '--host', '127.0.0.1', '--port', str(listener.getsockname()[1]),
                     '--t-end', str(args.duration), '--dt-out', str(args.time_scale / args.hz),
                     '--time-scale', str(args.time_scale), '--realtime', '--future-horizon', '0',
@@ -219,7 +219,7 @@ async def main():
         parser.error('samples must be between 0 and 8192; max-points between 0 and 500000')
     if args.repeats < 20:
         parser.error('at least 20 warm windows are required')
-    os.environ['CDE2_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
+    os.environ['THE_ORBIT_GAME_FLIGHT_CORE'] = str(args.flight_core.resolve(strict=True))
     with closing(RailTable(args.rail)) as table:
         args.duration, args.bodies = float(table.header['duration_seconds']), table.body_count
         args.earth_index = next(i for i, b in enumerate(table.bodies) if b['body_id'].lower() == 'earth')
@@ -241,7 +241,7 @@ async def main():
             for block in iter(lambda: stream.read(1024*1024), b''):
                 value.update(block)
         return value.hexdigest()
-    report = {'schema': 'cde2.rail-delivery-baseline.v1', 'rows': rows,
+    report = {'schema': 'the_orbit_game.rail-delivery-baseline.v1', 'rows': rows,
               'rail_sha256': sha(args.rail), 'library_sha256': sha(args.flight_core),
               'script_sha256': sha(Path(__file__)), 'platform': platform.platform(),
               'scope': 'Rail with dynamic craft -> real TCP -> Gateway -> WebSocket; no browser render or isolated socket-wait attribution',

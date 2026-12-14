@@ -14,12 +14,12 @@ binaries directly. Route everything through the Windows PowerShell runner, which
 shadow and runs there:
 
 ```bash
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 doctor
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 build -Config Release
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 test -Quick            # edit loop only
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 test -Config Release   # full gate
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 start -NoBrowser       # foreground; stop with `stop`
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./cde2.ps1 stop
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 doctor
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 build -Config Release
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 test -Quick            # edit loop only
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 test -Config Release   # full gate
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 start -NoBrowser       # foreground; stop with `stop`
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./the-orbit-game.ps1 stop
 ```
 
 `test` does not rebuild. If you changed a runtime input (source, config, lock, or build tooling), run `build` first or
@@ -39,7 +39,7 @@ passes; this is only for a faster loop. From PowerShell:
 
 Frontend commands run the same way with `cd src/frontend && npm run typecheck` or
 `npx playwright test <file>.spec.ts`. The config's `testDir` is `tests/frontend/`. Playwright and native tests need a current build: native
-tests consume the built `JoltConsumer` and `libcde2_flight_core.so`, and the `test` action sets
+tests consume the built `JoltConsumer` and `libthe_orbit_game_flight_core.so`, and the `test` action sets
 `PLAYWRIGHT_BROWSERS_PATH`. The test orchestration lives in `tools/build/dev.py`. It defines `QUICK_TESTS`, runs each
 first-party pytest file as its own process, and runs `tests/native/test_e2e_tcp.py` separately as a no-skip gate.
 
@@ -48,25 +48,25 @@ first-party pytest file as its own process, and runs `tests/native/test_e2e_tcp.
 Process topology (all on `127.0.0.1`, started by the Operator's `workflow.startPhysicsDemo`):
 
 ```text
-Operator (cde2.operator, :8787)  supervises everything below; owns config-v4 and process ownership records
+Operator (the_orbit_game.operator, :8787)  supervises everything below; owns config-v4 and process ownership records
 
-cde2.streams.rebound (one live simulation, control :7778)
-  -> TCP JSONL :7777 -> cde2.gateway (:8788, WebSocket /ws) -> Godot
+the_orbit_game.streams.rebound (one live simulation, control :7778)
+  -> TCP JSONL :7777 -> the_orbit_game.gateway (:8788, WebSocket /ws) -> Godot
   -> binary catalog and physical samples :7780 -> JoltConsumer (C++) -> collision logs
 ```
 
-- `src/cde2/streams/`: producers. `rebound.py` handles REBOUND scenes, `rails.py` samples kinematic SPICE rails
-  (`CDE2TRK1`) with dynamic overlays, and `jolt_output.py` publishes live REBOUND states to Jolt. `binary.py` also supports standalone fixed-catalog streams. `native_maneuvers.py` connects the streamers to the
+- `src/the_orbit_game/streams/`: producers. `rebound.py` handles REBOUND scenes, `rails.py` samples kinematic SPICE rails
+  (`TOG_TRK1`) with dynamic overlays, and `jolt_output.py` publishes live REBOUND states to Jolt. `binary.py` also supports standalone fixed-catalog streams. `native_maneuvers.py` connects the streamers to the
   maneuver service.
-- `src/cde2/maneuvers/`: plan model, storage, isolated preview processes, and the service that owns
+- `src/the_orbit_game/maneuvers/`: plan model, storage, isolated preview processes, and the service that owns
   preview/confirm/revision semantics. `native.py` binds to the C++ flight core.
 - `src/native/jolt_consumer/`: `JoltConsumer.cpp`, the Jolt collision authority. `flight_core/` is a separately
   configured C++ numerical library (IAS15 flight/rail/plan math) loaded from Python. It is built separately so it
   doesn't inherit Jolt's float-optimization flags.
-- `src/cde2/gateway/`: JSONL ingest (`feed.py`), grouping, orbital enrichment, and the aiohttp server. The per-client
+- `src/the_orbit_game/gateway/`: JSONL ingest (`feed.py`), grouping, orbital enrichment, and the aiohttp server. The per-client
   bounded outbox coalesces `state`, `maneuver_state`, and `future_trails` snapshots but never reorders or drops
   init/seek/event/ack messages.
-- `src/cde2/runtime/`: shared helpers for logical path resolution (`paths.py` maps `examples/`, `resources/`, `data/`,
+- `src/the_orbit_game/runtime/`: shared helpers for logical path resolution (`paths.py` maps `examples/`, `resources/`, `data/`,
   `temp/ephemeris/`, and `bin/` prefixes), time basis, timing, and binary future-trail formats FT1, FT2 and FT3.
 - `src/frontend/godot/` owns flight sessions, rendering and maneuver interaction.
   Vite builds only `operator.html` from `src/frontend/src/operator/`. The launcher

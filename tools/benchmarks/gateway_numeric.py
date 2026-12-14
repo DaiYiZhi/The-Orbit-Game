@@ -17,17 +17,17 @@ def main():
     parser.add_argument("--flight-core", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
-    from cde2.runtime.orbital import compute_frame, compute_orbital_elements
-    from cde2.gateway.__main__ import _compute_gravity_acceleration
-    from cde2.gateway.server import _json_safe
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
+    from the_orbit_game.runtime.orbital import compute_frame, compute_orbital_elements
+    from the_orbit_game.gateway.__main__ import _compute_gravity_acceleration
+    from the_orbit_game.gateway.server import _json_safe
     rows = []
     for count in (2, 10, 100, 1000):
         bodies = [{"idx": i, "x": i*7e6, "y": i*13., "z": i*3., "vx": 0., "vy": 7500. if i else 0.,
                    "vz": 1., "m": 5.972168e24 if i == 0 else (1e15 if i < 32 else 0)}
                   for i in range(count)]
         for backend in ("python", "native"):
-            os.environ["CDE2_FLIGHT_BACKEND"] = backend
+            os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = backend
             durations, encoding = [], []
             for i in range(21):
                 began = time.perf_counter()
@@ -48,7 +48,7 @@ def main():
                    "wire_bytes": len(wire.encode()), "fixture_sha256": hashlib.sha256(json.dumps(bodies,sort_keys=True).encode()).hexdigest()}
             rows.append(row)
             print(json.dumps(row), flush=True)
-    report = {"schema": "cde2.gateway-benchmark.v1", "warm_repeats": 20,
+    report = {"schema": "the_orbit_game.gateway-benchmark.v1", "warm_repeats": 20,
         "scope": "Python frame packing + numeric call + result dictionaries; JSON separately; no network/browser",
         "python": platform.python_version(), "library_sha256": hashlib.sha256(args.flight_core.read_bytes()).hexdigest(),
         "orjson_available": importlib.util.find_spec("orjson") is not None, "cases": rows}

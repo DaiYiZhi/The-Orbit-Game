@@ -90,10 +90,10 @@ TCP 连接在测量期间恢复一次，浏览器 WebSocket 仍为同一连接�
 传播并通过两项回归后，才运行唯一完整有效的 `formal-v2`。没有因为有效性能结果失败而重跑。
 
 复用工具：
-[固定哨兵](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.py)、
-[浏览器序列](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.mjs)、
+[固定哨兵](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.py)、
+[浏览器序列](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tools/benchmarks/orbital_running_sentinel.mjs)、
 [离线汇总](../tools/benchmarks/orbital_running_report.py)、
-[生命周期回归](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/unit/test_orbital_running_sentinel.py)。
+[生命周期回归](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/tests/unit/test_orbital_running_sentinel.py)。
 它们从参数接收已验证安装、正式 Rail 和新的外部输出目录，不把本机路径作为默认值。
 
 通过 Windows 根的 managed exec 运行 `orbital_running_sentinel.py --installation <verified Linux payload>

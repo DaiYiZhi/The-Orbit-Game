@@ -269,7 +269,7 @@ public:
         if (target>sim->t && (initial || queue.next()<=sim->t)) return 1;
         while (sim->t<target) {
             const double stop=std::min(target,queue.next());
-            int error=record ? cde2_fc_trajectory_advance(sim,stop) : cde2_fc_advance(sim,stop);
+            int error=record ? the_orbit_game_fc_trajectory_advance(sim,stop) : the_orbit_game_fc_advance(sim,stop);
             if (!error) break;
             if (error>=10 || burning.empty() || (ctx.failed_particle<0 && error!=9)) {
                 output(out,false);
@@ -283,7 +283,7 @@ public:
         }
         const bool event=queue.next()==sim->t;
         if (event && count)
-            if (int code=cde2_fc_sample(sim,ids,count,meters,left,capacity)) return code;
+            if (int code=the_orbit_game_fc_sample(sim,ids,count,meters,left,capacity)) return code;
         settle(sim,ctx);
         output(out,event);
         return 0;
@@ -294,7 +294,7 @@ bool valid_batch(const FCSessionBatch* out) {
 }
 }
 
-int cde2_fc_session_bind(reb_simulation* sim,void* reset,double meters,const FCExecution* input,
+int the_orbit_game_fc_session_bind(reb_simulation* sim,void* reset,double meters,const FCExecution* input,
                          size_t count,size_t stride,int reset_forces) {
     auto* ctx=context(sim);
     if (!ctx || !reset || !std::isfinite(meters) || meters<=0 || stride!=sizeof(FCExecution) ||
@@ -304,7 +304,7 @@ int cde2_fc_session_bind(reb_simulation* sim,void* reset,double meters,const FCE
         return 0;
     } catch (const std::bad_alloc&) { return 3; } catch (...) { return 4; }
 }
-int cde2_fc_session_step(reb_simulation* sim,double target,int record,const int32_t* ids,
+int the_orbit_game_fc_session_step(reb_simulation* sim,double target,int record,const int32_t* ids,
                          size_t count,double* left,size_t capacity,FCSessionBatch* out) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->session || !valid_batch(out) || !std::isfinite(target) || target<sim->t ||
@@ -312,19 +312,19 @@ int cde2_fc_session_step(reb_simulation* sim,double target,int record,const int3
     try { return ctx->session->step(sim,*ctx,target,record,ids,count,left,capacity,*out); }
     catch (...) { return 3; }
 }
-int cde2_fc_session_abort(reb_simulation* sim,int32_t slot,int32_t error,FCSessionBatch* out) {
+int the_orbit_game_fc_session_abort(reb_simulation* sim,int32_t slot,int32_t error,FCSessionBatch* out) {
     auto* ctx=context(sim);
     if (!ctx || !ctx->session || !valid_batch(out)) return 1;
     try { return ctx->session->abort(sim,*ctx,slot,error,*out); } catch (...) { return 3; }
 }
 
-int cde2_fc_session_balances(const reb_simulation* sim,double* balances,size_t count) {
+int the_orbit_game_fc_session_balances(const reb_simulation* sim,double* balances,size_t count) {
     const auto* ctx=context(sim);
     if (!ctx || !ctx->session || ctx->stage) return -1;
     return ctx->session->balances(balances,count);
 }
 
-int cde2_fc_session_coast(reb_simulation* sim,const double* stops,size_t windows,
+int the_orbit_game_fc_session_coast(reb_simulation* sim,const double* stops,size_t windows,
                          const double* times,size_t samples,const int32_t* ids,size_t columns,
                          double* rows,size_t capacity,uint8_t* kinds,size_t* written) {
     if (!written) return 1;
@@ -344,13 +344,13 @@ int cde2_fc_session_coast(reb_simulation* sim,const double* stops,size_t windows
     size_t left=0;
     for (size_t i=0;i<windows;++i) {
         double begin=sim->t;
-        if (int code=cde2_fc_trajectory_advance(sim,stops[i])) return code;
+        if (int code=the_orbit_game_fc_trajectory_advance(sim,stops[i])) return code;
         if (!(begin<sim->t && sim->t<=stops[i])) return 13;
         size_t right=left;
         while (right<samples && times[right]<=sim->t) ++right;
         if (right>left) {
             const size_t count=right-left;
-            if (int code=cde2_fc_trajectory_fill(sim,nullptr,times+left,count,ids,columns,ctx->session->scale(),
+            if (int code=the_orbit_game_fc_trajectory_fill(sim,nullptr,times+left,count,ids,columns,ctx->session->scale(),
                     rows+6*columns*left,6*columns*count,kinds+left,count,0)) return code;
         }
         left=right;

@@ -129,21 +129,21 @@ Worker 内部省时没有同比转化成消息往返或序列墙钟收益。往�
 area、near/far、DPR 2、透明/深度排序、硬件驱动仍待生产集成验证。
 
 窗口对照仍变换和上传完整顶点池，只改变绘制选择；生产
-[visibleFuturePoints](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)先选择/stride/插入
+[visibleFuturePoints](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)先选择/stride/插入
 事件点再生成几何。因此窗口场景证明选择机制与精度，不能直接作为生产 visible-only
 路径的性能对照。上述边界不改变已测的稳定帧静态几何归零结果。
 
 **下一实现的具体边界。** 四个环节作为一个贯通候选实现，不先新增物理采样或 LOD：
 
-1. [Worker](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)：从实际选点/事件序列生成
+1. [Worker](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/workers/streamStore.worker.ts)：从实际选点/事件序列生成
    持久顶点池与索引；资源身份绑定源、参考和 body，排除 focus/scale/camera。背景
    极值缓存接入 computeFitExtent，仅移除背景尾部扫描，history/current/seek 成本保留。
-2. [消息类型](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/types/dashboard.ts)与
-   [store](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/stream.ts)：先同步归并资源更新，再发布 latest
+2. [消息类型](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/types/dashboard.ts)与
+   [store](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/stores/stream.ts)：先同步归并资源更新，再发布 latest
    frame，防止 Vue 合并通知丢失唯一建资源消息。资源 epoch 不使用每 tick 增长的
    state.version；reset/import/dispose 清理，remount/context restore 能从主线程
    当前资源重新上传，丢失资源时必须重同步。
-3. [ThreeOrbitView](https://github.com/DaiYiZhi/cde2_web/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)：背景 future 使用
+3. [ThreeOrbitView](https://github.com/DaiYiZhi/The-Orbit-Game/blob/0de65017b21fa0171ffc89764846f9ca3feeb8ec/src/frontend/src/components/ThreeOrbitView.vue)：背景 future 使用
    独立持久 high/low/index 属性，跳过 updateLine 的全数组复制/Box3 重扫。跨多个
    applyFrame 的脏区间保留到实际上传，避免后到首点更新覆盖尚未上传的完整资源。
 4. 每体原点 uniforms 具有明确所有权，不能复用当前按 group/opacity 共享的材质状态。

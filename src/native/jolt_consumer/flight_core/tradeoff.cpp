@@ -21,7 +21,7 @@ bool improves(const Point& candidate, const Point& best, long double weight) noe
 }
 }
 
-int cde2_fc_tradeoff(const double* costs, size_t count, double time_weight,
+int the_orbit_game_fc_tradeoff(const double* costs, size_t count, double time_weight,
                      size_t* output, size_t capacity) {
     std::array<Point, 1024> points;
     if (!costs || !count || count > points.size() || !output || capacity < 4 ||

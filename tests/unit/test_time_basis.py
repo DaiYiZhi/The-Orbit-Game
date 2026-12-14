@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import argparse
 
-from cde2.gateway.feed import convert_create_bodies
-from cde2.runtime.time_basis import normalize_utcgregorian, time_basis_from_epoch, time_basis_from_metadata, utcgregorian_at
-from cde2.streams import rails as rails_to_jolt
-from cde2.streams import rebound as rebound_to_jolt
+from the_orbit_game.gateway.feed import convert_create_bodies
+from the_orbit_game.runtime.time_basis import normalize_utcgregorian, time_basis_from_epoch, time_basis_from_metadata, utcgregorian_at
+from the_orbit_game.streams import rails as rails_to_jolt
+from the_orbit_game.streams import rebound as rebound_to_jolt
 
 
 def check(condition: bool, message: str) -> None:
@@ -103,9 +103,9 @@ def test_streamer_create_packets_carry_time_basis_only_on_init() -> None:
 
 def test_native_future_keeps_relative_seconds_with_optional_epoch() -> None:
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.preview import calculate
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.preview import calculate
 
     sim = rebound.Simulation()
     sim.G = 0

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, compile_plan
+from the_orbit_game.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, compile_plan
 
 
 G0 = 9.80665
@@ -24,7 +24,7 @@ def world(method=1):
 
 
 def plan(*segments):
-    return compile_plan({"schema": "cde2.maneuver-plan.v1", "id": "orbit", "body_id": "ship",
+    return compile_plan({"schema": "the_orbit_game.maneuver-plan.v1", "id": "orbit", "body_id": "ship",
                          "segments": list(segments)}, {"earth": 1})
 
 

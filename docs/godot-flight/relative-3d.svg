@@ -11,10 +11,10 @@ text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
 <rect width="1600" height="900" fill="#090d10"/>
 <g id="flight-status">
 <g fill="#edf0ed" transform="translate(34 22) scale(0.74)">
-<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
-<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
-<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
-<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<g transform="rotate(-24 27 14)" stroke="#edf0ed" stroke-width="2.3">
+<circle cx="27" cy="14" r="14"/><ellipse cx="27" cy="14" rx="27" ry="7"/>
+<circle cx="4" cy="17.7" r="4" stroke="none" fill="#ff753d"/></g>
+<text x="64" y="24" fill="#edf0ed" font-size="25" font-weight="700">TOG</text></g>
 <path d="M144 17V51M453 17V51M785 17V51M0 68H1600" stroke="#3c4e56"/>
 <text x="170" y="42" font-size="23" fill="#e8eeef" text-anchor="start">轨道博弈</text>
 <text x="304" y="41" font-size="18" fill="#a1b4bc" text-anchor="start">中继窗口</text>

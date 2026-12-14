@@ -18,7 +18,7 @@ def test_kernel_manifest_is_the_download_authority() -> None:
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     catalog = downloader.load_catalog(manifest_path)
 
-    assert payload["schema"] == "cde2.ephemeris-kernels.v1"
+    assert payload["schema"] == "the_orbit_game.ephemeris-kernels.v1"
     assert payload["policy"]["verifiedKernelRoot"] == "third_party/ephemeris/kernels"
     assert payload["policy"]["partialDownloadsRoot"] == "temp/ephemeris/downloads"
     assert {"de440", "naif0012", "jupiter_moons", "saturn_moons"} <= set(catalog)
@@ -43,8 +43,8 @@ def test_active_cli_examples_use_the_ephemeris_temp_layout() -> None:
     assert r"data\\rails\\solar_system_de440.trk" in jolt_source
     assert r"temp\\ephemeris\\rails\\solar_system_de440.trk" not in jolt_source
     assert r"temp\\rails\\solar_system_de440.trk" not in jolt_source
-    assert "CDE2_TEMP_ROOT" in scenario_help
-    assert "CDE2_DATA_ROOT" not in scenario_help
+    assert "THE_ORBIT_GAME_TEMP_ROOT" in scenario_help
+    assert "THE_ORBIT_GAME_DATA_ROOT" not in scenario_help
 
 
 def test_resume_cache_is_validated_before_promotion(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-# CDE2 智能体任务提示与技能维护
+# The Orbit Game 智能体任务提示与技能维护
 
 本页用于编写任务提示或维护项目指令；日常开发只需按任务查阅
 [AGENTS.md](../AGENTS.md) 指向的相关文档。模型和推理强度属于开发工具配置，
@@ -7,7 +7,7 @@
 这些约定参考 OpenAI 的
 [Rethinking skills and prompts for GPT-6 Astra](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra)：
 缩小技能触发范围、按需提供细节、复查常驻指令，并明确完成条件。
-下面的执行边界来自 CDE2 自身合同。
+下面的执行边界来自 The Orbit Game 自身合同。
 
 ## 编写任务提示时
 
@@ -55,7 +55,7 @@
 ## 维护技能与常驻指令
 
 只有重复工作确实需要非显而易见的流程或资源时才增加技能。
-技能描述用简短文字说明具体工作及触发条件；例如“维护 CDE2 原生机动协议，
+技能描述用简短文字说明具体工作及触发条件；例如“维护 The Orbit Game 原生机动协议，
 用于修改 preview/commit/update 行为”，比“涉及轨道、物理或前端时都使用”
 更容易准确选择。引用现有权威文档，避免再维护一份相同的业务规则。
 

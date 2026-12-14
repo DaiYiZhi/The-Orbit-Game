@@ -17,7 +17,7 @@
 
     <SectionCard title="实时数据链" description="选择 REBOUND、星历 Rail 或 sim_core 轨道星座。">
       <div class="op-form-grid">
-        <TextField v-model="draft.streamer.source" label="轨道来源" path="streamer.source" :options="[{ value: 'rebound', label: 'REBOUND 动态积分' }, { value: 'rails', label: 'CDE2TRK1 标准 Rail' }, { value: 'sim_core', label: 'sim_core 轨道星座' }]" />
+        <TextField v-model="draft.streamer.source" label="轨道来源" path="streamer.source" :options="[{ value: 'rebound', label: 'REBOUND 动态积分' }, { value: 'rails', label: '标准 Rail 星历' }, { value: 'sim_core', label: 'sim_core 轨道星座' }]" />
         <TextField :hint="PATH_HINT" v-if="draft.streamer.source === 'rebound'" v-model="draft.streamer.inputPath" label="REBOUND input" path="streamer.inputPath" />
         <TextField :hint="PATH_HINT" v-else-if="draft.streamer.source === 'rails'" v-model="draft.streamer.railsPath" label="标准 Rail 输入（data/rails）" path="streamer.railsPath" />
         <template v-else>

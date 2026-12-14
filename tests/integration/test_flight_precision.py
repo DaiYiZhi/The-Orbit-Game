@@ -8,13 +8,13 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game import flight_world
-from cde2.game.flight_attitude import axes, product, rotation
-from cde2.game.flight_planner import FlightPlanner
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.native import NativeSampler, SealedTrajectory
-from cde2.maneuvers.preview import restore
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.game import flight_world
+from the_orbit_game.game.flight_attitude import axes, product, rotation
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.native import NativeSampler, SealedTrajectory
+from the_orbit_game.maneuvers.preview import restore
+from the_orbit_game.streams.rail_table import RailTable
 
 
 PRIMARIES = ("earth", "jupiter_barycenter", "neptune_barycenter")
@@ -87,7 +87,7 @@ def test_coast_relative_chord(monkeypatch, primary, orientation):
 
 def _preview(planner, own, target, correction):
     world = planner.world
-    plan = dict(schema="cde2.maneuver-plan.v1", id="close", name="Translation",
+    plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="close", name="Translation",
                 revision=1, body_id=own, scene_frame=world.axes, segments=[])
     request = dict(command="maneuver.preview", request_id="preview", stream_instance_id=world.session_id,
                    body_id=own, target_body_id=target, reference_body_id=world.scene["primary"],
@@ -209,7 +209,7 @@ def test_neptune_synthetic_year_of_inertial_translation(tmp_path, monkeypatch):
     end = start.copy()
     end[:3] += year*start[3:]
     path = tmp_path / "uniform.trk"
-    path.write_bytes(b"CDE2TRK2" + struct.pack("<I", len(data)) + data + np.array([start,end], dtype="<f8").tobytes())
+    path.write_bytes(b"TOG_TRK2" + struct.pack("<I", len(data)) + data + np.array([start,end], dtype="<f8").tobytes())
     with closing(RailTable(path)) as table:
         scene.update(coverage_s=year, count=2, sha256=table.descriptor.to_dict()["sha256"])
     monkeypatch.setattr(flight_world, "scene_index", lambda: [scene])
@@ -248,7 +248,7 @@ def test_differential_thrust_matches_independent_particles(monkeypatch, burner, 
             p.x, p.y, p.z, p.vx, p.vy, p.vz = a
             reference.sim.reset_integrator()
             reference.bind()
-            plan = parse_plan(dict(schema="cde2.maneuver-plan.v1", id="check", revision=1,
+            plan = parse_plan(dict(schema="the_orbit_game.maneuver-plan.v1", id="check", revision=1,
                 body_id=burner, scene_frame=world.axes, segments=[
                     dict(id="prograde", kind="burn", duration_s=10., start_s=0., isp_s=1200.,
                          thrust_curve=[dict(t_s=t, thrust_n=1500.) for t in (0.,10.)],

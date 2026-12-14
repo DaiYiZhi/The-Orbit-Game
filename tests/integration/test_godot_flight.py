@@ -10,13 +10,13 @@ from aiohttp import web
 import numpy as np
 import pytest
 
-from cde2.gateway.server import LiveServer
-from cde2.gateway.state_wire import FIELDS, ORBIT_KEYS
-from cde2.game import godot_binary
-from cde2.operator.commands import CommandFactory
-from cde2.operator.models import default_config
-from cde2.runtime.future_wire import RAIL_WINDOW_MAGIC, pack_future_rows
-from cde2.runtime.state_frame import KinematicFrame, encode
+from the_orbit_game.gateway.server import LiveServer
+from the_orbit_game.gateway.state_wire import FIELDS, ORBIT_KEYS
+from the_orbit_game.game import godot_binary
+from the_orbit_game.operator.commands import CommandFactory
+from the_orbit_game.operator.models import default_config
+from the_orbit_game.runtime.future_wire import RAIL_WINDOW_MAGIC, pack_future_rows
+from the_orbit_game.runtime.state_frame import KinematicFrame, encode
 
 
 def test_flight_launcher_is_independent_of_gateway_port(tmp_path):
@@ -24,12 +24,12 @@ def test_flight_launcher_is_independent_of_gateway_port(tmp_path):
     config = dataclasses.replace(config, gateway=dataclasses.replace(config.gateway, port=17331))
     spec = CommandFactory(tmp_path).flight(config)
     assert spec.kind == "flight"
-    assert spec.argv[-4:] == ("-m", "cde2.game.flight", "--operator-port", "8787")
+    assert spec.argv[-4:] == ("-m", "the_orbit_game.game.flight", "--operator-port", "8787")
 
 
 def test_godot_flight(tmp_path):
     binary = godot_binary()
-    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
+    assert binary, "Godot 4.6 is required in WSL (or set THE_ORBIT_GAME_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))
@@ -100,7 +100,7 @@ async def _play(binary, stage):
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
     server.broadcast(dict(type="init", bodies=bodies, position_scale=1., metadata_revision=1,
-                          sim_core_protocol="cde2.sim-core.v1", stream_instance_id="lab",
+                          sim_core_protocol="the_orbit_game.sim-core.v1", stream_instance_id="lab",
                           maneuver_capabilities=dict(target_ids=ids[1:], meters_per_unit=1,
                                                      scene_frame="simulation_inertial", enabled=True)))
     server.broadcast({"type": "runtime_timing", "paused": True})
@@ -108,8 +108,8 @@ async def _play(binary, stage):
     child = await asyncio.create_subprocess_exec(
         binary, "--headless", "--path", str(stage), "--script", "res://verify.gd",
         env={**os.environ, "XDG_DATA_HOME": str(stage.parent / "data"),
-             "CDE2_OPERATOR_PORT": str(runner.addresses[0][1]),
-             "CDE2_EXAMPLES_ROOT": str(Path(__file__).resolve().parents[2] / "examples")},
+             "THE_ORBIT_GAME_OPERATOR_PORT": str(runner.addresses[0][1]),
+             "THE_ORBIT_GAME_EXAMPLES_ROOT": str(Path(__file__).resolve().parents[2] / "examples")},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     try:
@@ -137,10 +137,10 @@ async def _play(binary, stage):
 
 def test_godot_scene(tmp_path):
     """The launcher, Godot, Rail, native predictions and Jolt run together."""
-    from cde2.game.flight_session import LocalFlight
+    from the_orbit_game.game.flight_session import LocalFlight
 
     binary = godot_binary()
-    assert binary, "Godot 4.6 is required in WSL (or set CDE2_GODOT)"
+    assert binary, "Godot 4.6 is required in WSL (or set THE_ORBIT_GAME_GODOT)"
     root = Path(__file__).resolve().parents[2]
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))
@@ -167,9 +167,9 @@ def test_godot_scene(tmp_path):
         host = LocalFlight(tmp_path, data_root=tmp_path)
         assert not host.level_errors
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(tmp_path / "data"),
-               "CDE2_EXAMPLES_ROOT": str(root / "examples")}
-        assert env["CDE2_FLIGHT_CATALOG_FILE"] and not env["CDE2_FLIGHT_SCENES"]
-        assert Path(env["CDE2_FLIGHT_MENU_FILE"]) == menu_file
+               "THE_ORBIT_GAME_EXAMPLES_ROOT": str(root / "examples")}
+        assert env["THE_ORBIT_GAME_FLIGHT_CATALOG_FILE"] and not env["THE_ORBIT_GAME_FLIGHT_SCENES"]
+        assert Path(env["THE_ORBIT_GAME_FLIGHT_MENU_FILE"]) == menu_file
         child = await asyncio.create_subprocess_exec(
             binary, "--headless", "--path", str(stage), "--script", "res://scene.gd", env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)

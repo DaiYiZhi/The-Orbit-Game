@@ -1,13 +1,13 @@
-#include "cde2_sim/controller.h"
+#include "the_orbit_game_sim/controller.h"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-#include "cde2_sim/entity_table.h"
+#include "the_orbit_game_sim/entity_table.h"
 #include "orbit_plan.h"
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 template<class T>
@@ -261,4 +261,4 @@ double ControllerStore::next_event_time(
     return t_limit;
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

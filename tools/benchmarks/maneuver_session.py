@@ -25,8 +25,8 @@ from flight_stress import configure, directory
 
 
 def burn(flight, body, duration=300.):
-    from cde2.maneuvers.model import parse_plan
-    return parse_plan(dict(schema="cde2.maneuver-plan.v1", id="fleet", body_id=body, revision=1,
+    from the_orbit_game.maneuvers.model import parse_plan
+    return parse_plan(dict(schema="the_orbit_game.maneuver-plan.v1", id="fleet", body_id=body, revision=1,
         scene_frame=flight.units.frame, segments=[dict(id="engine", kind="burn", start_s=0., duration_s=duration,
         isp_s=1200., thrust_curve=[dict(t_s=0., thrust_n=5.), dict(t_s=duration, thrust_n=10.)],
         direction=dict(mode="vector", vector=[.1, 1., .2]))]))
@@ -49,8 +49,8 @@ def measure(action, n):
 def fleet(scratch, size, percent, n, *, algorithm="single", lanes=1, sources=7):
     import rebound
     from maneuver_preview import scene
-    from cde2.maneuvers.native import NativeSampler, SealedTrajectory
-    from cde2.maneuvers.groups import enable
+    from the_orbit_game.maneuvers.native import NativeSampler, SealedTrajectory
+    from the_orbit_game.maneuvers.groups import enable
     flight, _, table = scene(scratch, sources)
     with closing(table):
         # The reusable preview fixture constructs a force-free simulation
@@ -100,8 +100,8 @@ def fleet(scratch, size, percent, n, *, algorithm="single", lanes=1, sources=7):
 
 
 async def local(scratch, n):
-    from cde2.game.flight_session import FlightSession
-    from cde2.game.flight_world import FlightWorld
+    from the_orbit_game.game.flight_session import FlightSession
+    from the_orbit_game.game.flight_world import FlightWorld
     world = FlightWorld("stress")
     session = FlightSession(world, scratch/"stress")
     try:
@@ -130,8 +130,8 @@ async def local(scratch, n):
 
 def service_jobs(scratch, n):
     from maneuver_preview import scene, plan
-    from cde2.maneuvers.delivery import SCHEMA
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.delivery import SCHEMA
+    from the_orbit_game.maneuvers.service import ManeuverService
     flight, snapshot, table = scene(scratch, 7)
     service = ManeuverService(lambda: flight, snapshot=snapshot, end_time=20000.)
     protocol = service.capabilities()["maneuver_capabilities"].get("progress_protocol", SCHEMA)
@@ -187,7 +187,7 @@ def predictions(scratch, n):
     """Frozen P0 grid, wider views and exact reference costs. Excludes IPC."""
     from orbital_p0 import PROFILE, fixture
     from orbital_p1 import physical_digest
-    from cde2.maneuvers.preview import calculate
+    from the_orbit_game.maneuvers.preview import calculate
     result = {}
     for spec in json.loads(PROFILE.read_text())["cases"]:
         _, snapshot = fixture(scratch, spec)
@@ -236,9 +236,9 @@ def predictions(scratch, n):
 
 def sim_core_jobs(n):
     """Synchronous world-owner latency for two dynamic observation references."""
-    from cde2.runtime.timing import RuntimeTimingState
-    from cde2.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
-    from cde2.sim_core.session import SimCoreSession, body_id
+    from the_orbit_game.runtime.timing import RuntimeTimingState
+    from the_orbit_game.sim_core import GravitySourceDesc, SimConfig, SimCoreWorld, SpawnDesc, DisplayBridge
+    from the_orbit_game.sim_core.session import SimCoreSession, body_id
     with SimCoreWorld(SimConfig(worker_threads=1)) as world:
         source = GravitySourceDesc((0, 0, 0), 3.986004418e14)
         world.set_analytic_gravity([source])
@@ -247,7 +247,7 @@ def sim_core_jobs(n):
         bridge = DisplayBridge(world, gravity_sources=[("earth", source)])
         with closing(SimCoreSession(bridge, RuntimeTimingState())) as host:
             host.snapshot()
-            plan = dict(schema="cde2.maneuver-plan.v1", id="native", body_id=ids[0], revision=1,
+            plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="native", body_id=ids[0], revision=1,
                         segments=[dict(id="node", kind="impulse", start_s=10., isp_s=300., delta_v_m_s=.1,
                                        direction=dict(mode="vector", vector=[1., 0., 0.]))])
             serial = 0
@@ -269,10 +269,10 @@ def concurrent_jobs(n):
     """A paused Flight owner, two review clients, one scan and one future job."""
     import threading
     from types import SimpleNamespace
-    from cde2.game.flight_planner import FlightPlanner
-    from cde2.game.flight_window import impulse
-    from cde2.game.flight_world import FlightWorld
-    from cde2.maneuvers.future import ManeuverFuture
+    from the_orbit_game.game.flight_planner import FlightPlanner
+    from the_orbit_game.game.flight_window import impulse
+    from the_orbit_game.game.flight_world import FlightWorld
+    from the_orbit_game.maneuvers.future import ManeuverFuture
     with closing(FlightWorld("stress")) as world, closing(FlightPlanner(world)) as planner, closing(ManeuverFuture()) as future:
         args = SimpleNamespace(future_samples=61, future_max_points=262144, future_horizon=30.,
                                mode="tcp", position_scale=1., future_body_ids=["SC-01", "SC-02"])
@@ -281,7 +281,7 @@ def concurrent_jobs(n):
         rows = []
         for iteration in range(n+4):
             targets = {f"{name}-{iteration}": name for name in ("scan", "player", "cli")}
-            plan = dict(schema="cde2.maneuver-plan.v1", id="trial", body_id=base["body_id"], revision=1,
+            plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="trial", body_id=base["body_id"], revision=1,
                         scene_frame=world.axes, segments=[impulse("start", 3., [.01+iteration*1.e-5, 0., 0.], 1200.)])
             start = time.perf_counter()
             for key, name in targets.items():
@@ -331,7 +331,7 @@ def concurrent_jobs(n):
 
 
 def run(app, output, n, extra, matrix, mixed):
-    with tempfile.TemporaryDirectory(prefix="cde2-session-") as folder:
+    with tempfile.TemporaryDirectory(prefix="the-orbit-game-session-") as folder:
         scratch = Path(folder)
         result = dict(identity=configure(app, scratch), affinity=sorted(os.sched_getaffinity(0)), cases={})
         if result["identity"]["config"] != "Release":
@@ -340,7 +340,7 @@ def run(app, output, n, extra, matrix, mixed):
         if mixed:
             cases["mixed"] = concurrent_jobs(n)
         elif matrix:
-            os.environ["CDE2_SIM_CORE"] = str(app/"python/cde2/sim_core/libcde2_sim_core.so")
+            os.environ["THE_ORBIT_GAME_SIM_CORE"] = str(app/"python/the_orbit_game/sim_core/libthe_orbit_game_sim_core.so")
             cases["sim-core"] = sim_core_jobs(n)
             cases.update(predictions(scratch, n))
         elif extra:
@@ -385,7 +385,7 @@ if __name__ == "__main__":
     protected = [args.installation, Path(__file__).resolve().parents[2]]
     if args.baseline:
         protected.append(args.baseline)
-    if source := os.environ.get("CDE2_SOURCE_ROOT"):
+    if source := os.environ.get("THE_ORBIT_GAME_SOURCE_ROOT"):
         protected.append(directory(source))
     if args.samples < 20 or any(args.output.is_relative_to(root) for root in protected):
         parser.error("Use >=20 samples and a new external report path")

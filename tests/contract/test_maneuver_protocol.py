@@ -2,7 +2,7 @@
 import json
 import socket
 import pytest
-from cde2.gateway.feed import StreamCommandChannel, dispatch_packet
+from the_orbit_game.gateway.feed import StreamCommandChannel, dispatch_packet
 
 @pytest.mark.parametrize("command,plan,before", [
     ("maneuver.reference", None, ""),
@@ -35,7 +35,7 @@ def test_stream_command_channel_forwards_native_plan_without_rewriting_si():
         channel.attach(left)
         request = {"type": "command", "target": "streamer", "command": "maneuver.preview",
                    "request_id": "r1", "stream_instance_id": "s1", "body_id": "ship",
-                   "plan": {"schema": "cde2.maneuver-plan.v1", "segments": [{"duration_s": 123.25}]},
+                   "plan": {"schema": "the_orbit_game.maneuver-plan.v1", "segments": [{"duration_s": 123.25}]},
                    "effective_time_s": 10.5, "replace_active": True, "horizon_s": 600, "samples": 128}
         assert channel.send(request)
         actual = json.loads(right.recv(8192))

@@ -3,8 +3,8 @@ from contextlib import closing
 
 import numpy as np
 
-from cde2.game.flight_planner import FlightPlanner
-from cde2.game.flight_world import FlightWorld
+from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_world import FlightWorld
 from tests.integration.test_flight_advisor import scan
 from tests.integration.test_flight_planner import preview
 

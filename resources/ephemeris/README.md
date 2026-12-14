@@ -1,7 +1,7 @@
-# CDE2 ephemeris metadata
+# The Orbit Game ephemeris metadata
 
 This directory contains small, tracked, first-party reference metadata only.
-`body_constants.json` defines the CDE2 body identifiers, display names, masses,
+`body_constants.json` defines the body identifiers for The Orbit Game, display names, masses,
 radii, grouping, parent relationships, and SPICE target names used by the
 converter. It does not contain positions, velocities, downloaded kernels, or
 generated trajectories.
@@ -10,7 +10,7 @@ The three ephemeris data classes are intentionally separate:
 
 - original upstream BSP/TLS inputs and their provenance are documented under
   [`third_party/ephemeris/`](../../third_party/ephemeris/README.md);
-- this directory owns the CDE2-maintained body metadata;
+- this directory owns the The Orbit Game-maintained body metadata;
 - generated snapshots, REBOUND inputs, rails, partial downloads, and test
   scratch use logical `temp/ephemeris/` paths.
 

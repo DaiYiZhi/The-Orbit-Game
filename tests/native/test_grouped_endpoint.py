@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 import rebound
 
-from cde2.maneuvers.dynamics import FlightDynamics
-from cde2.maneuvers.groups import POLICY, enable
-from cde2.maneuvers.model import Units, parse_plan
-from cde2.maneuvers.native import NativeContext, NativeSampler, SealedTrajectory
-from cde2.maneuvers.preview import restore
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.maneuvers.dynamics import FlightDynamics
+from the_orbit_game.maneuvers.groups import POLICY, enable
+from the_orbit_game.maneuvers.model import Units, parse_plan
+from the_orbit_game.maneuvers.native import NativeContext, NativeSampler, SealedTrajectory
+from the_orbit_game.maneuvers.preview import restore
+from the_orbit_game.streams.rail_table import RailTable
 from tests.unit.test_native_maneuvers import definition
 
 
@@ -27,7 +27,7 @@ def coast_rail(tmp_path):
         "units": {"position": "m", "velocity": "m/s", "mass": "kg", "time": "s"},
     }).encode()
     path = tmp_path / "coast rail endpoint 星历.trk"
-    path.write_bytes(b"CDE2TRK1" + struct.pack("<I", len(header)) + header +
+    path.write_bytes(b"TOG_TRK1" + struct.pack("<I", len(header)) + header +
                      struct.pack("<12d", *([0.] * 12)))
     table = RailTable(path)
     try:
@@ -69,7 +69,7 @@ def group_advance(cores, target, *, record, workers=1):
     handles = (ct.POINTER(rebound.Simulation) * len(cores))(
         *(ct.pointer(core.sim) for core in cores))
     failed = ct.c_int32(-1)
-    code = cores[0].lib.cde2_fc_group_advance(
+    code = cores[0].lib.the_orbit_game_fc_group_advance(
         handles, len(handles), target, int(record), workers, ct.byref(failed))
     return code, failed.value
 
@@ -127,7 +127,7 @@ def test_group_abi_integrates_rounding_residual_to_exact_endpoint(
         assert_sample_boundary(flight, begin, target)
         # The C ABI must also leave caller output untouched on coverage failure.
         output = (ct.c_double * 12)(*([123.] * 12))
-        assert flight.native.lib.cde2_fc_trajectory_sample(
+        assert flight.native.lib.the_orbit_game_fc_trajectory_sample(
             ct.byref(flight.sim), (ct.c_double * 2)(target, math.nextafter(target, math.inf)),
             2, (ct.c_int32 * 1)(0), 1, 1, output, len(output)) == 13
         assert list(output) == [123.] * 12

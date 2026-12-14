@@ -1,8 +1,8 @@
 // JoltConsumer
 //
 // Modes:
-//   1. Stream mode, compatible with the cde2.streams.binary producer.
-//   2. Rail mode, reads CDE2TRK1/CDE2TRK2 trajectory rails and drives Jolt at
+//   1. Stream mode, compatible with the the_orbit_game.streams.binary producer.
+//   2. Rail mode, reads TOG_TRK1/TOG_TRK2 trajectory rails and drives Jolt at
 //      a fixed physics timestep.
 //   3. Flight queries, sweeps SI spheres along the live game's relative trajectories.
 
@@ -84,7 +84,7 @@ constexpr uint32_t MAGIC_SNAPSHOT      = 0x4A4F4C53;
 constexpr uint32_t MAGIC_SNAPSHOT_F64  = 0x4A4F4C44;
 constexpr uint32_t MAGIC_DISCONTINUITY = 0x4A4F4C52;
 constexpr uint32_t MAGIC_END           = 0x4A4F4C45;
-constexpr char     RAIL_MAGIC[]        = "CDE2TRK1";
+
 
 #pragma pack(push, 1)
 struct ParticleState
@@ -105,7 +105,7 @@ static_assert(sizeof(ParticleStateF64) == 52);
 static_assert(sizeof(Real) == sizeof(double), "Orbital positions require a double-precision Jolt build");
 
 #pragma pack(pop)
-using cde2_rail::RailState;
+using the_orbit_game_rail::RailState;
 
 namespace Layers
 {
@@ -229,7 +229,7 @@ static void EmitCollisionBegin(SourceIndexPair pair, double simulation_time_s, u
                                optional<double> penetration_depth = nullopt)
 {
     ostringstream event;
-    event << setprecision(17) << "{\"schema\":\"cde2.jolt.collision_begin.v1\",\"type\":\"collision_begin\"";
+    event << setprecision(17) << "{\"schema\":\"the_orbit_game.jolt.collision_begin.v1\",\"type\":\"collision_begin\"";
     auto body = [&](const char *key, uint64_t index) {
         event << ",\"" << key << "\":{\"user_data\":" << index << ",\"source_index\":" << index;
         if (catalog) event << ",\"body_id\":" << quoted(catalog->at(index).name);
@@ -327,7 +327,7 @@ static bool IsFlightObject(string group)
     return group == "ship" || group == "spacecraft" || group == "probe";
 }
 
-static BodyDesc RailBody(const cde2_rail::Json &obj, bool hermite)
+static BodyDesc RailBody(const the_orbit_game_rail::Json &obj, bool hermite)
 {
     BodyDesc body;
     body.id = obj.at("body_id").string();
@@ -658,8 +658,8 @@ public:
 
         char magic[8] = {};
         mFile.read(magic, 8);
-        mHermite = memcmp(magic, "CDE2TRK2", 8) == 0;
-        if (!mHermite && memcmp(magic, RAIL_MAGIC, 8) != 0)
+        mHermite = the_orbit_game_rail::matches_magic(magic, true);
+        if (!mHermite && !the_orbit_game_rail::matches_magic(magic, false))
             throw runtime_error("Unsupported rail cache magic: " + path);
 
         uint32_t header_len = 0;
@@ -681,7 +681,7 @@ public:
         mDuration = JsonNumber(mHeader, "duration_seconds", (mFrameCount > 0 ? (mFrameCount - 1) * mSampleDt : 0.0));
         const string policy = JsonString(mHeader,"interpolation");
         if (mHermite) {
-            cde2_rail::Metadata meta(mHeader);
+            the_orbit_game_rail::Metadata meta(mHeader);
             mFrameCount=uint32_t(meta.frames);mBodyCount=uint32_t(meta.bodies);
             mSampleDt=meta.dt;mStart=meta.start;mEnd=meta.end;mDuration=mEnd-mStart;
             for (const auto &obj : meta.json.at("bodies").array)
@@ -742,10 +742,10 @@ public:
     {
         const double last = mHermite ? mEnd : (mFrameCount - 1)*mSampleDt;
         if (mFrameCount < 2 || time >= last) return nullopt; // A legacy Rail holds its last pose.
-        cde2_rail::Interval q;
+        the_orbit_game_rail::Interval q;
         // Use the same right-hand knot ownership as the Hermite sampler,
         // including a shortened final interval. V1 always has uniform knots.
-        if (!cde2_rail::interval(time, mFrameCount, mSampleDt, true, mStart, last, q))
+        if (!the_orbit_game_rail::interval(time, mFrameCount, mSampleDt, true, mStart, last, q))
             throw runtime_error("Rail sweep outside coverage");
         const uint32_t left = uint32_t(q.left);
         const double end = left + 1 == mFrameCount - 1 ? last : mStart + (left + 1)*mSampleDt;
@@ -759,14 +759,14 @@ public:
     vector<RailState> Sample(double time_seconds)
     {
         if (mHermite) {
-            cde2_rail::Interval q;
-            if(!cde2_rail::interval(time_seconds,mFrameCount,mSampleDt,true,mStart,mEnd,q))
+            the_orbit_game_rail::Interval q;
+            if(!the_orbit_game_rail::interval(time_seconds,mFrameCount,mSampleDt,true,mStart,mEnd,q))
                 throw runtime_error("Rail query outside coverage");
             const auto &a = ReadFrame(uint32_t(q.left));
             const auto &b = ReadFrame(uint32_t(q.left + 1));
             vector<RailState> out(mBodyCount);
             for(uint32_t i=0;i<mBodyCount;++i)
-                if(!cde2_rail::evaluate(reinterpret_cast<const double*>(&a[i]),reinterpret_cast<const double*>(&b[i]),
+                if(!the_orbit_game_rail::evaluate(reinterpret_cast<const double*>(&a[i]),reinterpret_cast<const double*>(&b[i]),
                     q,true,reinterpret_cast<double*>(&out[i]))) throw runtime_error("Non-finite Rail state");
             return out;
         }
@@ -1018,7 +1018,7 @@ static void ReadEncounterBatch(uint32_t &count, vector<double> &times, vector<ui
 
 static int RunFlightFrames()
 {
-    using cde2_encounter::SpherePath;
+    using the_orbit_game_encounter::SpherePath;
     static_assert(sizeof(double) == 8 && numeric_limits<double>::is_iec559);
     static_assert(sizeof(SpherePath) == 7 * sizeof(double));
     constexpr uint32_t marker = numeric_limits<uint32_t>::max();
@@ -1030,8 +1030,8 @@ static int RunFlightFrames()
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
     JoltFoundation foundation(true);
-    cout.write("CDE2FLT1", 8).flush();
-    cde2_encounter::BroadPhase broad_phase;
+    cout.write("TOG_FLT1", 8).flush();
+    the_orbit_game_encounter::BroadPhase broad_phase;
     vector<SpherePath> bodies;
     vector<uint32_t> owners;
     vector<double> times, radii, positions;
@@ -1282,7 +1282,7 @@ private:
     {
         const double h = end - start;
         const long double radius = static_cast<long double>(Radius(a)) + Radius(b);
-        auto confirm = [&](long double u, const cde2_rail::contact::Point &p) {
+        auto confirm = [&](long double u, const the_orbit_game_rail::contact::Point &p) {
             const double units = mGeometry.rail_units_per_jolt_unit;
             const Vec3 offset(float(p[0]/units), float(p[1]/units), float(p[2]/units));
             AnyHitCollisionCollector<CollideShapeCollector> hit;
@@ -1292,14 +1292,14 @@ private:
         };
         if (h == 0) {
             const auto &p = left[a], &q = left[b];
-            const cde2_rail::contact::Point delta = {static_cast<long double>(p.x)-q.x,
+            const the_orbit_game_rail::contact::Point delta = {static_cast<long double>(p.x)-q.x,
                 static_cast<long double>(p.y)-q.y, static_cast<long double>(p.z)-q.z};
-            if (cde2_rail::contact::dot(delta, delta) <= radius*radius) confirm(0, delta);
+            if (the_orbit_game_rail::contact::dot(delta, delta) <= radius*radius) confirm(0, delta);
             return;
         }
-        const cde2_rail::contact::RelativeCurve curve(left[a], left[b], right[a], right[b],
+        const the_orbit_game_rail::contact::RelativeCurve curve(left[a], left[b], right[a], right[b],
                                                        h, mBodies[a].hermite, mBodies[b].hermite);
-        cde2_rail::contact::visit_entries(curve, radius, confirm);
+        the_orbit_game_rail::contact::visit_entries(curve, radius, confirm);
     }
     const vector<BodyDesc> &mBodies;
     RailCollisionGeometry mGeometry;
@@ -1376,7 +1376,7 @@ static int RunRailFlightContacts()
                 throw runtime_error("Invalid Rail flight catalog");
             string raw(size, '\0');
             read(raw.data(), size);
-            const auto catalog = cde2_rail::JsonParser(raw).parse();
+            const auto catalog = the_orbit_game_rail::JsonParser(raw).parse();
             if (catalog.kind != 'a' || catalog.array.empty() || catalog.array.size() > 65536 ||
                 catalog.array.size() < bodies.size()) throw runtime_error("Invalid Rail flight catalog size");
             vector<BodyDesc> next;
@@ -1930,7 +1930,7 @@ static void PrintUsage()
          << "  JoltConsumer.exe --port 7777 --time-scale 1\n"
          << "  JoltConsumer.exe --rails data\\rails\\solar_system_de440.trk --physics-dt 0.0166667 --time-scale 3600 --position-scale 1e-11\n"
          << "\nOptions:\n"
-         << "  --rails <path>          Run fixed-step rail mode from a CDE2TRK1 or CDE2TRK2 cache.\n"
+         << "  --rails <path>          Run fixed-step rail mode from a TOG_TRK1 or TOG_TRK2 cache.\n"
          << "  --timing-log <path>     New CSV file for rail step diagnostics; opt-in.\n"
          << "  --port <port>           Stream mode TCP port.\n"
          << "  --control-port <port>   Optional localhost runtime timing control port.\n"

@@ -59,7 +59,7 @@ public:
             !std::isfinite(dt) || !std::isfinite(g) || g<0 ||
             !std::isfinite(eps2) || softening<0 || (count && (!sources || !weights)))
             throw std::invalid_argument("invalid rail geometry");
-        if (hermite_ && !cde2_rail::geometry(frames,dt,start,end))
+        if (hermite_ && !the_orbit_game_rail::geometry(frames,dt,start,end))
             throw std::invalid_argument("invalid Hermite rail geometry");
         if (origin < -1 || (origin >= 0 && (!hermite_ || size_t(origin) >= bodies_)) ||
             (frame && (!hermite_ || origin >= 0)))
@@ -81,11 +81,11 @@ public:
         mapping_=std::shared_ptr<void>(data, [n=bytes_](void* p){ munmap(p,n); });
         uint32_t header;
         std::memcpy(&header, static_cast<const char*>(data)+8, 4);
-        if (std::memcmp(data, hermite_?"CDE2TRK2":"CDE2TRK1", 8) || uint64_t(header)+12!=offset_) {
+        if (!the_orbit_game_rail::matches_magic(data, hermite_) || uint64_t(header)+12!=offset_) {
             throw std::invalid_argument("rail header mismatch");
         }
         if(hermite_) {
-            cde2_rail::Metadata meta(std::string(static_cast<const char*>(data)+12,header));
+            the_orbit_game_rail::Metadata meta(std::string(static_cast<const char*>(data)+12,header));
             if(meta.frames!=frames_ || meta.bodies!=bodies_ || meta.dt!=dt_ || meta.start!=start_ || meta.end!=end_)
                 throw std::invalid_argument("Rail ABI configuration differs from file");
             if (origin >= 0) {
@@ -115,14 +115,14 @@ public:
     const InertialFrame& frame() const noexcept { return origin_; }
     size_t bodies() const noexcept { return bodies_; }
     // Display queries never alter the force callback's cache or diagnostics.
-    bool interval(double t, cde2_rail::Interval& q) const noexcept {
-        return cde2_rail::interval(t,frames_,dt_,hermite_,start_,end_,q);
+    bool interval(double t, the_orbit_game_rail::Interval& q) const noexcept {
+        return the_orbit_game_rail::interval(t,frames_,dt_,hermite_,start_,end_,q);
     }
     bool selected(double t, size_t body, double* out) const noexcept {
-        cde2_rail::Interval q;
+        the_orbit_game_rail::Interval q;
         return interval(t,q) && selected(q,body,out);
     }
-    bool selected(const cde2_rail::Interval& q, size_t body, double* out) const noexcept {
+    bool selected(const the_orbit_game_rail::Interval& q, size_t body, double* out) const noexcept {
         if (body>=bodies_ || q.left>=frames_) return false;
         if (!hermite_ && (q.left==frames_-1 || dt_<=0)) {
             for(size_t j=0;j<6;++j) { out[j]=read(q.left,body*6+j); if(!std::isfinite(out[j])) return false; }
@@ -130,7 +130,7 @@ public:
         }
         double a[6], b[6];
         for (size_t j=0;j<6;++j) { a[j]=read(q.left,body*6+j); b[j]=read(std::min(q.left+1,frames_-1),body*6+j); }
-        return cde2_rail::evaluate(a,b,q,hermite_,out);
+        return the_orbit_game_rail::evaluate(a,b,q,hermite_,out);
     }
     void invalidate() noexcept { time_=std::numeric_limits<double>::quiet_NaN(); }
     bool sample(double t) noexcept {
@@ -140,20 +140,20 @@ public:
         if (diagnostics) ++evaluations;
         // A failed query cannot leave a valid same-time cache over partial data.
         invalidate();
-        cde2_rail::Interval q;
-        if(!cde2_rail::interval(t,frames_,dt_,hermite_,start_,end_,q)) return false;
+        the_orbit_game_rail::Interval q;
+        if(!the_orbit_game_rail::interval(t,frames_,dt_,hermite_,start_,end_,q)) return false;
         if(hermite_ && q.u!=0 && q.u!=1) {
             if(coefficient_interval_!=q.left) {
                 for(size_t i=0;i<bodies_;++i) for(size_t j=0;j<3;++j) {
                     double* c=coefficients_.data()+12*i+4*j;
-                    cde2_rail::coefficients(read(q.left,i*6+j),read(q.left+1,i*6+j),
+                    the_orbit_game_rail::coefficients(read(q.left,i*6+j),read(q.left+1,i*6+j),
                         read(q.left,i*6+j+3),read(q.left+1,i*6+j+3),q.h,c);
                 }
                 coefficient_interval_=q.left;
             }
             for(size_t i=0;i<bodies_;++i) for(size_t j=0;j<3;++j) {
                 const double* c=coefficients_.data()+12*i+4*j;
-                cde2_rail::component(c,q.u,q.h,states[6*i+j],states[6*i+j+3]);
+                the_orbit_game_rail::component(c,q.u,q.h,states[6*i+j],states[6*i+j+3]);
                 if(!std::isfinite(states[6*i+j]) || !std::isfinite(states[6*i+j+3])) return false;
             }
         } else if(hermite_ || q.left==frames_-1 || dt_<=0) {

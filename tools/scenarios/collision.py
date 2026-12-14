@@ -6,7 +6,7 @@
 输出两个文件：
   - *_rebound.jsonl : REBOUND 原生仿真记录（含碰撞事件）
   - *_jolt.jsonl    : Jolt kinematic 格式流
-                      （与 cde2.streams.rebound 使用相同的 JSONL 状态语义）
+                      （与 the_orbit_game.streams.rebound 使用相同的 JSONL 状态语义）
 
 用法:
   python tools/scenarios/collision.py --scenario two_groups --n 10 --t-end 10.0 --dt-out 0.2 --seed 42
@@ -23,8 +23,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from cde2.runtime.paths import runtime_paths
-from cde2.streams.binary import build_snapshot_frame as build_jolt_snapshot_binary
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.streams.binary import build_snapshot_frame as build_jolt_snapshot_binary
 
 
 PATHS = runtime_paths()

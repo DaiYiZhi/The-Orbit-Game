@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from cde2.game.flight_levels import _orbits, deploy, scene_index, level_file
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.game.flight_levels import _orbits, deploy, scene_index, level_file
+from the_orbit_game.streams.rail_table import RailTable
 
 
 def stress():
@@ -132,7 +132,7 @@ def _write(path, obj):
 
 def _index(directory, *names):
     directory.mkdir(exist_ok=True, parents=True)
-    _write(directory/"index.json", {"schema": "cde2.flight-levels.v1", "scenes": names})
+    _write(directory/"index.json", {"schema": "the_orbit_game.flight-levels.v1", "scenes": names})
 
 
 def test_personal_levels_append_in_declared_order_and_copy_bases(tmp_path, monkeypatch):
@@ -145,7 +145,7 @@ def test_personal_levels_append_in_declared_order_and_copy_bases(tmp_path, monke
     _write(folder/"flotilla.json", {"id": "many", "extends": "solar.json", "count": 10000, "fleet": False})
     _write(folder/"小队.json", {"id": "small", "extends": "jupiter.json", "count": 128, "fleet": True,
                              "goals": ["返回轨道"]})
-    monkeypatch.setenv("CDE2_DATA_ROOT", str(data))
+    monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(data))
     builtin = scene_index()
     assert len(builtin) == 7
     errors = []
@@ -253,7 +253,7 @@ def test_missing_corrupt_or_linked_personal_index_is_isolated(tmp_path):
 
 def test_bundled_catalog_is_strict_and_uses_its_own_order(tmp_path, monkeypatch):
     solar = json.loads(level_file("solar.json").read_text(encoding="utf-8"))
-    monkeypatch.setattr("cde2.game.flight_levels.level_file", lambda name: tmp_path/name)
+    monkeypatch.setattr("the_orbit_game.game.flight_levels.level_file", lambda name: tmp_path/name)
     _write(tmp_path/"solar.json", solar)
     _write(tmp_path/"first.json", {"id": "first", "extends": "solar.json", "count": 129})
     _index(tmp_path, "first.json", "solar.json")

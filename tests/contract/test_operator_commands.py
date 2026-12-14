@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cde2.operator.commands import (
+from the_orbit_game.operator.commands import (
     DEMO_GATEWAY_STREAM_PORT,
     DEMO_GATEWAY_PORT,
     DEMO_INPUT_PATH,
@@ -17,9 +17,9 @@ from cde2.operator.commands import (
     DEMO_JSONL_CONTROL_PORT,
     CommandFactory,
 )
-from cde2.operator.models import default_config, parse_config, portable_config
-from cde2.operator.persistence import ConfigStore
-from cde2.operator.__main__ import DEFAULT_OPERATOR_PORT, build_parser
+from the_orbit_game.operator.models import default_config, parse_config, portable_config
+from the_orbit_game.operator.persistence import ConfigStore
+from the_orbit_game.operator.__main__ import DEFAULT_OPERATOR_PORT, build_parser
 from tests._support import REPO_ROOT
 
 
@@ -73,9 +73,9 @@ def test_factory_maps_raw_ephemeris_cache_and_durable_data_roots(
     ephemeris_root = tmp_path / "source with spaces" / "third_party" / "ephemeris"
     temp_root = tmp_path / "runtime temp"
     data_root = tmp_path / "durable data"
-    monkeypatch.setenv("CDE2_EPHEMERIS_ROOT", str(ephemeris_root))
-    monkeypatch.setenv("CDE2_TEMP_ROOT", str(temp_root))
-    monkeypatch.setenv("CDE2_DATA_ROOT", str(data_root))
+    monkeypatch.setenv("THE_ORBIT_GAME_EPHEMERIS_ROOT", str(ephemeris_root))
+    monkeypatch.setenv("THE_ORBIT_GAME_TEMP_ROOT", str(temp_root))
+    monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(data_root))
 
     factory = CommandFactory(ROOT, python=Path(sys.executable))
     config = default_config(ROOT)
@@ -127,7 +127,7 @@ def test_command_factory_preserves_launcher_semantics_and_precision() -> None:
     gateway = factory.gateway(config).argv
     streamer = factory.streamer(config).argv
     jolt = factory.jolt(config).argv
-    assert gateway[:3] == (str(Path(sys.executable).resolve()), "-m", "cde2.gateway")
+    assert gateway[:3] == (str(Path(sys.executable).resolve()), "-m", "the_orbit_game.gateway")
     assert option(gateway, "--listen") == "127.0.0.1:7777"
     assert option(gateway, "--gravity-constant") == "1.0"
     assert option(streamer, "--snapshot") == "-1"
@@ -150,7 +150,7 @@ def test_rails_and_ephemeris_mode_specific_arguments() -> None:
     )
     streamer = factory.streamer(rails_config).argv
     ephemeris = factory.ephemeris(rails_config).argv
-    assert streamer[1:3] == ("-m", "cde2.streams.rails")
+    assert streamer[1:3] == ("-m", "the_orbit_game.streams.rails")
     assert "--future-backend" not in streamer
     assert "--include-static-source" not in streamer
     assert "--realtime" not in streamer
@@ -232,7 +232,7 @@ def test_complete_demo_uses_one_live_producer_at_fixed_endpoints() -> None:
     ] == [
         f"127.0.0.1:{DEMO_JSONL_CONTROL_PORT}",
     ]
-    assert jsonl[1:3] == ("-m", "cde2.streams.rebound")
+    assert jsonl[1:3] == ("-m", "the_orbit_game.streams.rebound")
     assert option(jsonl, "--input") == factory.path(DEMO_INPUT_PATH)
     assert option(jsonl, "--port") == str(DEMO_GATEWAY_STREAM_PORT)
     assert option(jsonl, "--control-port") == str(DEMO_JSONL_CONTROL_PORT)
@@ -434,7 +434,7 @@ def test_v3_kernel_migration_repairs_known_spice_paths_and_preserves_custom_inpu
                 "data/spice/mar099s.bsp",
                 "data/ephemeris/jup365.bsp",
                 "data/spice/custom-local.bsp",
-                "/srv/cde2/custom-external.bsp",
+                "/srv/the_orbit_game/custom-external.bsp",
             ),
             tls_path="data/spice/naif0012.tls",
         ),
@@ -449,7 +449,7 @@ def test_v3_kernel_migration_repairs_known_spice_paths_and_preserves_custom_inpu
         "third_party/ephemeris/kernels/mar099s.bsp",
         "third_party/ephemeris/kernels/jup365.bsp",
         "data/spice/custom-local.bsp",
-        "/srv/cde2/custom-external.bsp",
+        "/srv/the_orbit_game/custom-external.bsp",
     )
     assert loaded.config.ephemeris.tls_path == (
         "third_party/ephemeris/kernels/naif0012.tls"

@@ -5,16 +5,16 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game import flight_session
-from cde2.game.flight_attitude import axes, product, rotation
-from cde2.game.flight_fleet_burn import _schedule
-from cde2.game.flight_geometry import SweepLayout, fuel_tracks
-from cde2.game.flight_ship import MassProfile
-from cde2.game.flight_world import FlightWorld, scene_index
-from cde2.game.flight_performance import angular_acceleration, performance
-from cde2.game.flight_window import impulse
-from cde2.maneuvers.model import G0, SCHEMA, parse_plan
-from cde2.runtime.state_frame import KinematicFrame
+from the_orbit_game.game import flight_session
+from the_orbit_game.game.flight_attitude import axes, product, rotation
+from the_orbit_game.game.flight_fleet_burn import _schedule
+from the_orbit_game.game.flight_geometry import SweepLayout, fuel_tracks
+from the_orbit_game.game.flight_ship import MassProfile
+from the_orbit_game.game.flight_world import FlightWorld, scene_index
+from the_orbit_game.game.flight_performance import angular_acceleration, performance
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.maneuvers.model import G0, SCHEMA, parse_plan
+from the_orbit_game.runtime.state_frame import KinematicFrame
 from tests.integration.test_flight_benchmark import command, session_at
 from tests.integration.test_flight_burn_fit import BODY, commit, draft, review
 

@@ -19,9 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from cde2.runtime.future_wire import encode_future_trails_packet
-from cde2.runtime.paths import runtime_paths
-from cde2.streams import rails as rails_to_jolt
+from the_orbit_game.runtime.future_wire import encode_future_trails_packet
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.streams import rails as rails_to_jolt
 
 DEFAULT_RAILS = runtime_paths().data_root / "rails" / "solar_system_de440.trk"
 
@@ -345,7 +345,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         states = table.sample(0.0)
         base_state = choose_base_state(table, states)
         source_count = len(rails_to_jolt.gravity_sources(table))
-        print("# CDE2 Runtime Bottleneck Benchmark")
+        print("# The Orbit Game Runtime Bottleneck Benchmark")
         print()
         print("Architecture guardrails:")
         print("- Massive rail bodies are sampled from precomputed trajectories.")
@@ -489,9 +489,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Benchmark CDE2 rail playback plus restricted dynamic runtime costs."
+        description="Benchmark The Orbit Game rail playback plus restricted dynamic runtime costs."
     )
-    parser.add_argument("--rails", default=str(DEFAULT_RAILS), help="CDE2TRK1 rail cache path.")
+    parser.add_argument("--rails", default=str(DEFAULT_RAILS), help="TOG_TRK1 rail cache path.")
     parser.add_argument("--counts", type=parse_counts, default=parse_counts("1000,2000,5000"))
     parser.add_argument("--backends", nargs="+", choices=("constant", "rk4"), default=["constant", "rk4"])
     parser.add_argument("--repeats", type=int, default=3, help="Repeats for dynamic/output timings.")

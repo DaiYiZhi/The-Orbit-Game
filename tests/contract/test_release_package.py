@@ -23,9 +23,9 @@ def _identity() -> package_source.GitIdentity:
 def _files() -> list[package_source.PayloadFile]:
     return [
         package_source.PayloadFile("README.md", 0o644, b"hello\n"),
-        package_source.PayloadFile("cde2.ps1", 0o644, b"param()\n"),
+        package_source.PayloadFile("the-orbit-game.ps1", 0o644, b"param()\n"),
         package_source.PayloadFile("config/environments/conda-lock-linux-64.txt", 0o644, b"lock\n"),
-        package_source.PayloadFile("src/cde2/__init__.py", 0o644, b"\n"),
+        package_source.PayloadFile("src/the_orbit_game/__init__.py", 0o644, b"\n"),
         package_source.PayloadFile("src/frontend/package-lock.json", 0o644, b"{}\n"),
         package_source.PayloadFile("src/native/jolt_consumer/JoltConsumer.cpp", 0o644, b"// source\n"),
         package_source.PayloadFile("third_party/ephemeris/README.md", 0o644, b"download manifest\n"),
@@ -49,6 +49,8 @@ def test_deterministic_release_zip_and_manifest_verification(tmp_path: Path) -> 
     package_source.write_release_zip(second, identity, files, manifest)
 
     assert package_source.sha256_file(first) == package_source.sha256_file(second)
+    with zipfile.ZipFile(first) as archive:
+        assert "The-Orbit-Game-v1.2.3/THE_ORBIT_GAME_RELEASE.json" in archive.namelist()
     verified = package_source.verify_release_zip(first)
     assert verified["tag"] == "v1.2.3"
     assert verified["commit"] == "a" * 40
@@ -86,7 +88,7 @@ def test_release_zip_rejects_duplicate_entries_and_wrong_root(tmp_path: Path) ->
         with zipfile.ZipFile(original, "r") as source, zipfile.ZipFile(duplicate, "w") as target:
             for info in source.infolist():
                 target.writestr(info, source.read(info.filename))
-            target.writestr("cde2_web-v1.2.3/README.md", b"ambiguous")
+            target.writestr("The-Orbit-Game-v1.2.3/README.md", b"ambiguous")
     with pytest.raises(RuntimeError, match="duplicate ZIP entries"):
         package_source.verify_release_zip(duplicate)
 
@@ -94,7 +96,7 @@ def test_release_zip_rejects_duplicate_entries_and_wrong_root(tmp_path: Path) ->
     with zipfile.ZipFile(original, "r") as source, zipfile.ZipFile(wrong_root, "w") as target:
         for info in source.infolist():
             renamed = zipfile.ZipInfo(
-                info.filename.replace("cde2_web-v1.2.3/", "unexpected-root/", 1),
+                info.filename.replace("The-Orbit-Game-v1.2.3/", "unexpected-root/", 1),
                 info.date_time,
             )
             renamed.external_attr = info.external_attr
@@ -115,9 +117,9 @@ def test_release_zip_contains_classified_source_and_no_external_state(tmp_path: 
     verified = package_source.verify_release_zip(archive_path)
     paths = {entry["path"] for entry in verified["files"]}
     required = {
-        "cde2.ps1",
+        "the-orbit-game.ps1",
         "config/environments/conda-lock-linux-64.txt",
-        "src/cde2/__init__.py",
+        "src/the_orbit_game/__init__.py",
         "src/frontend/package-lock.json",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
@@ -144,13 +146,14 @@ def test_release_zip_contains_classified_source_and_no_external_state(tmp_path: 
 
 def _required_tar_paths() -> tuple[str, ...]:
     return (
-        "cde2.ps1",
+        "the-orbit-game.ps1",
         "config/environments/conda-lock-linux-64.txt",
-        "config/environments/conda-lock-win-64.txt",
+        "config/environments/validation-linux-py311.lock",
+        "tools/runtime/the-orbit-game-runtime.ps1",
         "docs/windows-wsl-install.md",
         "tools/release/env.sh",
         "examples/inputs/many_body_100.bin",
-        "src/cde2/__init__.py",
+        "src/the_orbit_game/__init__.py",
         "src/frontend/package-lock.json",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
@@ -177,6 +180,8 @@ def _write_tar(path: Path, names: tuple[str, ...]) -> None:
 def test_git_archive_payload_requires_new_layout_contract(tmp_path: Path) -> None:
     tar_path = tmp_path / "source.tar"
     required = _required_tar_paths()
+    source = Path(__file__).resolve().parents[2]
+    assert all((source / item).is_file() for item in required)
     downloaded_kernels = (
         "third_party/ephemeris/kernels/de440.bsp",
         "third_party/ephemeris/kernels/naif0012.tls",
@@ -224,7 +229,7 @@ def test_release_verifier_rejects_ephemeris_external_state(
 def test_legacy_stage_filter_keeps_classified_source_and_excludes_state(tmp_path: Path) -> None:
     source = tmp_path / "source"
     for relative in (
-        "src/cde2/module.py",
+        "src/the_orbit_game/module.py",
         "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
@@ -252,7 +257,7 @@ def test_legacy_stage_filter_keeps_classified_source_and_excludes_state(tmp_path
     package_source.stage_source(source, stage)
 
     for relative in (
-        "src/cde2/module.py",
+        "src/the_orbit_game/module.py",
         "src/frontend/src/operator/OperatorApp.vue",
         "src/native/jolt_consumer/JoltConsumer.cpp",
         "third_party/ephemeris/README.md",
@@ -275,7 +280,7 @@ def test_legacy_stage_filter_keeps_classified_source_and_excludes_state(tmp_path
 
 
 def test_external_checksum_format(tmp_path: Path) -> None:
-    archive = tmp_path / "CDE2-Source-v1.2.3.zip"
+    archive = tmp_path / "The-Orbit-Game-Source-v1.2.3.zip"
     archive.write_bytes(b"archive")
     manifest = {"contentDigest": "b" * 64}
     manifest_path, checksum_path = package_source._write_external_metadata(
@@ -293,7 +298,7 @@ def test_windows_source_archive_is_verified_before_reading_payload(tmp_path: Pat
     source.mkdir()
     archive = tmp_path / "source.tar"
     archive.write_bytes(b"untrusted archive bytes")
-    monkeypatch.setenv("CDE2_RUNTIME_ROOT", str(tmp_path / "runtime"))
+    monkeypatch.setenv("THE_ORBIT_GAME_RUNTIME_ROOT", str(tmp_path / "runtime"))
     monkeypatch.setattr(package_source, "require_release_identity", lambda *args: _identity())
     monkeypatch.setattr(package_source, "_run_git", lambda *args: "b" * 40)
     monkeypatch.setattr(package_source, "_payload_from_tar", lambda *args: pytest.fail("unverified payload consumed"))

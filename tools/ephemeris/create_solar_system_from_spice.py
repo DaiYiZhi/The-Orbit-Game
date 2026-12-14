@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert local NAIF/SPICE planetary kernels into CDE2 runtime inputs.
+"""Convert local NAIF/SPICE planetary kernels into The Orbit Game runtime inputs.
 
 Outputs:
 - a JSON snapshot in cm / cm/s / kg,
@@ -21,9 +21,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from cde2.runtime.paths import runtime_paths
-from cde2.runtime.time_basis import time_basis_from_epoch
-from cde2.streams.rail_table import DEFAULT_RAIL_INTERPOLATION, DEFAULT_RAIL_SAMPLE_SECONDS
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.runtime.time_basis import time_basis_from_epoch
+from the_orbit_game.streams.rail_table import DEFAULT_RAIL_INTERPOLATION, DEFAULT_RAIL_SAMPLE_SECONDS
 
 PATHS = runtime_paths()
 DEFAULT_BODY_CONFIG = PATHS.app_root / "resources" / "ephemeris" / "body_constants.json"
@@ -33,9 +33,9 @@ DEFAULT_SNAPSHOT_JSON = PATHS.temp_root / "ephemeris" / "outputs" / "solar_syste
 DEFAULT_REBOUND_OUTPUT = PATHS.temp_root / "ephemeris" / "outputs" / "solar_system_de440.bin"
 DEFAULT_RAILS_OUTPUT = PATHS.temp_root / "ephemeris" / "rails" / "solar_system_de440.trk"
 
-SNAPSHOT_SCHEMA = "cde2.solar_system.snapshot.v1"
-RAILS_MAGIC = b"CDE2TRK1"
-RAILS_SCHEMA = "cde2.trajectory_rails.v1"
+SNAPSHOT_SCHEMA = "the_orbit_game.solar_system.snapshot.v1"
+RAILS_MAGIC = b"TOG_TRK1"
+RAILS_SCHEMA = "the_orbit_game.trajectory_rails.v1"
 SECONDS_PER_DAY = 86400.0
 CM_PER_KM = 100000.0
 G_CM3_KG_S2 = 6.67430e-5
@@ -71,7 +71,7 @@ def load_spice_module() -> Any:
     except Exception as exc:
         raise SystemExit(
             "Could not import spiceypy. Follow docs/windows-wsl-install.md "
-            "and verify the environment with `.\\cde2.ps1 doctor`."
+            "and verify the environment with `.\\the-orbit-game.ps1 doctor`."
         ) from exc
     return spice
 
@@ -82,7 +82,7 @@ def load_rebound_module() -> Any:
     except Exception as exc:
         raise SystemExit(
             "Could not import the vendored REBOUND build. Follow "
-            "docs/windows-wsl-install.md and run `.\\cde2.ps1 doctor`."
+            "docs/windows-wsl-install.md and run `.\\the-orbit-game.ps1 doctor`."
         ) from exc
     return rebound_module
 
@@ -351,7 +351,7 @@ def write_rebound_input(path: Path, args: argparse.Namespace, et_start: float, s
 
     metadata_path = path.with_suffix(path.suffix + ".json")
     metadata = {
-        "schema": "cde2.rebound_input.metadata.v1",
+        "schema": "the_orbit_game.rebound_input.metadata.v1",
         "source_schema": SNAPSHOT_SCHEMA,
         "source": source_metadata(args),
         "epoch": normalize_epoch(args.epoch),
@@ -415,7 +415,7 @@ def write_rails(path: Path, args: argparse.Namespace, spice: Any, bodies: list[B
             rail_body["parent_body_id"] = body.raw["parent_body_id"]
         rail_bodies.append(rail_body)
     header = {
-        "schema": "cde2.trajectory_rails.v2" if hermite else RAILS_SCHEMA,
+        "schema": "the_orbit_game.trajectory_rails.v2" if hermite else RAILS_SCHEMA,
         "version": 2 if hermite else 1,
         "source": source_metadata(args),
         "epoch": normalize_epoch(args.epoch),
@@ -450,7 +450,7 @@ def write_rails(path: Path, args: argparse.Namespace, spice: Any, bodies: list[B
     header_bytes = json.dumps(header, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as f:
-        f.write(b"CDE2TRK2" if hermite else RAILS_MAGIC)
+        f.write(b"TOG_TRK2" if hermite else RAILS_MAGIC)
         f.write(struct.pack("<I", len(header_bytes)))
         f.write(header_bytes)
         import numpy as np
@@ -471,14 +471,14 @@ def write_rails(path: Path, args: argparse.Namespace, spice: Any, bodies: list[B
                 print(f"[spice-convert] rail frame {stop}/{frame_count}", flush=True)
 
     mib = path.stat().st_size / (1024 * 1024)
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     validated = RailTable(path, verify_all=True)
     validated.close()
     print(f"[spice-convert] wrote {header['interpolation']} rails: {path} ({mib:.2f} MiB)")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Convert local SPICE kernels into CDE2 solar-system inputs.")
+    parser = argparse.ArgumentParser(description="Convert local SPICE kernels into The Orbit Game solar-system inputs.")
     parser.add_argument(
         "--bsp",
         action="append",
@@ -503,7 +503,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Rail sample interval in hours (default: 120 seconds).")
     parser.add_argument("--rails-units", choices=sorted(UNIT_SCALE_FROM_KM), default="cm", help="Rail position/velocity units.")
     parser.add_argument("--rail-interpolation", choices=("linear-v1", "hermite-v1"), default=DEFAULT_RAIL_INTERPOLATION,
-                        help="Physical Rail policy; default Hermite writes CDE2TRK2. Use linear-v1 explicitly for legacy generation.")
+                        help="Physical Rail policy; default Hermite writes TOG_TRK2. Use linear-v1 explicitly for legacy generation.")
     parser.add_argument("--progress", type=int, default=24, help="Print rail progress every N frames; 0 disables periodic progress.")
     return parser.parse_args(argv)
 

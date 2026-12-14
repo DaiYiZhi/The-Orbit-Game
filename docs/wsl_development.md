@@ -1,6 +1,6 @@
 # Windows Source 与 WSL Native Runtime
 
-本文解释 CDE2 hybrid workspace 的职责边界、路径模型、managed sync 和恢复
+本文解释 The Orbit Game hybrid workspace 的职责边界、路径模型、managed sync 和恢复
 原则。机器安装步骤只在 [windows-wsl-install.md](windows-wsl-install.md)，
 日常命令只在 [QUICKSTART_zh-CN.md](../QUICKSTART_zh-CN.md)。
 
@@ -27,7 +27,7 @@ Windows 还负责浏览器和安装版 launcher。原生机动与隔离的预览
 运行，使用同一个 vendored REBOUND IAS15 环境。
 
 公共工具支持任意本地 Windows 盘符，以及包含空格或 Unicode 的路径。
-Windows 相对路径参数以源码根为基准，默认安装目录为 `..\cde2_runtime`。
+Windows 相对路径参数以源码根为基准，默认安装目录为 `..\The Orbit Game Runtime`。
 
 ## 禁止的共享方式
 
@@ -52,12 +52,18 @@ managed sync 是严格单向的。所有 source changes 都在 Windows 编辑后
 默认根为：
 
 ```text
-${XDG_STATE_HOME:-$HOME/.local/state}/cde2_web/<source-path-hash>
+${XDG_STATE_HOME:-$HOME/.local/state}/the-orbit-game/<source-path-hash>
 ```
+
+升级后在新目录重新生成 shadow 和构建缓存。第一次默认安装时，只有
+`cde2_web/<source-path-hash>/source-manifest.json` 的来源与当前 checkout 一致，
+才从旧安装状态中导入一次 Operator 配置。已存在的新配置和自定义状态目录均受保护。
+Windows 入口会解析源码根目录联接，
+保证从同一 checkout 的新旧路径启动时使用同一构建记录。
 
 hash 根据规范化 Windows source path 计算，使不同 clone 不会争用 shadow，
 同一个 clone 则保留缓存与用户配置。可用 `-StateRoot` 或
-`CDE2_WSL_STATE_ROOT` 覆盖；目标必须是绝对 native WSL path，不能位于
+`THE_ORBIT_GAME_WSL_STATE_ROOT` 覆盖；目标必须是绝对 native WSL path，不能位于
 `/mnt/<drive>`，也不能与 source 互为父子目录。
 
 同一个 Windows 目录使用不同大小写进入时，仍复用原来的 shadow、缓存和
@@ -94,15 +100,15 @@ hash 根据规范化 Windows source path 计算，使不同 clone 不会争用 s
 成功 build 把可运行 payload 安装到：
 
 ```text
-${XDG_DATA_HOME:-$HOME/.local/share}/cde2/installations/
+${XDG_DATA_HOME:-$HOME/.local/share}/the-orbit-game/installations/
   <Config>/<runtime-digest>/
 ```
 
-`CDE2_WSL_INSTALL_ROOT` 只用于显式隔离（例如 unpacked release verification）。
+`THE_ORBIT_GAME_WSL_INSTALL_ROOT` 只用于显式隔离（例如 unpacked release verification）。
 每个目录由 `runtime-manifest.json` 覆盖完整文件集合及 SHA-256。目标已存在时
 只验证并复用；不会就地修改。payload 包含：
 
-- first-party `cde2` Python package；
+- first-party `the_orbit_game` Python package；
 - 独立安装的 vendored REBOUND 和 REBOUNDx Python layer；
 - production frontend；
 - native `bin/JoltConsumer`；
@@ -115,11 +121,11 @@ SPICE raw、`temp/ephemeris/` cache、GMAT、token 或 Git metadata。
 ## Windows installation and data
 
 根 `build` 同时发布一个轻量 Windows selection/launcher 层。默认是 source
-clone 的 sibling `cde2_runtime`，相对源码根目录为：
+clone 的 sibling `The Orbit Game Runtime`，相对源码根目录为：
 
 ```text
-..\cde2_runtime\
-  cde2-runtime.ps1
+..\The Orbit Game Runtime\
+  the-orbit-game-runtime.ps1
   current.json
   installations\<Config>\<runtime-digest>\<host-binding-digest>\
   temp\ephemeris\
@@ -132,10 +138,10 @@ clone 的 sibling `cde2_runtime`，相对源码根目录为：
 Windows installation record 引用 immutable WSL payload 和 Windows
 launcher，并记录完整文件 hash。host-binding digest 隔离 distro、用户、Conda、
 state root 和 source provenance，避免同 runtime digest 错接旧环境。
-`-InstallRoot`/`CDE2_INSTALL_ROOT`、`-DataRoot`/`CDE2_DATA_ROOT` 与
-`-TempRoot`/`CDE2_TEMP_ROOT` 可覆盖 Windows install、持久数据和 disposable
+`-InstallRoot`/`THE_ORBIT_GAME_INSTALL_ROOT`、`-DataRoot`/`THE_ORBIT_GAME_DATA_ROOT` 与
+`-TempRoot`/`THE_ORBIT_GAME_TEMP_ROOT` 可覆盖 Windows install、持久数据和 disposable
 cache roots。不要把它们设到 source checkout 内部，也不要使用包含 source
-checkout 的父目录。`-EphemerisRoot`/`CDE2_EPHEMERIS_ROOT` 可选择另一个包含
+checkout 的父目录。`-EphemerisRoot`/`THE_ORBIT_GAME_EPHEMERIS_ROOT` 可选择另一个包含
 同结构 manifest/kernels 的本地 Windows raw root；默认仍是 source 内的
 `third_party/ephemeris/`。`DataRoot` 只表示用户持久数据，不改变另外两类根。
 
@@ -146,8 +152,8 @@ checkout 的父目录。`-EphemerisRoot`/`CDE2_EPHEMERIS_ROOT` 可选择另一�
 | 类别 | 逻辑/物理位置 | 所有权与生命周期 |
 |---|---|---|
 | 上游 raw kernels | `<SourceRoot>\third_party\ephemeris\kernels\` | BSP/TLS 等机器本地只读输入；必须匹配 tracked kernel manifest；ignored，不进入 Git、shadow、payload 或 source ZIP |
-| 第一方 metadata | `resources/ephemeris/body_constants.json` | CDE2 维护并受版本控制；随 managed source、payload 和 source ZIP 发布 |
-| 派生候选 cache | 逻辑 `temp/ephemeris/{downloads,outputs,rails,tests}` | `.part`、生成的 snapshot、REBOUND output、候选 CDE2TRK1 Rail 与测试数据；可删除并重建，永不提交 |
+| 第一方 metadata | `resources/ephemeris/body_constants.json` | The Orbit Game 维护并受版本控制；随 managed source、payload 和 source ZIP 发布 |
+| 派生候选 cache | 逻辑 `temp/ephemeris/{downloads,outputs,rails,tests}` | `.part`、生成的 snapshot、REBOUND output、候选 TOG_TRK1 Rail 与测试数据；可删除并重建，永不提交 |
 | 正式采用的 Rail 本体 | 逻辑 `data/rails/` | streamer/Jolt 的持久输入；显式采用动作验证候选后在 DataRoot 内原子提升；不进入源码、payload 或 source ZIP |
 
 在 Windows source 上直接执行维护工具时，cache 的物理根是
@@ -186,12 +192,12 @@ discovery；`tools/wsl/bin/git` 拒绝 Linux Git。
 
 ## Runner selection and environment guard
 
-根 `cde2.ps1` 调用 `tools/wsl/run.ps1`。选择优先级是：
+根 `the-orbit-game.ps1` 调用 `tools/wsl/run.ps1`。选择优先级是：
 
 ```text
 命令行参数
-  > CDE2_WSL_DISTRO / CDE2_WSL_USER / CDE2_WSL_CONDA_BASE /
-    CDE2_WSL_CONDA_PREFIX / CDE2_WSL_STATE_ROOT
+  > THE_ORBIT_GAME_WSL_DISTRO / THE_ORBIT_GAME_WSL_USER / THE_ORBIT_GAME_WSL_CONDA_BASE /
+    THE_ORBIT_GAME_WSL_CONDA_PREFIX / THE_ORBIT_GAME_WSL_STATE_ROOT
   > 自动发现的 WSL 默认发行版、默认用户、Conda 和 XDG state root
 ```
 
@@ -203,7 +209,7 @@ Python、Node、CMake 和 Ninja 不会意外回退到 Windows 版本。
 
 同一层统一 `TMPDIR`、`PYTHONNOUSERSITE`、pycache、Playwright cache 和
 loopback proxy bypass。`doctor` 与 source-digest 基础探测可使用发行版 system
-Python，因此即使 `cde2-wsl` 尚不存在也能输出完整诊断；其他动作必须激活
+Python，因此即使 `the-orbit-game-wsl` 尚不存在也能输出完整诊断；其他动作必须激活
 exact-lock project environment。
 
 ## Loopback and process ownership
@@ -238,11 +244,11 @@ KSP 节点扩展只改草稿，不直接改场景中的实际位置或速度。
 大尺寸 Windows 卷 Rail 的 Linux 原生只读派生缓存仍是**默认关闭的实验**，
 其恢复主目标通过但非目标冻结护栏未通过，见
 [加载与恢复实验报告](orbital-rail-lifecycle.md)。不自动改变正式 Rail 或 Operator 配置。
-仅 Linux 预测进程环境明确设置 `CDE2_PREDICTION_RAIL_CACHE=1` 时，才对至少
-32 MiB 的 CDE2TRK2 Windows 卷输入尝试缓存；未设置、`0` 或其他值走正式文件直读。
+仅 Linux 预测进程环境明确设置 `THE_ORBIT_GAME_PREDICTION_RAIL_CACHE=1` 时，才对至少
+32 MiB 的 TOG_TRK2 Windows 卷输入尝试缓存；未设置、`0` 或其他值走正式文件直读。
 这是受管 WSL 诊断/运行进程的环境开关，不是新增公共启动入口或自动 Windows 变量转发。
 
-`CDE2_RAIL_CACHE_ROOT` 可指定 Linux 原生绝对目录，缺省从 `CDE2_STATE_ROOT`
+`THE_ORBIT_GAME_RAIL_CACHE_ROOT` 可指定 Linux 原生绝对目录，缺省从 `THE_ORBIT_GAME_STATE_ROOT`
 对应 runtime state 发现 `cache/rails`。它是可重建的派生数据，正式 DataRoot
 仍是唯一采用权威；目录必须在源码、shadow、不可变安装及权威 DataRoot 外。
 实现拒绝当前 app/data root 内部、符号链接根及 Windows 卷缓存根。每个权威路径

@@ -56,7 +56,7 @@ func run():
 	assert(feed.tracks[target].stride == 7 and feed.tracks[target].a.size() >= 14)
 	await call_owner("runtime_timing", {"paused":true})
 	assert(feed.timing.paused)
-	var plan := {"schema":"cde2.maneuver-plan.v1", "id":"live", "name":"Demo",
+	var plan := {"schema":"the_orbit_game.maneuver-plan.v1", "id":"live", "name":"Demo",
 			"revision":1, "body_id":target, "segments":[{"id":"burn", "kind":"impulse",
 			"start_s":0, "isp_s":300, "delta_v_m_s":0.25, "direction":{"mode":"vector","vector":[1,0,0]}}]}
 	var preview = await call_owner("maneuver.preview", {"body_id":target, "plan":plan,

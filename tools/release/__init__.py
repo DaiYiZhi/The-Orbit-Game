@@ -1,1 +1,1 @@
-"""Deterministic CDE2 source release tooling."""
+"""Deterministic The Orbit Game source release tooling."""

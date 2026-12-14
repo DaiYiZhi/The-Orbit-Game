@@ -1,6 +1,6 @@
 # Godot Pro · 会话 CLI 与观测接口
 
-**协议 v1。** 在本机太阳系场景中，F2 打开状态页，F3 打开会话终端。月轨教学与共享实况共用 Godot 菜单和会话切换，但只有本机仿真提供 F2 和 F3。这里的 AI 指消费 JSON 的外部程序，项目不包含模型服务。观测由同一份 [Python 实现](../../src/cde2/game/flight_observation.py)求值。F2 可固定一份观测、比较同对象同主星下总能量的变化，复制保留双精度的 JSON，或复制查询命令。固定读数不暂停本局。
+**协议 v1。** 在本机太阳系场景中，F2 打开状态页，F3 打开会话终端。月轨教学与共享实况共用 Godot 菜单和会话切换，但只有本机仿真提供 F2 和 F3。这里的 AI 指消费 JSON 的外部程序，项目不包含模型服务。观测由同一份 [Python 实现](../../src/the_orbit_game/game/flight_observation.py)求值。F2 可固定一份观测、比较同对象同主星下总能量的变化，复制保留双精度的 JSON，或复制查询命令。固定读数不暂停本局。
 
 [完整观测样例](observation.json)与 [JSON Schema](observation.schema.json)描述同一份数据。样例为手工构造的 SC-37 地球轨道状态，采用[示例星历](../../examples/inputs/solar_system_de440.json)的历元和轴向、[天体常数表](../../resources/ephemeris/body_constants.json)中的地球质量。它用于检查字段、数值和界面映射，未从实机采集。
 
@@ -47,7 +47,7 @@ observe SC-37,SC-24 --origin SC-37 --primary earth --fields state --preview D-07
 | `mass` | 同帧 `dry_kg` 与 `fuel_kg` | 给出当前物理质量。试验粒子的引力质量可以为零 |
 | `attitude` | `q_xyzw` 为当前姿态，`target_q_xyzw` 为已接受的目标姿态，`angular_velocity_body_rad_s` 为机体系角速度 | 两列四元数并排。显示剩余转角、命令状态和最近请求 ID。未发送的草稿只作本地叠加 |
 
-**轨道计算。** 在同一帧按物体与主星之差取得惯性轴下的 r 和 v。用场景给出的有效 `mu_m3_s2` 计算瞬时密切轨道，复用[已有根数计算](../../src/cde2/runtime/orbital.py)并显式选择主星。核对[帧编码](../../src/cde2/game/flight_session.py)携带的主星、单位和历元，不能默认名册首项正确。比轨道能 ε = |v|²/2 − μ/|r|，轨道机械能 E = (干质量 + 剩余燃料) × ε。两者描述指定主星下的瞬时二体关系。多体扰动和机动下可以变化，轨迹预测继续使用现有运行时。参考 [JPL 对密切轨道输入和退化情形的说明](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscelt_c.html)及[轨道比能公式](https://orbital-mechanics.space/constants-of-orbital-motion/energy-is-conserved-in-orbital-motion)。本接口第六根数采用真近点角。
+**轨道计算。** 在同一帧按物体与主星之差取得惯性轴下的 r 和 v。用场景给出的有效 `mu_m3_s2` 计算瞬时密切轨道，复用[已有根数计算](../../src/the_orbit_game/runtime/orbital.py)并显式选择主星。核对[帧编码](../../src/the_orbit_game/game/flight_session.py)携带的主星、单位和历元，不能默认名册首项正确。比轨道能 ε = |v|²/2 − μ/|r|，轨道机械能 E = (干质量 + 剩余燃料) × ε。两者描述指定主星下的瞬时二体关系。多体扰动和机动下可以变化，轨迹预测继续使用现有运行时。参考 [JPL 对密切轨道输入和退化情形的说明](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscelt_c.html)及[轨道比能公式](https://orbital-mechanics.space/constants-of-orbital-motion/energy-is-conserved-in-orbital-motion)。本接口第六根数采用真近点角。
 
 **姿态计算。** 约定右手系、Hamilton 乘法、向量部在前、标量部在末。四元数把舰体系主动旋转到 `axes`，即 `v_scene = q · (v_body,0) · conjugate(q)` 的向量部。舰首 −Z，舰背 +Y，右舷 +X。q 与 −q 等价，跨帧保持符号连续。完整姿态剩余转角取 `2 acos(clamp(abs(dot(q,target_q)),0,1))`。角速度单独来自运行时，不从未标明时序的相邻帧猜测。外部接入必须核对[四元数顺序与旋转约定](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/q2m_c.html)。
 
@@ -58,7 +58,7 @@ observe SC-37,SC-24 --origin SC-37 --primary earth --fields state --preview D-07
 | 缺少物理单位、有效 μ 或同帧主星 | 受影响量为 `null`，给出 `units_unknown`、`invalid_primary` 或 `missing_sample`。缺少质量时仅总机械能不可用，比能仍可返回 |
 | 圆轨道、赤道面轨道 | 分别标出近心点或升交点未定义，依赖它的经典角度留空。保留状态向量。近退化时标注精度风险，不把底层的约定零值解释成实际测量 |
 | 抛物、双曲或径向退化 | 无有限半长轴时留空。无远心点或周期时两者留空。径向退化只保留能可靠求出的量，逐项给出原因 |
-| 缺少权威姿态 | `attitude: null` 并标出 `attitude_unavailable`。旧[粒子输出](../../src/cde2/streams/rebound.py)中的固定单位四元数和[窗口本地目标](../../src/frontend/godot/flight/main.gd)不能当作实测姿态。有来源证明的真实单位四元数则有效 |
+| 缺少权威姿态 | `attitude: null` 并标出 `attitude_unavailable`。旧[粒子输出](../../src/the_orbit_game/streams/rebound.py)中的固定单位四元数和[窗口本地目标](../../src/frontend/godot/flight/main.gd)不能当作实测姿态。有来源证明的真实单位四元数则有效 |
 
 ```json
 {"body_id":"SC-64","attitude":null,"issues":[{"field":"attitude","code":"attitude_unavailable"}]}
@@ -68,7 +68,7 @@ observe SC-37,SC-24 --origin SC-37 --primary earth --fields state --preview D-07
 
 ## 3. 外部终端和机器调用
 
-**接入已有会话。** 从 [Operator 启动 Godot](../../QUICKSTART_zh-CN.md)，进入本机太阳系，按 F2。在「本局可读 ID」中填写 `earth,SC-37,SC-64`，也可留空开放本局名册。读数需要的原点和主星也要加入名单。点击「启用本局只读接入」，再点「复制 WSL 连接命令」。在同一 WSL 发行版、同一用户的终端中执行剪贴板命令，路径和 Python 解释器由运行中的[飞行进程](../../src/cde2/game/flight.py)提供。首次启用无需接管飞船。所有外部客户端共享本次授权，修改名单需先关闭再启用。
+**接入已有会话。** 从 [Operator 启动 Godot](../../QUICKSTART_zh-CN.md)，进入本机太阳系，按 F2。在「本局可读 ID」中填写 `earth,SC-37,SC-64`，也可留空开放本局名册。读数需要的原点和主星也要加入名单。点击「启用本局只读接入」，再点「复制 WSL 连接命令」。在同一 WSL 发行版、同一用户的终端中执行剪贴板命令，路径和 Python 解释器由运行中的[飞行进程](../../src/the_orbit_game/game/flight.py)提供。首次启用无需接管飞船。所有外部客户端共享本次授权，修改名单需先关闭再启用。
 
 | 用法 | 结果 |
 | --- | --- |
@@ -85,7 +85,7 @@ observe SC-37,SC-24 --origin SC-37 --primary earth --fields state --preview D-07
 ```
 
 ```jsonl
-{"v":1,"request_id":"Q-08","ok":true,"status":"complete","data":{"schema":"cde2.flight.observation.v1","session_id":"S-04","frame_seq":1842,"context_revision":9,"t_s":378.4,"paused":true,"source":"scenario","time_basis":{"type":"seconds_since_epoch","unit":"s","epoch_utcgregorian":"21 May 2026 00:00:00.000"},"axes":"ECLIPJ2000","origin_id":"earth","primary_id":"earth","mu_m3_s2":398600408823999.94,"bodies":[{"body_id":"SC-37","energy":{"specific_kinetic_j_kg":27122312.564213,"specific_potential_j_kg":-54201144.685408644,"specific_orbital_j_kg":-27078832.121195648,"orbital_j":-324945985454.3478},"issues":[]}]}}
+{"v":1,"request_id":"Q-08","ok":true,"status":"complete","data":{"schema":"the_orbit_game.flight.observation.v1","session_id":"S-04","frame_seq":1842,"context_revision":9,"t_s":378.4,"paused":true,"source":"scenario","time_basis":{"type":"seconds_since_epoch","unit":"s","epoch_utcgregorian":"21 May 2026 00:00:00.000"},"axes":"ECLIPJ2000","origin_id":"earth","primary_id":"earth","mu_m3_s2":398600408823999.94,"bodies":[{"body_id":"SC-37","energy":{"specific_kinetic_j_kg":27122312.564213,"specific_potential_j_kg":-54201144.685408644,"specific_orbital_j_kg":-27078832.121195648,"orbital_j":-324945985454.3478},"issues":[]}]}}
 ```
 
 **建议与执行分离。** 外部连接默认只读。玩家可以只给某艘船开放建议和预览，外部建议独立保存，标明来源、依据帧和过期状态。即使客户端有建议权，也不能替换正在编辑的玩家草稿。下例用 RTN 三分量提出一次单脉冲预览请求。只读连接会收到第二段响应。

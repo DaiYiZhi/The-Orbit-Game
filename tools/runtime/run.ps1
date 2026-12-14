@@ -22,7 +22,7 @@ param(
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = "Stop"
 
-function Assert-Cde2InstallationChecksums {
+function Assert-TheOrbitGameInstallationChecksums {
     param([Parameter(Mandatory = $true)][string]$RecordPath)
 
     $root = (Resolve-Path -LiteralPath (Split-Path -Parent $RecordPath) -ErrorAction Stop).ProviderPath.TrimEnd('\')
@@ -68,19 +68,19 @@ function Assert-Cde2InstallationChecksums {
     }
 }
 
-Assert-Cde2InstallationChecksums -RecordPath $InstallationRecord
+Assert-TheOrbitGameInstallationChecksums -RecordPath $InstallationRecord
 
 $record = Get-Content -LiteralPath $InstallationRecord -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($record.schema -ne "cde2.windows-installation.v2") {
-    throw "Unsupported CDE2 installation record: $InstallationRecord"
+if ($record.schema -ne "the_orbit_game.windows-installation.v2") {
+    throw "Unsupported The Orbit Game installation record: $InstallationRecord"
 }
 $runtimeDigest = [string]$record.runtimeDigest
 if ($runtimeDigest -notmatch '^[0-9a-f]{64}$') {
-    throw "The CDE2 installation record has an invalid runtime digest."
+    throw "The installation record has an invalid runtime digest."
 }
 $configuration = [string]$record.config
 if ($configuration -notin @("Debug", "Release", "Distribution")) {
-    throw "The CDE2 installation record has an invalid build configuration."
+    throw "The installation record has an invalid build configuration."
 }
 if ([string]::IsNullOrWhiteSpace($Distro)) { $Distro = [string]$record.wsl.distro }
 if ([string]::IsNullOrWhiteSpace($WslUser)) { $WslUser = [string]$record.wsl.user }
@@ -98,7 +98,7 @@ foreach ($rootSpec in @(
     @{ Name="EphemerisRoot"; Value=$EphemerisRoot }
 )) {
     if (-not [IO.Path]::IsPathRooted([string]$rootSpec.Value)) {
-        throw "CDE2 $($rootSpec.Name) must be an absolute Windows path: $($rootSpec.Value)"
+        throw "The Orbit Game $($rootSpec.Name) must be an absolute Windows path: $($rootSpec.Value)"
     }
 }
 $DataRoot = [IO.Path]::GetFullPath($DataRoot)
@@ -107,13 +107,13 @@ $EphemerisRoot = [IO.Path]::GetFullPath($EphemerisRoot)
 $payloadRoot = [string]$record.wsl.payloadRoot
 if ([string]::IsNullOrWhiteSpace($StateRoot)) { $StateRoot = [string]$record.wsl.stateRoot }
 if (-not $StateRoot.StartsWith('/') -or $StateRoot.StartsWith('/mnt/', [StringComparison]::Ordinal)) {
-    throw "CDE2 StateRoot must be an absolute WSL-native path outside /mnt: $StateRoot"
+    throw "The Orbit Game StateRoot must be an absolute WSL-native path outside /mnt: $StateRoot"
 }
 $condaBase = [string]$record.wsl.condaBase
 $condaPrefix = [string]$record.wsl.condaPrefix
 $runtimeScript = "$payloadRoot/tools/runtime.sh"
 
-function ConvertTo-Cde2NativeArgument {
+function ConvertTo-TheOrbitGameNativeArgument {
     param([AllowEmptyString()][string]$Value)
 
     if ($null -eq $Value) { $Value = "" }
@@ -141,27 +141,27 @@ function ConvertTo-Cde2NativeArgument {
     return $builder.ToString()
 }
 
-function ConvertTo-Cde2EncodedArgument {
+function ConvertTo-TheOrbitGameEncodedArgument {
     param([AllowEmptyString()][string]$Value)
     if ($null -eq $Value) { $Value = "" }
     return "b$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value)))"
 }
 
-function Get-Cde2WslPrefix {
+function Get-TheOrbitGameWslPrefix {
     $arguments = @()
     if (-not [string]::IsNullOrWhiteSpace($Distro)) { $arguments += @("-d", $Distro) }
     if (-not [string]::IsNullOrWhiteSpace($WslUser)) { $arguments += @("-u", $WslUser) }
     return $arguments
 }
 
-function ConvertTo-Cde2WslPath {
+function ConvertTo-TheOrbitGameWslPath {
     param(
         [Parameter(Mandatory = $true)][string]$WindowsPath,
         [Parameter(Mandatory = $true)][string]$Subject
     )
 
     $inputPath = ([IO.Path]::GetFullPath($WindowsPath)).Replace('\', '/')
-    $arguments = @(Get-Cde2WslPrefix) + @("--", "wslpath", "-a", "-u", $inputPath)
+    $arguments = @(Get-TheOrbitGameWslPrefix) + @("--", "wslpath", "-a", "-u", $inputPath)
     $output = @(& wsl.exe @arguments)
     if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1) {
         throw "The selected WSL instance could not translate $Subject '$WindowsPath'."
@@ -171,44 +171,44 @@ function ConvertTo-Cde2WslPath {
     return $result
 }
 
-function Get-Cde2RuntimeArguments {
+function Get-TheOrbitGameRuntimeArguments {
     param(
         [Parameter(Mandatory = $true)][ValidateSet("start", "stop", "doctor")][string]$RuntimeAction,
         [string]$RunId = ""
     )
 
-    $dataRootWsl = ConvertTo-Cde2WslPath -WindowsPath $DataRoot -Subject "DataRoot"
-    $tempRootWsl = ConvertTo-Cde2WslPath -WindowsPath $TempRoot -Subject "TempRoot"
-    $ephemerisRootWsl = ConvertTo-Cde2WslPath -WindowsPath $EphemerisRoot -Subject "EphemerisRoot"
-    return @(Get-Cde2WslPrefix) + @(
+    $dataRootWsl = ConvertTo-TheOrbitGameWslPath -WindowsPath $DataRoot -Subject "DataRoot"
+    $tempRootWsl = ConvertTo-TheOrbitGameWslPath -WindowsPath $TempRoot -Subject "TempRoot"
+    $ephemerisRootWsl = ConvertTo-TheOrbitGameWslPath -WindowsPath $EphemerisRoot -Subject "EphemerisRoot"
+    return @(Get-TheOrbitGameWslPrefix) + @(
         "--", "bash", $runtimeScript,
-        (ConvertTo-Cde2EncodedArgument $RuntimeAction),
-        (ConvertTo-Cde2EncodedArgument $configuration),
-        (ConvertTo-Cde2EncodedArgument $dataRootWsl),
-        (ConvertTo-Cde2EncodedArgument $tempRootWsl),
-        (ConvertTo-Cde2EncodedArgument $ephemerisRootWsl),
-        (ConvertTo-Cde2EncodedArgument $stateRoot),
-        (ConvertTo-Cde2EncodedArgument $condaBase),
-        (ConvertTo-Cde2EncodedArgument $condaPrefix),
-        (ConvertTo-Cde2EncodedArgument $RunId),
-        (ConvertTo-Cde2EncodedArgument $runtimeDigest)
+        (ConvertTo-TheOrbitGameEncodedArgument $RuntimeAction),
+        (ConvertTo-TheOrbitGameEncodedArgument $configuration),
+        (ConvertTo-TheOrbitGameEncodedArgument $dataRootWsl),
+        (ConvertTo-TheOrbitGameEncodedArgument $tempRootWsl),
+        (ConvertTo-TheOrbitGameEncodedArgument $ephemerisRootWsl),
+        (ConvertTo-TheOrbitGameEncodedArgument $stateRoot),
+        (ConvertTo-TheOrbitGameEncodedArgument $condaBase),
+        (ConvertTo-TheOrbitGameEncodedArgument $condaPrefix),
+        (ConvertTo-TheOrbitGameEncodedArgument $RunId),
+        (ConvertTo-TheOrbitGameEncodedArgument $runtimeDigest)
     )
 }
 
-function Invoke-Cde2RuntimeWsl {
+function Invoke-TheOrbitGameRuntimeWsl {
     param(
         [Parameter(Mandatory = $true)][ValidateSet("start", "stop", "doctor")][string]$RuntimeAction,
         [string]$RunId = ""
     )
 
-    $arguments = Get-Cde2RuntimeArguments -RuntimeAction $RuntimeAction -RunId $RunId
+    $arguments = Get-TheOrbitGameRuntimeArguments -RuntimeAction $RuntimeAction -RunId $RunId
     & wsl.exe @arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "CDE2 WSL runtime '$RuntimeAction' failed with exit code $LASTEXITCODE."
+        throw "The Orbit Game WSL runtime '$RuntimeAction' failed with exit code $LASTEXITCODE."
     }
 }
 
-function Read-Cde2Log {
+function Read-TheOrbitGameLog {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "" }
     try {
@@ -222,7 +222,7 @@ function Read-Cde2Log {
     catch { return "" }
 }
 
-function Test-Cde2Port {
+function Test-TheOrbitGamePort {
     param([Parameter(Mandatory = $true)][int]$Port)
     $client = [Net.Sockets.TcpClient]::new()
     try {
@@ -233,8 +233,8 @@ function Test-Cde2Port {
     finally { $client.Dispose() }
 }
 
-function Invoke-Cde2InstalledDoctor {
-    Write-Host "CDE2 installed runtime doctor"
+function Invoke-TheOrbitGameInstalledDoctor {
+    Write-Host "The Orbit Game installed runtime doctor"
     Write-Host "  installation: $InstallationRecord"
     Write-Host "  runtime:      $runtimeDigest"
     Write-Host "  configuration: $configuration"
@@ -244,11 +244,11 @@ function Invoke-Cde2InstalledDoctor {
     Write-Host "  ephemeris:    $EphemerisRoot"
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { throw "WSL is unavailable." }
     New-Item -ItemType Directory -Force -Path $DataRoot, $TempRoot, $EphemerisRoot, (Join-Path $EphemerisRoot "kernels") | Out-Null
-    Invoke-Cde2RuntimeWsl -RuntimeAction "doctor"
+    Invoke-TheOrbitGameRuntimeWsl -RuntimeAction "doctor"
     Write-Host "[doctor] installed runtime is ready" -ForegroundColor Green
 }
 
-function Open-Cde2Operator {
+function Open-TheOrbitGameOperator {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [Parameter(Mandatory = $true)][string]$DiagnosticPath
@@ -264,18 +264,18 @@ function Open-Cde2Operator {
     }
 }
 
-function Invoke-Cde2InstalledStart {
+function Invoke-TheOrbitGameInstalledStart {
     New-Item -ItemType Directory -Force -Path $DataRoot, $TempRoot, $EphemerisRoot, (Join-Path $EphemerisRoot "kernels") | Out-Null
     $process = $null
     $runId = [Guid]::NewGuid().ToString("N")
-    $logRoot = Join-Path $env:LOCALAPPDATA "CDE2\logs\runtime"
+    $logRoot = Join-Path $env:LOCALAPPDATA "The Orbit Game\logs\runtime"
     New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
     $stdoutPath = Join-Path $logRoot "$runtimeDigest-$runId.stdout.log"
     $stderrPath = Join-Path $logRoot "$runtimeDigest-$runId.stderr.log"
     $removeLogs = $false
     try {
-        $wslArguments = Get-Cde2RuntimeArguments -RuntimeAction "start" -RunId $runId
-        $commandLine = ($wslArguments | ForEach-Object { ConvertTo-Cde2NativeArgument ([string]$_) }) -join ' '
+        $wslArguments = Get-TheOrbitGameRuntimeArguments -RuntimeAction "start" -RunId $runId
+        $commandLine = ($wslArguments | ForEach-Object { ConvertTo-TheOrbitGameNativeArgument ([string]$_) }) -join ' '
         $process = Start-Process `
             -FilePath (Get-Command wsl.exe -ErrorAction Stop).Source `
             -ArgumentList $commandLine `
@@ -287,7 +287,7 @@ function Invoke-Cde2InstalledStart {
         $deadline = [DateTime]::UtcNow.AddMinutes(3)
         $ready = $false
         while ($true) {
-            $stdout = Read-Cde2Log -Path $stdoutPath
+            $stdout = Read-TheOrbitGameLog -Path $stdoutPath
             if (-not $ready -and $stdout.Contains("[operator] launcher ready")) {
                 $ready = $true
                 $operatorMatch = [Regex]::Match($stdout, 'http://127\.0\.0\.1:8787/#token=[A-Za-z0-9_-]+')
@@ -297,14 +297,14 @@ function Invoke-Cde2InstalledStart {
                 Write-Host "[start] Runtime:  $runtimeDigest"
                 if (-not $NoBrowser) {
                     $browserLog = Join-Path $logRoot "$runtimeDigest-$runId.browser.log"
-                    Open-Cde2Operator -Url $operatorUrl -DiagnosticPath $browserLog
+                    Open-TheOrbitGameOperator -Url $operatorUrl -DiagnosticPath $browserLog
                 }
                 Write-Host "[start] Press Ctrl+C to stop components owned by this run."
             }
             $process.Refresh()
             if ($process.HasExited) { break }
             if (-not $ready -and [DateTime]::UtcNow -ge $deadline) {
-                throw "The installed CDE2 launcher did not become ready within 180 seconds."
+                throw "The Orbit Game launcher did not become ready within 180 seconds."
             }
             Start-Sleep -Milliseconds 250
         }
@@ -312,7 +312,7 @@ function Invoke-Cde2InstalledStart {
         $exitCode = $process.ExitCode
         if ($null -eq $exitCode) { throw "The installed WSL runtime exited without an available exit code." }
         if ($exitCode -ne 0) {
-            $detail = (Read-Cde2Log -Path $stderrPath).Trim()
+            $detail = (Read-TheOrbitGameLog -Path $stderrPath).Trim()
             if ([string]::IsNullOrWhiteSpace($detail)) { $detail = "no stderr detail" }
             throw "The installed WSL runtime exited with code ${exitCode}: $detail"
         }
@@ -321,7 +321,7 @@ function Invoke-Cde2InstalledStart {
     }
     finally {
         if ($process -and -not $process.HasExited) {
-            try { Invoke-Cde2RuntimeWsl -RuntimeAction "stop" -RunId $runId } catch { Write-Warning $_ }
+            try { Invoke-TheOrbitGameRuntimeWsl -RuntimeAction "stop" -RunId $runId } catch { Write-Warning $_ }
             try { Wait-Process -Id $process.Id -Timeout 20 -ErrorAction Stop }
             catch {
                 $process.Refresh()
@@ -338,21 +338,21 @@ function Invoke-Cde2InstalledStart {
     }
 }
 
-function Invoke-Cde2InstalledStop {
+function Invoke-TheOrbitGameInstalledStop {
     $failures = New-Object System.Collections.Generic.List[string]
-    try { Invoke-Cde2RuntimeWsl -RuntimeAction "stop" } catch { $failures.Add($_.Exception.Message) }
+    try { Invoke-TheOrbitGameRuntimeWsl -RuntimeAction "stop" } catch { $failures.Add($_.Exception.Message) }
     if ($failures.Count -ne 0) {
-        throw "One or more installed CDE2 components could not be stopped:`n  $($failures -join "`n  ")"
+        throw "One or more components of The Orbit Game could not be stopped:`n  $($failures -join "`n  ")"
     }
     Write-Host "[stop] components owned by runtime $runtimeDigest are stopped"
 }
 
 switch ($Action) {
-    "doctor" { Invoke-Cde2InstalledDoctor }
-    "start" { Invoke-Cde2InstalledStart }
-    "stop" { Invoke-Cde2InstalledStop }
+    "doctor" { Invoke-TheOrbitGameInstalledDoctor }
+    "start" { Invoke-TheOrbitGameInstalledStart }
+    "stop" { Invoke-TheOrbitGameInstalledStop }
     "version" {
-        Write-Host "CDE2 installed runtime"
+        Write-Host "The Orbit Game installed runtime"
         Write-Host "  runtime: $runtimeDigest"
         Write-Host "  source:  $($record.sourceDigest)"
         Write-Host "  config:  $configuration"

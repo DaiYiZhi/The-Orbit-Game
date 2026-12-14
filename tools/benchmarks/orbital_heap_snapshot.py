@@ -185,7 +185,7 @@ def summarize(path, scratch):
 
 if __name__=='__main__':
     source, output = map(Path,sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix='cde2-heap-') as scratch:
+    with tempfile.TemporaryDirectory(prefix='the-orbit-game-heap-') as scratch:
         result=summarize(source,Path(scratch))
     with output.open('x') as file: json.dump(result,file,indent=2)
     print(json.dumps({'snapshot':str(source),'nodes':result['nodes'],'output':str(output)}),flush=True)

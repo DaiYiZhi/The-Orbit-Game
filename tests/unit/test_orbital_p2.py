@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.gateway.feed import _read_jsonl_socket
-from cde2.maneuvers.delivery import SCHEMA, ChunkReader, ChunkWriter, DeliveryLost, send_frame
-from cde2.maneuvers.service import ManeuverService
-from cde2.maneuvers.preview import FrozenSnapshot, PredictionWorker, _child, calculate
-from cde2.runtime.delivery import TCPSink
+from the_orbit_game.gateway.feed import _read_jsonl_socket
+from the_orbit_game.maneuvers.delivery import SCHEMA, ChunkReader, ChunkWriter, DeliveryLost, send_frame
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.preview import FrozenSnapshot, PredictionWorker, _child, calculate
+from the_orbit_game.runtime.delivery import TCPSink
 from tests.unit.test_native_maneuvers import flight, definition
 
 
@@ -152,7 +152,7 @@ def listener():
 
 
 def test_pre_encoding_coalescing_preserves_reliable_barriers_and_ownership(monkeypatch):
-    from cde2.runtime import delivery
+    from the_orbit_game.runtime import delivery
     entered, release = threading.Event(), threading.Event()
     original = delivery.json.dumps
     def encode(value, **kwargs):

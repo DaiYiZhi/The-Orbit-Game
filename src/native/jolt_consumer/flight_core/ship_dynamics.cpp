@@ -34,7 +34,7 @@ double slew(double angle,double rate,double alpha,double& ramp) noexcept {
 }
 }
 
-int cde2_fc_ship_sample(const FCShipMass* m,double fuel,const FCShipControl* ctl,
+int the_orbit_game_fc_ship_sample(const FCShipMass* m,double fuel,const FCShipControl* ctl,
         double* out,size_t capacity,double* balances,size_t count) {
     if (!ship::valid(m) || !out || (capacity<13 && (capacity!=3 || ctl))
             || (balances ? count<m->count : count!=0)) return 1;
@@ -60,7 +60,7 @@ int cde2_fc_ship_sample(const FCShipMass* m,double fuel,const FCShipControl* ctl
     return 0;
 }
 
-int cde2_fc_ship_centers(const FCShipMass* m,const double* fuels,size_t count,
+int the_orbit_game_fc_ship_centers(const FCShipMass* m,const double* fuels,size_t count,
                           double* out,size_t capacity) {
     if (!ship::valid(m) || !fuels || !out || count>capacity/3) return 1;
     for (size_t i=0;i<count;++i)
@@ -68,7 +68,7 @@ int cde2_fc_ship_centers(const FCShipMass* m,const double* fuels,size_t count,
     return 0;
 }
 
-int cde2_fc_ship_turn(const FCShipMass* m,double fuel,const FCShipControl* ctl,
+int the_orbit_game_fc_ship_turn(const FCShipMass* m,double fuel,const FCShipControl* ctl,
         const double* axis,double angle,double speed,double* out,size_t capacity) {
     if (!ship::valid(m) || !ctl || !out || capacity<5 || !(angle>=0 && speed>=0)
             || !std::isfinite(angle) || !std::isfinite(speed)) return 1;
@@ -81,7 +81,7 @@ int cde2_fc_ship_turn(const FCShipMass* m,double fuel,const FCShipControl* ctl,
     return 0;
 }
 
-int cde2_fc_ship_arc(const FCShipArc* arc,double time,double* out,size_t capacity) {
+int the_orbit_game_fc_ship_arc(const FCShipArc* arc,double time,double* out,size_t capacity) {
     if (!arc || !out || capacity<7) return 1;
     return ship::sample_arc(*arc,time,out,out+4) ? 0 : 9;
 }

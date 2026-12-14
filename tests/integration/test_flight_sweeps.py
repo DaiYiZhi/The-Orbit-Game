@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game.contacts import JoltContacts
+from the_orbit_game.game.contacts import JoltContacts
 
 
 TICK = 0.125

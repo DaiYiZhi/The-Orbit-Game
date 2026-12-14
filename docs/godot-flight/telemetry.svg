@@ -15,10 +15,10 @@ text{font-family:"Noto Sans SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
 
 <g id="navigation">
 <g fill="#edf0ed" transform="translate(42 36) scale(0.74)">
-<path d="M28 0H7L0 7V22L7 29H28V23H10L7 20V9L10 6H28Z"/>
-<path fill-rule="evenodd" d="M34 0H55L64 9V20L55 29H34ZM41 6V23H52L57 18V11L52 6Z"/>
-<path d="M71 0H98V6H78V11H94V17H78V23H98V29H71Z"/>
-<path fill="#ff753d" d="M102 -5H116V5H106V8H116V12H102V1H112V-1H102Z"/></g>
+<g transform="rotate(-24 27 14)" stroke="#edf0ed" stroke-width="2.3">
+<circle cx="27" cy="14" r="14"/><ellipse cx="27" cy="14" rx="27" ry="7"/>
+<circle cx="4" cy="17.7" r="4" stroke="none" fill="#ff753d"/></g>
+<text x="64" y="24" fill="#edf0ed" font-size="25" font-weight="700">TOG</text></g>
 <path d="M155 30L155 63" stroke="#485256" stroke-width="1" />
 <text x="181" y="55" fill="#edf0ed" font-size="22" text-anchor="start" class="" font-weight="580">状态数据</text>
 <text x="305" y="54" fill="#a2acb0" font-size="14" text-anchor="start" class="cap" >TELEMETRY</text>

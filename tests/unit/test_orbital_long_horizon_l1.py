@@ -67,7 +67,7 @@ def test_duplicate_chunk_cannot_fill_missing_coverage(module):
 
 def binary(end=10, coordinate=1):
     header = json.dumps({"t0": 0, "horizon": end, "trails": [{"id": "ship", "offset": 0, "count": 2}]}).encode()
-    return struct.pack("<8sII", b"CDE2FT1\0", len(header), 16+len(header))+header+struct.pack(
+    return struct.pack("<8sII", b"TOG_FT1\0", len(header), 16+len(header))+header+struct.pack(
         "<8d", 0, coordinate, 0, 0, end, 0, 1, 0)
 
 

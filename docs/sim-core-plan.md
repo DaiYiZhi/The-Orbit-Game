@@ -21,25 +21,25 @@
 | 文件 | 职责 |
 |---|---|
 | `src/native/sim_core/CMakeLists.txt` | 独立 CMake 构建目标 `cde2_sim_core`（共享库，`-fno-fast-math -ffp-contract=off` 严格 IEEE-754）与 `cde2_sim_core_bench` |
-| `src/native/sim_core/include/cde2_sim/types.h` | 代际 64 位 `EntityId`（`index + generation`）、`Vec3d`/`Quatd`、`SimConfig`、`StepStats`、`IntegratorKind`、`SimError` |
-| `src/native/sim_core/include/cde2_sim/thread_pool.h` / `src/thread_pool.cpp` | 实例独占的全核心原子任务窃取线程池（无全局单例、无 4 线程硬上限、无 `fork` UB、单线程/嵌套调用严格按 `chunk` 切片） |
-| `src/native/sim_core/include/cde2_sim/entity_table.h` / `src/entity_table.cpp` | Sparse-Set + 64B 对齐 SoA 实体表；`O(1)` spawn / swap-and-pop despawn（绝不重置存活实体步长 `dt_s`）；含只读帧初快照 `prev_x/y/z/vx/vy/vz/ax/ay/az` |
-| `src/native/sim_core/include/cde2_sim/gravity_field.h` / `src/gravity_field.cpp` | 只读无锁引力场抽象：`AnalyticGravityField`、`RailAsset`（RAII `mmap` 只读映射）与 `RailGravityField`；L1 驻留 `GravitySourcesSoA` 与 SIMD 友好 `compute_gravity_soa` |
-| `src/native/sim_core/include/cde2_sim/controller.h` / `src/controller.cpp` | POD 控制器池 `ControllerStore`（`Coast` / `ExternalThrust` / `OpenLoopPlan` / `ClosedLoopGuidance` 含 3D ProNav、APN、Pursuit、Brake）与无锁只读 `TargetSnapshotView` |
-| `src/native/sim_core/include/cde2_sim/commands.h` | 帧边界双缓冲 `CommandBuffer` 与确定性排序 `EventStream` |
-| `src/native/sim_core/include/cde2_sim/integrator.h` / `src/integrator.cpp` | `ParallelIntegrator`：64 实体向量化 DOPRI5(4) 同步快路径（全 tick 共享 6 个引力场采样）+ 个体自适应多子步回退 + `propagate_single_trajectory` |
-| `src/native/sim_core/include/cde2_sim/spatial_query.h` / `src/spatial_query.cpp` | FP64 解析扫掠球最近距离 `swept_sphere_cpa_fp64`、`SpatialIndex` 并行实体接触 / 行星撞击 / 扫掠包络查询 |
-| `src/native/sim_core/include/cde2_sim/world.h` / `src/world.cpp` | `SimWorld` 5 阶段确定性单步（命令应用 -> 帧初快照与引力端点 -> 并行多速率积分 -> 事件确定性排序 -> 空间索引重建）+ 并行 `predict_batch` |
-| `src/native/sim_core/include/cde2_sim/abi.h` / `src/abi.cpp` | 版本化纯 C ABI v1（不透明句柄、零拷贝只读 `Cde2SoAView`、`cde2_sim_pack_kinematics`、`cde2_sim_query_salvos`） |
+| `src/native/sim_core/include/the_orbit_game_sim/types.h` | 代际 64 位 `EntityId`（`index + generation`）、`Vec3d`/`Quatd`、`SimConfig`、`StepStats`、`IntegratorKind`、`SimError` |
+| `src/native/sim_core/include/the_orbit_game_sim/thread_pool.h` / `src/thread_pool.cpp` | 实例独占的全核心原子任务窃取线程池（无全局单例、无 4 线程硬上限、无 `fork` UB、单线程/嵌套调用严格按 `chunk` 切片） |
+| `src/native/sim_core/include/the_orbit_game_sim/entity_table.h` / `src/entity_table.cpp` | Sparse-Set + 64B 对齐 SoA 实体表；`O(1)` spawn / swap-and-pop despawn（绝不重置存活实体步长 `dt_s`）；含只读帧初快照 `prev_x/y/z/vx/vy/vz/ax/ay/az` |
+| `src/native/sim_core/include/the_orbit_game_sim/gravity_field.h` / `src/gravity_field.cpp` | 只读无锁引力场抽象：`AnalyticGravityField`、`RailAsset`（RAII `mmap` 只读映射）与 `RailGravityField`；L1 驻留 `GravitySourcesSoA` 与 SIMD 友好 `compute_gravity_soa` |
+| `src/native/sim_core/include/the_orbit_game_sim/controller.h` / `src/controller.cpp` | POD 控制器池 `ControllerStore`（`Coast` / `ExternalThrust` / `OpenLoopPlan` / `ClosedLoopGuidance` 含 3D ProNav、APN、Pursuit、Brake）与无锁只读 `TargetSnapshotView` |
+| `src/native/sim_core/include/the_orbit_game_sim/commands.h` | 帧边界双缓冲 `CommandBuffer` 与确定性排序 `EventStream` |
+| `src/native/sim_core/include/the_orbit_game_sim/integrator.h` / `src/integrator.cpp` | `ParallelIntegrator`：64 实体向量化 DOPRI5(4) 同步快路径（全 tick 共享 6 个引力场采样）+ 个体自适应多子步回退 + `propagate_single_trajectory` |
+| `src/native/sim_core/include/the_orbit_game_sim/spatial_query.h` / `src/spatial_query.cpp` | FP64 解析扫掠球最近距离 `swept_sphere_cpa_fp64`、`SpatialIndex` 并行实体接触 / 行星撞击 / 扫掠包络查询 |
+| `src/native/sim_core/include/the_orbit_game_sim/world.h` / `src/world.cpp` | `SimWorld` 5 阶段确定性单步（命令应用 -> 帧初快照与引力端点 -> 并行多速率积分 -> 事件确定性排序 -> 空间索引重建）+ 并行 `predict_batch` |
+| `src/native/sim_core/include/the_orbit_game_sim/abi.h` / `src/abi.cpp` | 版本化纯 C ABI v1（不透明句柄、零拷贝只读 `Cde2SoAView`、`cde2_sim_pack_kinematics`、`cde2_sim_query_salvos`） |
 | `src/native/sim_core/tests/sim_core_bench.cpp` | Kepler 整圈精度测试、Spawn/Despawn + ProNav + 扫掠 CPA + `predict_batch` 测试、C ABI 冒烟测试、10,000 机动目标 × 32 引力源多线程基准 |
 
-### 1.2 薄 Python 绑定与 Web 兼容桥（`src/cde2/sim_core/`）
+### 1.2 薄 Python 绑定与 Web 兼容桥（`src/the_orbit_game/sim_core/`）
 
 | 文件 | 职责 |
 |---|---|
-| `src/cde2/sim_core/__init__.py` | 导出公共绑定符号 |
-| `src/cde2/sim_core/bindings.py` | `SimCoreWorld`、`view_soa()`（零拷贝只读 NumPy 视图）、`pack_kinematics()`、`query_salvos()` |
-| `src/cde2/sim_core/web_bridge.py` | `WebDisplayBridge`：从 10,000+ 仿真体中抽取有上限的显示名册，输出既有 Web `create_bodies` + `CDE2KIN1` 二进制帧 |
+| `src/the_orbit_game/sim_core/__init__.py` | 导出公共绑定符号 |
+| `src/the_orbit_game/sim_core/bindings.py` | `SimCoreWorld`、`view_soa()`（零拷贝只读 NumPy 视图）、`pack_kinematics()`、`query_salvos()` |
+| `src/the_orbit_game/sim_core/web_bridge.py` | `WebDisplayBridge`：从 10,000+ 仿真体中抽取有上限的显示名册，输出既有 Web `create_bodies` + `CDE2KIN1` 二进制帧 |
 
 ### 1.3 已实测基线（本工作站 16 逻辑核，GCC 14.2.0）
 
@@ -68,13 +68,13 @@
 1. **禁止全局锁与全局上下文版本失效**：不得引入跨 `SimWorld` 的全局互斥锁、全局线程池单例、或“改一艘船就把全宇宙 `context_revision` 递增并全量取消预览”的机制。每个实体使用独立的 `EntityTable::revision[slot]`。
 2. **禁止人为线程上限**：不得把线程数写死或封顶在 4/8 线程；默认 `worker_threads == 0` 必须自动使用 `std::thread::hardware_concurrency()`。
 3. **禁止在热循环中引入 AoS、堆分配、虚函数多态或 Python 回调**：积分器、引力计算、制导律、碰撞查询热路径必须保持连续 SoA + POD + 每 worker 复用 scratch，禁止 `std::map`、`std::string`、`std::function` 按实体分配，严禁在 C++ 步进回调里拿 Python GIL。
-4. **禁止将网络、JSON 文本拼装、Web 协议、进程管理塞入 `src/native/sim_core/`**：`sim_core` 只做纯数学与物理内核（零 socket、零 `nlohmann/json` 全量帧序列化、零外部子进程管道）。进程通信与 Web 协议封装留在 Python/Runtime 通信层（如 `src/cde2/sim_core/web_bridge.py`、`src/cde2/runtime/`、`src/cde2/streams/`）。
+4. **禁止将网络、JSON 文本拼装、Web 协议、进程管理塞入 `src/native/sim_core/`**：`sim_core` 只做纯数学与物理内核（零 socket、零 `nlohmann/json` 全量帧序列化、零外部子进程管道）。进程通信与 Web 协议封装留在 Python/Runtime 通信层（如 `src/the_orbit_game/sim_core/web_bridge.py`、`src/the_orbit_game/runtime/`、`src/the_orbit_game/streams/`）。
 5. **禁止每帧做全量文本 JSONL 或全量仿真二进制序列化**：高频通信一律使用有界二进制帧（如 `CDE2KIN1` / 共享内存 / 增量事件包），且物理实体总数与浏览器显示数彻底解耦。
 6. **禁止用 Jolt 子进程或刚体去模拟万级高速碰撞或未来海量弹丸**：战斗级碰撞/接近检测全部在 `sim_core` 进程内用 FP64 连续扫掠完成（避免 float32 精度坍塌和跨进程管道往返）。
 7. **禁止提前把飞船子系统、武器、弹幕概率结算、装甲毁伤塞进 Phase 1–4 或耦合进 `sim_core`**：先把轨道计算、碰撞计算、进程通信三条主线做透。
 8. **禁止改动或启用 Godot 代码**：不要修改 `src/frontend/godot/` 或任何 Godot 启动路径。
 9. **禁止在热路径上启用 `-ffast-math`**：必须保持 `-fno-fast-math -ffp-contract=off`，保证 NaN/Inf 检查可靠与跨线程按位确定性。
-10. **禁止在仓库内遗留构建产物与临时缓存**：手动调试构建输出放到外部目录；正式构建走 `cde2.ps1 build -Config Release`。
+10. **禁止在仓库内遗留构建产物与临时缓存**：手动调试构建输出放到外部目录；正式构建走 `the-orbit-game.ps1 build -Config Release`。
 11. **关于既有 `AGENTS.md` 单积分器约束的显式演进**：大质量天体（行星/卫星/恒星）的星历与高精度 Rail 仍由既有 SPICE / REBOUND IAS15 体系生成和验证；`sim_core` 作为万级测试粒子机动目标的并行传播内核，必须通过与 REBOUND IAS15 Oracle 对标测试验证轨道精度，并保留既有 `flight_core` 与全部原有回归测试不破坏。
 
 ---
@@ -91,7 +91,7 @@
 #### 1.1 任务清单
 
 1. **完善 `RailAsset` 元数据校验与 Hermite 插值**
-   - 文件：`src/native/sim_core/include/cde2_sim/gravity_field.h`、`src/native/sim_core/src/gravity_field.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/gravity_field.h`、`src/native/sim_core/src/gravity_field.cpp`
    - 参考既有格式：`src/native/jolt_consumer/rail_metadata.h` 与 `src/native/jolt_consumer/flight_core/rail.h`
    - 要求：
      - 用严格、无回溯的轻量 JSON 头部解析替换当前骨架中的 `find()` 占位提取（校验 `CDE2TRK1` / `CDE2TRK2` 魔数、头部字节长度、文件总字节数 `offset + frames * bodies * 48`、`frames >= 2`、有限 `dt > 0`、`start_s`/`end_s` 一致性）。
@@ -99,17 +99,17 @@
      - 暴露 C ABI：`cde2_sim_set_rail_gravity(...)` 与 Python 绑定 `SimCoreWorld.set_rail_gravity(...)`。
 
 2. **新增 `DynamicMassiveGravityField`（兼容实时 REBOUND IAS15 大天体步进）**
-   - 文件：`src/native/sim_core/include/cde2_sim/gravity_field.h`、`src/native/sim_core/src/gravity_field.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/gravity_field.h`、`src/native/sim_core/src/gravity_field.cpp`
    - 设计：当场景不使用预烘培 Rail、而是需要大质量天体实时相互吸引时，由外部（REBOUND IAS15）推进大质量天体一个窗口 `[t0, t1]`，将每个大质量天体的起止 `(pos, vel, acc)` 拟合为 5 次 Hermite 多项式，一次性注入 `DynamicMassiveGravityField`；该对象在 `[t0, t1]` 内**完全不可变**，供 10,000 机动目标并行读取，彻底消除测试粒子与大天体之间的锁竞争。
 
 3. **修复 `ControllerStore` 槽位回收（防长局内存泄漏）**
-   - 文件：`src/native/sim_core/include/cde2_sim/controller.h`、`src/native/sim_core/src/controller.cpp`、`src/native/sim_core/src/world.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/controller.h`、`src/native/sim_core/src/controller.cpp`、`src/native/sim_core/src/world.cpp`
    - 要求：
      - 为 `external_`、`guidance_`、`plans_` 各自增加 `free_slots_` 空闲链表，在 `SimWorld::despawn_entity()` 与控制器切换命令中释放旧槽位。
      - 对 `plan_segments_` 采用紧凑块复用或按需压缩，确保 100,000 次 spawn/switch/despawn 后常驻内存平稳不增长。
 
 4. **补齐常用 C ABI（状态变更、事件导出、碰撞导出、批量预测）**
-   - 文件：`src/native/sim_core/include/cde2_sim/abi.h`、`src/native/sim_core/src/abi.cpp`、`src/cde2/sim_core/bindings.py`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/abi.h`、`src/native/sim_core/src/abi.cpp`、`src/the_orbit_game/sim_core/bindings.py`
    - 新增导出：
      - `cde2_sim_apply_impulse(...)`
      - `cde2_sim_set_mass(...)`、`cde2_sim_set_propulsion_limits(...)`、`cde2_sim_set_coast(...)`、`cde2_sim_set_flags(...)`
@@ -174,14 +174,14 @@ env PYTHONPATH=src CDE2_SIM_CORE="$out/release/libcde2_sim_core.so" python -m py
 #### 2.1 任务清单
 
 1. **实现 `DOP853`（Hairer-Nørsett-Wanner 8(5,3) 自适应高阶龙格库塔）**
-   - 文件：`src/native/sim_core/include/cde2_sim/integrator.h`、`src/native/sim_core/src/integrator.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/integrator.h`、`src/native/sim_core/src/integrator.cpp`
    - 要求：
      - 完整实现 12 阶段 Dormand-Prince 8(5,3) 系数表、5 阶+3 阶联合误差范数，以及 7 阶稠密输出（Dense Output）插值（用于轨迹密集采样与未来修订边界精确截断）。
      - `SimConfig::integrator == IntegratorKind::Dop853` 时启用；保留 `Dopri54` 作为高吞吐模式，支持按场景切换或混合精度。
      - 同样采用“64 实体同步快路径（全 tick 共享 12 个阶段引力采样）+ 个体自适应多子步回退”架构，保持无锁与 SIMD 友好。
 
 2. **实现完整的 `OpenLoopPlan` 编译器与评估器**
-   - 文件：`src/native/sim_core/include/cde2_sim/controller.h`、`src/native/sim_core/src/controller.cpp`、`src/native/sim_core/src/integrator.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/controller.h`、`src/native/sim_core/src/controller.cpp`、`src/native/sim_core/src/integrator.cpp`
    - 参考语义：`src/native/jolt_consumer/flight_core/plan.h` 与 `docs/native-maneuvers.md`
    - 要求完整支持 `cde2.maneuver-plan.v1`：
      - **推力曲线**（分段线性 `ThrustKey(t, thrust_n)`）+ 预计算梯形积分表（精确燃料消耗，燃料耗尽精确截断并触发 `FuelDepleted`）。
@@ -192,7 +192,7 @@ env PYTHONPATH=src CDE2_SIM_CORE="$out/release/libcde2_sim_core.so" python -m py
    - 顺带补齐 `ClosedLoopGuidance` 中的 `ZeroEffortMiss`（ZEM 最优轨道拦截）与 `BrakeToTarget` 相对引力补偿项。
 
 3. **Python 编译桥与 REBOUND IAS15 精度对标测试**
-   - 文件：`src/cde2/sim_core/maneuver_compiler.py`（新建）、`tests/sim_core/test_sim_core_vs_rebound.py`（新建）
+   - 文件：`src/the_orbit_game/sim_core/maneuver_compiler.py`（新建）、`tests/sim_core/test_sim_core_vs_rebound.py`（新建）
    - 将 `examples/maneuvers/earth_transfer.json` 等计划编译为 `sim_core` C ABI 结构体。
    - **REBOUND IAS15 Oracle 交叉验证**：同一初值 + Earth/Moon 多体引力 + 有限推力曲线（RTN + 变质量）+ 脉冲组合，跑 3600 s 与 1 完整轨道周期，**强制精度红线**：
      - 1 小时轨道位置差 **`< 0.1 m`**
@@ -254,7 +254,7 @@ env PYTHONPATH=src CDE2_SIM_CORE="$out/release/libcde2_sim_core.so" python -m py
 #### 3.1 任务清单
 
 1. **并行 Morton 编码 + 并行基数排序 + 并行 LBVH 宽相**
-   - 文件：`src/native/sim_core/include/cde2_sim/spatial_query.h`、`src/native/sim_core/src/spatial_query.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/spatial_query.h`、`src/native/sim_core/src/spatial_query.cpp`
    - 要求：
      - 将所有活跃可碰撞实体的扫掠包围盒 `[prev_pos, pos] ± radius` 归一化到全局场景包围盒并计算 64 位 Morton 码（低位或 tie-break 保留 `dense_slot` 保证完全确定性）。
      - 在 `ThreadPool` 上实现**并行 8-bit LSD 基数排序**（每轮线程局部直方图 -> 前缀和 -> 并行散射），完全消灭单线程 `std::sort`。
@@ -262,7 +262,7 @@ env PYTHONPATH=src CDE2_SIM_CORE="$out/release/libcde2_sim_core.so" python -m py
      - **高速长扫掠防膨胀优化**：对于单帧位移远大于自身半径的极端高速目标（如 10–50 km/s 对冲舰队/动能拦截器），支持“相对速度分簇”或“线段-AABB 精确板剪枝（slab test）”，避免长斜线包围盒在树顶层产生大量假阳性重叠。
 
 2. **高精度 FP64 连续碰撞窄相（CCD）与通用几何体相交原语**
-   - 文件：`src/native/sim_core/include/cde2_sim/spatial_query.h`、`src/native/sim_core/src/spatial_query.cpp`
+   - 文件：`src/native/sim_core/include/the_orbit_game_sim/spatial_query.h`、`src/native/sim_core/src/spatial_query.cpp`
    - 要求：
      - **实体-实体连续扫掠球（Swept Sphere vs Swept Sphere）**：现有 `swept_sphere_cpa_fp64` 升级为同时返回精确进入/离开区间 `[u_enter, u_exit] ⊆ [0, 1]`、最近距离 `min_dist`、碰撞法线、碰撞时刻世界坐标与相对速度；对于轨道弯曲明显的长步长，可选支持中点二次曲线（Hermite/中点两段折线）细分校验，防止大步长下曲率漏检。
      - **实体-行星表面连续撞击**：对 `GravitySourcesSoA` 行星/卫星做运动球 vs 运动球精确求根，输出撞击点、法线、相对撞击速度并写入 `EventStream`（`ProximityContact`）。
@@ -314,7 +314,7 @@ env PYTHONPATH=src CDE2_SIM_CORE="$out/release/libcde2_sim_core.so" python -m py
 ### Phase 4：进程通信重构、Web Dashboard 正式接入与构建门禁集成
 
 **主线归属**：进程通信与系统集成  
-**目标**：理顺仿真内核、Python 宿主/Operator、Web Dashboard 以及（必要时保留兼容的）外部进程之间的通信链路，消灭低效的文本广播与进程卡顿，将 `sim_core` 正式接入 `cde2.ps1` 构建与测试门禁。
+**目标**：理顺仿真内核、Python 宿主/Operator、Web Dashboard 以及（必要时保留兼容的）外部进程之间的通信链路，消灭低效的文本广播与进程卡顿，将 `sim_core` 正式接入 `the-orbit-game.ps1` 构建与测试门禁。
 
 #### 4.1 通信架构设计（解决现有 IPC 的核心痛点）
 
@@ -330,7 +330,7 @@ Phase 4 的通信改造遵循**“进程内直连计算 + 跨进程纯二进制�
    - 轨迹预览、批量预测、碰撞/接近查询全部在 C++ `SimCoreWorld` 进程内通过 `ThreadPool` 并行执行，Python 通过零拷贝 `view_soa()` 与 C ABI 直接读取，彻底消灭 `PredictionWorker` 子进程与 `pickle` 往返（旧 `PredictionWorker` 仅保留给尚未下线的旧 REBOUND 回归用例，不再作为新链路依赖）。
 
 2. **仿真 <-> Web Dashboard（显示面与控制面分离）**
-   - 文件：`src/cde2/sim_core/web_bridge.py`、`src/cde2/streams/sim_core_streamer.py`（新建）、`src/cde2/runtime/ipc_channel.py`（新建，如需要独立进程隔离）
+   - 文件：`src/the_orbit_game/sim_core/web_bridge.py`、`src/the_orbit_game/streams/sim_core_streamer.py`（新建）、`src/the_orbit_game/runtime/ipc_channel.py`（新建，如需要独立进程隔离）
    - **显示面（单向、可丢旧保新、零背压）**：
      - 升级 `WebDisplayBridge` 实现**有界显示名册 + LOD 选择器**（默认上限 512–1024 实体）：① 玩家选中/聚焦的实体与旗舰；② 当前相机视锥/兴趣半径内的目标（调用 Phase 3 的 `query_radius`）；③ 各阵营编队代表。
      - 名册不变时，每帧**只发紧凑二进制 `CDE2KIN1` 帧**（直接由 C++ `cde2_sim_pack_kinematics` 一次打平为连续 `[K, 6]` FP64，Python 零逐体循环），头部携带 `total_sim_entities` / `displayed_entities` 统计；仅在名册变动时发一条轻量 `create_bodies`（递增 `metadata_revision`）。
@@ -339,7 +339,7 @@ Phase 4 的通信改造遵循**“进程内直连计算 + 跨进程纯二进制�
      - 玩家/UI 下发的机动计划、聚焦切换、暂停/倍速、推力/制导指令通过独立异步控制通道投递到 `CommandBuffer`，在下一 tick 边界原子生效，并返回轻量 JSON ACK（`command_id` + 目标 `entity_id` + 新的单实体 `revision`，**不再触发全局失效**）。
 
 3. **跨进程大数据通道（面向未来多进程解耦：如独立渲染端 / 独立 AI 进程 / 独立战局回放器）**
-   - 文件：`src/cde2/runtime/shm_ring.py`（或 C++ 轻量头 `shm_snapshot` 视需求定）
+   - 文件：`src/the_orbit_game/runtime/shm_ring.py`（或 C++ 轻量头 `shm_snapshot` 视需求定）
    - 若部署架构需要将“仿真进程”与“Web 网关 / AI / 观察者进程”拆成两个 OS 进程：
      - **高吞吐状态同步**：采用 **POSIX 共享内存双缓冲/三缓冲（Double/Triple-Buffered Shared Memory Snapshot）+ 序列锁（SeqLock / 原子版本号）** 或本机 Unix Domain Socket / `127.0.0.1` 定长二进制帧（带帧头 magic、schema version、payload length、序列号），读端无锁拷走最新完整快照，写端永远不被慢读端阻塞。
      - **控制指令回传**：定长二进制/轻量消息帧单向队列 + 严格背压上限与超时熔断（沿用 `127.0.0.1` 绑定、run ID / PID 归属校验与优雅关闭规范）。
@@ -356,16 +356,16 @@ Phase 4 的通信改造遵循**“进程内直连计算 + 跨进程纯二进制�
    - 进程通信专项集成测试：慢消费者背压测试（下游暂停读取 2 秒，仿真帧率零抖动，恢复后立即拿到最新帧）、半包/断连重连测试、控制指令乱序/过期 `revision` 幂等拒绝测试、Web Dashboard 10,000 后台实体 + 512 显示实体实时流畅渲染端到端测试。
    - 按 `AGENTS.md` 执行完整 Release 门禁：
      ```powershell
-     .\cde2.ps1 doctor
-     .\cde2.ps1 build -Config Release
-     .\cde2.ps1 test -Config Release
+     .\the-orbit-game.ps1 doctor
+     .\the-orbit-game.ps1 build -Config Release
+     .\the-orbit-game.ps1 test -Config Release
      ```
    - 涉及运行编排改动时额外验证 `start -NoBrowser`、`Ctrl+C` 与幂等 `stop`。
 
 #### 4.2 Phase 4 验收标准
 - 10,000 实体在 `sim_core` 全速运行下，Web Dashboard 保持稳定流畅帧率，慢消费者/断连完全不阻塞仿真线程。
 - 进程间二进制协议在粘包、截断、断连、重连、高并发指令下零崩溃、零内存泄漏、零僵尸进程。
-- Windows `.\cde2.ps1 doctor / build -Config Release / test -Config Release` 全部通过且旧测试零退化。
+- Windows `.\the-orbit-game.ps1 doctor / build -Config Release / test -Config Release` 全部通过且旧测试零退化。
 
 #### 4.3 实现与复验入口
 
@@ -407,7 +407,7 @@ Operator 的「实时数据链」可选择 `sim_core 轨道星座`。默认场�
      - `salvo_radius_m`、`salvo_half_length_m`、`salvo_volume_m3`（当前瞬时体积 $V_{\text{salvo}}$）
      - `contact_pos_m`、`rel_vel_m_s`
 
-2. **外部战斗模块侧（完全解耦，如未来的 `src/cde2/combat/salvos.py`）**：
+2. **外部战斗模块侧（完全解耦，如未来的 `src/the_orbit_game/combat/salvos.py`）**：
    - 外部维护每个弹幕块的 `remaining_rounds`（剩余弹丸数）、弹种元数据与密度分布类型（均匀 / 二维高斯中心密边缘疏）。
    - 收到 `SalvoVolumeOverlap` 后，按**扫掠体积与空间密度**计算命中期望与概率（天然满足**时间步长无关**：目标跨 3 帧穿过一条 15 km 弹幕时，三帧 $\ell_{\text{path}}$ 之和精确等于总穿越弦长，绝不重复计数）：
      - 均匀密度基线：空间数密度 $\rho = N_{\text{rem}} / V_{\text{salvo}}$，有效截面积取目标圆与弹幕截面的交叠面积 $A_{\text{eff}} \le \min(\pi r_{\text{target}}^2, \pi R_\perp^2)$（避免弹幕比船更细时概率大于 1），单弹命中概率 $p_1 = \min\left(1,\; \frac{A_{\text{eff}} \cdot \ell_{\text{path}}}{V_{\text{salvo}}}\right)$（或高斯径向权重修正后的有效占比）。

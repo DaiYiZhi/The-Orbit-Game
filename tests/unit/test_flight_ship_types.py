@@ -6,10 +6,10 @@ import math
 import numpy as np
 import pytest
 
-from cde2.game.flight_levels import _ship_hardware, deploy, level_file, scene_index
-from cde2.game.flight_performance import performance
-from cde2.runtime.paths import runtime_paths
-from cde2.streams.rail_table import RailTable
+from the_orbit_game.game.flight_levels import _ship_hardware, deploy, level_file, scene_index
+from the_orbit_game.game.flight_performance import performance
+from the_orbit_game.runtime.paths import runtime_paths
+from the_orbit_game.streams.rail_table import RailTable
 
 
 def _write(path, data):
@@ -31,8 +31,8 @@ def ships(tmp_path, monkeypatch):
         source = paths.app_root / "src/frontend/godot"
     (app/"godot/art/ships").mkdir(parents=True)
     (app/"godot"/mesh).write_bytes((source/mesh).read_bytes())
-    monkeypatch.setenv("CDE2_APP_ROOT", str(app))
-    monkeypatch.setenv("CDE2_EXAMPLES_ROOT", str(paths.examples_root))
+    monkeypatch.setenv("THE_ORBIT_GAME_APP_ROOT", str(app))
+    monkeypatch.setenv("THE_ORBIT_GAME_EXAMPLES_ROOT", str(paths.examples_root))
     return directory
 
 
@@ -56,7 +56,7 @@ def test_per_ship_selection_does_not_alias_hardware_or_change_orbits(ships, tmp_
     _write(ships / "试验 船.json", custom)
     levels = tmp_path / "levels"
     levels.mkdir()
-    _write(levels / "index.json", dict(schema="cde2.flight-levels.v1", scenes=["mix.json"]))
+    _write(levels / "index.json", dict(schema="the_orbit_game.flight-levels.v1", scenes=["mix.json"]))
     _write(levels / "mix.json", dict(id="mix", extends="solar.json", count=4, ship_type="试验 船",
                                     ship_types={"SC-02": "flight"}))
     scenes = scene_index(data_root=tmp_path)
@@ -93,7 +93,7 @@ def test_untrusted_level_references_are_rejected_during_menu_resolution(ships, t
     _write(ships.parent/"escape.json", _ship_hardware("flight"))
     (ships/"linked.json").symlink_to(ships.parent/"escape.json")
     files = [f"bad-{i}.json" for i in range(len(configs))]
-    _write(levels/"index.json", dict(schema="cde2.flight-levels.v1", scenes=files))
+    _write(levels/"index.json", dict(schema="the_orbit_game.flight-levels.v1", scenes=files))
     for name, cfg in zip(files, configs, strict=True):
         _write(levels/name, dict(id=name[:-5], extends="solar.json", **cfg))
     errors = []

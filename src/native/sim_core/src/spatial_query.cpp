@@ -1,11 +1,11 @@
-#include "cde2_sim/spatial_query.h"
+#include "the_orbit_game_sim/spatial_query.h"
 #include "spatial_tree.h"
 
 #include <algorithm>
 #include <cmath>
 #include <tuple>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 namespace {
 
 Vec3d start_position(const EntityTable& e, size_t i) noexcept {
@@ -509,4 +509,4 @@ void SpatialIndex::query_radius(const EntityTable& e, Vec3d center, double radiu
     std::sort(out.begin(),out.end());
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

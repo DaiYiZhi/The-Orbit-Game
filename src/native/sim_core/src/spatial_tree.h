@@ -7,10 +7,10 @@
 #include <limits>
 #include <vector>
 
-#include "cde2_sim/entity_table.h"
-#include "cde2_sim/thread_pool.h"
+#include "the_orbit_game_sim/entity_table.h"
+#include "the_orbit_game_sim/thread_pool.h"
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 struct SpatialBounds {
     Vec3d lo, hi;
@@ -104,4 +104,4 @@ private:
     bool refit(ThreadPool& pool, bool new_topology);
 };
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

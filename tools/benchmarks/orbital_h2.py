@@ -37,8 +37,8 @@ CASES = [
 def setup(config):
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
 
 
 def rss(pid):
@@ -60,7 +60,7 @@ def command(service, spec, index):
         "samples": spec["samples"], "purpose": "interactive" if spec.get("interactive") else "confirm",
         "work_budget_ms": 500, "selected_node_id": raw["segments"][-1]["id"],
         "reference_body_id": "earth", "view_reference_body_id": "earth",
-        **({} if spec.get("legacy") else {"progress_protocol": "cde2.prediction-chunks.v1"})}
+        **({} if spec.get("legacy") else {"progress_protocol": "the_orbit_game.prediction-chunks.v1"})}
 
 
 def fingerprint(value):
@@ -132,7 +132,7 @@ def consume(service, request, *, replay=False):
 
 def measure(config):
     setup(config)
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     from maneuver_preview import scene
     spec = config["spec"]
     received = [0]
@@ -172,10 +172,10 @@ def pipeline(config):
     import pickle
     import tracemalloc
     from types import SimpleNamespace
-    from cde2.maneuvers.delivery import ChunkWriter, ChunkReader
-    from cde2.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
-    from cde2.maneuvers.service import ManeuverService
-    import cde2.maneuvers.service as module
+    from the_orbit_game.maneuvers.delivery import ChunkWriter, ChunkReader
+    from the_orbit_game.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
+    from the_orbit_game.maneuvers.service import ManeuverService
+    import the_orbit_game.maneuvers.service as module
     from maneuver_preview import scene
     with tempfile.TemporaryDirectory(prefix="h2-pipeline-", dir=ROOT/"temp/reports") as directory:
         flight, source, table = scene(Path(directory), 7)
@@ -248,7 +248,7 @@ def pipeline(config):
 def stress(config):
     setup(config)
     import gc
-    from cde2.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers.service import ManeuverService
     from maneuver_preview import scene
     spec = CASES[1]
     with tempfile.TemporaryDirectory(prefix="h2-stress-", dir=ROOT/"temp/reports") as directory:
@@ -305,7 +305,7 @@ def main():
     frozen = json.loads(args.frozen_report.read_text()) if args.frozen_report else None
     if frozen and frozen["installations"]["baseline"] != identities["baseline"]:
         parser.error("Frozen baseline changed")
-    report = {"schema": "cde2.orbital-h2.v1", "installations": identities, "cases": specs, "runs": [],
+    report = {"schema": "the_orbit_game.orbital-h2.v1", "installations": identities, "cases": specs, "runs": [],
         "script_sha256": p1.digest(__file__), "fixture_sha256": p1.digest(Path(__file__).with_name("maneuver_preview.py")),
         "source_manifest_sha256": p1.digest(ROOT.parent/"source-manifest.json"),
         "machine": {"platform": platform.platform(), "python": platform.python_version(),

@@ -26,7 +26,7 @@ PROFILE = Path(__file__).with_suffix(".json")
 
 
 def validate_profile(profile):
-    if profile.get("schema") != "cde2.rail-quality-cost-profile.v1":
+    if profile.get("schema") != "the_orbit_game.rail-quality-cost-profile.v1":
         raise ValueError("unsupported Rail matrix profile")
     intervals = profile["intervals_s"]
     if not intervals or len(set(intervals)) != len(intervals):
@@ -127,12 +127,12 @@ def measure(config):
     from orbital_h3 import physical_hashes, setup
     setup({"installation": config["installation"], "mode": "default"})
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.native import NativeContext
-    from cde2.maneuvers.preview import calculate
-    from cde2.streams.rail_table import RailTable
-    from cde2.streams.rails import gravity_sources, source_gravity_constant
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeContext
+    from the_orbit_game.maneuvers.preview import calculate
+    from the_orbit_game.streams.rail_table import RailTable
+    from the_orbit_game.streams.rails import gravity_sources, source_gravity_constant
 
     spec = config["performance"]
     began = time.perf_counter()
@@ -227,12 +227,12 @@ def main():
     sys.path.insert(0, str(args.installation/"python"))
     import numpy as np
     import spiceypy as spice
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     from orbital_p4_spice import Reference, generate
     args.output_dir.mkdir(parents=True)
     candidates_dir.mkdir(parents=True)
     report_path = args.output_dir/"report.json"
-    report = {"schema": "cde2.rail-quality-cost.v1", "status": "running", "profile": profile,
+    report = {"schema": "the_orbit_game.rail-quality-cost.v1", "status": "running", "profile": profile,
               "profile_sha256": p1.digest(args.profile), "installation": installation,
               "source_manifest_sha256": p1.digest(ROOT.parent/"source-manifest.json"),
               "scripts": {name: p1.digest(Path(__file__).with_name(name)) for name in (

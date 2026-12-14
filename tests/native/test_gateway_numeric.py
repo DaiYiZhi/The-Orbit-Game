@@ -5,8 +5,8 @@ import random
 import pytest
 import rebound
 
-from cde2.runtime.orbital import compute_frame, compute_orbital_elements
-from cde2.gateway.__main__ import _compute_gravity_acceleration
+from the_orbit_game.runtime.orbital import compute_frame, compute_orbital_elements
+from the_orbit_game.gateway.__main__ import _compute_gravity_acceleration
 
 
 def body(p, index):
@@ -28,7 +28,7 @@ def test_display_matches_python_for_normal_singular_and_unbound_orbits(monkeypat
     bodies = [body(p, i*17) for i, p in enumerate(sim.particles)]
     bodies.extend([dict(bodies[0], idx=9999), dict(bodies[0], x=3/meters, vx=1, idx=9998)])
     bodies.append(dict(bodies[5], idx=bodies[4]["idx"], m=1e10))  # duplicate IDs
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     expected_orbits = compute_orbital_elements(sim.G, bodies)
     expected_gravity = _compute_gravity_acceleration(bodies, sim.G, softening=2/meters)
     actual_orbits, actual_gravity = compute_frame(bodies, sim.G, softening=2/meters)
@@ -51,7 +51,7 @@ def test_equatorial_conics_at_positive_y(monkeypatch, scale, ecc, sense):
     rp = 4 * scale
     bodies = [{"m": 1, "idx": 0},
               {"idx": 1, "y": rp, "vx": -sense * scale * math.sqrt((1 + ecc) / 4)}]
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     for orbit in (compute_orbital_elements(mu, bodies)[1], compute_frame(bodies, mu)[0][1]):
         assert orbit["inc"] == pytest.approx(0 if sense == 1 else math.pi)
         assert orbit["Omega"] == 0
@@ -72,7 +72,7 @@ def test_equatorial_conics_at_positive_y(monkeypatch, scale, ecc, sense):
 def test_display_primary_massless_empty_and_bad_numeric_inputs(monkeypatch):
     bodies = [{"m": 0, "idx": 1}, {"x": 1, "vy": 1, "m": 1, "idx": 2},
               {"x": "bad", "vy": None, "m": -1, "idx": 3}]
-    monkeypatch.setenv("CDE2_FLIGHT_BACKEND", "python")
+    monkeypatch.setenv("THE_ORBIT_GAME_FLIGHT_BACKEND", "python")
     for primary in [-1, 0, 1, 99]:
         actual, _ = compute_frame(bodies, 1, primary_index=primary)
         expected = compute_orbital_elements(1, bodies, primary)

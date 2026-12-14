@@ -5,9 +5,9 @@ import time
 import numpy as np
 import pytest
 
-from cde2.game.flight_planner import FlightPlanner, sample_preview
-from cde2.game.flight_window import impulse
-from cde2.game.flight_world import FlightWorld
+from the_orbit_game.game.flight_planner import FlightPlanner, sample_preview
+from the_orbit_game.game.flight_window import impulse
+from the_orbit_game.game.flight_world import FlightWorld
 
 
 def command(planner, key, name, **fields):
@@ -17,7 +17,7 @@ def command(planner, key, name, **fields):
 
 def preview(planner, nodes, *, key="verify", revision=1, delay=0., **fields):
     w = planner.world
-    plan = dict(schema="cde2.maneuver-plan.v1", id="manual", revision=revision, body_id="SC-37",
+    plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="manual", revision=revision, body_id="SC-37",
                 scene_frame=w.flight.units.frame, segments=nodes)
     first = command(planner, key, "maneuver.preview", plan=plan, effective_time_s=w.time_s+delay,
                     samples=121, reference_body_id="earth", view_reference_body_id="SC-64",
@@ -67,9 +67,9 @@ def test_running_review_cancelled_exactly_once(monkeypatch):
         assert resume.wait(10)
         return {"failures": []}
 
-    monkeypatch.setattr("cde2.game.flight_planner.review", wait_for_cancel)
+    monkeypatch.setattr("the_orbit_game.game.flight_planner.review", wait_for_cancel)
     with closing(FlightWorld()) as world, closing(FlightPlanner(world)) as planner:
-        plan = dict(schema="cde2.maneuver-plan.v1", id="manual", body_id="SC-37",
+        plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="manual", body_id="SC-37",
                     scene_frame=world.flight.units.frame, segments=[impulse("one", 1., [.1, 0., 0.], 1200.)])
         try:
             assert command(planner, "verify", "maneuver.preview", plan=plan, effective_time_s=0.,
@@ -208,8 +208,8 @@ def test_transfer_review(velocity, distance):
 
 
 def test_local_draft_finite_burn_revision_boundary_and_abort(tmp_path):
-    from cde2.maneuvers.storage import PlanStore
-    from cde2.game.flight_session import FlightSession
+    from the_orbit_game.maneuvers.storage import PlanStore
+    from the_orbit_game.game.flight_session import FlightSession
     import asyncio
 
     world = FlightWorld()
@@ -229,7 +229,7 @@ def test_local_draft_finite_burn_revision_boundary_and_abort(tmp_path):
         burn = dict(id="burn", kind="burn", start_s=0., duration_s=12., isp_s=1200.,
                     direction=dict(mode="vector", vector=[0., 1., 0.]),
                     thrust_curve=[dict(t_s=0., thrust_n=100.), dict(t_s=12., thrust_n=150.)])
-        plan = dict(schema="cde2.maneuver-plan.v1", id="manual", revision=1, body_id=pilot,
+        plan = dict(schema="the_orbit_game.maneuver-plan.v1", id="manual", revision=1, body_id=pilot,
                     scene_frame=world.flight.units.frame, segments=[burn])
         assert session.handle(request("save", "save", plan=plan))["saved"]["id"] == "manual"
         assert session.handle(request("list", "list"))["plans"][0]["id"] == "manual"

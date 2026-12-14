@@ -21,8 +21,8 @@ import time
 import rebound
 
 from maneuver_preview import distribution, scene
-from cde2.maneuvers.model import parse_plan
-from cde2.maneuvers.preview import restore
+from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.preview import restore
 
 
 CASES = [(1, 1, 0, 2), (10, 32, 0, 2), (100, 32, 0, 2), (1000, 128, 0, 2),
@@ -30,17 +30,17 @@ CASES = [(1, 1, 0, 2), (10, 32, 0, 2), (100, 32, 0, 2), (1000, 128, 0, 2),
 
 
 def measure(connection, spec, backend, repeats):
-    os.environ["CDE2_FLIGHT_BACKEND"] = backend
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = backend
     dynamic, sources, segments, keys = spec
     try:
-        with tempfile.TemporaryDirectory(prefix="cde2-flight-scale-") as folder:
+        with tempfile.TemporaryDirectory(prefix="the-orbit-game-flight-scale-") as folder:
             initial, snapshot_fn, table = scene(Path(folder), sources)
             try:
                 for index in range(1, dynamic):
                     initial.sim.add(m=0, x=7e6+100*index, vy=7546.053)
                     initial.register(f"ship_{index}", index)
                 snapshot = snapshot_fn()
-                raw = {"schema": "cde2.maneuver-plan.v1", "id": "scale", "name": "Scale", "revision": 1,
+                raw = {"schema": "the_orbit_game.maneuver-plan.v1", "id": "scale", "name": "Scale", "revision": 1,
                        "body_id": "ship", "segments": [
                            {"id": f"burn_{i}", "kind": "burn", "start_s": 2*i, "duration_s": 1,
                             "isp_s": 300, "direction": {"mode": "vector", "vector": [1, 0, 0]},
@@ -79,7 +79,7 @@ def main():
     args = parser.parse_args()
     if args.repeats < 20 or args.timeout <= 0:
         parser.error("at least 20 warm repetitions and a positive deadline are required")
-    os.environ["CDE2_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(args.flight_core.resolve(strict=True))
     context = mp.get_context("spawn")
     rows = []
     for spec in CASES:
@@ -104,7 +104,7 @@ def main():
                    "backend": backend, **result}
             rows.append(row)
             print(json.dumps(row), flush=True)
-    report = {"schema": "cde2.flight-scale.v1", "scope": "flight.advance only; setup/IPC/JSON/browser excluded",
+    report = {"schema": "the_orbit_game.flight-scale.v1", "scope": "flight.advance only; setup/IPC/JSON/browser excluded",
         "rebound_version": rebound.__version__, "python": platform.python_version(), "platform": platform.platform(),
         "library_sha256": hashlib.sha256(args.flight_core.read_bytes()).hexdigest(),
         "available_libraries": {"gsl": ctypes.util.find_library("gsl"),

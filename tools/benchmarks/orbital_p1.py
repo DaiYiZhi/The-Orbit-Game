@@ -51,8 +51,8 @@ def physical_digest(result):
 def measure(config):
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
     import orbital_p0 as p0
     original = p0.run_prediction
     physical = []
@@ -125,7 +125,7 @@ def main():
         if unknown:
             parser.error(f"Unknown cases: {sorted(unknown)}")
         specs = [spec for spec in specs if spec["id"] in args.case]
-    report = {"schema": "cde2.orbital-p1.v1", "profile_sha256": digest(PROFILE),
+    report = {"schema": "the_orbit_game.orbital-p1.v1", "profile_sha256": digest(PROFILE),
         "baseline_report_sha256": args.baseline_sha256, "installations": identities,
         "code_sha256": {name: digest(Path(__file__).with_name(name)) for name in
                         ("orbital_p1.py", "orbital_p0.py", "maneuver_preview.py")},

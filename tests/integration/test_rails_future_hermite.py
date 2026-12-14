@@ -5,10 +5,10 @@ import struct
 import numpy as np
 import pytest
 
-from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
-from cde2.streams import rails
-from cde2.maneuvers.service import ManeuverService
-from cde2.streams.rail_table import RailTable, hermite
+from the_orbit_game.streams.rail_dynamics import RailDrivenReboundRuntime
+from the_orbit_game.streams import rails
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.streams.rail_table import RailTable, hermite
 
 
 def moving_earth_rail(path):
@@ -21,13 +21,13 @@ def moving_earth_rail(path):
               "epoch_utcgregorian": "2026-01-01T00:00:00Z", "bodies": [body]}
     encoded = json.dumps(header).encode()
     rows = np.array([origin, origin + [0, 30*duration, 0, 0, 0, 0]], dtype="<f8")
-    path.write_bytes(b"CDE2TRK1" + struct.pack("<I", len(encoded)) + encoded + rows.tobytes())
+    path.write_bytes(b"TOG_TRK1" + struct.pack("<I", len(encoded)) + encoded + rows.tobytes())
     return path
 
 
 def decode_ft2(packet):
     magic, size, offset = struct.unpack_from("<8sII", packet)
-    assert magic == b"CDE2FT2\0" and offset % 8 == 0
+    assert magic == b"TOG_FT2\0" and offset % 8 == 0
     header = json.loads(packet[16:16+size])
     rows = np.frombuffer(packet, "<f8", offset=offset).reshape(-1, 7)
     return header, {b["id"]: rows[b["offset"]:b["offset"]+b["count"]] for b in header["trails"]}
@@ -53,8 +53,8 @@ def earth_probe(table, scale=1.):
 
 @pytest.mark.parametrize("has_craft", [False, True])
 def test_negotiated_rail_worker_refreshes_only_craft_and_ephemeris_suffix(tmp_path, has_craft):
-    from cde2.gateway.rail_window import RailWindowCache
-    from cde2.runtime.future_wire import HEADER_PREFIX, RAIL_WINDOW_MAGIC
+    from the_orbit_game.gateway.rail_window import RailWindowCache
+    from the_orbit_game.runtime.future_wire import HEADER_PREFIX, RAIL_WINDOW_MAGIC
 
     table = RailTable(moving_earth_rail(tmp_path / "moving.trk"))
     args, bodies = earth_probe(table)

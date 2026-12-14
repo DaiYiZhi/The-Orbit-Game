@@ -7,15 +7,15 @@ import pickle
 import numpy as np
 import pytest
 
-from cde2.game.flight_attitude import Attitude, axes, product, rotation, unit
-from cde2.game.flight_geometry import SweepLayout
-from cde2.game.flight_levels import _ship_hardware
-from cde2.game.flight_performance import performance, turn_limits
-from cde2.game.flight_ship import MassProfile, Tank
-from cde2.game.flight_steering import Steering
-from cde2.game.ship_native import Control, Mount, core
-from cde2.maneuvers.dynamics import Execution
-from cde2.maneuvers.model import G0, SCHEMA, parse_plan
+from the_orbit_game.game.flight_attitude import Attitude, axes, product, rotation, unit
+from the_orbit_game.game.flight_geometry import SweepLayout
+from the_orbit_game.game.flight_levels import _ship_hardware
+from the_orbit_game.game.flight_performance import performance, turn_limits
+from the_orbit_game.game.flight_ship import MassProfile, Tank
+from the_orbit_game.game.flight_steering import Steering
+from the_orbit_game.game.ship_native import Control, Mount, core
+from the_orbit_game.maneuvers.dynamics import Execution
+from the_orbit_game.maneuvers.model import G0, SCHEMA, parse_plan
 
 
 def _asymmetric():
@@ -175,11 +175,11 @@ def test_native_invalid_inputs_and_capacity_fail_closed():
     for bad in (-1., math.nan, math.inf, 8001.):
         with pytest.raises(ValueError):
             native.sample(bad, tanks=True)
-    assert core().cde2_fc_ship_sample(native,400.,None,out,12,None,0)
-    assert core().cde2_fc_ship_sample(native,400.,None,out,13,out,1)
-    assert core().cde2_fc_ship_centers(native,out,5,out,13)
+    assert core().the_orbit_game_fc_ship_sample(native,400.,None,out,12,None,0)
+    assert core().the_orbit_game_fc_ship_sample(native,400.,None,out,13,out,1)
+    assert core().the_orbit_game_fc_ship_centers(native,out,5,out,13)
     row = Mount(mass=ct.pointer(native), slot=1)
-    assert core().cde2_fc_ship_sweep(ct.byref(row),1,0.,0.,1.,out,7)
+    assert core().the_orbit_game_fc_ship_sweep(ct.byref(row),1,0.,0.,1.,out,7)
     assert list(out)==[123.]*13
 
 

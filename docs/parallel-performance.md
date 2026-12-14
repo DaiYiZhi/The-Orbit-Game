@@ -8,17 +8,17 @@
 
 | 优先级与位置 | 可以独立执行的工作 | 合并点与验收 |
 |---|---|---|
-| 1．多个独立机动方案 | 同一冻结快照上，每个候选方案独立恢复 IAS15 状态。16 个六小时方案，暖态整批串行 105.80 ms，2/4 进程为 62.20/33.51 ms。当前编辑器的隔离 worker 服务于可取消的单请求。 | 确实有批量需求时复用有上限的进程池。每项返回完整轨迹，按快照和请求代际验收。单开一个进程为 116.69 ms，需分开测冷启动、单请求延迟和批吞吐。[预测 worker](../src/cde2/maneuvers/preview.py) · [取消与请求队列](../src/cde2/maneuvers/service.py) |
+| 1．多个独立机动方案 | 同一冻结快照上，每个候选方案独立恢复 IAS15 状态。16 个六小时方案，暖态整批串行 105.80 ms，2/4 进程为 62.20/33.51 ms。当前编辑器的隔离 worker 服务于可取消的单请求。 | 确实有批量需求时复用有上限的进程池。每项返回完整轨迹，按快照和请求代际验收。单开一个进程为 116.69 ms，需分开测冷启动、单请求延迟和批吞吐。[预测 worker](../src/the_orbit_game/maneuvers/preview.py) · [取消与请求队列](../src/the_orbit_game/maneuvers/service.py) |
 | 2．Rail 外力回调，待测 | 在同一个 IAS15 工作区中，由调用者先执行一次 `rail.sample(sim->t)`。外层粒子循环的每艘船只写自己的加速度，可以按连续粒子区间分块。两条 Rail 力回调都需要覆盖。 | 保留每艘船的内层引力源累加顺序。各块本地记录错误，汇合后由调用者更新错误状态、继续点火回调。按船数×引力源数测启用门槛，使用常驻原生线程。已有外层分组并行时只启用一层，`GroupPool::run` 持锁等待所有任务，嵌套使用同一池会互等。[外力内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [线程池](../src/native/jolt_consumer/flight_core/groups.h) |
-| 3．Web 显示诊断，待测 | 原生 `cde2_fc_display` 按目标天体读同一帧，每个目标独占输出矩阵的一行。先减少数据打包，再测按连续目标区间分片。 | 比较完整的发布到收包延迟，同时计入锁等待、Python/C++ 转换和输出复制。只给原生循环计时无法衡量浏览器收到数据的时间。[原生显示内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [Python 调用边界](../src/cde2/gateway/native.py) |
-| 4．Streamer 采样与 Jolt 传输，待测 | `accepted_window` 须在下次推进前读出当前轨迹；整批 FP64 帧装入独立数组之后，socket 写入可和下一步计算重叠。 | 只有测出写阻塞才引入有界、可靠的单写者队列，保留缓冲区所有权。目录、seek、采样、机动端点、结束帧依序交付，丢连接与队列满须传回生产者。[封存和打包](../src/cde2/streams/jolt_output.py) · [同步套接字写入](../src/cde2/streams/binary.py) |
+| 3．Web 显示诊断，待测 | 原生 `the_orbit_game_fc_display` 按目标天体读同一帧，每个目标独占输出矩阵的一行。先减少数据打包，再测按连续目标区间分片。 | 比较完整的发布到收包延迟，同时计入锁等待、Python/C++ 转换和输出复制。只给原生循环计时无法衡量浏览器收到数据的时间。[原生显示内核](../src/native/jolt_consumer/flight_core/flight_core.cpp) · [Python 调用边界](../src/the_orbit_game/gateway/native.py) |
+| 4．Streamer 采样与 Jolt 传输，待测 | `accepted_window` 须在下次推进前读出当前轨迹；整批 FP64 帧装入独立数组之后，socket 写入可和下一步计算重叠。 | 只有测出写阻塞才引入有界、可靠的单写者队列，保留缓冲区所有权。目录、seek、采样、机动端点、结束帧依序交付，丢连接与队列满须传回生产者。[封存和打包](../src/the_orbit_game/streams/jolt_output.py) · [同步套接字写入](../src/the_orbit_game/streams/binary.py) |
 
 ## 为什么增加线程有时更慢
 
-- **Rail 拆组放大了每步固定工作。** `GroupSession` 为各组维护独立的 NativeContext 和 Rail 采样状态。每次共同推进前依次保存全部组的事务检查点，Python 层逐船、逐字段经 ctypes 同步父子状态，再逐组匹配点火记录。128 船、单引力源、一小时预测时，检查点 12→1,536，Rail 求值 1,223→140,798；分组的 1/4 线程虽从 51.01 降到 45.47 ms，默认单工作区只用 14.48 ms。优先解决重复采样、按粒子索引反查 ID 和批量状态同步；所有组成功才提交的回滚合同需要保留。[组同步与回写](../src/cde2/maneuvers/groups.py) · [串行事务准备](../src/native/jolt_consumer/flight_core/groups.h)
-- **Dashboard 让所有订阅者等待旧格式转换。** `broadcast` 在共享锁里执行 `legacy_kinematics`。该函数先将 FP64 行转换为列表和字典，再分别请求引力与轨道；原生路径分别打包输入并分配输出。普通富化路径已经支持一次 `compute_frame` 同时返回两项。28 个引力源和 1,024 艘船的真实 TCP→WebSocket 对照中，两现代客户端的主客户端 P95 为 2.52 ms；加入旧格式客户端后为 17.26 ms，锁内整段转换为 14.82 ms。先复用一次批量调用，再评估将兼容转换移出共享锁；需重验目录版本、重连首帧与事件顺序。[锁区](../src/cde2/gateway/server.py) · [兼容转换](../src/cde2/gateway/state_wire.py) · [现有批量调用](../src/cde2/gateway/__main__.py)
-- **Godot 本机飞行**使用带帧确认的 KIN1 传输，暂停且状态未变时不重复发送位姿。参见[本机会话](../src/cde2/game/flight_session.py)和[客户端接收](../src/frontend/godot/flight/stream.gd)。下文的旧交会客户端数据仅供历史比较。
-- **兼容版 Rail 未来轨迹在每次请求中创建线程池。** 动态体分块各拷一份，Python RK4 路径中，各块还要为同一批时刻重复取步首、中点和步末的 Rail 状态。先共享只读采样并测原生批处理，再决定是否复用线程池。使用原生动态预测进程的默认路径不经过这个兼容分支。[未来轨迹分块与后端选择](../src/cde2/streams/rails.py)
+- **Rail 拆组放大了每步固定工作。** `GroupSession` 为各组维护独立的 NativeContext 和 Rail 采样状态。每次共同推进前依次保存全部组的事务检查点，Python 层逐船、逐字段经 ctypes 同步父子状态，再逐组匹配点火记录。128 船、单引力源、一小时预测时，检查点 12→1,536，Rail 求值 1,223→140,798；分组的 1/4 线程虽从 51.01 降到 45.47 ms，默认单工作区只用 14.48 ms。优先解决重复采样、按粒子索引反查 ID 和批量状态同步；所有组成功才提交的回滚合同需要保留。[组同步与回写](../src/the_orbit_game/maneuvers/groups.py) · [串行事务准备](../src/native/jolt_consumer/flight_core/groups.h)
+- **Dashboard 让所有订阅者等待旧格式转换。** `broadcast` 在共享锁里执行 `legacy_kinematics`。该函数先将 FP64 行转换为列表和字典，再分别请求引力与轨道；原生路径分别打包输入并分配输出。普通富化路径已经支持一次 `compute_frame` 同时返回两项。28 个引力源和 1,024 艘船的真实 TCP→WebSocket 对照中，两现代客户端的主客户端 P95 为 2.52 ms；加入旧格式客户端后为 17.26 ms，锁内整段转换为 14.82 ms。先复用一次批量调用，再评估将兼容转换移出共享锁；需重验目录版本、重连首帧与事件顺序。[锁区](../src/the_orbit_game/gateway/server.py) · [兼容转换](../src/the_orbit_game/gateway/state_wire.py) · [现有批量调用](../src/the_orbit_game/gateway/__main__.py)
+- **Godot 本机飞行**使用带帧确认的 KIN1 传输，暂停且状态未变时不重复发送位姿。参见[本机会话](../src/the_orbit_game/game/flight_session.py)和[客户端接收](../src/frontend/godot/flight/stream.gd)。下文的旧交会客户端数据仅供历史比较。
+- **兼容版 Rail 未来轨迹在每次请求中创建线程池。** 动态体分块各拷一份，Python RK4 路径中，各块还要为同一批时刻重复取步首、中点和步末的 Rail 状态。先共享只读采样并测原生批处理，再决定是否复用线程池。使用原生动态预测进程的默认路径不经过这个兼容分支。[未来轨迹分块与后端选择](../src/the_orbit_game/streams/rails.py)
 - **Jolt 只有部分阶段利用工作线程。** TCP 消费者仍在调用线程上写姿态、搜扫掠候选和归并事件。接触回调共用一个受互斥锁保护的容器。千船 128 次接触、384 帧的实测中，后台线程从 1 增至 4，总 CPU 增约 60%，整批墙钟 162.82→169.37 ms。锁竞争在该次总耗时中所占比例尚未分测。应先分段计时；若并行密集窄相，使用不可变端点、块内私有结果和帧末确定性归并。[接触回调和帧循环](../src/native/jolt_consumer/JoltConsumer.cpp)
 
 ### 兼容转换的局部验证
@@ -27,7 +27,7 @@
 
 ### 交会空间筛选及验收
 
-交会每步先为各船建立扫掠盒，选区间重叠最少的轴排序扫描。如果连最佳轴都保留超过半数的船对，会再尝试减去全队各轴位移的中位数，选候选更少的扫掠顺序。三个轴上的所有船对都重叠时直接使用逐对查询。任一分支都只由原 Jolt 窄相判定接触并给出时间。极密重叠的候选数仍是平方级。[实现](../src/cde2/game/contacts.py) · [逐对 Jolt 对照测试](../tests/integration/test_flight_sweeps.py)
+交会每步先为各船建立扫掠盒，选区间重叠最少的轴排序扫描。如果连最佳轴都保留超过半数的船对，会再尝试减去全队各轴位移的中位数，选候选更少的扫掠顺序。三个轴上的所有船对都重叠时直接使用逐对查询。任一分支都只由原 Jolt 窄相判定接触并给出时间。极密重叠的候选数仍是平方级。[实现](../src/the_orbit_game/game/contacts.py) · [逐对 Jolt 对照测试](../tests/integration/test_flight_sweeps.py)
 
 两个不可变安装的地月交会从原始轨道运行到 T+29 s。各规模每版两轮，跳过前 8 步，共采 448 个完整物理步。表内单位为毫秒，旧版时间取同轮工作期间已测的两局；最终版重新跑两局。每局包含开场的 233 个 FP64 状态、质量、燃料、名单和事件指纹与旧版一致，千船场景都在 T+26.270908773 s 发生接触，剩余 1,022 艘。
 
@@ -43,7 +43,7 @@
 
 ### 迁移前的对照：合并窄相查询的管道往返
 
-当前 `JoltContacts.cast` 每对写一行、flush、等一行回复。最终安装上的独立诊断沿用同一个 Jolt 单线程查询进程和文本协议，以最多 32 个请求、4 KiB 为一批，统一写入再读回。交错测试八轮，混合工况的 2,016 个候选中包括 280 个窄相误报。下表只计候选验证、文本编解码、IPC 和真实窄相，不含空间筛选、积分或显示。[Python 发送与接收](../src/cde2/game/contacts.py) · [原生查询循环](../src/native/jolt_consumer/JoltConsumer.cpp)
+当前 `JoltContacts.cast` 每对写一行、flush、等一行回复。最终安装上的独立诊断沿用同一个 Jolt 单线程查询进程和文本协议，以最多 32 个请求、4 KiB 为一批，统一写入再读回。交错测试八轮，混合工况的 2,016 个候选中包括 280 个窄相误报。下表只计候选验证、文本编解码、IPC 和真实窄相，不含空间筛选、积分或显示。[Python 发送与接收](../src/the_orbit_game/game/contacts.py) · [原生查询循环](../src/native/jolt_consumer/JoltConsumer.cpp)
 
 | 工况 | 逐对等待中位 ms | 有界批次中位 ms |
 |---|---:|---:|

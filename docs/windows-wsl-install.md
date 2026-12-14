@@ -1,7 +1,7 @@
 # Windows + WSL2 安装指南
 
-本文是 CDE2 协作者安装机器环境与项目依赖的唯一权威说明。完成后，
-日常开发只使用仓库根目录的 `cde2.ps1`。项目有意不提供顶层
+本文是 The Orbit Game 协作者安装机器环境与项目依赖的唯一权威说明。完成后，
+日常开发只使用仓库根目录的 `the-orbit-game.ps1`。项目有意不提供顶层
 `setup`/`install` 命令：机器级组件、WSL Conda 环境和第三方依赖必须
 按照本页显式安装，便于审计和排错。
 
@@ -27,7 +27,7 @@ wsl.exe --list --verbose
 
 选定发行版必须显示为 WSL 2。发行版不要求名为 `Debian`，用户也不要求
 使用固定名称。WSL Conda 必须能被非交互 Bash 发现，或者其 base 路径可
-通过 `CDE2_WSL_CONDA_BASE` 明确指定，并且包含
+通过 `THE_ORBIT_GAME_WSL_CONDA_BASE` 明确指定，并且包含
 `etc/profile.d/conda.sh`。
 
 不要创建或复用仓库内 `.conda`。Windows 与 WSL 不能共享 Conda 环境、
@@ -38,10 +38,12 @@ wsl.exe --list --verbose
 ### Git checkout
 
 使用 Git for Windows 将仓库克隆到任意本地 Windows 磁盘。空格、中文和
-其他 Unicode 路径均受支持；UNC/网络路径不受支持。当前工作站示例为：
+其他 Unicode 路径均受支持；UNC/网络路径不受支持。以下示例使用带空格的目录名：
 
 ```powershell
-Set-Location D:\Code\cde2_web
+# 首次克隆时在目标父目录运行
+git.exe clone https://github.com/DaiYiZhi/The-Orbit-Game.git "The Orbit Game"
+Set-Location -LiteralPath ".\The Orbit Game"
 git.exe rev-parse --show-toplevel
 ```
 
@@ -50,15 +52,15 @@ git.exe rev-parse --show-toplevel
 
 ### 解压的源码 release
 
-也可以把官方生成的 `CDE2-Source-vX.Y.Z.zip` 解压到任意受支持的本地
-Windows 路径。确认根目录包含 `CDE2_RELEASE.json`，然后从该目录验证内置
+也可以把官方生成的 `The-Orbit-Game-Source-vX.Y.Z.zip` 解压到任意受支持的本地
+Windows 路径。确认根目录包含 `THE_ORBIT_GAME_RELEASE.json`，然后从该目录验证内置
 release identity 与当前内容状态：
 
 ```powershell
-.\cde2.ps1 version
+.\the-orbit-game.ps1 version
 ```
 
-不要在解压目录中初始化 Git，也不要修改或替换 `CDE2_RELEASE.json`。无 Git
+不要在解压目录中初始化 Git，也不要修改或替换 `THE_ORBIT_GAME_RELEASE.json`。无 Git
 源码 release 与 checkout 使用相同的 exact-lock 环境安装步骤，并可执行
 `doctor/build/test/start/stop/version`；它不能再次执行 `package`。
 
@@ -74,22 +76,22 @@ release identity 与当前内容状态：
 进入选定 WSL 发行版，在 Windows checkout 的 WSL 挂载路径中执行：
 
 ```bash
-conda create --yes --name cde2-wsl \
+conda create --yes --override-channels --channel conda-forge --name the-orbit-game-wsl \
   --file config/environments/conda-lock-linux-64.txt
-conda run --name cde2-wsl python --version
-conda run --name cde2-wsl node --version
-conda run --name cde2-wsl cmake --version
+conda run --name the-orbit-game-wsl python --version
+conda run --name the-orbit-game-wsl node --version
+conda run --name the-orbit-game-wsl cmake --version
 ```
 
 如果需要显式 prefix 而不是环境名：
 
 ```bash
-conda create --yes --prefix /absolute/native/wsl/path/cde2-wsl \
+conda create --yes --override-channels --channel conda-forge --prefix /absolute/native/wsl/path/the-orbit-game-wsl \
   --file config/environments/conda-lock-linux-64.txt
 ```
 
 随后在 Windows PowerShell 设置
-`CDE2_WSL_CONDA_PREFIX=/absolute/native/wsl/path/cde2-wsl`。该 prefix 必须位于
+`THE_ORBIT_GAME_WSL_CONDA_PREFIX=/absolute/native/wsl/path/the-orbit-game-wsl`。该 prefix 必须位于
 WSL 原生文件系统，不能位于 `/mnt/<drive>`。
 
 ## 4. 顺序安装 vendored REBOUND 与 REBOUNDx
@@ -108,7 +110,7 @@ REBOUND headers。不得安装 PyPI `rebound`，也不得把两者合并为一�
 
 该动作先把 source 受控同步到 clone 专属的 WSL ext4 shadow，再依次执行
 非 editable、`--no-deps` 的 vendored 安装。缺少显式 prefix 时，runner
-激活名为 `cde2-wsl` 的环境。
+优先激活 `the-orbit-game-wsl`。仅当默认目录没有新环境且已安装 `cde2-wsl` 时，才回退到原环境。显式指定 prefix 不会触发回退。
 
 ## 5. 安装 frontend 依赖与 Playwright Chromium
 
@@ -152,7 +154,7 @@ Windows Python、外部求解器或额外服务。构建和完整测试会验证
 ## 7. 可选：准备 SPICE 原始星历内核
 
 普通 `build/test/start` 使用受版本控制的示例输入，不会隐式下载多 GB 的
-SPICE 数据。只有需要重新生成太阳系 snapshot、REBOUND 输入或 `CDE2TRK1`
+SPICE 数据。只有需要重新生成太阳系 snapshot、REBOUND 输入或 `TOG_TRK1`
 rail 时，才准备相应的原始内核。
 
 星历文件按来源和生命周期严格分开：
@@ -160,7 +162,7 @@ rail 时，才准备相应的原始内核。
 | 类别 | 位置 | 规则 |
 |---|---|---|
 | 上游原始内核 | `third_party/ephemeris/kernels/` | 只保存与 tracked manifest 一致的完整 BSP/TLS；ignored、校验后只读，不进入 Git、build payload 或源码 ZIP |
-| CDE2 第一方元数据 | `resources/ephemeris/body_constants.json` | 受版本控制；不要把下载数据或派生轨迹放入此目录 |
+| The Orbit Game 第一方元数据 | `resources/ephemeris/body_constants.json` | 受版本控制；不要把下载数据或派生轨迹放入此目录 |
 | 可重建候选缓存 | `temp/ephemeris/{downloads,outputs,rails,tests}` | `.part`、生成的 JSON snapshot、REBOUND 输出、候选 Rail 和测试 scratch；可删除重建，永不提交 |
 | 正式采用的 Rail 本体 | `data/rails/` | streamer/Jolt 长期读取的持久输入；只能由显式采用动作在验证候选后原子提升，或由用户明确导入；不进入 Git、build payload 或源码 ZIP |
 
@@ -226,16 +228,16 @@ $SpiceTool = @(
 Windows、Git、WSL、Conda、端口与当前构建，并给出修复命令：
 
 ```powershell
-.\cde2.ps1 doctor
+.\the-orbit-game.ps1 doctor
 ```
 
 首次安装、尚未 build 时，当前 runtime manifest 缺失属于待完成项。
 完成第一轮构建和完整测试后再次诊断：
 
 ```powershell
-.\cde2.ps1 build
-.\cde2.ps1 test
-.\cde2.ps1 doctor
+.\the-orbit-game.ps1 build
+.\the-orbit-game.ps1 test
+.\the-orbit-game.ps1 doctor
 ```
 
 ## 可选覆盖与发现顺序
@@ -243,24 +245,24 @@ Windows、Git、WSL、Conda、端口与当前构建，并给出修复命令：
 公共命令参数优先于环境变量，环境变量优先于自动发现：
 
 ```text
--Distro       > CDE2_WSL_DISTRO       > WSL 默认发行版
--WslUser      > CDE2_WSL_USER         > 发行版默认用户
--StateRoot    > CDE2_WSL_STATE_ROOT   > XDG per-checkout state
--InstallRoot  > CDE2_INSTALL_ROOT     > Windows clone 的 sibling cde2_runtime
--DataRoot     > CDE2_DATA_ROOT        > <InstallRoot>\data
--TempRoot     > CDE2_TEMP_ROOT        > <InstallRoot>\temp
--EphemerisRoot > CDE2_EPHEMERIS_ROOT  > <SourceRoot>\third_party\ephemeris
-                CDE2_WSL_CONDA_BASE   > 非交互 Conda 自动发现
-                CDE2_WSL_CONDA_PREFIX > cde2-wsl named environment
+-Distro       > THE_ORBIT_GAME_WSL_DISTRO       > WSL 默认发行版
+-WslUser      > THE_ORBIT_GAME_WSL_USER         > 发行版默认用户
+-StateRoot    > THE_ORBIT_GAME_WSL_STATE_ROOT   > XDG per-checkout state
+-InstallRoot  > THE_ORBIT_GAME_INSTALL_ROOT     > Windows clone 的 sibling The Orbit Game Runtime
+-DataRoot     > THE_ORBIT_GAME_DATA_ROOT        > <InstallRoot>\data
+-TempRoot     > THE_ORBIT_GAME_TEMP_ROOT        > <InstallRoot>\temp
+-EphemerisRoot > THE_ORBIT_GAME_EPHEMERIS_ROOT  > <SourceRoot>\third_party\ephemeris
+                THE_ORBIT_GAME_WSL_CONDA_BASE   > 非交互 Conda 自动发现
+                THE_ORBIT_GAME_WSL_CONDA_PREFIX > the-orbit-game-wsl named environment
 ```
 
 示例：
 
 ```powershell
-.\cde2.ps1 doctor -Distro Debian -WslUser alice `
-  -StateRoot /home/alice/.local/state/cde2-lab `
-  -InstallRoot "D:\Code\CDE2 Runtime" `
-  -TempRoot "E:\CDE2 Cache"
+.\the-orbit-game.ps1 doctor -Distro Debian -WslUser alice `
+  -StateRoot /home/alice/.local/state/the-orbit-game-lab `
+  -InstallRoot "D:\Code\The Orbit Game Runtime" `
+  -TempRoot "E:\The Orbit Game Cache"
 ```
 
 `StateRoot` 与自定义 WSL Conda prefix 必须是绝对 native WSL 路径。

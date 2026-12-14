@@ -6,7 +6,7 @@
 // Elliptic, one-revolution Lambert geometry, independent of the maneuver
 // ledger and integrator. See Izzo, Revisiting Lambert's Problem (2015),
 // for the dimensionless x parameter and radial/transverse reconstruction.
-namespace cde2_lambert {
+namespace the_orbit_game_lambert {
 struct Arc {
     Vec departure{}, arrival{};
     bool valid=false;

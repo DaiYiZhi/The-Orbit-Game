@@ -4,12 +4,12 @@ import importlib
 import asyncio
 import json
 
-from cde2.operator.persistence import ConfigStore
+from the_orbit_game.operator.persistence import ConfigStore
 
 import pytest
 
-from cde2.operator.commands import CommandFactory
-from cde2.operator.models import default_config, parse_config
+from the_orbit_game.operator.commands import CommandFactory
+from the_orbit_game.operator.models import default_config, parse_config
 from tests._support import REPO_ROOT
 from tools.ephemeris.create_solar_system_from_spice import parse_args
 
@@ -53,7 +53,7 @@ def test_saved_legacy_configuration_is_not_reinterpreted_or_densified(tmp_path):
                                              (False, 1e12, 10.1)])
 def test_actual_file_validator_matches_scalar_at_knots_reverse_and_short_tail(tmp_path, monkeypatch, legacy, start, dt):
     import numpy as np
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     from tests.unit.test_orbital_p4 import fixture
     monkeypatch.syspath_prepend(str(REPO_ROOT / "tools/benchmarks"))
     validator = importlib.import_module("orbital_rail_accuracy")

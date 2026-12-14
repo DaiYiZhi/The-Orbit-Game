@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cde2.maneuvers.delivery import ChunkReader, SCHEMA
-from cde2.maneuvers.preview import trajectory_lists
-from cde2.maneuvers.service import ManeuverService
-from cde2.maneuvers.trajectory_blocks import SealedPrediction, TrajectoryBlocks
+from the_orbit_game.maneuvers.delivery import ChunkReader, SCHEMA
+from the_orbit_game.maneuvers.preview import trajectory_lists
+from the_orbit_game.maneuvers.service import ManeuverService
+from the_orbit_game.maneuvers.trajectory_blocks import SealedPrediction, TrajectoryBlocks
 from tests.unit.test_orbital_p2 import frames
 
 
@@ -86,7 +86,7 @@ def test_invalid_generation_never_publishes_sealed_completion(fault, monkeypatch
     elif fault == "event":
         values[-1]["value"]["trajectory_events"] = [{"kind": "invalid"}]
     else:
-        monkeypatch.setattr("cde2.maneuvers.delivery.MAX_BYTES", 1)
+        monkeypatch.setattr("the_orbit_game.maneuvers.delivery.MAX_BYTES", 1)
     reader = ChunkReader("job", "generation", retain_blocks=True)
     with pytest.raises(ValueError):
         for value in values:

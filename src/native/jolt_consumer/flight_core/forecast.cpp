@@ -36,7 +36,7 @@ struct RelativeState {
 };
 }
 
-int cde2_fc_forecast_open(int fd, size_t offset, size_t frames, size_t bodies,
+int the_orbit_game_fc_forecast_open(int fd, size_t offset, size_t frames, size_t bodies,
         double dt, int hermite, double start, double end, void** handle) {
     if (!handle || (hermite!=0 && hermite!=1)) return 1;
     *handle=nullptr;
@@ -49,11 +49,11 @@ int cde2_fc_forecast_open(int fd, size_t offset, size_t frames, size_t bodies,
       catch (...) { return 4; }
 }
 
-void cde2_fc_forecast_free(void* handle) {
+void the_orbit_game_fc_forecast_free(void* handle) {
     delete static_cast<Rail*>(handle);
 }
 
-int cde2_fc_forecast_rail(const void* handle, const double* times, size_t epochs,
+int the_orbit_game_fc_forecast_rail(const void* handle, const double* times, size_t epochs,
         const int32_t* columns, size_t count, double scale, int tracks, double* out, size_t capacity) {
     if (!handle || (tracks!=0 && tracks!=1) || !std::isfinite(scale) ||
         !count || count>max_rows || epochs>max_rows/count || !columns ||
@@ -62,7 +62,7 @@ int cde2_fc_forecast_rail(const void* handle, const double* times, size_t epochs
     for (size_t j=0;j<count;++j)
         if (columns[j]<0 || size_t(columns[j])>=rail.bodies()) return 1;
     for (size_t i=0;i<epochs;++i) {
-        cde2_rail::Interval q;
+        the_orbit_game_rail::Interval q;
         if (!rail.interval(times[i],q)) return 5;
         for (size_t j=0;j<count;++j) {
             double* row=tracks ? out+7*(j*epochs+i) : out+6*(i*count+j);
@@ -77,7 +77,7 @@ int cde2_fc_forecast_rail(const void* handle, const double* times, size_t epochs
     return 0;
 }
 
-int cde2_fc_forecast_refine(const double* times, size_t epochs,
+int the_orbit_game_fc_forecast_refine(const double* times, size_t epochs,
         const double* states, size_t bodies, const double* centers, size_t references,
         const int32_t* pairs, size_t count, double* out, size_t limit, size_t* written) {
     if (!written) return 1;

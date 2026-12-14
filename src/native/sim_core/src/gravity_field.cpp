@@ -1,4 +1,4 @@
-#include "cde2_sim/gravity_field.h"
+#include "the_orbit_game_sim/gravity_field.h"
 
 #include <algorithm>
 #include <bit>
@@ -16,21 +16,21 @@
 #include <unistd.h>
 #endif
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 namespace {
 constexpr size_t kMaxRailHeader = 4 * 1024 * 1024;
 constexpr size_t kRailRowBytes = 6 * sizeof(double);
 static_assert(std::endian::native == std::endian::little && sizeof(double) == 8);
 
-size_t legacy_dimension(const cde2_rail::Json& json, const char* key) {
+size_t legacy_dimension(const the_orbit_game_rail::Json& json, const char* key) {
     const auto& value = json.at(key);
     const double n = value.numeric();
     if (!value.integer || n < 1 || n > UINT32_MAX) throw std::invalid_argument("Invalid Rail dimension");
     return static_cast<size_t>(n);
 }
 
-double rail_scale(const cde2_rail::Json& json, double supplied) {
+double rail_scale(const the_orbit_game_rail::Json& json, double supplied) {
     if (!json.object.contains("units")) {
         if (supplied > 0) return supplied;
         throw std::invalid_argument("Legacy Rail without units needs meters_per_unit");
@@ -83,8 +83,8 @@ std::shared_ptr<const RailAsset> RailAsset::open(
     asset->mapping_ = mapping;
     asset->mapped_bytes_ = bytes;
     const char* data = static_cast<const char*>(mapping);
-    asset->hermite_ = std::memcmp(data, "CDE2TRK2", 8) == 0;
-    if (!asset->hermite_ && std::memcmp(data, "CDE2TRK1", 8)) return fail("Invalid Rail magic");
+    asset->hermite_ = the_orbit_game_rail::matches_magic(data, true);
+    if (!asset->hermite_ && !the_orbit_game_rail::matches_magic(data, false)) return fail("Invalid Rail magic");
     uint32_t header_len;
     std::memcpy(&header_len, data + 8, sizeof(header_len));
     if (!header_len || header_len > kMaxRailHeader || header_len > bytes - 12)
@@ -93,9 +93,9 @@ std::shared_ptr<const RailAsset> RailAsset::open(
 
     try {
         const std::string header(data + 12, header_len);
-        cde2_rail::Json json;
+        the_orbit_game_rail::Json json;
         if (asset->hermite_) {
-            cde2_rail::Metadata meta(header);
+            the_orbit_game_rail::Metadata meta(header);
             asset->frames_ = meta.frames;
             asset->bodies_ = meta.bodies;
             asset->dt_ = meta.dt;
@@ -103,8 +103,8 @@ std::shared_ptr<const RailAsset> RailAsset::open(
             asset->t_end_ = meta.end;
             json = std::move(meta.json);
         } else {
-            json = cde2_rail::JsonParser(header).parse();
-            if ((json.object.contains("schema") && json.at("schema").string() != "cde2.trajectory_rails.v1") ||
+            json = the_orbit_game_rail::JsonParser(header).parse();
+            if ((json.object.contains("schema") && !the_orbit_game_rail::matches_schema(json.at("schema").string(), false)) ||
                 (json.object.contains("version") && json.at("version").numeric() != 1))
                 return fail("Invalid legacy Rail schema");
             if (json.object.contains("interpolation")) {
@@ -165,8 +165,8 @@ std::shared_ptr<const RailAsset> RailAsset::open(
 }
 
 bool RailAsset::sample_body(double t, uint32_t body, Vec3d& pos_m, Vec3d& vel_m_s) const noexcept {
-    cde2_rail::Interval q;
-    if (body >= bodies_ || !cde2_rail::interval(t, frames_, dt_, hermite_, t_start_, t_end_, q)) return false;
+    the_orbit_game_rail::Interval q;
+    if (body >= bodies_ || !the_orbit_game_rail::interval(t, frames_, dt_, hermite_, t_start_, t_end_, q)) return false;
     const char* data = static_cast<const char*>(mapping_) + data_offset_;
     auto read = [&](size_t frame, double* row) {
         std::memcpy(row, data + (frame * bodies_ + body) * kRailRowBytes, kRailRowBytes);
@@ -178,7 +178,7 @@ bool RailAsset::sample_body(double t, uint32_t body, Vec3d& pos_m, Vec3d& vel_m_
         double left[6], right[6];
         read(q.left, left);
         read(q.left + 1, right);
-        if (!cde2_rail::evaluate(left, right, q, hermite_, row)) return false;
+        if (!the_orbit_game_rail::evaluate(left, right, q, hermite_, row)) return false;
     }
     pos_m = Vec3d{row[0], row[1], row[2]} * meters_per_unit_;
     vel_m_s = Vec3d{row[3], row[4], row[5]} * meters_per_unit_;
@@ -327,4 +327,4 @@ bool AnalyticGravityField::sample_sources(double t, GravitySourcesSoA& out) cons
     return true;
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

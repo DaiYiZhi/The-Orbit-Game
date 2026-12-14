@@ -32,10 +32,10 @@ struct CoastReview {
         if (times.size()>max_epochs) return 0;
         states.resize(times.size()*bodies*6);
         mask.resize((times.size()-1)*bodies);
-        if (int code=cde2_fc_trajectory_fill(sim,nullptr,times.data(),times.size(),ids,bodies,
+        if (int code=the_orbit_game_fc_trajectory_fill(sim,nullptr,times.data(),times.size(),ids,bodies,
                 1.,states.data(),states.size(),nullptr,0,ctx.pair.active())) return code;
         if (sampled) *sampled=wall_ns();
-        if (int code=cde2_fc_sweep_candidates(states.data(),times.size(),bodies,extents,
+        if (int code=the_orbit_game_fc_sweep_candidates(states.data(),times.size(),bodies,extents,
                 owners,mask.data(),mask.size())) return code;
         separated=std::none_of(mask.begin(),mask.end(),[](uint8_t v){return v!=0;});
         return 0;
@@ -43,7 +43,7 @@ struct CoastReview {
 };
 }
 
-int cde2_fc_flight_coast(reb_simulation* sim,double target,double window,double knot_dt,
+int the_orbit_game_fc_flight_coast(reb_simulation* sim,double target,double window,double knot_dt,
         int32_t anchor,double rebase_radius,const int32_t* ids,size_t bodies,
         const double* extents,const uint32_t* owners,size_t* completed,double* timings,size_t capacity) {
     if (!completed) return 1;
@@ -62,14 +62,14 @@ int cde2_fc_flight_coast(reb_simulation* sim,double target,double window,double 
     while (*completed<16 && target-sim->t>1.) {
         const double start=sim->t, end=std::min(target,start+window);
         const uint64_t t0=timings ? wall_ns() : 0;
-        if (int code=cde2_fc_stage(sim)) return code;
+        if (int code=the_orbit_game_fc_stage(sim)) return code;
         const uint64_t t1=timings ? wall_ns() : 0;
         uint64_t t2=0,t3=0;
         bool separated=false;
         int code=0;
         try {
             // No session transition or ledger write is permitted on this path.
-            code=cde2_fc_trajectory_advance(sim,end);
+            code=the_orbit_game_fc_trajectory_advance(sim,end);
             if (timings) t2=wall_ns();
             if (!code) code=review.check(sim,*ctx,start,knot_dt,ids,bodies,extents,owners,
                                          separated,timings ? &t3 : nullptr);
@@ -77,11 +77,11 @@ int cde2_fc_flight_coast(reb_simulation* sim,double target,double window,double 
         if (code || !separated) {
             // Only this window is speculative. Restore its incoming trajectory
             // and cursor so the regular Jolt transaction can resolve candidates.
-            const int rollback=cde2_fc_finish_stage(sim,0);
+            const int rollback=the_orbit_game_fc_finish_stage(sim,0);
             ctx->session=session;
             return rollback ? rollback : code;
         }
-        if (int result=cde2_fc_finish_stage(sim,1)) return result;
+        if (int result=the_orbit_game_fc_finish_stage(sim,1)) return result;
         if (timings) {
             double* row=timings+4*(*completed);
             row[0]=(t1-t0)*1.e-6; row[1]=(t2-t1)*1.e-6;

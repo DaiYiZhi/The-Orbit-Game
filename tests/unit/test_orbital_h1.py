@@ -7,9 +7,9 @@ import json
 import numpy as np
 import pytest
 
-from cde2.maneuvers import preview
-from cde2.maneuvers.model import ManeuverError
-from cde2.maneuvers.native import NativeSampler, SealedTrajectory, library
+from the_orbit_game.maneuvers import preview
+from the_orbit_game.maneuvers.model import ManeuverError
+from the_orbit_game.maneuvers.native import NativeSampler, SealedTrajectory, library
 from tests.unit.test_native_maneuvers import definition, reference_flight
 
 
@@ -83,7 +83,7 @@ def test_dependencies_invalidate_completed_branches(change):
         if change == "particle": runtime.sim.particles[1].vx += .1
         if change == "ias15": runtime.sim.dt *= 2
         if change == "units":
-            from cde2.maneuvers.model import Units
+            from the_orbit_game.maneuvers.model import Units
             runtime.units = Units(2)
         if change == "plan": a["plan"]["segments"][0]["delta_v_m_s"] += 1
         if change == "revision": a["plan"]["revision"] += 1
@@ -100,7 +100,7 @@ def test_dependencies_invalidate_completed_branches(change):
 def test_eviction_small_budget_and_failed_partial_jobs_release_every_handle(monkeypatch):
     gc.collect()
     lib = library()
-    handles = lib.cde2_fc_trajectory_handles()
+    handles = lib.the_orbit_game_fc_trajectory_handles()
     snapshot = reference_flight().snapshot()
     a = request()
     cache = preview.PredictionCache(max_bytes=100_000)
@@ -109,10 +109,10 @@ def test_eviction_small_budget_and_failed_partial_jobs_release_every_handle(monk
             a["plan"]["segments"][-1]["delta_v_m_s"] = 1+i/100
             assert preview.calculate(snapshot, a, cache=cache)["complete"]
             assert len(cache.branches) <= 4 and cache.nbytes <= cache.max_bytes
-        assert lib.cde2_fc_trajectory_handles() <= handles+sum(len(b.windows) for b in cache.branches.values())
+        assert lib.the_orbit_game_fc_trajectory_handles() <= handles+sum(len(b.windows) for b in cache.branches.values())
     finally:
         cache.close()
-    assert lib.cde2_fc_trajectory_handles() == handles
+    assert lib.the_orbit_game_fc_trajectory_handles() == handles
     cache = preview.PredictionCache(max_bytes=1)
     try:
         same(preview.calculate(snapshot, a, cache=cache, array_output=True), preview.calculate(snapshot, a, array_output=True))
@@ -125,7 +125,7 @@ def test_eviction_small_budget_and_failed_partial_jobs_release_every_handle(monk
     try:
         with pytest.raises(RuntimeError, match="injected"):
             preview.calculate(snapshot, a, cache=cache)
-        assert not cache.branches and lib.cde2_fc_trajectory_handles() == handles
+        assert not cache.branches and lib.the_orbit_game_fc_trajectory_handles() == handles
     finally:
         cache.close()
 
@@ -159,8 +159,8 @@ def test_rail_replay_preserves_events_and_revalidates_replaced_file(tmp_path):
 def test_detached_native_window_lifetime_query_order_and_atomic_failure():
     gc.collect()
     lib = library()
-    contexts = lib.cde2_fc_contexts()
-    handles = lib.cde2_fc_trajectory_handles()
+    contexts = lib.the_orbit_game_fc_contexts()
+    handles = lib.the_orbit_game_fc_trajectory_handles()
     runtime = reference_flight()
     sampler = NativeSampler(runtime, ["ship", "reference"])
     runtime.advance_to_boundary(30)
@@ -171,17 +171,17 @@ def test_detached_native_window_lifetime_query_order_and_atomic_failure():
         runtime.advance_to_boundary(100)
         del sampler, runtime
         gc.collect()
-        assert lib.cde2_fc_contexts() == contexts
+        assert lib.the_orbit_game_fc_contexts() == contexts
         for a, b in zip(window.sample(times), expected): assert a.tobytes() == b.tobytes()
         for a, b in zip(window.sample(times[::-1]), expected): assert a[::-1].tobytes() == b.tobytes()
         output = (ct.c_double*12)(*([123.]*12))
         flags = (ct.c_uint8*1)(99)
-        assert lib.cde2_fc_trajectory_read(window.handle, (ct.c_double*1)(31.), 1,
+        assert lib.the_orbit_game_fc_trajectory_read(window.handle, (ct.c_double*1)(31.), 1,
             window.ids, 2, 1., output, 12, flags) == 13
         assert list(output) == [123.]*12 and list(flags) == [99]
     finally:
         window.close()
-    assert lib.cde2_fc_trajectory_handles() == handles
+    assert lib.the_orbit_game_fc_trajectory_handles() == handles
 
 
 def test_hit_checks_new_point_budget_and_exact_strategy_never_reuses_windows():
@@ -205,7 +205,7 @@ def test_hit_checks_new_point_budget_and_exact_strategy_never_reuses_windows():
 
 
 def test_incomplete_job_does_not_publish_a_branch(monkeypatch):
-    from cde2.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
     clock = [0.0]
     original = FlightDynamics.advance_to_boundary
     def advance(self, target, **kwargs):

@@ -1,10 +1,10 @@
-#include "cde2_sim/entity_table.h"
+#include "the_orbit_game_sim/entity_table.h"
 
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
-namespace cde2::sim {
+namespace the_orbit_game::sim {
 
 EntityTable::EntityTable(size_t initial_capacity) {
     if (initial_capacity > 0) reserve(initial_capacity);
@@ -267,4 +267,4 @@ void EntityTable::snapshot_previous_states() {
     std::memcpy(prev_az.data(), az.data(), n * sizeof(double));
 }
 
-} // namespace cde2::sim
+} // namespace the_orbit_game::sim

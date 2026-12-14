@@ -70,7 +70,7 @@ int curve_schedule(const double* base,size_t base_count,const double* controls,
 }
 }
 
-int cde2_fc_curve_schedule(const double* base,size_t base_count,const double* controls,
+int the_orbit_game_fc_curve_schedule(const double* base,size_t base_count,const double* controls,
         size_t width,double* out,size_t capacity) {
     double rows[16]{};
     if (!out || capacity<16 || curve_schedule(base,base_count,controls,width,rows,nullptr)) return 1;
@@ -78,7 +78,7 @@ int cde2_fc_curve_schedule(const double* base,size_t base_count,const double* co
     return 0;
 }
 
-int cde2_fc_curve_parameters(const double* base,size_t base_count,const double* controls,
+int the_orbit_game_fc_curve_parameters(const double* base,size_t base_count,const double* controls,
         size_t width,double epoch,double arrival,double mass,double thrust,double isp,
         double* out,size_t capacity) {
     std::array<double,FC_CURVE_PARAMETERS> params{epoch,arrival,mass,thrust};

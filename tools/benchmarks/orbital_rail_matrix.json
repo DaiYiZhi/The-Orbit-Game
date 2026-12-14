@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.rail-quality-cost-profile.v1",
+  "schema": "the_orbit_game.rail-quality-cost-profile.v1",
   "frozen": "2026-10-15",
   "intervals_s": [3600, 1800, 900],
   "policies": ["linear-v1", "hermite-v1"],

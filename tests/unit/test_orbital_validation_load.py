@@ -108,7 +108,7 @@ def test_load_profile_keeps_closed_loop_and_production_transport():
 
 @pytest.mark.parametrize("mode,rate", [("open_loop", 100), ("closed_loop", 100), ("open_loop", 10)])
 def test_revision_metrics_measure_stale_completions_and_closed_loop_backpressure(tmp_path, monkeypatch, mode, rate):
-    from cde2.maneuvers import service as service_module
+    from the_orbit_game.maneuvers import service as service_module
 
     class Clock:
         now = 100.

@@ -1,5 +1,5 @@
 {
-  "schema": "cde2.ephemeris-kernels.v1",
+  "schema": "the_orbit_game.ephemeris-kernels.v1",
   "authority": "NASA NAIF / JPL SPICE generic kernels",
   "policy": {
     "kernelFilesTrackedByGit": false,

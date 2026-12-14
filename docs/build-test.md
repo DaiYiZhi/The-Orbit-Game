@@ -1,4 +1,4 @@
-# CDE2 构建与测试合同
+# The Orbit Game 构建与测试合同
 
 本文定义 `build`、`test`、产物安装和 manifest 的严格合同。机器依赖安装见
 [windows-wsl-install.md](windows-wsl-install.md)，日常使用见
@@ -10,19 +10,19 @@
 在 Windows checkout 根目录执行：
 
 ```powershell
-.\cde2.ps1 doctor
-.\cde2.ps1 build
-.\cde2.ps1 test
+.\the-orbit-game.ps1 doctor
+.\the-orbit-game.ps1 build
+.\the-orbit-game.ps1 test
 ```
 
 默认配置是 `Release`。可选配置为 `Debug`、`Release` 和 `Distribution`：
 
 ```powershell
-.\cde2.ps1 build -Config Release
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 build -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
-`cde2.ps1` 是协作者唯一公共入口。`tools/build/dev.py` 和
+`the-orbit-game.ps1` 是协作者唯一公共入口。`tools/build/dev.py` 和
 `tools/wsl/run.ps1` 是安装、诊断和维护所需的内部执行层，不应包装成另一套
 公共流程。
 
@@ -31,7 +31,7 @@
 一次 `build` 只进行一次 source identity 读取和一次 Windows source → WSL
 native shadow 同步；随后在同一个已准备的 shadow 中完成：
 
-1. 编译检查 `src/cde2/` 以及 `tools/build`、`tools/runtime`、
+1. 编译检查 `src/the_orbit_game/` 以及 `tools/build`、`tools/runtime`、
    `tools/release` 中的 first-party Python；
 2. 在 `src/frontend/` 执行 strict Vue/TypeScript 检查；
 3. 构建隔离的 production frontend；
@@ -43,7 +43,7 @@ native shadow 同步；随后在同一个已准备的 shadow 中完成：
 7. 安装 Windows launcher/selection records，并写 WSL 与 Windows manifests。
 
 组装 Python 层时，两次本地 pip 构建均使用 Linux 锁文件中的 setuptools 和 wheel。
-安装器把 sim_core 放在 `python/cde2/sim_core/libcde2_sim_core.so`，从暂存的 payload 加载并验证 C ABI v1。
+安装器把 sim_core 放在 `python/the_orbit_game/sim_core/libthe_orbit_game_sim_core.so`，从暂存的 payload 加载并验证 C ABI v1。
 REBOUNDx 从本次暂存的 REBOUND 读取头文件，两步都可以离线运行。
 
 `build` 不执行测试、不 bootstrap 缺失依赖、不修改 tracked source，也不生成
@@ -62,7 +62,7 @@ build 中临时安装替代版本。
 
 ## 身份与摘要
 
-CDE2 区分三个摘要：
+The Orbit Game 区分三个摘要：
 
 | 名称 | 用途 |
 |---|---|
@@ -74,7 +74,7 @@ CDE2 区分三个摘要：
 相同的 runtime payload 获得新地址；任何 runtime input、lock、配置、构建工具
 或 toolchain 变化都会生成新的 runtime digest。
 
-运行输入身份使用 `cde2.runtime-input-identity.v2`，只记录运行文件内容摘要、
+运行输入身份使用 `the_orbit_game.runtime-input-identity.v2`，只记录运行文件内容摘要、
 文件数，以及需要时返回的仓库相对文件清单。Git commit、tag、clean/dirty、
 完整 source digest 与源码绝对路径保留在 source provenance 中，不参与运行
 输入是否过期的判断。因此构建后提交相同内容，仍可直接 `test/start`。
@@ -91,23 +91,26 @@ path UTF-8 + NUL + lowercase file SHA-256 ASCII + NUL
 ```
 
 mtime、clone 盘符和绝对路径不进入内容摘要。Git checkout 由 Windows
-`git.exe` 发现受控文件；无 Git 的 source release 由 `CDE2_RELEASE.json`
+`git.exe` 发现受控文件；无 Git 的 source release 由 `THE_ORBIT_GAME_RELEASE.json`
 提供只读 release identity，并额外计算当前内容状态。
 
 ## 产物与状态位置
 
 ### WSL per-checkout state
 
+下列路径用于新安装。升级时沿用 Windows 数据，并从同一 checkout 的旧 WSL 状态导入 Operator 配置，
+详见[旧版升级](../QUICKSTART_zh-CN.md#旧版升级)。
+
 默认 state root：
 
 ```text
-${XDG_STATE_HOME:-$HOME/.local/state}/cde2_web/<source-path-hash>/
+${XDG_STATE_HOME:-$HOME/.local/state}/the-orbit-game/<source-path-hash>/
   workspace/                         managed ext4 shadow
     temp/artifacts/
       <Config>/<runtime-prefix>/
         frontend/                    isolated production frontend
         jolt/JoltConsumer            verified native executable
-        flight/libcde2_flight_core.so verified numerical shared library
+        flight/libthe_orbit_game_flight_core.so verified numerical shared library
         build-manifest.json          WSL artifact manifest
   source-manifest.json               sync identity and file metadata
   sync.lock                          synchronization lock
@@ -117,7 +120,7 @@ ${XDG_STATE_HOME:-$HOME/.local/state}/cde2_web/<source-path-hash>/
     runs/ and logs/                  owned runtime state
 ```
 
-可用 `-StateRoot` 或 `CDE2_WSL_STATE_ROOT` 覆盖，但目标必须是绝对的 WSL
+可用 `-StateRoot` 或 `THE_ORBIT_GAME_WSL_STATE_ROOT` 覆盖，但目标必须是绝对的 WSL
 native 路径，并与 Windows source 互不包含。
 
 ### WSL immutable installation
@@ -125,7 +128,7 @@ native 路径，并与 Windows source 互不包含。
 默认 payload root：
 
 ```text
-${XDG_DATA_HOME:-$HOME/.local/share}/cde2/installations/
+${XDG_DATA_HOME:-$HOME/.local/share}/the-orbit-game/installations/
   <Config>/<runtime-digest>/
     python/                           first-party + vendored Python layer
     frontend/                         production web assets
@@ -136,16 +139,16 @@ ${XDG_DATA_HOME:-$HOME/.local/share}/cde2/installations/
     runtime-manifest.json
 ```
 
-`CDE2_WSL_INSTALL_ROOT` 可供隔离验证覆盖此根。已存在的同 digest payload 只会
+`THE_ORBIT_GAME_WSL_INSTALL_ROOT` 可供隔离验证覆盖此根。已存在的同 digest payload 只会
 在完整 manifest/hash 验证后复用，绝不会就地覆盖。
 
 ### Windows installation
 
-默认 Windows install root 相对于源码根目录为 `..\cde2_runtime`：
+默认 Windows install root 相对于源码根目录为 `..\The Orbit Game Runtime`：
 
 ```text
-..\cde2_runtime\
-  cde2-runtime.ps1
+..\The Orbit Game Runtime\
+  the-orbit-game-runtime.ps1
   current.json
   installations\<Config>\<runtime-digest>\<host-binding-digest>\
   temp\ephemeris\
@@ -155,9 +158,9 @@ ${XDG_DATA_HOME:-$HOME/.local/share}/cde2/installations/
   packages\
 ```
 
-可使用 `-InstallRoot`/`CDE2_INSTALL_ROOT`、`-DataRoot`/`CDE2_DATA_ROOT`、
-`-TempRoot`/`CDE2_TEMP_ROOT` 与
-`-EphemerisRoot`/`CDE2_EPHEMERIS_ROOT` 覆盖。install/data/temp root 与 source
+可使用 `-InstallRoot`/`THE_ORBIT_GAME_INSTALL_ROOT`、`-DataRoot`/`THE_ORBIT_GAME_DATA_ROOT`、
+`-TempRoot`/`THE_ORBIT_GAME_TEMP_ROOT` 与
+`-EphemerisRoot`/`THE_ORBIT_GAME_EPHEMERIS_ROOT` 覆盖。install/data/temp root 与 source
 checkout 不得互相包含；ephemeris root 默认是 source 内受控的
 `third_party/ephemeris/`，也可选择包含同结构 manifest/kernels 的其他本地
 Windows 目录。Windows install record 引用 verified WSL payload，不复制 Linux
@@ -174,10 +177,10 @@ host-binding digest，不会静默复用另一套主机绑定。
 则把相同逻辑 cache 写到 ignored `<SourceRoot>\temp\ephemeris\...`。
 
 Windows 构建记录位于
-`%LOCALAPPDATA%\CDE2\builds\<runtime-digest>\<host-binding-digest>\build-manifest.json`。
-主机绑定与安装 manifest 使用 `cde2.windows-host-binding.v2` 和
-`cde2.windows-installation.v2`，跨平台构建记录使用
-`cde2.orchestrator-build.v3`。旧记录保留，重新 build 产生新的兼容安装。
+`%LOCALAPPDATA%\The Orbit Game\builds\<runtime-digest>\<host-binding-digest>\build-manifest.json`。
+主机绑定与安装 manifest 使用 `the_orbit_game.windows-host-binding.v2` 和
+`the_orbit_game.windows-installation.v2`，跨平台构建记录使用
+`the_orbit_game.orchestrator-build.v3`。旧记录保留，重新 build 产生新的兼容安装。
 
 WSL/Windows manifests 记录 runtime/source identity、配置、工具版本、artifact
 路径及 SHA-256、immutable installation 和 Windows launcher manifest。任何缺失、
@@ -218,7 +221,7 @@ Release gate，也不把完整 gate 放进夜间预算。每个场景有独立�
 ### 完整 gate
 
 ```powershell
-.\cde2.ps1 test -Config Release
+.\the-orbit-game.ps1 test -Config Release
 ```
 
 `test` 不隐式重建。它先计算当前 runtime inputs，检查 `current.json`、Windows
@@ -226,7 +229,7 @@ orchestrator manifest、WSL build manifest、immutable installation、Windows la
 统一修复命令是：
 
 ```powershell
-.\cde2.ps1 build -Config Release
+.\the-orbit-game.ps1 build -Config Release
 ```
 
 完整 gate 包括：
@@ -248,7 +251,7 @@ Jolt executable 缺失、native e2e 或机动验收被 skip、runtime identity
 ### Quick edit-loop check
 
 ```powershell
-.\cde2.ps1 test -Quick
+.\the-orbit-game.ps1 test -Quick
 ```
 
 Quick 仍要求当前 matching build，但只执行 Python compile、协议、选定的
@@ -266,8 +269,8 @@ Jolt TCP e2e、完整 Playwright 或 release gate。
 先读取当前 Windows 安装记录中的 WSL 路径和运行环境。若构建时单独传了 `-InstallRoot`，请将 `$installRoot` 设为该 Windows 目录。两个脚本的 `--installation` 指向含 `runtime-manifest.json` 的已校验 WSL 安装根，`--output` 接受外部 Windows 或 Linux 绝对目录。每轮使用新的报告目录。
 
 ```powershell
-$installRoot = $env:CDE2_INSTALL_ROOT
-if (-not $installRoot) { $installRoot = Join-Path (Split-Path -Parent $PWD.Path) 'cde2_runtime' }
+$installRoot = $env:THE_ORBIT_GAME_INSTALL_ROOT
+if (-not $installRoot) { $installRoot = Join-Path (Split-Path -Parent $PWD.Path) 'The Orbit Game Runtime' }
 $current = Get-Content -LiteralPath (Join-Path $installRoot 'current.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $record = Get-Content -LiteralPath (Join-Path $installRoot $current.installationRecord) -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($record.config -ne 'Release' -or $record.runtimeDigest -ne $current.runtimeDigest) {
@@ -457,26 +460,26 @@ Linux Git 始终被拒绝；runner 只允许 read-only Windows `git.exe` interop
 ## 公共覆盖参数
 
 ```powershell
-.\cde2.ps1 build -Distro Debian -WslUser alice `
-  -StateRoot /home/alice/.local/state/cde2-lab `
-  -InstallRoot "..\CDE2 Runtime" `
-  -DataRoot "D:\CDE2 Data" `
+.\the-orbit-game.ps1 build -Distro Debian -WslUser alice `
+  -StateRoot /home/alice/.local/state/the-orbit-game-lab `
+  -InstallRoot "..\The Orbit Game Runtime" `
+  -DataRoot "D:\The Orbit Game Data" `
   -Config Release
 ```
 
 命令行参数高于对应环境变量；未提供时自动发现。常用变量为：
 
 ```text
-CDE2_WSL_DISTRO
-CDE2_WSL_USER
-CDE2_WSL_CONDA_BASE
-CDE2_WSL_CONDA_PREFIX
-CDE2_WSL_STATE_ROOT
-CDE2_INSTALL_ROOT
-CDE2_DATA_ROOT
-CDE2_TEMP_ROOT
-CDE2_EPHEMERIS_ROOT
-CDE2_BUILD_CONFIG
+THE_ORBIT_GAME_WSL_DISTRO
+THE_ORBIT_GAME_WSL_USER
+THE_ORBIT_GAME_WSL_CONDA_BASE
+THE_ORBIT_GAME_WSL_CONDA_PREFIX
+THE_ORBIT_GAME_WSL_STATE_ROOT
+THE_ORBIT_GAME_INSTALL_ROOT
+THE_ORBIT_GAME_DATA_ROOT
+THE_ORBIT_GAME_TEMP_ROOT
+THE_ORBIT_GAME_EPHEMERIS_ROOT
+THE_ORBIT_GAME_BUILD_CONFIG
 ```
 
 ## 故障定位

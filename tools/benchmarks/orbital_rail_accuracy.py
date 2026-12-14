@@ -147,12 +147,12 @@ def measure(config):
     from orbital_h3 import physical_hashes, setup
     setup({"installation": config["installation"], "mode": "default"})
     import rebound
-    from cde2.maneuvers.dynamics import FlightDynamics
-    from cde2.maneuvers.model import Units
-    from cde2.maneuvers.native import NativeContext
-    from cde2.maneuvers.preview import PredictionCache, calculate
-    from cde2.streams.rail_table import RailTable
-    from cde2.streams.rails import gravity_sources, source_gravity_constant
+    from the_orbit_game.maneuvers.dynamics import FlightDynamics
+    from the_orbit_game.maneuvers.model import Units
+    from the_orbit_game.maneuvers.native import NativeContext
+    from the_orbit_game.maneuvers.preview import PredictionCache, calculate
+    from the_orbit_game.streams.rail_table import RailTable
+    from the_orbit_game.streams.rails import gravity_sources, source_gravity_constant
     spec = config["performance"]
     before = memory()
     loads = []
@@ -286,13 +286,13 @@ def main():
     setup({"installation": str(args.installation), "mode": "default"})
     import numpy as np
     import spiceypy as spice
-    from cde2.streams.rail_table import RailTable
+    from the_orbit_game.streams.rail_table import RailTable
     from orbital_p4 import equivalent_knots
     from orbital_p4_spice import Reference, spacecraft, summary
     args.output_dir.mkdir(parents=True)
     directory.mkdir(parents=True)
     report_path = args.output_dir/"report.json"
-    report = {"schema": "cde2.rail-accuracy-repair.v1", "status": "running", "profile": profile,
+    report = {"schema": "the_orbit_game.rail-accuracy-repair.v1", "status": "running", "profile": profile,
               "profile_sha256": p1.digest(PROFILE), "installation": installation, "runs": [],
               "scripts": {p.name: p1.digest(p) for p in (Path(__file__), ROOT/"tools/ephemeris/create_solar_system_from_spice.py",
                   PROFILE.with_name("orbital_p4_spice.py"), PROFILE.with_name("orbital_validation_ephemeris.py"))},

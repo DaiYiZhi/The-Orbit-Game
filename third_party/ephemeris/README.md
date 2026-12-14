@@ -1,8 +1,8 @@
 # Upstream ephemeris inputs
 
 This directory is the local authority for original, externally published
-NAIF/SPICE inputs used by CDE2. It deliberately separates immutable upstream
-inputs from CDE2 metadata and rebuildable caches:
+NAIF/SPICE inputs used by The Orbit Game. It deliberately separates immutable upstream
+inputs from The Orbit Game metadata and rebuildable caches:
 
 ```text
 third_party/ephemeris/
@@ -10,12 +10,12 @@ third_party/ephemeris/
   kernels/                ignored machine-local BSP/TLS files
 
 resources/ephemeris/
-  body_constants.json     tracked first-party CDE2 metadata
+  body_constants.json     tracked first-party The Orbit Game metadata
 
 temp/ephemeris/
   downloads/              resumable partial downloads
   outputs/                generated snapshots and REBOUND inputs
-  rails/                  generated CDE2TRK1 caches
+  rails/                  generated TOG_TRK1 caches
   tests/                  disposable diagnostics
 ```
 
@@ -27,7 +27,7 @@ automatic cache target.
 
 `kernels/` is ignored because the complete local set is over 2 GiB and is
 distributed by its upstream authority. Raw kernels are not build artifacts and
-must not be edited. They also do not enter ordinary Git history or CDE2 source
+must not be edited. They also do not enter ordinary Git history or The Orbit Game source
 ZIPs. The tracked manifest is the reviewable source of download URL, expected
 size, SHA-256, kernel type, and selection role.
 
@@ -45,7 +45,7 @@ re-established and are intentionally left null.
 
 SPICE software and data remain governed by the terms and notices published by
 NASA NAIF/JPL. Keeping a local verified copy does not change upstream
-ownership or grant CDE2 permission to redistribute the multi-gigabyte files.
+ownership or grant The Orbit Game permission to redistribute the multi-gigabyte files.
 
 Use the single controlled procedure in the
 [Windows + WSL2 installation guide](../../docs/windows-wsl-install.md#7-可选准备-spice-原始星历内核)

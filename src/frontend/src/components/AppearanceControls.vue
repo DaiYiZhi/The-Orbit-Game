@@ -300,9 +300,9 @@ onBeforeUnmount(close);
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--cde-line);
+  border: 1px solid var(--tog-line);
   border-radius: var(--radius-pill);
-  background: var(--cde-inset);
+  background: var(--tog-inset);
 }
 
 button {
@@ -312,28 +312,28 @@ button {
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--cde-muted);
+  color: var(--tog-muted);
   font-size: 11px;
   box-shadow: none;
   cursor: pointer;
 }
 
 button:hover {
-  color: var(--cde-text);
+  color: var(--tog-text);
 }
 
 button[aria-pressed="true"],
 button[aria-expanded="true"] {
   border-color: transparent;
-  background: var(--cde-control-active);
-  color: var(--cde-accent-strong);
+  background: var(--tog-control-active);
+  color: var(--tog-accent-strong);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
 .appearance-solid {
   height: 28px;
-  border-color: var(--cde-line);
-  background: var(--cde-control);
+  border-color: var(--tog-line);
+  background: var(--tog-control);
 }
 
 .glass-popover {
@@ -347,8 +347,8 @@ button[aria-expanded="true"] {
   overscroll-behavior: contain;
   padding: 12px 14px;
   border-radius: var(--radius-panel);
-  color: var(--cde-text);
-  font-family: var(--cde-font-sans);
+  color: var(--tog-text);
+  font-family: var(--tog-font-sans);
   font-size: 12px;
 }
 
@@ -360,23 +360,23 @@ button[aria-expanded="true"] {
 .glass-popover__row > span {
   display: flex;
   justify-content: space-between;
-  color: var(--cde-muted);
+  color: var(--tog-muted);
 }
 
 .glass-popover__row output {
-  color: var(--cde-text);
-  font-family: var(--cde-font-mono);
+  color: var(--tog-text);
+  font-family: var(--tog-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .glass-popover input[type="range"] {
   width: 100%;
-  accent-color: var(--cde-accent);
+  accent-color: var(--tog-accent);
 }
 
 .glass-popover__note {
   margin: 0;
-  color: var(--cde-muted);
+  color: var(--tog-muted);
   font-size: 11px;
 }
 
@@ -389,12 +389,12 @@ button[aria-expanded="true"] {
 
 .glass-popover__check input {
   margin: 2px 0 0;
-  accent-color: var(--cde-accent);
+  accent-color: var(--tog-accent);
 }
 
 .glass-popover__check small {
   display: block;
-  color: var(--cde-muted);
+  color: var(--tog-muted);
   font-size: 11px;
 }
 
@@ -403,9 +403,9 @@ button[aria-expanded="true"] {
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--cde-line);
+  border: 1px solid var(--tog-line);
   border-radius: var(--radius-pill);
-  background: var(--cde-inset);
+  background: var(--tog-inset);
 }
 
 .glass-popover__modes button {
@@ -425,8 +425,8 @@ button[aria-expanded="true"] {
 .glass-popover__actions button,
 .glass-popover :slotted(button) {
   height: 26px;
-  border-color: var(--cde-line);
-  background: var(--cde-control);
-  color: var(--cde-text);
+  border-color: var(--tog-line);
+  background: var(--tog-control);
+  color: var(--tog-text);
 }
 </style>

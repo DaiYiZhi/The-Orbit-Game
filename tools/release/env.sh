@@ -13,7 +13,7 @@ conda_base=${3:-}
 
 case $action in
     create)
-        if [[ ! $target =~ ^/tmp/cde2-release-verify-[0-9a-f]{32}/envs/cde2-wsl$ ]]; then
+        if [[ ! $target =~ ^/tmp/the-orbit-game-release-verify-[0-9a-f]{32}/envs/the-orbit-game-wsl$ ]]; then
             printf 'Refusing non-release verification Conda prefix: %s\n' "$target" >&2
             exit 64
         fi
@@ -41,10 +41,10 @@ case $action in
         fi
         # shellcheck disable=SC1090
         source "$conda_base/etc/profile.d/conda.sh"
-        conda create --yes --prefix "$target" --file ./config/environments/conda-lock-linux-64.txt
+        conda create --yes --override-channels --channel conda-forge --prefix "$target" --file ./config/environments/conda-lock-linux-64.txt
         ;;
     cleanup)
-        if [[ ! $target =~ ^/tmp/cde2-release-verify-[0-9a-f]{32}$ ]]; then
+        if [[ ! $target =~ ^/tmp/the-orbit-game-release-verify-[0-9a-f]{32}$ ]]; then
             printf 'Refusing non-release verification cleanup target: %s\n' "$target" >&2
             exit 64
         fi

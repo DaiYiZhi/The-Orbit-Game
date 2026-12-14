@@ -1,5 +1,5 @@
-#include "cde2_sim/abi.h"
-#include "cde2_sim/world.h"
+#include "the_orbit_game_sim/abi.h"
+#include "the_orbit_game_sim/world.h"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,7 @@
 #include <cstring>
 #include <string_view>
 
-using namespace cde2::sim;
+using namespace the_orbit_game::sim;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); std::exit(1); } } while (false)
 
 namespace {
@@ -85,38 +85,38 @@ void maneuver() {
     CHECK(mixed.despawn_entity(singular));
     CHECK(mixed.step(.125) == SimError::Ok && mixed.entities().vx[1] < 0 && mixed.entities().vx[0] > 1);
 
-    Cde2SimConfig config{};
+    TheOrbitGameSimConfig config{};
     config.struct_size = sizeof(config); config.worker_threads = 2; config.initial_capacity = 4; config.integrator_kind = 1;
-    auto* w = cde2_sim_create(&config);
+    auto* w = the_orbit_game_sim_create(&config);
     CHECK(w);
-    Cde2SpawnDesc ship{};
+    TheOrbitGameSpawnDesc ship{};
     ship.flags = kFlagActive | kFlagManeuverable;
     ship.dry_mass_kg = 100; ship.fuel_mass_kg = 20; ship.max_thrust_n = 10;
-    auto id = cde2_sim_spawn(w, &ship);
-    std::array<Cde2PlanSegment, 65> nodes{};
+    auto id = the_orbit_game_sim_spawn(w, &ship);
+    std::array<TheOrbitGamePlanSegment, 65> nodes{};
     for (size_t i = 0; i < nodes.size(); ++i) {
         nodes[i].isp = 300; nodes[i].start = i; nodes[i].dv = .1; nodes[i].vector[0] = 1;
     }
-    Cde2ManeuverPlan plan{nodes.data(), nodes.size(), nullptr, 0, nullptr, 0};
+    TheOrbitGameManeuverPlan plan{nodes.data(), nodes.size(), nullptr, 0, nullptr, 0};
     const double times[] = {0, 32, 64, 65};
     double states[24], fuel[4];
-    Cde2PredictionRequest req{id, times, 4, states, 24, fuel, 4, 0, -1};
+    TheOrbitGamePredictionRequest req{id, times, 4, states, 24, fuel, 4, 0, -1};
     uint64_t token = 0;
     nodes[0].vector[0] = 0;
-    CHECK(cde2_sim_preview_plan(w, &plan, 0, &req, &token) == CDE2_SIM_INVALID_ARGUMENT && !token);
+    CHECK(the_orbit_game_sim_preview_plan(w, &plan, 0, &req, &token) == THE_ORBIT_GAME_SIM_INVALID_ARGUMENT && !token);
     nodes[0].vector[0] = 1;
-    CHECK(cde2_sim_preview_plan(w, &plan, 0, &req, &token) == 0 && token);
-    CHECK(cde2_sim_commit_plan(w, id, token) == 0);
-    CHECK(cde2_sim_step(w, 65, nullptr) == 0);
-    Cde2SoAView view;
-    CHECK(cde2_sim_view_soa(w, &view) == 0 && std::abs(view.vx[0]-6.5) < 1e-13);
+    CHECK(the_orbit_game_sim_preview_plan(w, &plan, 0, &req, &token) == 0 && token);
+    CHECK(the_orbit_game_sim_commit_plan(w, id, token) == 0);
+    CHECK(the_orbit_game_sim_step(w, 65, nullptr) == 0);
+    TheOrbitGameSoAView view;
+    CHECK(the_orbit_game_sim_view_soa(w, &view) == 0 && std::abs(view.vx[0]-6.5) < 1e-13);
     CHECK(view.fuel_mass_kg[0] == fuel[3] && view.vx[0] == states[21] && view.revisions[0] == 2);
-    Cde2SimEvent events[70];
+    TheOrbitGameSimEvent events[70];
     size_t count = 0;
-    CHECK(cde2_sim_get_events(w, events, 70, &count) == 0);
-    CHECK(std::count_if(events, events+count, [](const auto& e) { return e.kind == CDE2_EVENT_IMPULSE_APPLIED; }) == 65);
-    CHECK(cde2_sim_step(w, .25, nullptr) == 0 && cde2_sim_get_events(w, events, 70, &count) == 0 && count == 0);
-    cde2_sim_destroy(w);
+    CHECK(the_orbit_game_sim_get_events(w, events, 70, &count) == 0);
+    CHECK(std::count_if(events, events+count, [](const auto& e) { return e.kind == THE_ORBIT_GAME_EVENT_IMPULSE_APPLIED; }) == 65);
+    CHECK(the_orbit_game_sim_step(w, .25, nullptr) == 0 && the_orbit_game_sim_get_events(w, events, 70, &count) == 0 && count == 0);
+    the_orbit_game_sim_destroy(w);
 }
 
 void guidance() {

@@ -1,8 +1,8 @@
 """Dependency graph admission is about equations, never distance."""
 import copy
 
-from cde2.maneuvers.groups import dependencies
-from cde2.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.groups import dependencies
+from the_orbit_game.maneuvers.model import parse_plan
 from tests.unit.test_native_maneuvers import definition
 
 

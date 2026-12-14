@@ -20,7 +20,7 @@ def main():
         parser.error('Use a new managed temp/reports report')
     identity = p1.verify_installation(args.installation)
     profile = json.loads(p1.PROFILE.read_text())
-    report = {'schema': 'cde2.orbital-p5-baseline.v1', 'installation': identity,
+    report = {'schema': 'the_orbit_game.orbital-p5-baseline.v1', 'installation': identity,
               'profile_sha256': p1.digest(p1.PROFILE),
               'source_manifest_sha256': p1.digest(root.parent/'source-manifest.json'),
               'machine': {'platform': platform.platform(), 'affinity': sorted(os.sched_getaffinity(0))},

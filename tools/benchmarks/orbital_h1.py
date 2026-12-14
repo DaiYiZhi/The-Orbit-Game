@@ -36,12 +36,12 @@ CASES = [
 def measure(config):
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
     import numpy as np
-    from cde2.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
-    from cde2.maneuvers.service import ManeuverService
-    from cde2.maneuvers import native
+    from the_orbit_game.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
+    from the_orbit_game.maneuvers.service import ManeuverService
+    from the_orbit_game.maneuvers import native
     import maneuver_preview as m
     spec = config["spec"]
     with tempfile.TemporaryDirectory(prefix="h1-", dir=ROOT/"temp/reports") as directory:
@@ -90,7 +90,7 @@ def measure(config):
                 if cycle % 5 == 0:
                     rss.append({"cycle": cycle, "rss_kib": int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")//1024,
                         "cache_bytes": getattr(cache, "nbytes", None),
-                        "handles": native.library().cde2_fc_trajectory_handles() if hasattr(native.library(), "cde2_fc_trajectory_handles") else None})
+                        "handles": native.library().the_orbit_game_fc_trajectory_handles() if hasattr(native.library(), "the_orbit_game_fc_trajectory_handles") else None})
             if not service:
                 for variant in variants:
                     result = calculate(snapshot, {**variant, "_diagnostics": True}, cache=cache, array_output=True)
@@ -126,7 +126,7 @@ def main():
     frozen = json.loads(args.frozen_report.read_text()) if args.frozen_report else None
     if frozen and frozen["installations"]["baseline"] != identities["baseline"]:
         parser.error("Frozen baseline installation differs")
-    report = {"schema": "cde2.orbital-h1.v1", "installations": identities, "cases": specs,
+    report = {"schema": "the_orbit_game.orbital-h1.v1", "installations": identities, "cases": specs,
         "script_sha256": p1.digest(__file__), "fixture_sha256": p1.digest(Path(__file__).with_name("maneuver_preview.py")),
         "source_manifest_sha256": p1.digest(ROOT.parent/"source-manifest.json"),
         "machine": {"platform": platform.platform(), "python": platform.python_version(),
@@ -200,10 +200,10 @@ def stress(config):
     import gc
     installation = Path(config["installation"])
     sys.path.insert(0, str(installation/"python"))
-    os.environ["CDE2_FLIGHT_BACKEND"] = "native"
-    os.environ["CDE2_FLIGHT_CORE"] = str(installation/"python/cde2/maneuvers/libcde2_flight_core.so")
-    from cde2.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
-    from cde2.maneuvers.native import library
+    os.environ["THE_ORBIT_GAME_FLIGHT_BACKEND"] = "native"
+    os.environ["THE_ORBIT_GAME_FLIGHT_CORE"] = str(installation/"python/the_orbit_game/maneuvers/libthe_orbit_game_flight_core.so")
+    from the_orbit_game.maneuvers.preview import calculate, PredictionCache, FrozenSnapshot
+    from the_orbit_game.maneuvers.native import library
     import maneuver_preview as m
     with tempfile.TemporaryDirectory(prefix="h1-stress-", dir=ROOT/"temp/reports") as directory:
         flight, source, table = m.scene(Path(directory), 32)
@@ -214,7 +214,7 @@ def stress(config):
         base = {"command": "maneuver.preview", "purpose": "interactive", "plan": raw,
             "samples": 64, "horizon_s": 120, "required_body_ids": ["ship", "earth"],
             "work_budget_ms": 500, "snapshot_id": frozen.identity}
-        baseline_handles = library().cde2_fc_trajectory_handles()
+        baseline_handles = library().the_orbit_game_fc_trajectory_handles()
         records, count = [], 0
         start = time.monotonic()
         try:
@@ -228,14 +228,14 @@ def stress(config):
                     records.append({"elapsed_s": time.monotonic()-start, "requests": count,
                         "rss_kib": int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")//1024,
                         "cache_bytes": cache.nbytes, "branches": len(cache.branches),
-                        "handles": library().cde2_fc_trajectory_handles()})
+                        "handles": library().the_orbit_game_fc_trajectory_handles()})
         finally:
             cache.close()
             table.close()
         gc.collect()
         print(json.dumps({"duration_s": time.monotonic()-start, "requests": count, "samples": records,
-            "released": library().cde2_fc_trajectory_handles() == baseline_handles,
-            "handles_after_close": library().cde2_fc_trajectory_handles()}))
+            "released": library().the_orbit_game_fc_trajectory_handles() == baseline_handles,
+            "handles_after_close": library().the_orbit_game_fc_trajectory_handles()}))
 
 
 if __name__ == "__main__":
