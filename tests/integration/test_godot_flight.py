@@ -154,6 +154,14 @@ def test_godot_scene(tmp_path):
     (personal/"练习.json").write_text(json.dumps(dict(extends="tutorial.json", id="practice2")), encoding="utf-8")
     (personal/"large.json").write_text(json.dumps(dict(extends="solar.json", id="many",
         count=10000)), encoding="utf-8")
+    menu_file = tmp_path / "ui" / "menu.json"
+    menu_file.parent.mkdir()
+    menu_file.write_text(json.dumps({"schema": "cde2.flight-menu.v1",
+        "scenes": {"first": "practice2", "order": ["practice2"], "hidden": ["many"],
+                   "titles": {"practice2": "月球 · 自定义"}},
+        "nodes": {"Brand": {"text": "轨道实验室"}, "Body": {"children": ["Card", "Browser"]},
+                  "Jump": {"type": "button", "parent": "Footer", "action": "select:solar", "text": "返回地球"}},
+        "keys": {"Space": "next"}, "style": {"glass": False}}), encoding="utf-8")
 
     async def play():
         host = LocalFlight(tmp_path, data_root=tmp_path)
@@ -161,6 +169,7 @@ def test_godot_scene(tmp_path):
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(tmp_path / "data"),
                "CDE2_EXAMPLES_ROOT": str(root / "examples")}
         assert env["CDE2_FLIGHT_CATALOG_FILE"] and not env["CDE2_FLIGHT_SCENES"]
+        assert Path(env["CDE2_FLIGHT_MENU_FILE"]) == menu_file
         child = await asyncio.create_subprocess_exec(
             binary, "--headless", "--path", str(stage), "--script", "res://scene.gd", env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)

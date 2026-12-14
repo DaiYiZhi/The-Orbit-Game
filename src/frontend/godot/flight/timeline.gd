@@ -38,6 +38,7 @@ func build(footer) -> void:
 	if model.local():
 		ui.button(footer,"步进…",ui.steps.open,true)
 	slider = HSlider.new()
+	slider.tooltip_text = "沿时间轴选择预览时刻。主图按住 Shift 悬停轨迹，Shift + 单击固定，松开取消临时预览。"
 	slider.step = .01
 	slider.custom_minimum_size.y = 29.
 	slider.draw.connect(draw_ruler)

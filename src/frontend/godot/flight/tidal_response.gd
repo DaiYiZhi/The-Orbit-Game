@@ -22,19 +22,19 @@ static func plus(a: Basis, b: Basis) -> Basis:
 	return Basis(a.x+b.x,a.y+b.y,a.z+b.z)
 
 
-func setup(model, start: float, duration: float, radius_at: Callable) -> bool:
+func setup(model, ship: String, start: float, duration: float, radius_at: Callable) -> bool:
 	var f = model.feed
-	var primary: String = model.primary(model.pilot)
+	var primary: String = model.primary(ship)
 	var mu := float(f.info.get("G",0.))*float(f.bodies.get(primary,{}).get("m",0.))*pow(f.scale,3)
 	if not is_finite(mu) or mu<=0. or duration<=0.:
 		return false
-	var source := Sampling._basis(f.tracks,model.pilot,primary,f.scale,PackedFloat64Array())
+	var source := Sampling._basis(f.tracks,ship,primary,f.scale,PackedFloat64Array())
 	if source.is_empty() or Sampling._gap(source.track,start,start+duration) or Sampling._gap(source.origin,start,start+duration):
 		return false
 	_model = model
 	_start = start
 	_free = radius_at
-	var key := [model.review.get_instance_id(),model.review.path_revision,model.pilot,primary,start,duration,mu,radius_at.call(duration),radius_at.call(duration*.5)]
+	var key := [model.review.get_instance_id(),model.review.path_revision,ship,primary,start,duration,mu,radius_at.call(duration),radius_at.call(duration*.5)]
 	if key==_key:
 		return true
 	_key.clear()

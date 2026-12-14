@@ -31,9 +31,10 @@ var crossing: Button
 var previous: Button
 var following: Button
 var crossing_row: HBoxContainer
-var burn_row: HBoxContainer
-var burn_mid: Button
-var cutoff: Button
+var reach_row: HBoxContainer
+var reach_time: SpinBox
+var frame_button: Button
+var centre: Button
 var index := 0
 
 
@@ -49,9 +50,25 @@ func setup(parent) -> void:
 	ui.expand(roles)
 	ui.button(title,"×",ui.set_layer.bind("engage",false))
 	ui.divider(self)
-	values = line(ui.TEXT,14)
 	frame_label = line(ui.DIM,13)
 	var r = ui.row(self)
+	for key in ["sphere","cone"]:
+		var caption: String = "射程球" if key=="sphere" else "可达范围"
+		switches[key] = ui.expand(ui.button(r,caption,toggle_geometry.bind(key)))
+	advice = line(ui.DIM,13)
+	reach_row = ui.row(self,4)
+	ui.label(reach_row,"范围时长",ui.DIM,13)
+	reach_time = ui.spin(reach_row,"reach_seconds",model.plot.reach_seconds,1.,86400.,1.,set_horizon)
+	reach_time.suffix = "s"
+	reach_time.tooltip_text = "从当前时刻起计算，最长到连续预测末端。时间轴可查看中间截面。"
+	ui.expand(reach_time)
+	ui.button(reach_row,"末端",func(): jump_reach(model.plot.reach_seconds))
+	frame_button = ui.button(reach_row,"取景",frame_section)
+	frame_button.tooltip_text = "放大当前可达截面，可用还原视角返回"
+	ui.divider(self)
+	values = line(ui.TEXT,14)
+	status = line(ui.DIM,13)
+	r = ui.row(self)
 	for index in 3:
 		views.append(ui.expand(ui.button(r,["随轨 3D","轨道面","面外"][index],orient.bind(index))))
 	r = ui.row(self)
@@ -63,18 +80,10 @@ func setup(parent) -> void:
 	r = ui.row(self,4)
 	take = ui.expand(ui.button(r,"接管所选",func(): ui.action("pilot",model.selected)))
 	compare = ui.expand(ui.button(r,"比较所选",func(): ui.action("target",model.selected)))
-	pick = ui.expand(ui.button(r,"设为基准",func(): choose(model.selected,true)))
-	status = line(ui.DIM,13)
-	r = ui.row(self)
-	for key in ["sphere","cone"]:
-		var caption: String = "射程球" if key=="sphere" else "位移估算"
-		switches[key] = ui.expand(ui.button(r,caption,toggle_geometry.bind(key)))
-	advice = line(ui.DIM,13)
-	burn_row = ui.row(self,4)
-	burn_mid = ui.expand(ui.button(burn_row,"燃烧中点",jump_burn.bind(.5)))
-	cutoff = ui.expand(ui.button(burn_row,"关机",jump_burn.bind(1.)))
-	ui.expand(ui.button(burn_row,"估算末端",jump_burn.bind(0.)))
-	ui.expand(ui.button(burn_row,"取景",frame_section)).tooltip_text = "在主图放大当前位移截面，可用还原视角返回"
+	pick = ui.expand(ui.button(r,"设为参考系",func(): ui.action("reference",model.selected)))
+	r = ui.row(self,4)
+	ui.expand(ui.button(r,"恢复惯性系",func(): ui.action("reference","")))
+	centre = ui.expand(ui.button(r,"参考系取景",frame_reference))
 	r = ui.row(self)
 	ui.expand(ui.button(r,"手动机动",ui.open_plan))
 	ui.expand(ui.button(r,"事件记录",ui.show_events))
@@ -140,33 +149,38 @@ func frame_section() -> void:
 	var estimate = geometry.estimate
 	if not geometry.envelope or estimate.elapsed<=0.:
 		return
-	var point: PackedFloat64Array = model.plot.sample(model,model.pilot,estimate.start+estimate.elapsed,"left","base")
-	if point.is_empty():
+	if not estimate.center.is_finite():
 		return
-	if saved.is_empty():
-		saved = [field.focus,field.camera,field.pan,field.span,field.goal,field.near.frame_pair]
+	remember_camera()
 	field.remember_view()
 	field.near.frame_pair = false
-	field.follow_origin = model.plot.anchor
+	field.follow_origin = model.plot.anchor if model.plot.rotating else ""
 	field.follow_axes = model.plot.axes
-	field.focus = model.plot.anchor
-	model.plot.section_focus = Vector3(point[0],point[1],point[2])
+	# Zoom around the already projected position. Keep focus-only analysis
+	# alive even if the display reference is a planet or an inertial origin.
+	field.focus = field.near.origin_id
+	field.near.focus_offset = estimate.center
 	field.pan = Vector2.ZERO
 	field.goal = maxf(5.,estimate.radius*4.5)
 	field.span = field.goal
 	field.refresh()
+	ui.timeline.update()
 	update()
 
 
-func jump_burn(fraction: float) -> void:
-	var geometry = field.near.geometry
-	if not geometry.envelope:
+func jump_reach(seconds: float) -> void:
+	var estimate = field.near.geometry.estimate
+	if not field.near.geometry.envelope:
 		return
-	var estimate = geometry.estimate
-	var dt: float = estimate.burn_s*fraction if fraction>0. else estimate.duration
-	var t: float = estimate.start+dt
-	var preview: bool = not ui.planner.burn_fit.is_empty() and not model.plot.sample(model,model.pilot,t,"left","draft").is_empty()
-	ui.timeline.pin(t,"left","draft" if preview else "base")
+	ui.timeline.pin(estimate.start+minf(seconds,estimate.duration),"left","base")
+
+
+func set_horizon(seconds: float) -> void:
+	if not is_finite(seconds) or seconds<=0.:
+		return
+	model.plot.reach_seconds = clampf(seconds,1.,86400.)
+	field.refresh()
+	update()
 
 
 func step_crossing(step: int) -> void:
@@ -183,7 +197,7 @@ func update_profile() -> void:
 	var active: bool = plot.valid and model.review.event_frame.is_empty() and model.feed.replay.is_empty()
 	var unit := "m" if model.feed.metric else "u"
 	axis.text = "基准面  "+("N" if plot.rotating else "Z")
-	planes.tooltip_text = "相对 "+plot.anchor+" 沿"+("轨道法向 N" if plot.rotating else "固定 Z 轴")+"偏移，正值向上。只移动网格和穿面判据。"
+	planes.tooltip_text = "相对 "+(ui.timeline.display_name(plot.anchor) if plot.anchor!="" else "惯性原点")+" 沿"+("轨道法向 N" if plot.rotating else "固定 Z 轴")+"偏移，正值向上。只移动网格和穿面判据。"
 	offset.tooltip_text = planes.tooltip_text
 	offset.suffix = unit
 	planes.disabled = not plot.valid
@@ -198,14 +212,14 @@ func update_profile() -> void:
 		minimum.text = ui.distance_text(data.closest.distance)
 		maximum.text = ui.distance_text(data.farthest)
 		gradient.tooltip_text = "剩余预测中 "+data.subject+" 与 "+data.reference+" 的同刻三维中心距。红近、橙中、白远，颜色随预测范围变化。"
-	nearest.visible = active and plot.proximity
+	nearest.visible = active and plot.proximity and data.subject!="" and data.subject!=data.reference and data.reference!=""
 	nearest.disabled = not valid
 	nearest.text = "请重新预览以包含比较船" if data.branch=="draft" and model.partner!="" and not model.review.draft.has(model.partner) else "暂无同刻距离样本"
 	if valid:
 		var hit: Dictionary = data.closest
 		nearest.text = "%s最近  %s    T+%.2f s"%[title,ui.distance_text(hit.distance),hit.time]
 		nearest.tooltip_text = data.subject+" 与 "+data.reference+" 的预测最近点，单击定位到该时刻"
-	crossing_row.visible = active and plot.crossings
+	crossing_row.visible = active and plot.crossings and data.subject!=""
 	var n: int = data.crossings.size()
 	previous.disabled = n<2
 	following.disabled = n<2
@@ -240,34 +254,41 @@ func reset() -> void:
 
 
 func activate(enabled: bool) -> void:
-	if not enabled:
-		if not saved.is_empty():
-			restore_view()
-		model.plot.reset()
-		refresh()
-		return
-	roles_changed()
-	update()
-
-
-func roles_changed() -> void:
-	if not model.plot.active():
-		for id in [model.partner,model.pilot]:
-			if model.is_ship(id) and model.feed.slots.has(id):
-				choose(id,false)
-				break
-	update()
-
-
-func choose(id: String, frame: bool) -> void:
-	if id.is_empty() or not model.feed.slots.has(id):
-		ui.notify("请先从名册或图中选择基准对象")
-		return
-	model.plot.choose(model,id)
+	field.release_hover()
+	field.follow_origin = ""
 	index = 0
+	saved = []
+	if enabled:
+		model.plot.focus_ship = field.focus
+		model.plot.choose(model,model.reference)
+	else:
+		model.plot.reset()
 	refresh()
-	if frame:
-		orient(0)
+
+
+func frame_reference() -> void:
+	# Only this explicit command recentres. Projection and layer buttons
+	# must preserve whatever the player has just focused or panned to.
+	var plot = model.plot
+	if not plot.valid or plot.anchor=="":
+		return
+	remember_camera()
+	var span: float = maxf(50.,field.near.local_extent(plot.anchor)) if model.feed.metric else field.span
+	for id in [model.analysis_ship(),model.partner]:
+		if model.feed.slots.has(id) and id!=plot.anchor:
+			span = maxf(span,model.feed.display_relative(id,plot.anchor).length()*3.2)
+	field.remember_view()
+	field.near.frame_pair = false
+	field.fly(span,plot.anchor)
+	field.follow_origin = plot.anchor if plot.rotating else ""
+	field.follow_axes = plot.axes
+	ui.timeline.update()
+	update()
+
+
+func remember_camera() -> void:
+	if saved.is_empty():
+		saved = [field.focus,field.camera,field.pan,field.span,field.goal,field.near.frame_pair,field.near.focus_offset]
 
 
 func refresh() -> void:
@@ -279,8 +300,9 @@ func refresh() -> void:
 
 
 func toggle_axes() -> void:
+	if model.plot.primary=="":
+		return
 	index = 0
-	model.plot.section_focus = Vector3.ZERO
 	model.plot.rotating = not model.plot.rotating
 	field.follow_origin = ""
 	model.plot.sync(model)
@@ -294,28 +316,18 @@ func toggle_geometry(key: String) -> void:
 	update()
 
 
-func orient(index: int) -> void:
+func orient(view: int) -> void:
 	var plot = model.plot
 	if not plot.valid:
 		return
-	if saved.is_empty():
-		saved = [field.focus,field.camera,field.pan,field.span,field.goal,field.near.frame_pair]
+	remember_camera()
 	var rotation: Basis = [Geo.look(Vector3(.76,-.48,.59),Vector3.BACK,Vector3.UP),
-			Basis(Vector3.UP,Vector3.LEFT,Vector3.BACK),Basis(Vector3.UP,Vector3.BACK,Vector3.RIGHT)][index]
+			Basis(Vector3.UP,Vector3.LEFT,Vector3.BACK),Basis(Vector3.UP,Vector3.BACK,Vector3.RIGHT)][view]
 	field.camera = plot.axes*rotation
-	# Reorienting a framed map must not reset its zoom or pan.
-	if field.follow_origin!=plot.anchor or not plot.section_focus.is_zero_approx():
-		var span: float = 50. if model.feed.metric else field.span
-		for id in [model.pilot,model.partner]:
-			if model.feed.slots.has(id) and id!=plot.anchor:
-				span = maxf(span,model.feed.display_relative(id,plot.anchor).length()*3.2)
-		if not model.is_ship(plot.anchor):
-			span = maxf(span,field.near.local_extent(plot.anchor))
-		field.near.frame_pair = false
-		field.fly(span,plot.anchor)
-	field.follow_origin = plot.anchor
+	field.follow_origin = plot.anchor if plot.rotating else ""
 	field.follow_axes = plot.axes
 	field.refresh()
+	ui.timeline.update()
 	update()
 
 
@@ -323,7 +335,6 @@ func restore_view() -> void:
 	if saved.is_empty():
 		return
 	field.follow_origin = ""
-	model.plot.section_focus = Vector3.ZERO
 	if saved[0]!="" and not model.known(saved[0]):
 		field.home()
 	else:
@@ -333,8 +344,10 @@ func restore_view() -> void:
 		field.span = saved[3]
 		field.goal = saved[4]
 		field.near.frame_pair = saved[5]
+		field.near.focus_offset = saved[6]
 	saved = []
 	field.refresh()
+	ui.timeline.update()
 	update()
 
 
@@ -342,16 +355,21 @@ func update() -> void:
 	var plot = model.plot
 	var f = model.feed
 	update_profile()
-	roles.text = "%s    /    %s"%[model.pilot if model.pilot!="" else "未接管",model.partner if model.partner!="" else "未比较"]
-	roles.tooltip_text = "本舰 / 比较对象   "+roles.text
+	var subject: String = model.analysis_ship()
+	roles.text = subject if subject!="" else "自由观察"
+	if model.partner!="" and model.partner!=subject:
+		roles.text += "   /   "+model.partner
+	roles.tooltip_text = "优先分析已接管的船，其次是选中、聚焦或比较的船。按住 Shift 悬停轨迹预览。"
 	take.disabled = not model.controllable.has(model.selected) or model.pilot==model.selected
 	compare.disabled = not f.slots.has(model.selected) or model.selected in [model.partner,model.pilot]
-	pick.disabled = not f.slots.has(model.selected)
-	pick.tooltip_text = "以所选对象为绘图基准，并居中取景"
+	pick.disabled = not model.known(model.selected) or model.selected==model.reference
+	pick.tooltip_text = "与主图 R 键相同，改变显示原点，保留镜头"
+	centre.disabled = not plot.valid or plot.anchor==""
 	var state: Dictionary = f.frame.get("engagement",{})
 	if state.get("body_id","")!=model.pilot or state.get("target_id","")!=model.partner:
 		state = {}
 	var report: String = {"firing":"射击中","ceasefire":"停火"}.get(state.get("status",""),"未提供交战状态")
+	status.visible = not state.is_empty()
 	status.text = "实况    /    "+report
 	frame_toggle.text = "切至固定轴" if plot.rotating else "切至随轨轴"
 	frame_toggle.disabled = not plot.active() or plot.primary==""
@@ -362,11 +380,11 @@ func update() -> void:
 	views[1].text = "轨道面" if plot.rotating else "XY 面"
 	views[2].text = "面外" if plot.rotating else "YZ 面"
 	if plot.valid:
-		frame_label.text = "基准  "+plot.anchor+(" 原轨" if plot.anchor==model.pilot else "")+("   /   RTN · "+plot.primary if plot.rotating else "   /   固定 XYZ")
+		frame_label.text = "参考系  "+(ui.timeline.display_name(plot.anchor) if plot.anchor!="" else "惯性系")+("   /   RTN · "+plot.primary if plot.rotating else "   /   固定 XYZ")
 	elif plot.active():
 		frame_label.text = plot.reason
 	else:
-		frame_label.text = "在名册接管本舰并选择比较对象，或选中任一对象设为基准。"
+		frame_label.text = "沿用主图参考系 · R 设置参考系"
 	for key in switches:
 		var b: Button = switches[key]
 		b.disabled = not plot.valid or (key=="sphere" and not field.near.geometry.radius>0.) or (key=="cone" and not f.metric)
@@ -377,13 +395,15 @@ func update() -> void:
 	var hints := PackedStringArray()
 	if plot.valid and plot.rotating and not f.tracks.has(plot.primary):
 		hints.append("无主星预测，切到固定轴可查看已有轨迹")
-	elif plot.valid and not f.tracks.has(plot.anchor):
+	elif plot.valid and plot.anchor!="" and f.slots.has(plot.anchor) and not f.tracks.has(plot.anchor):
 		hints.append("等待基准轨迹")
 	switches.sphere.tooltip_text = "未提供射程" if switches.sphere.disabled else "显示当前场景提供的范围"
+	switches.sphere.visible = not switches.sphere.disabled
 	var estimate = field.near.geometry.estimate
-	burn_row.visible = plot.valid and plot.cone and field.near.geometry.envelope
-	burn_mid.disabled = estimate.burn_s*.5>estimate.duration
-	cutoff.disabled = estimate.burn_s>estimate.duration
+	reach_row.visible = plot.valid and plot.cone and f.metric and subject!="" and model.review.event_frame.is_empty()
+	frame_button.disabled = not field.near.geometry.envelope or estimate.elapsed<=0.
+	if not reach_time.get_line_edit().has_focus():
+		reach_time.set_value_no_signal(plot.reach_seconds)
 	if plot.valid and plot.cone and not estimate.caption.is_empty():
 		hints.append(estimate.caption)
 	advice.text = "\n".join(hints)
@@ -395,18 +415,21 @@ func update() -> void:
 		if not r.event_frame.has("positions_m") and not r.event_frame.has("snapshot"):
 			values.text += "\n无同刻舰位"
 		return
-	var own: String = model.pilot
-	var other: String = model.partner
-	if own=="" or other=="" or own==other:
-		values.text = "选择不同的本舰和比较对象以查看相对读数"
+	var own := subject
+	var other: String = model.partner if model.partner!="" and model.partner!=own else model.reference
+	if own=="":
+		values.text = "按住 Shift 悬停轨迹可预览"
+		return
+	if other==own or other=="":
+		values.text = "单船观察   /   "+own
 		return
 	var row: Dictionary = r.relative(model,own,other,r.branch)
 	if row.is_empty():
 		values.text = "该时刻缺少双方同刻样本"
 		return
 	var distance: float = row.p.length()
-	var sep := "     /     " if condensed else "\n"
-	var caption: String = "中心距   "+ui.distance_text(distance)
+	var sep := "    /    " if condensed else "\n"
+	var caption: String = "距 "+ui.timeline.display_name(other)+"   "+ui.distance_text(distance)
 	if row.has("v"):
 		caption += sep+"惯性速度差   "+ui.distance_text(row.v.length())+"/s"
 		if distance>0.:

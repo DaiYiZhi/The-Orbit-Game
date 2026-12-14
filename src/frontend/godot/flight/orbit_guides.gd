@@ -111,7 +111,7 @@ func present(chart) -> void:
 	var model = chart.model
 	var feed = model.feed
 	visible_count = 0
-	visible = display!=Display.OFF and model.local() and not chart.close_pair() and not model.plot.active() and feed.metric
+	visible = display!=Display.OFF and model.local() and not chart.close_pair() and not model.plot.rotating and feed.metric
 	if not visible:
 		return
 	if session!=model.instance:

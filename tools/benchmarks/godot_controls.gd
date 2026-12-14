@@ -129,7 +129,23 @@ func integrated_views() -> bool:
 	var feed = win.feed
 	var old := [f.focus,f.camera,f.span,f.goal,f.pan]
 	win.toast.hide()
+	win.set_layer("engage",true)
+	if not win.model.plot.valid or win.model.pilot!="" or win.model.partner!="" or win.model.plot.anchor!=win.model.reference:
+		return fail("Empty view assigned implicit roles")
+	if not await capture("engagement-empty"):
+		return false
 	win.action("select","SC-37")
+	await process_frame
+	var estimate = chart.geometry.estimate
+	if not chart.geometry.envelope or estimate.ship_id!="SC-37" or win.planner.visible:
+		return fail("Single-ship potential missing: "+estimate.caption)
+	if not await capture("engagement-single"):
+		return false
+	win.engagement.frame_section()
+	if not await capture("reach-single"):
+		return false
+	win.engagement.restore_view()
+	win.set_layer("engage",false)
 	win.action("reference","SC-64")
 	if m.engagement or win.side.visible or old!=[f.focus,f.camera,f.span,f.goal,f.pan]:
 		return fail("Reference hijacked the main camera")
@@ -255,11 +271,17 @@ func layer_views() -> bool:
 	var f = win.field
 	var initial := [f.focus,f.camera,f.span,f.goal]
 	var deployment: Vector2i = root.size
+	var ref: String = win.model.reference
 	win.set_layer("dock",true)
 	win.set_layer("sky",true)
 	win.set_layer("engage",true)
 	if not planner.visible or not win.sky.visible or initial!=[f.focus,f.camera,f.span,f.goal]:
 		return fail("Tool visibility interrupted editing or camera")
+	if win.model.plot.anchor!=ref or win.model.plot.rotating:
+		return fail("Opening the layer implicitly changed axes or origin")
+	win.action("reference",win.model.partner)
+	win.engagement.toggle_axes()
+	win.engagement.frame_reference()
 	win.engagement.orient(0)
 	result.layouts = []
 	for dims in [Vector2i(960,540),Vector2i(1280,760),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3440,1440),Vector2i(3840,2160)]:
@@ -330,12 +352,11 @@ func layer_views() -> bool:
 	panel.update()
 	var estimate = chart.geometry.estimate
 	if not chart.geometry.envelope or not estimate.corrected:
-		return fail("Missing acceleration estimate: "+estimate.caption)
-	result.burn = {"acceleration":estimate.accel,"initial_node":{"duration_s":estimate.burn_s,"extent_m":estimate.extent}}
-	if not await capture("approach-burn"):
+		return fail("Missing potential maneuver capacity: "+estimate.caption)
+	result.reach = {"ship":estimate.ship_id,"acceleration":estimate.accel,"budget":estimate.remaining_dv,
+			"burn_s":estimate.burn_s,"elapsed_s":estimate.elapsed,"radius_m":estimate.radius}
+	if not await capture("reach-before"):
 		return false
-	# A longer isolated burn makes acceleration, coast and the projected
-	# envelope legible at the scale of this pair. Discard the edit below.
 	var before: float = planner.handles.value(1)
 	if not planner.handles.begin_drag(1):
 		return fail("Missing along-track handle")
@@ -344,24 +365,19 @@ func layer_views() -> bool:
 	planner.request_preview()
 	if not await wait_for(func(): return not planner.pending,"No burn preview"):
 		return false
-	panel.burn_mid.pressed.emit()
-	if not chart.geometry.envelope or not is_finite(estimate.preview_offset) or win.model.review.branch!="draft" or profile.closest.is_empty():
-		return fail("Missing mid-burn comparison: "+estimate.caption)
-	result.burn.duration_s = estimate.burn_s
-	result.burn.delta_v_m_s = planner.nodes[0].delta_v_m_s
-	if estimate.elapsed<=0. or estimate.elapsed>=estimate.burn_s or absf(estimate.extent-estimate.preview_offset)>1.:
-		return fail("Mid-burn estimate disagrees with reference preview")
-	result.burn.midpoint = {"elapsed_s":estimate.elapsed,"estimate_m":estimate.extent,"preview_m":estimate.preview_offset}
-	if not await capture("approach-midburn"):
+	if not chart.geometry.envelope or estimate.radius!=result.reach.radius_m or profile.closest.is_empty():
+		return fail("Draft displaced the potential envelope: "+estimate.caption)
+	result.reach.edited_m = estimate.radius
+	if not await capture("reach-after"):
 		return false
-	panel.jump_burn(0.)
-	result.burn.coast = {"elapsed_s":estimate.elapsed,"estimate_m":estimate.extent,"preview_m":estimate.preview_offset}
-	if not await capture("approach-coast"):
-		return false
+	panel.jump_reach(60.)
+	if estimate.elapsed!=60. or win.model.review.branch!="base" or estimate.radius>=result.reach.radius_m:
+		return fail("No intermediate capability section")
+	result.reach.intermediate_m = estimate.radius
 	panel.frame_section()
 	if not await capture("approach-section"):
 		return false
-	if chart.anchor(estimate.center).distance_to(f.size*.5)>1. or absf(estimate.extent-result.burn.coast.estimate_m)>.01:
+	if chart.anchor(estimate.center).distance_to(f.size*.5)>1.:
 		return fail("Section framing moved the estimate")
 	f.previous_view()
 	win.timeline.current()
@@ -377,7 +393,9 @@ func layer_views() -> bool:
 	win.engagement.orient(2)
 	if not await capture("layers-side"):
 		return false
+	win.engagement.restore_view()
 	win.clear_layers()
+	win.action("reference",ref)
 	return initial==[f.focus,f.camera,f.span,f.goal] or fail("Failed to restore map")
 
 
@@ -640,6 +658,40 @@ func run() -> void:
 	result.window = str(root.size)
 	if not await capture("00-menu"):
 		return
+	win.menu.customize()
+	var editor = win.menu.editor
+	editor.example()
+	await process_frame
+	if editor.save.disabled:
+		fail("No personal menu path for the disposable controls session")
+		return
+	if not await capture("menu-editor"):
+		return
+	editor.preview()
+	if not win.menu.config.items.has("Guide") or win.menu.config.items.Card.get_index()!=0:
+		fail("Custom menu preview failed: "+editor.message.text)
+		return
+	if not await capture("menu-custom"):
+		return
+	win.menu.customize()
+	editor.undo_changes()
+	editor.hide()
+	win.menu.choose(win.menu.scenes.size()-1)
+	await process_frame
+	if not await capture("menu-benchmark"):
+		return
+	win.menu.choose(0)
+	var initial_size: Vector2i = root.size
+	for dims in [Vector2i(960,540),Vector2i(3840,2160)]:
+		root.size = dims
+		await create_timer(.25).timeout
+		if not await capture("menu-%d"%dims.x):
+			return
+		if not Rect2(Vector2.ZERO,win.size).grow(1.).encloses(win.menu.start.get_global_rect()):
+			fail("Start action outside viewport")
+			return
+	root.size = initial_size
+	await create_timer(.2).timeout
 	win.enter("tutorial")
 	win.field.instant = true
 	win.set_layer("dock",true)

@@ -339,6 +339,7 @@ func check_rotating_frame():
 	var plot = m.plot
 	plot.anchor = "P"
 	plot.primary = "earth"
+	plot.rotating = true
 	var first: PackedFloat64Array = plot.sample(m,"A",0.,"left","base")
 	for t in [600.,1200.,1800.]:
 		var p: PackedFloat64Array = plot.sample(m,"A",t,"left","base")
@@ -377,6 +378,24 @@ func check_burn_displacement():
 	check(estimate.configure(1000.,200.,1000./9.80665,1000.,10.),"unfitted burn")
 	check(absf(estimate.radius_at(80.)-estimate.radius_at(70.)-100.)<1.e-7,"wrong cutoff speed")
 	var tide = estimate.tide
+	var m = preload("res://flight/model.gd").new()
+	m.feed.bodies = {"A":{"tags":{"dry_mass_kg":900.,"isp_s":1000./9.80665,"thrust_n":1000.}}}
+	m.feed.frame = {"fuel":{"A":100.},"attitudes":{"A":{}}}
+	check(estimate.capacity(m,"A") and absf(estimate.accel-1.)<.00001 and absf(estimate.burn_s-100.)<.00001,"coasting ship capacity")
+	var full: float = estimate.radius_at(60.)
+	m.feed.frame.pilot_performance = {"body_id":"A","max_acceleration_m_s2":.5,"remaining_delta_v_m_s":5.,"full_thrust_duration_s":150.}
+	check(estimate.capacity(m,"A") and estimate.accel==.5 and estimate.burn_s<10. and estimate.radius_at(60.)<full*.2,"live delta-v or acceleration limit ignored")
+	check(absf(estimate.radius_at(60.)-estimate.radius_at(50.)-50.)<.00001,"delta-v did not saturate")
+	m.feed.frame.pilot_performance.body_id = "B"
+	check(estimate.capacity(m,"A") and is_equal_approx(full,estimate.radius_at(60.)),"borrowed another ship's performance")
+	m.feed.frame.fuel.A = 0.
+	check(not estimate.capacity(m,"A"),"empty ship retained propulsion")
+	m.feed.frame.fuel.A = 100.
+	m.feed.bodies.A.tags.thrust_n = null
+	check(not estimate.capacity(m,"A"),"unpowered ship retained propulsion")
+	m.feed.bodies.A.tags.thrust_n = 1000.
+	m.feed.frame.attitudes.A.locked_to = "B"
+	check(not estimate.capacity(m,"A"),"locked ship retained independent range")
 	var matrix: Basis = tide.gradient(Vector3(2.,0.,0.),8.)
 	check(matrix.x==Vector3(2,0,0) and matrix.y==-Vector3.UP and matrix.z==-Vector3.BACK,"wrong tidal axes")
 

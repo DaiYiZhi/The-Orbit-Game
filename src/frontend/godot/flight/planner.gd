@@ -549,10 +549,13 @@ func before_step() -> void:
 
 func set_view_reference(id: String) -> void:
 	view_ref = id
+	# Changing the chart origin does not edit the plan. A missing column
+	# can hide this overlay, but must not erase a validated preview.
 	if id != "" and not draft_tracks.is_empty() and (not draft_tracks.has(id) or (
 			not ideal_tracks.is_empty() and not ideal_tracks.has(id))):
-		_invalidate()
-		_note("当前草稿缺少该参考体轨迹，请重新预览")
+		_note("当前预览缺少该参考体。切回原参考系或重新预览可查看轨迹。")
+	elif not token.is_empty():
+		_note(preview_details())
 
 
 func _bind(body_id: String, primary_id: String, view: String) -> void:

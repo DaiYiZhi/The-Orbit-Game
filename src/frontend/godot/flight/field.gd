@@ -20,6 +20,8 @@ var density := false
 var sensitivity := 1.
 var instant := false
 var hovered := ""
+var preview_cursor := Vector2.INF
+var preview_hits := {}
 var node_hits := []
 const Sampling = preload("res://flight/sampling.gd")
 const Solar = preload("res://flight/solar.gd")
@@ -61,7 +63,7 @@ func _ready() -> void:
 	# Draw the complete map before any screen-reading panel, including the
 	# header which precedes us in layout order. The input rect stays local.
 	z_index = -1
-	mouse_exited.connect(release_hover)
+	mouse_exited.connect(func(): preview_cursor = Vector2.INF; release_hover())
 	mouse_exited.connect(sky.clear_pointer)
 	get_window().focus_exited.connect(cancel_pointer)
 	mouse_default_cursor_shape = Control.CURSOR_DRAG
@@ -120,7 +122,7 @@ func cycle_guides() -> void:
 
 
 func home(initial_pair_zoom := 1., redraw := true) -> void:
-	model.plot.section_focus = Vector3.ZERO
+	near.focus_offset = Vector3.ZERO
 	zoom = 1.0
 	pan = Vector2.ZERO
 	focus = ""
@@ -145,7 +147,7 @@ func home(initial_pair_zoom := 1., redraw := true) -> void:
 
 func fly(height: float, key := "") -> void:
 	external()
-	model.plot.section_focus = Vector3.ZERO
+	near.focus_offset = Vector3.ZERO
 	follow_origin = ""
 	focus = key
 	pan = Vector2.ZERO
@@ -162,7 +164,7 @@ func minimum() -> float:
 
 
 func remember_view() -> void:
-	history.append([focus,camera,pan,span,goal,near.frame_pair,follow_origin,follow_axes,model.plot.section_focus])
+	history.append([focus,camera,pan,span,goal,near.frame_pair,follow_origin,follow_axes,near.focus_offset])
 	if history.size()>16:
 		history.pop_front()
 
@@ -170,7 +172,6 @@ func remember_view() -> void:
 func previous_view() -> void:
 	if history.is_empty():
 		return
-	model.plot.section_focus = Vector3.ZERO
 	var old: Array = history.pop_back()
 	if model.live and old[0]!="" and not model.known(old[0]):
 		model.notice.emit("原对象已离开本局")
@@ -183,12 +184,14 @@ func previous_view() -> void:
 	near.frame_pair = old[5]
 	follow_origin = old[6]
 	follow_axes = old[7]
-	if model.plot.active() and model.plot.anchor==follow_origin:
-		model.plot.section_focus = old[8]
+	near.focus_offset = old[8]
+	if not model.plot.rotating or model.plot.anchor!=follow_origin:
+		follow_origin = ""
 	refresh()
 
 
 func focus_on(id: String) -> void:
+	release_hover()
 	remember_view()
 	near.frame_pair = false
 	fly(near.local_extent(id) if id!="" else near.full_extent(),id)
@@ -352,7 +355,7 @@ func refresh() -> void:
 	if not is_node_ready() or model == null or not is_visible_in_tree():
 		return
 	var ready: bool = not model.live or model.feed.ready
-	guide_switch.visible = ready and show_guide_switch and model.local() and not model.plot.active()
+	guide_switch.visible = ready and show_guide_switch and model.local() and not model.plot.rotating
 	integrated_switch.visible = guide_switch.visible and model.world_ids.has(model.reference)
 	if integrated_switch.visible and near.context_paths.enabled:
 		integrated_switch.text = "积分轨迹 · "+("已订阅" if model.fleet else "全部")
@@ -361,10 +364,18 @@ func refresh() -> void:
 	near.visible = ready
 	if near.visible:
 		if model.live:
+			if model.plot.active() and model.plot.focus_ship!=focus:
+				var prior: String = model.analysis_ship()
+				model.plot.focus_ship = focus
+				if prior!=model.analysis_ship():
+					model.refresh_track()
 			model.plot.sync(model)
 			if follow_origin!="":
-				if model.plot.valid and follow_origin==model.plot.anchor:
-					camera = (model.plot.axes*follow_axes.transposed()*camera).orthonormalized()
+				if model.plot.valid and model.plot.rotating and follow_origin==model.plot.anchor:
+					var rotation: Basis = model.plot.axes*follow_axes.transposed()
+					camera = (rotation*camera).orthonormalized()
+					if focus==follow_origin:
+						near.focus_offset = rotation*near.focus_offset
 					follow_axes = model.plot.axes
 				else:
 					follow_origin = ""
@@ -563,12 +574,13 @@ func draw_map_labels() -> void:
 func draw_scene() -> void:
 	boxes_for_hits.clear()
 	node_hits.clear()
+	preview_hits.clear()
 	hits.clear()
 	pick_cells.clear()
 	large_disks.clear()
 	var used := {}
 	var dots := PackedVector2Array()
-	var shift: PackedFloat64Array = model.plot.zero_shift if model.plot.active() else near.reference_shift
+	var shift: PackedFloat64Array = model.plot.zero_shift if model.plot.active() and model.plot.rotating else near.reference_shift
 	var review = model.review
 	var important := [model.pilot,model.partner,model.selected,hovered,focus]
 	var interactive := get_rect_local()
@@ -690,6 +702,8 @@ func draw_scene() -> void:
 			var p: Vector2 = near.track_anchor(samples[id].p)
 			if get_rect_local().has_point(p):
 				var big: bool = id in important or review.watched.has(id)
+				if model.engagement and is_finite(review.pinned) and not is_finite(review.hover) and model.is_ship(id):
+					preview_hits[id] = p
 				overlay.draw_arc(p,7 if big else 3,0,TAU,18,AMBER if big else DIM,1.5,true)
 				if big:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
@@ -704,6 +718,10 @@ func objects_at(p: Vector2, disk := true) -> Array:
 		return []
 	var found := []
 	var disks := []
+	if disk and model.engagement and is_finite(model.review.pinned) and not is_finite(model.review.hover):
+		for id in preview_hits:
+			if p.distance_to(preview_hits[id])<=9.:
+				found.append(id)
 	var bucket := Vector2i(p/30.)
 	var nearby := {}
 	for x in range(bucket.x-1,bucket.x+2):
@@ -720,7 +738,8 @@ func objects_at(p: Vector2, disk := true) -> Array:
 			continue
 		var radius: float = near.labels.get(key,{}).get("radius",0.)
 		if p.distance_to(hits[key])<=9. or boxes_for_hits.get(key,Rect2()).has_point(p):
-			found.append(key)
+			if not found.has(key):
+				found.append(key)
 		elif p.distance_to(hits[key])<=radius and model.is_ship(key):
 			disks.append(key)
 	if disk and found.is_empty() and disks.is_empty() and near.visible:
@@ -734,6 +753,8 @@ func find_time(p: Vector2, dragging := false) -> bool:
 	var review = model.review
 	if not review.event_frame.is_empty():
 		return false
+	if not dragging and not objects_at(p,false).is_empty():
+		return false
 	var result := []
 	for node in node_hits:
 		if dragging and (node.id!=review.sticky.get("id") or node.branch!=review.sticky.get("branch")):
@@ -741,8 +762,6 @@ func find_time(p: Vector2, dragging := false) -> bool:
 		if p.distance_to(node.point)<13.:
 			result.append(node)
 	if result.is_empty():
-		if not dragging and not objects_at(p,false).is_empty():
-			return false
 		var paths: Array = near.pick_paths
 		if dragging:
 			paths = paths.filter(func(g): return g.id==review.sticky.get("id") and g.branch==review.sticky.get("branch"))
@@ -767,11 +786,24 @@ func release_hover() -> void:
 
 
 func cancel_pointer() -> void:
+	preview_cursor = Vector2.INF
 	sky.clear_pointer()
 	if grabbed=="handle":
 		gizmo.finish(true)
 	grabbed = ""
 	release_hover()
+
+
+func preview_modifier(held: bool) -> void:
+	if not model.live:
+		return
+	if not held:
+		if grabbed=="time":
+			grabbed = ""
+		release_hover()
+	elif grabbed=="" and not sky.alt and preview_cursor.is_finite():
+		if not find_time(preview_cursor):
+			release_hover()
 
 
 func sky_modifier(held: bool) -> void:
@@ -787,6 +819,8 @@ func sky_modifier(held: bool) -> void:
 
 
 func _gui_input(e: InputEvent) -> void:
+	if e is InputEventMouse:
+		preview_cursor = e.position
 	if e is InputEventMouseButton:
 		if grabbed=="handle":
 			if e.pressed and e.button_index==MOUSE_BUTTON_RIGHT:
@@ -797,10 +831,13 @@ func _gui_input(e: InputEvent) -> void:
 				grabbed = ""
 			return
 		if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			release_hover()
 			magnify(1.2 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.2)
 			grabbed = ""
 			return
 		if e.pressed:
+			if not e.shift_pressed or e.button_index!=MOUSE_BUTTON_LEFT:
+				release_hover()
 			origin = e.position
 			moved = false
 			button_down = e.button_index
@@ -809,12 +846,16 @@ func _gui_input(e: InputEvent) -> void:
 			if button_down==MOUSE_BUTTON_LEFT and (not model.port_view or sky.visible):
 				if model.live and planner and planner.visible and gizmo.start(origin):
 					grabbed = "handle"
+					release_hover()
 				elif sky.visible and e.alt_pressed:
 					release_hover()
 					grabbed = "snap"
 					sky.preview(origin,true)
-				elif model.live and find_time(origin):
-					grabbed = "time"
+				elif model.live and e.shift_pressed:
+					if find_time(origin):
+						grabbed = "time"
+					else:
+						release_hover()
 				elif not model.live and controls.has("node") and origin.distance_to(controls.node)<20:
 					grabbed = "node"
 				elif sky.visible:
@@ -825,6 +866,9 @@ func _gui_input(e: InputEvent) -> void:
 		var gesture := grabbed
 		grabbed = ""
 		if gesture=="time":
+			if not e.shift_pressed:
+				release_hover()
+				return
 			var review = model.review
 			var candidates: Array = review.candidates
 			review.pin(review.time(),review.side,review.branch)
@@ -873,7 +917,7 @@ func _gui_input(e: InputEvent) -> void:
 				if hovered!=key:
 					hovered = key
 					overlay.queue_redraw()
-				if not find_time(e.position):
+				if not e.shift_pressed or e.alt_pressed or not find_time(e.position):
 					release_hover()
 			return
 		if grabbed=="":
@@ -889,7 +933,11 @@ func _gui_input(e: InputEvent) -> void:
 				return
 			"pan": pan += e.relative
 			"time":
-				find_time(e.position,true)
+				if e.shift_pressed:
+					find_time(e.position,true)
+				else:
+					grabbed = ""
+					release_hover()
 				return
 			"node":
 				var earth: bool = model.previous_ref=="earth"

@@ -45,6 +45,7 @@ var frame_pair := false
 var pair_only := false
 var geometry = preload("res://flight/plot_geometry.gd").new()
 var plot_origin := Vector3.ZERO
+var focus_offset := Vector3.ZERO
 var planner
 var drawing := false
 var pool := []
@@ -185,8 +186,8 @@ func align_live() -> void:
 	if frame_pair and model.pair_ready() and origin_id=="":
 		origin_id = key
 		pivot = f.display_relative(model.partner,key)*.5
-	elif model.plot.valid and model.plot.anchor==origin_id:
-		pivot = model.plot.axes*model.plot.section_focus
+	else:
+		pivot = focus_offset
 	self_point = f.display_relative(key,origin_id)
 	other_point = f.display_relative(model.partner,origin_id)
 	worlds = {}
@@ -252,7 +253,7 @@ func anchor(world: Vector3) -> Vector2:
 
 
 func track_position(q: Vector3) -> Vector3:
-	if not model.plot.active():
+	if not model.plot.active() or not model.plot.rotating:
 		return q
 	return plot_origin+model.plot.axes*q if model.plot.valid and q.is_finite() else Vector3.INF
 
@@ -268,6 +269,8 @@ func sample_point(id: String, time: float, edge: String, branch: String) -> Vect
 		var q: PackedFloat64Array = model.plot.sample(model,id,time,edge,branch)
 		if q.size()<3:
 			return Vector3.INF
+		if not model.plot.rotating:
+			return Sampling.translated(q,[],1.,reference_shift)
 		return track_position(Vector3(q[0],q[1],q[2]))
 	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch,model.reference),id,model.reference,time,edge,
 			1. if draft else model.feed.scale,model.feed.inertial_shift)
@@ -414,7 +417,7 @@ func live_guides() -> void:
 	# Context only. A moon's orbit is relative to its planet, independent of
 	# the selected display reference or the extent of the numerical forecast.
 	var f = model.feed
-	if guides.display==guides.Display.OFF or not f.metric or close_pair() or model.plot.active():
+	if guides.display==guides.Display.OFF or not f.metric or close_pair() or model.plot.rotating:
 		return
 	for key in worlds:
 		var watched: bool = model.review.watched.has(key)
@@ -468,11 +471,15 @@ func draw_paths() -> void:
 		if not plot.active() and model.feed.replay.is_empty():
 			model.orbit_window.sync(model.feed)
 		if plot.valid:
-			plot_origin = model.feed.display_relative(plot.anchor,origin_id)
+			plot_origin = reference_point
 			geometry.draw(self)
 		for group in model.review.groups:
 			if not model.feed.replay.is_empty() or not model.review.event_frame.is_empty():
 				break
+			# Preserve the zero history for readouts but never pick the
+			# reference object's stationary base line as an orbit.
+			if group.id==model.reference and group.branch in ["base","history"]:
+				continue
 			if plot.active() and not plot.valid:
 				continue
 			if pair_only:
@@ -480,9 +487,9 @@ func draw_paths() -> void:
 			var live: Vector3 = model.feed.display_relative(group.id,origin_id)
 			if not live.is_finite():
 				continue
-			if plot.valid:
+			if plot.valid and plot.rotating:
 				live = plot.axes.transposed()*model.feed.display_relative(group.id,plot.anchor)
-			var part := Sampling.display_group(group,plot.zero_shift if plot.valid else reference_shift,model.feed.display_clock,live,span,size.y)
+			var part := Sampling.display_group(group,plot.zero_shift if plot.valid and plot.rotating else reference_shift,model.feed.display_clock,live,span,size.y)
 			if not part.is_empty() and not plot.active():
 				part = model.orbit_window.trim(part)
 			if part.is_empty():
@@ -494,7 +501,8 @@ func draw_paths() -> void:
 			var dashed: bool = group.branch!="base"
 			if plot.valid:
 				geometry.draw_drops(self,part)
-				vertices = Transform3D(plot.axes,plot_origin)*vertices
+				if plot.rotating:
+					vertices = Transform3D(plot.axes,plot_origin)*vertices
 				dashed = group.id==model.pilot and group.branch=="base" and model.review.draft.has(group.id)
 				if group.id==model.pilot and group.branch=="base":
 					col = Color("#c0c7ce") if dashed else Color("#ffb483")
@@ -579,7 +587,7 @@ func place_ships() -> void:
 	var names: Dictionary = model.titles
 	var attitudes: Dictionary = f.frame.get("attitudes",{})
 	var replay: bool = not model.review.event_frame.is_empty()
-	var preview: bool = model.plot.valid and is_finite(model.review.time())
+	var preview: bool = model.plot.valid and is_finite(model.review.pinned) and not is_finite(model.review.hover)
 	# Resolve the common origin once per fleet draw. Subtract the FP64
 	# columns before constructing Vector3, retaining the dedicated relative
 	# particle path for the docking pair and virtual reference frames.
@@ -691,7 +699,7 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 	draw_paths()
 	context_paths.present(self)
 	place_ships()
-	if model.live and not model.plot.active() and model.review.event_frame.is_empty():
+	if model.live and not model.plot.rotating and model.review.event_frame.is_empty():
 		place_points()
 	if port:
 		own.visible = false

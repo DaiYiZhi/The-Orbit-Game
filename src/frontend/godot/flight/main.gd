@@ -245,7 +245,7 @@ func _ready() -> void:
 		# Reserve slots in the same preview instead of mixing forecasts.
 		var ids := []
 		for id in reference_members()+[model.partner,model.plot.anchor,model.plot.primary]+model.forecast_ids(field.focus):
-			if id!="" and id!=model.pilot and not ids.has(id) and ids.size()<16:
+			if feed.slots.has(id) and id!=model.pilot and not ids.has(id) and ids.size()<16:
 				ids.append(id)
 		return ids
 	planner.take_control.connect(func(id): action("pilot",id))
@@ -531,7 +531,7 @@ func update_layers() -> void:
 	lanes.visible = model.engagement
 	sky.visible = model.sky_open
 	period_button.visible = model.live and not benchmark.visible
-	point_system.visible = model.live and not model.engagement and not benchmark.visible and not feed.lagrange.systems.is_empty()
+	point_system.visible = model.live and not benchmark.visible and not feed.lagrange.systems.is_empty()
 	overview.visible = point_system.visible and feed.lagrange.visible_pair!=""
 	nav.reset_size()
 	dock_box.visible = model.docking and model.live
@@ -652,7 +652,7 @@ func list_systems() -> void:
 		point_system.set_item_metadata(i,pair)
 		if pair==lagrange.visible_pair:
 			point_system.select(i)
-	point_system.visible = not benchmark.visible and not lagrange.systems.is_empty() and not model.engagement
+	point_system.visible = not benchmark.visible and not lagrange.systems.is_empty()
 	overview.visible = point_system.visible and lagrange.systems.has(lagrange.visible_pair)
 	nav.reset_size()
 
@@ -686,16 +686,18 @@ func action(kind: String,id: String) -> void:
 		model.role(kind,id)
 		display_dirty = true
 		return
-	if kind=="basis" and not model.engagement:
+	if kind=="basis":
 		kind = "reference"
 	if feed.lagrange.points.has(id) and kind not in ["reference","focus","select"]:
 		notify("拉格朗日点可聚焦或设为显示参考系")
 		return
+	if kind in ["focus","reference","select","pilot","target"]:
+		field.release_hover()
+	if kind=="reference" and model.reference==id:
+		return
 	if kind=="focus":
 		field.focus_on(id)
 		timeline.update()
-	elif kind=="basis":
-		engagement.choose(id,true)
 	elif kind=="visual":
 		edit_visual(id)
 	elif kind=="plan":
@@ -705,17 +707,21 @@ func action(kind: String,id: String) -> void:
 			toast.hide()
 			if not (planner.visible and planner.quick and planner.pilot==id):
 				planner.reset()
+		if kind=="reference":
+			field.follow_origin = ""
+			engagement.index = 0
 		model.role(kind,id)
 		if kind=="track" and model.review.watched.has(id) and not model.is_ship(id) and not model.plot.active():
 			field.frame_orbit(id)
-		if model.engagement:
-			engagement.roles_changed()
 		timeline.update()
 		if kind=="reference":
 			planner.set_view_reference(model.physical_ref())
 		roster.update_details()
 		context_console()
 	field.refresh()
+	if model.engagement:
+		engagement.update()
+		lanes.queue_redraw()
 
 
 func context_console() -> void:
@@ -1137,10 +1143,18 @@ func show_parameters() -> void:
 
 
 func help() -> void:
-	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n勾选轨迹后沿线滑动预览，单击固定，方向键微调。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战中可选基准和轴向，点击「还原视角」返回。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进可先预演，拖动选时，点「推进并停在此处」才推进。Esc 取消预演。\n主图右上可调预测周期，交战面板可开关轨迹垂线。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
+	popup("操作说明","1 收起图层    2 天球    3 对接    4 交战    Tab 名册    F 聚焦    H 全景\nR 参考系    T 比较    G 格网    空格 暂停或继续    Esc 返回\n单击选中，双击聚焦。右键松开打开菜单，拖动平移。\n按住 Shift 悬停轨迹可预览，Shift 单击固定，松开恢复先前时刻。\n2 叠加主图天球，接管后点空白定向，按住 Alt 吸附目标再单击。\n图层可并用。交战沿用主图参考系，选一艘船即可查看可达范围。\n本机快捷机动可分别搜索本船与目标。手动机动先接管本船。\n拖动节点时钟改时间，拖彩色手柄改 Δv，Shift 精调，Esc 撤销。\n步进可先预演，拖动选时，点「推进并停在此处」才推进。Esc 取消预演。\n主图右上可调预测周期，交战面板可开关轨迹垂线。\n本机场景 F2 打开数据，F3 打开命令行。\n月轨教学 W / S 进退，方向键平移，到达平面后停止。")
 
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.keycode==KEY_SHIFT and not e.echo:
+		if not e.pressed:
+			field.preview_modifier(false)
+		elif not (menu.visible or steps.visible or steps.dialog.visible or is_instance_valid(timeline.forecast_panel) or e.alt_pressed):
+			var owner := get_viewport().gui_get_focus_owner()
+			if get_viewport().gui_get_hovered_control()==field and not (owner is LineEdit or owner is TextEdit):
+				field.preview_cursor = field.get_local_mouse_position()
+				field.preview_modifier(true)
 	if steps.dialog.visible:
 		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 			steps.dialog.hide()
@@ -1175,12 +1189,8 @@ func _input(e: InputEvent) -> void:
 	if not e is InputEventKey or not e.pressed:
 		return
 	if menu.visible:
-		match e.keycode:
-			KEY_UP: menu.choose(menu.index-1)
-			KEY_DOWN: menu.choose(menu.index+1)
-			KEY_ENTER,KEY_KP_ENTER: menu.launch()
-			_: return
-		get_viewport().set_input_as_handled()
+		if menu.handle_key(e):
+			get_viewport().set_input_as_handled()
 		return
 	if e.keycode==KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
@@ -1226,7 +1236,11 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		timeline.nudge(1 if e.keycode==KEY_RIGHT else -1)
 	elif e.keycode==KEY_F2: toggle_pro()
 	elif e.keycode==KEY_F3: toggle_terminal()
-	elif e.keycode==KEY_R and model.live: action("reference",model.selected)
+	elif e.keycode==KEY_R and model.live and not e.echo:
+		if model.selected=="":
+			notify("先选择参考对象。恢复惯性系可用名册或空白处右键菜单。")
+		else:
+			action("reference",model.selected)
 	elif e.keycode==KEY_T and model.live: action("target",model.selected)
 	elif e.keycode==KEY_BACKSPACE: field.previous_view()
 	elif e.keycode==KEY_1 and not e.echo:

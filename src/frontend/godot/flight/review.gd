@@ -31,6 +31,8 @@ func current() -> void:
 	hover = NAN
 	side = "left"
 	branch = "base"
+	fixed_branch = "base"
+	fixed_side = "left"
 	sticky.clear()
 	candidates.clear()
 	event_frame.clear()
@@ -134,11 +136,12 @@ func rebuild(model) -> void:
 	var plot = model.get("plot")
 	if plot and plot.active():
 		var ids := _visible_ids()
-		for id in [model.pilot,model.partner,plot.anchor]:
-			if id!="" and not ids.has(id):
+		for id in [model.pilot,model.partner,model.analysis_ship()]:
+			if id!="" and id!=plot.anchor and not ids.has(id):
 				ids.append(id)
 		for id in ids:
-			add_relative(model,id,"base")
+			if id!=plot.anchor:
+				add_relative(model,id,"base")
 		if not draft.is_empty() and model.pilot!="":
 			if not ideal.is_empty():
 				add_relative(model,model.pilot,"ideal")

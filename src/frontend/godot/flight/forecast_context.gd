@@ -20,7 +20,7 @@ func present(chart) -> void:
 	hide()
 	var model = chart.model
 	var f = model.feed
-	if not enabled or not model.local() or model.plot.active() or chart.close_pair() or not f.metric:
+	if not enabled or not model.local() or model.plot.rotating or chart.close_pair() or not f.metric:
 		count = 0
 		_stamp.clear()
 		return
@@ -32,14 +32,14 @@ func present(chart) -> void:
 	var sphere: Dictionary = chart.worlds[parent]
 	if chart.span<.08*sphere.r or chart.span>120.*sphere.r:
 		return
-	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys()]
+	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),model.engagement,model.partner,model.plot.focus_ship]
 	if key!=_stamp:
 		_stamp = key
 		rebuild(model,parent)
 	if count==0:
 		return
 	var now: float = f.display_clock
-	var end: float = model.orbit_window.end
+	var end: float = INF if model.engagement else model.orbit_window.end
 	_material.set_shader_parameter("window",Vector2(now-_epoch,end-_epoch if is_finite(end) else 1.e12))
 	transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*chart.unit_scale),chart.camera_position(sphere.p))
 	show()
@@ -56,7 +56,10 @@ func rebuild(model, parent: String) -> void:
 	var times := PackedVector2Array()
 	# Local FT2 delivers a shared time grid. Never guess a missing reference,
 	# join two event sides, repeat an arc or borrow samples from another run.
+	var subject: String = model.analysis_ship() if model.engagement else ""
 	for id in f.tracks:
+		if model.engagement and (id==model.partner or id==subject):
+			continue
 		if not model.is_ship(id) or model.primary(id)!=parent or model.review.watched.has(id) or id==model.review.selection_track:
 			continue
 		var track: Dictionary = f.tracks[id]

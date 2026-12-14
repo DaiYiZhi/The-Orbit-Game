@@ -47,7 +47,7 @@ async def run(args):
         mode = "stress" if args.stress or args.fleet_burn else "controls" if args.controls else "flight"
         script = Path(__file__).with_name(f"godot_{mode}.gd")
         shutil.copyfile(script, stage/"measure.gd")
-        host = LocalFlight(root)
+        host = LocalFlight(root, data_root=root / "personal" if args.controls else None)
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
                "CDE2_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
         env["CDE2_FLIGHT_REPORTS"] = str(directory)

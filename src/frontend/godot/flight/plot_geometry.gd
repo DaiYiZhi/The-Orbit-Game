@@ -51,7 +51,7 @@ func draw(chart) -> void:
 				var delta: Vector3 = plot.axes[1-j]*spacing*12.
 				chart.path(PackedVector3Array([center-delta,center+delta]),plane,ink,false,1.35 if i==0 else 1.)
 	var keys := {}
-	for id in [m.pilot,m.partner,m.selected]:
+	for id in [m.pilot,m.partner,m.selected,m.analysis_ship()]:
 		if id!="" and (id!=plot.anchor or plot.plane_offset!=0.) and m.is_ship(id):
 			keys[id] = true
 	for id in keys:
@@ -80,7 +80,7 @@ func draw(chart) -> void:
 func draw_drops(chart, part: Dictionary) -> void:
 	var m = chart.model
 	var plot = m.plot
-	if not plot.drops or part.id not in [m.pilot,m.partner,m.selected] or not m.is_ship(part.id):
+	if not plot.drops or part.id not in [m.pilot,m.partner,m.selected,plot.focus_ship] or not m.is_ship(part.id):
 		return
 	# One set of guides per object. A draft supersedes the pilot's original
 	# path, and the stationary origin has no path to project.
@@ -88,31 +88,34 @@ func draw_drops(chart, part: Dictionary) -> void:
 	if part.branch!=branch or (part.id==plot.anchor and branch=="base"):
 		return
 	var points: PackedVector3Array = part.display
+	var first_drop := drop_count
 	var footprint := PackedVector3Array()
 	var area := Rect2(Vector2.ZERO,chart.size).grow(12.)
 	var previous := Vector2.INF
 	var pen := Color("#697681") if part.id==m.pilot else Color("#4a6171")
 	var axis: Vector3 = plot.axes.y if absf(chart.view.z.dot(plot.axes.x))>.8 else plot.axes.x
 	var width: float = chart.span*3./maxf(1.,chart.size.y)
+	var offset: Vector3 = chart.plot_origin if plot.rotating else Vector3.ZERO
+	var height: float = plot.plane_offset+(0. if plot.rotating else chart.plot_origin.z)
 	for local in points:
-		var q := Vector3(local.x,local.y,plot.plane_offset)
+		var q := Vector3(local.x,local.y,height)
 		var foot: Vector3 = plot.axes*q
 		var top: Vector3 = plot.axes*local
 		footprint.append(foot)
-		if drop_count>=72 or absf(local.z-plot.plane_offset)<width:
+		if drop_count>=72 or absf(local.z-height)<width:
 			continue
-		var pixel: Vector2 = chart.screen_point(chart.camera_position(chart.plot_origin+top))
+		var pixel: Vector2 = chart.screen_point(chart.camera_position(offset+top))
 		if not area.has_point(pixel) or pixel.distance_squared_to(previous)<24.*24.:
 			continue
-		var base: Vector2 = chart.screen_point(chart.camera_position(chart.plot_origin+foot))
+		var base: Vector2 = chart.screen_point(chart.camera_position(offset+foot))
 		if not base.is_finite() or base.distance_to(pixel)<6.:
 			continue
 		previous = pixel
-		chart.path(PackedVector3Array([top,foot]),chart.plot_origin,pen,false,1.05)
-		chart.path(PackedVector3Array([foot-axis*width,foot+axis*width]),chart.plot_origin,BASE,false,1.2)
+		chart.path(PackedVector3Array([top,foot]),offset,pen,false,1.05)
+		chart.path(PackedVector3Array([foot-axis*width,foot+axis*width]),offset,BASE,false,1.2)
 		drop_count += 1
-	if drop_count>0:
-		chart.path(footprint,chart.plot_origin,Color("#576575"),true,1.2)
+	if drop_count>first_drop:
+		chart.path(footprint,offset,Color("#576575"),true,1.2)
 
 
 func ring(chart, p: Vector3, x: Vector3, y: Vector3, r: float, col: Color, dashed: bool, width: float) -> void:
@@ -137,7 +140,10 @@ func forecast_marks(field) -> void:
 	if plot.crossings:
 		events.append_array(profile.crossings)
 	for item in events:
-		var at: Vector2 = field.near.track_anchor(item.point)
+		var world: Vector3 = field.near.sample_point(profile.subject,item.time,item.side,item.branch)
+		if not world.is_finite():
+			continue
+		var at: Vector2 = field.near.anchor(world)
 		if not area.has_point(at) or occupied.any(func(q): return q.distance_squared_to(at)<196.):
 			continue
 		var closest: bool = item.has("distance")
@@ -203,7 +209,7 @@ func time_marks(field) -> void:
 	var area: Rect2 = field.get_rect_local().grow(-10.)
 	var drawn := 0
 	for part in chart.pick_paths:
-		if part.id not in [m.pilot,m.partner] or (part.id==m.plot.anchor and part.branch=="base"):
+		if part.id not in [m.pilot,m.partner,profile.subject] or (part.id==m.plot.anchor and part.branch=="base"):
 			continue
 		var first: float = part.times[0]
 		var last: float = part.times[-1]

@@ -1,52 +1,36 @@
-extends MarginContainer
-
+extends Control
+## Presentation is local to this menu. Scene IDs always come from LocalFlight.
+const Config = preload("res://flight/menu_config.gd")
+const Art = preload("res://flight/menu_art.gd")
+const Editor = preload("res://flight/menu_editor.gd")
 var ui
+var catalog := []
 var scenes := []
 var index := 0
 var options := []
-var scene_scroll := ScrollContainer.new()
-var detail_scroll := ScrollContainer.new()
-var detail := VBoxContainer.new()
 var result: Label
 var trial: Button
 var start: Button
-
-
-func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO,size),Color("#06090e"))
-	var horizon := size*Vector2(1.06,1.75)
-	var radius := size.y*1.43
-	draw_circle(horizon,radius,Color("#0d131b"),true,-1.,true)
-	var stars := RandomNumberGenerator.new()
-	stars.seed = 421
-	for i in int(size.x*size.y/7100.):
-		var p := Vector2(stars.randf(),stars.randf())*size
-		var alpha := stars.randf_range(.18,.48)*smoothstep(280.,530.,p.x)
-		var dot := stars.randf_range(.45,1.15)
-		if p.distance_to(horizon)>radius and alpha>0.:
-			draw_circle(p,dot,Color(.78,.86,.95,alpha),true,-1.,true)
-	draw_arc(horizon,radius,PI,TAU,384,Color(.79,.90,1.,.44),1.,true)
-	# Tilted orbits sweep from below the list through the glass detail pane.
-	for i in 3:
-		var path := PackedVector2Array()
-		for j in 193:
-			var a := lerpf(PI,TAU,j/192.)
-			var offset := Vector2(cos(a)*(.63+.07*i),sin(a)*(.30+.15*i))
-			path.append(size*(Vector2(.90,1.08)+offset.rotated(-.29)))
-		var ink := Color(.74,.84,.94,.24-.045*i)
-		draw_polyline(path,ink,1.,true)
-		var point := path[53+i*28]
-		draw_arc(point,6.,0.,TAU,24,ink,1.,true)
-		draw_circle(point,2.,Color(.84,.92,1.,.74),true,-1.,true)
+var config
+var art
+var custom_path := ""
+var current_json := ""
+var editor
+var _templates := {}
+var _pictures := []
+var _glass: ShaderMaterial
+var _parser := RegEx.new()
+var _warning := ""
+var _animation_time := 0.
 
 
 func load_scenes() -> Array:
 	var raw := OS.get_environment("CDE2_FLIGHT_SCENES")
 	var path := OS.get_environment("CDE2_FLIGHT_CATALOG_FILE")
 	if raw.is_empty() and not path.is_empty():
-		var catalog := FileAccess.open(path,FileAccess.READ)
-		if catalog:
-			raw = catalog.get_as_text()
+		var file := FileAccess.open(path,FileAccess.READ)
+		if file:
+			raw = file.get_as_text()
 	if not raw.is_empty():
 		var levels = JSON.parse_string(raw)
 		if levels is Array and not levels.is_empty():
@@ -63,7 +47,7 @@ func load_scenes() -> Array:
 
 
 func lookup(id: String) -> Dictionary:
-	for scene in scenes:
+	for scene in catalog:
 		if scene.id==id:
 			return scene
 	return {}
@@ -72,184 +56,343 @@ func lookup(id: String) -> Dictionary:
 func setup(parent) -> void:
 	ui = parent
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["left","right","top","bottom"]:
-		add_theme_constant_override("margin_"+side,50 if side in ["left","right"] else 34)
-	var home := VBoxContainer.new()
-	home.add_theme_constant_override("separation",20)
-	add_child(home)
-	var header = ui.row(home,16)
-	var logo := Control.new()
-	logo.custom_minimum_size = Vector2(56,44)
-	logo.draw.connect(func(): orbit_mark(logo))
-	header.add_child(logo)
-	ui.label(header,"CDE²",ui.TEXT,31)
-	ui.expand(ui.label(header,"   /   轨道模拟器    ORBITAL SIMULATOR",ui.DIM,16))
-	ui.button(header,"连接实况",ui.ask_live)
-	ui.flat_key(ui.button(header,"设置",ui.settings))
-	ui.flat_key(ui.button(header,"退出",get_tree().quit))
-	ui.divider(home)
-	var main = ui.row(home,54)
-	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var left := VBoxContainer.new()
-	main.add_child(left)
-	left.custom_minimum_size.x = 358
-	left.add_theme_constant_override("separation",10)
-	ui.label(left,"SCENARIOS",ui.DIM,13)
-	ui.label(left,"选择场景",ui.TEXT,32)
-	left.add_child(scene_scroll)
-	scene_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scene_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation",10)
-	scene_scroll.add_child(list)
-	ui.expand(list)
-	scenes = load_scenes()
+	custom_path = OS.get_environment("CDE2_FLIGHT_MENU_FILE")
+	_parser.compile("\\{([a-z_]+)\\}")
+	catalog = load_scenes()
+	ui.transparency_changed.connect(update_glass)
+	reload_menu()
+
+
+func reload_menu() -> void:
+	if is_instance_valid(editor):
+		editor.original = ""
+	var raw := builtin()
+	if not custom_path.is_empty() and FileAccess.file_exists(custom_path):
+		raw = Config.read(custom_path)
+	var reason := apply_json(raw)
+	if not reason.is_empty():
+		if not config:
+			var fallback := apply_json(builtin())
+			assert(fallback.is_empty(),fallback)
+		warn("菜单配置未应用 · "+reason)
+
+
+func builtin() -> String:
+	return JSON.stringify({"schema":"cde2.flight-menu.v1"},"  ")
+
+
+func warn(message: String) -> void:
+	if result:
+		result.text = message
+		result.tooltip_text = message
+
+
+func apply_json(raw: String) -> String:
+	var next = Config.new()
+	if not next.parse(raw):
+		return next.error
+	var image_error: String = next.load_images(custom_path.get_base_dir())
+	if not image_error.is_empty():
+		next.root.free()
+		return image_error
+	var filter: Dictionary = next.values.scenes
+	var visible_scenes := []
+	var by_id := {}
+	for scene in catalog:
+		if not filter.hidden.has(scene.id):
+			by_id[scene.id] = scene
+	for id in filter.order+by_id.keys():
+		if by_id.has(id):
+			visible_scenes.append(by_id[id])
+			by_id.erase(id)
+	if not catalog.is_empty() and visible_scenes.is_empty():
+		next.root.free()
+		return "请至少保留一个场景"
+	var preferred: String = filter.first
+	if config and config.values.scenes==filter and not scenes.is_empty():
+		preferred = scenes[index].id
+	if config:
+		remove_child(config.root)
+		config.root.queue_free()
+	config = next
+	scenes = visible_scenes
+	current_json = raw
+	art = Art.new()
+	art.setup(config.values)
+	art.backdrop_image = next.textures.get(next.values.background.image)
+	options.clear()
+	_templates.clear()
+	_pictures.clear()
+	result = config.items.Result
+	start = config.items.Start
+	trial = config.items.Trial
+	var style: Dictionary = config.values.style
+	var local_theme := Theme.new()
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(style.fonts)
+	local_theme.default_font = font
+	local_theme.default_font_size = roundi(style.button_size*style.font_scale)
+	config.root.theme = local_theme
+	add_child(config.root)
+	move_child(config.root,0)
+	for item in config.items.values():
+		init_control(item)
+	var prototype: Button = config.items.SceneItem
+	var container := prototype.get_parent()
+	var first := prototype.get_index()
+	var selected := 0
 	for i in scenes.size():
-		var b = ui.button(list,"%02d     %s"%[i+1,scenes[i].title],choose.bind(i))
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.clip_text = true
-		b.tooltip_text = scenes[i].title
-		b.custom_minimum_size.y = 54
-		b.add_theme_font_size_override("font_size",19)
-		options.append(b)
-	ui.label(left,"↑ ↓   选择场景        Enter   开始模拟",ui.DIM,14)
-	var errors := OS.get_environment("CDE2_FLIGHT_LEVEL_ERRORS").strip_edges()
-	if not errors.is_empty():
-		var warning = ui.label(left,errors.replace("\n","  ").left(60),ui.AMBER,13)
-		warning.clip_text = true
-		warning.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		warning.tooltip_text = errors
-	var panel = ui.surface(main,26,true)
-	ui.expand(panel)
-	panel.add_child(detail_scroll)
-	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	detail_scroll.add_child(detail)
-	ui.expand(detail)
-	detail.add_theme_constant_override("separation",12)
-	ui.divider(home)
-	var bottom = ui.row(home,12)
-	result = ui.label(bottom,"",ui.AMBER,15)
-	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ui.expand(result)
-	trial = ui.button(bottom,"    预览交会基准    ",launch.bind(true))
-	ui.paint(trial,true,ui.AMBER)
-	trial.add_theme_font_size_override("font_size",19)
-	start = ui.button(bottom,"       开始模拟       ↵    ",launch,true)
-	start.add_theme_font_size_override("font_size",19)
-	if scenes.is_empty():
-		trial.hide()
-		start.disabled = true
-		result.text = "未找到可用场景，请从 Operator 启动。"
-		return
-	choose(0)
+		var button := prototype.duplicate() as Button
+		var fields := scene_words(scenes[i],i)
+		button.text = render(prototype.text,fields)
+		button.tooltip_text = render(prototype.tooltip_text,fields)
+		button.pressed.connect(activate.bind(render(prototype.get_meta("action","choose"),fields),i))
+		container.add_child(button)
+		container.move_child(button,first+i)
+		options.append(button)
+		if scenes[i].id==preferred:
+			selected = i
+	prototype.hide()
+	_warning = OS.get_environment("CDE2_FLIGHT_LEVEL_ERRORS").strip_edges()
+	config.items.Warning.tooltip_text = _warning
+	update_glass(ui.reduced_transparency)
+	choose(selected)
+	queue_redraw()
+	return ""
+
+
+func init_control(item: Control) -> void:
+	var style: Dictionary = config.values.style
+	var ink: Color = art.ink(item.get_meta("ink","text"))
+	var visible_by_default := item.visible or item.has_meta("when")
+	item.set_meta("shown",item.get_meta("enabled_in_menu",visible_by_default))
+	item.visible = item.get_meta("shown")
+	if item is Button or item is Label:
+		var px: int = item.get_theme_font_size("font_size") if item.has_theme_font_size_override("font_size") else style.button_size
+		item.add_theme_font_size_override("font_size",roundi(px*style.font_scale))
+		item.add_theme_color_override("font_color",ink)
+		if item!=config.items.SceneItem and item!=result:
+			_templates[item] = [item.text,item.tooltip_text]
+	elif item is ColorRect:
+		item.color = ink
+	if item is Button:
+		item.focus_mode = Control.FOCUS_NONE
+		style_button(item)
+		if item!=config.items.SceneItem:
+			item.pressed.connect(activate.bind(item.get_meta("action",""),-1))
+	var image: Texture2D = config.textures.get(item.get_meta("image",""))
+	if image:
+		if item is TextureRect:
+			item.texture = image
+		elif item is Button:
+			item.icon = image
+			item.expand_icon = true
+		else:
+			var picture := TextureRect.new()
+			picture.texture = image
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			item.add_child(picture)
+			picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	elif item.has_meta("art") and item.get_meta("art")!="none":
+		item.draw.connect(art.draw.bind(item))
+		_pictures.append(item)
+		if item.get_meta("art")=="histogram":
+			item.custom_minimum_size.y = maxf(item.custom_minimum_size.y,config.values.art.bins*config.values.art.chart_font_size*1.5)
+	if item==config.items.Card:
+		var box: StyleBoxFlat = ui.style(art.palette.panel,art.palette.border,int(style.panel_padding))
+		box.set_corner_radius_all(int(style.panel_radius))
+		item.add_theme_stylebox_override("panel",box)
+		_glass = ShaderMaterial.new()
+		_glass.shader = ui.Frost
+		_glass.set_shader_parameter("blur_px",float(style.blur))
+
+
+func update_glass(reduced: bool) -> void:
+	if config:
+		config.items.Card.material = _glass if config.values.style.glass and not reduced else null
+
+
+func style_button(b: Button) -> void:
+	var theme_style: Dictionary = config.values.style
+	var variant: String = b.get_meta("variant","normal")
+	var p: Dictionary = art.palette
+	var accent: Color = p[variant] if variant in ["primary","accent"] else art.ink(b.get_meta("ink","text"))
+	var bg: Color = Color(accent,.14) if variant in ["primary","accent"] else Color.TRANSPARENT if variant=="flat" else p.button
+	var edge: Color = Color(accent,.62) if variant in ["primary","accent"] else Color.TRANSPARENT if variant=="flat" else p.button_edge
+	for state in ["normal","hover","pressed","hover_pressed"]:
+		var box: StyleBoxFlat = ui.style(bg if state=="normal" else p.hover,edge if state=="normal" else accent,int(theme_style.button_padding))
+		box.set_corner_radius_all(int(theme_style.button_radius))
+		box.content_margin_left += 4
+		box.content_margin_right += 4
+		b.add_theme_stylebox_override(state,box)
+	b.add_theme_color_override("font_color",accent)
+	b.add_theme_color_override("font_hover_color",p.text)
+	b.add_theme_color_override("font_pressed_color",p.primary)
+
+
+func scene_words(scene: Dictionary, i: int) -> Dictionary:
+	var words: Dictionary = config.values.text
+	var plan: Dictionary = scene.get("benchmark",{})
+	var fields := {"number":"%02d"%(i+1),"id":scene.get("id",""),"summary":scene.get("summary",""),
+		"epoch":scene.get("epoch",""),"reference":scene.get("reference",""),"count":int(scene.get("count",0)),
+		"stop_s":String.num(plan.get("stop_s",0.)),"errors":_warning.replace("\n","  "),
+		"metric":words.burn if plan.get("kind")=="fleet_burn" else words.rendezvous}
+	fields.title = config.values.scenes.titles.get(fields.id,scene.get("title",""))
+	fields.summary = config.values.scenes.summaries.get(fields.id,fields.summary)
+	var route := PackedStringArray()
+	for shot in plan.get("camera",[]):
+		route.append(shot.label)
+	fields.route = words.route_separator.join(route)
+	var regions := PackedStringArray()
+	for region in scene.get("regions",[]):
+		regions.append(render(words.region,{"label":region.get("label",region.primary),"count":int(region.count)}))
+	fields.regions = "\n".join(regions)
+	var goals := PackedStringArray()
+	for goal in scene.get("goals",[]):
+		goals.append(render(words.goal,{"goal":goal}))
+	fields.goals = words.no_goals if goals.is_empty() else "\n".join(goals)
+	return fields
+
+
+func render(pattern: String, fields: Dictionary) -> String:
+	# Substituted data is plain text and is never evaluated a second time.
+	var text := ""
+	var last := 0
+	for token in _parser.search_all(pattern):
+		text += pattern.substr(last,token.get_start()-last)+str(fields.get(token.get_string(1),token.get_string()))
+		last = token.get_end()
+	return text+pattern.substr(last)
 
 
 func choose(i: int) -> void:
+	index = wrapi(i,0,scenes.size()) if not scenes.is_empty() else 0
+	var scene: Dictionary = scenes[index] if not scenes.is_empty() else {}
+	var fields := scene_words(scene,index)
+	var benchmark := scene.has("benchmark")
+	var fleet: bool = scene.get("benchmark",{}).get("kind")=="fleet_burn"
+	art.altitudes = scene.get("altitudes_km",[])
+	var flags := {"always":true,"benchmark":benchmark,"regular":not benchmark,"fleet_burn":fleet,
+		"errors":not _warning.is_empty(),"empty":scene.is_empty(),"goals":not scene.get("goals",[]).is_empty(),
+		"regions":scene.has("regions"),"histogram":not scene.has("regions") and not art.altitudes.is_empty()}
+	for item in config.items.values():
+		if item==config.items.SceneItem:
+			continue
+		item.visible = item.get_meta("shown") and flags.get(item.get_meta("when","always"),false)
+		if item is Button:
+			var action: String = item.get_meta("action","")
+			item.disabled = (action=="start" and scene.is_empty()) or (action=="trial" and not benchmark)
+	for item in _templates:
+		var pattern: String = _templates[item][0]
+		if benchmark:
+			pattern = item.get_meta("benchmark_text",pattern)
+		if fleet:
+			pattern = item.get_meta("fleet_text",pattern)
+		item.text = render(pattern,fields)
+		if item!=config.items.Warning:
+			item.tooltip_text = render(_templates[item][1],fields)
+	for picture in _pictures:
+		picture.queue_redraw()
 	if scenes.is_empty():
+		warn(config.values.text.no_scenes)
 		return
-	index = wrapi(i,0,scenes.size())
-	for j in scenes.size():
-		var current: bool = j==index
-		var frame = ui.style(Color(ui.AMBER,.055) if current else Color.TRANSPARENT,ui.AMBER if current else ui.EDGE,14)
-		frame.border_width_left = 3 if current else 0
-		frame.border_width_top = 1 if current else 0
-		frame.border_width_right = 1 if current else 0
-		options[j].add_theme_stylebox_override("normal",frame)
-		options[j].add_theme_color_override("font_color",ui.AMBER if current else ui.TEXT)
-	scene_scroll.ensure_control_visible.call_deferred(options[index])
-	detail_scroll.scroll_vertical = 0
-	ui.clear(detail)
-	var scene: Dictionary = scenes[index]
-	trial.visible = scene.has("benchmark")
-	start.text = "    自由驾驶    ↵    " if trial.visible else "       开始模拟       ↵    "
-	var headline = ui.row(detail,18)
-	var deployment := VBoxContainer.new()
-	deployment.add_theme_constant_override("separation",10)
-	headline.add_child(ui.expand(deployment))
-	ui.label(deployment,"初始部署     /     %d 艘"%scene.count,ui.TEXT,22)
-	var epoch = ui.label(deployment,"%s    /    %s"%[scene.epoch,scene.reference],ui.DIM,14)
-	epoch.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var text = ui.label(deployment,scene.summary,ui.TEXT,16)
-	var diagram := Control.new()
-	diagram.custom_minimum_size = Vector2(190,123)
-	diagram.mouse_filter = MOUSE_FILTER_IGNORE
-	headline.add_child(diagram)
-	diagram.draw.connect(func(): orbit_mark(diagram,true))
-	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var data: Array = scene.get("altitudes_km",[])
-	if scene.has("regions"):
-		for region in scene.regions:
-			var line = ui.row(detail)
-			ui.expand(ui.label(line,region.get("label",region.primary),ui.CYAN,16))
-			ui.label(line,"%d 艘"%region.count,ui.TEXT,16)
-	elif not data.is_empty():
-		ui.label(detail,"轨道高度分布     /     每格一艘",ui.DIM,14)
-		var chart := Control.new()
-		chart.custom_minimum_size.y = 140
-		detail.add_child(chart)
-		chart.draw.connect(func(): histogram(chart,data))
-	if trial.visible:
-		var plan: Dictionary = scene.benchmark
-		var fleet_burn: bool = plan.get("kind")=="fleet_burn"
-		trial.text = "    预览全队点火    " if fleet_burn else "    预览交会基准    "
-		var route := PackedStringArray()
-		for shot in plan.camera:
-			route.append(shot.label)
-		var path = ui.label(detail,"%s 秒  /  %s"%[String.num(plan.stop_s)," → ".join(route)],ui.AMBER,16)
-		path.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var tip = ui.label(detail,"确认后以 1× 运行，记录帧间隔、物理耗时和%s。Esc 可退出。"%(
-			"全队耗油" if fleet_burn else "锁定结果"),ui.DIM,15)
-		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ui.divider(detail)
-	ui.label(detail,"场景目标",ui.TEXT,21)
-	if scene.goals.is_empty():
-		ui.label(detail,"自由模拟，无强制目标",ui.DIM,16)
-	for goal in scene.goals:
-		ui.label(detail,"·  "+str(goal),ui.TEXT,16).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var theme_style: Dictionary = config.values.style
+	for j in options.size():
+		var b: Button = options[j]
+		var condition: String = b.get_meta("when","always")
+		b.visible = b.get_meta("shown") and flags.get(condition,false)
+		var selected := index==j
+		var accent: Color = art.palette.accent
+		var frame: StyleBoxFlat = ui.style(Color(accent,theme_style.selection_alpha) if selected else Color.TRANSPARENT,accent if selected else art.palette.edge,int(theme_style.selection_padding))
+		frame.set_corner_radius_all(int(theme_style.button_radius))
+		frame.border_width_left = int(theme_style.selection_width) if selected else 0
+		frame.border_width_top = 1 if selected else 0
+		frame.border_width_right = 1 if selected else 0
+		b.add_theme_stylebox_override("normal",frame)
+		b.add_theme_color_override("font_color",accent if selected else art.ink(b.get_meta("ink","text")))
+	if options[index].visible and config.items.SceneScroll.is_ancestor_of(options[index]):
+		config.items.SceneScroll.ensure_control_visible.call_deferred(options[index])
+	config.items.DetailScroll.scroll_vertical = 0
 
 
-# One orbital emblem in two sizes. It is separate from the deployment
-# histogram and deliberately carries no simulated coordinates or object IDs.
-func orbit_mark(canvas: Control, globe := false) -> void:
-	var c := canvas.size*.5
-	var r := 39. if globe else 13.
-	var ink: Color = ui.DIM if globe else ui.TEXT
-	if globe:
-		for i in range(-2,3):
-			var angle := i*PI/6.
-			var lat := PackedVector2Array()
-			var lon := PackedVector2Array()
-			for j in 61:
-				var a := j*PI/60.
-				lat.append(c+Vector2(cos(angle)*cos(a),sin(angle)).rotated(-.32)*r)
-				lon.append(c+Vector2(sin(angle)*sin(a),cos(a)).rotated(-.32)*r)
-			canvas.draw_polyline(lat,ui.EDGE,1.,true)
-			canvas.draw_polyline(lon,ui.EDGE,1.,true)
-		for i in 48:
-			var d := Vector2.RIGHT.rotated(i*TAU/48.)
-			canvas.draw_line(c+d*49.,c+d*(55. if i%6==0 else 51.),ui.EDGE,1.)
-	canvas.draw_arc(c,r,0.,TAU,96,ink,1.3,true)
-	var orbit := PackedVector2Array()
-	for i in 121:
-		var a := TAU*i/120.
-		orbit.append(c+Vector2(cos(a)*2.,sin(a)*.45).rotated(-.38)*r)
-	canvas.draw_polyline(orbit,ink,1.2,true)
-	canvas.draw_circle(orbit[51],4. if globe else 3.,ui.AMBER,true,-1.,true)
+func activate(action: String, item_index := -1) -> void:
+	if item_index>=0 and action!="choose":
+		choose(item_index)
+	match action:
+		"choose": choose(item_index)
+		"previous": choose(index-1)
+		"next": choose(index+1)
+		"start": launch()
+		"trial": launch(true)
+		"settings": ui.settings()
+		"live": ui.ask_live()
+		"quit": get_tree().quit()
+		"help": ui.help()
+		"reload": reload_menu()
+		"customize": customize()
+		_:
+			var id := action.substr(action.find(":")+1)
+			for i in scenes.size():
+				if scenes[i].id==id:
+					choose(i)
+					if action.begins_with("launch:"):
+						launch()
+					return
+			warn("场景不可用 · "+id)
 
 
-func histogram(chart: Control, data: Array) -> void:
-	var low := floorf(data.min()/100.)*100.
-	var step := maxf(1.,ceilf((data.max()-low)/600.)*100.)
-	var counts := [0,0,0,0,0,0]
-	for value in data:
-		counts[clampi(int((value-low)/step),0,5)] += 1
-	for i in 6:
-		var y := i*22.+15.
-		chart.draw_string(get_theme_default_font(),Vector2(0,y),"%d–%d km"%[low+i*step,low+(i+1)*step],0,125,13,ui.DIM)
-		for j in counts[i]:
-			var x: float = 126.+j*(chart.size.x-168.)/maxi(1,counts.max())
-			chart.draw_line(Vector2(x,y-10.),Vector2(x,y),ui.TEXT,2)
-		chart.draw_string(get_theme_default_font(),Vector2(chart.size.x-30,y),str(counts[i]),0,30,13,ui.TEXT)
+func handle_key(e: InputEventKey) -> bool:
+	if is_instance_valid(editor) and editor.visible:
+		if e.keycode==KEY_ESCAPE and not e.echo:
+			editor.hide()
+			return true
+		return false
+	if e.keycode==KEY_F6:
+		if not e.echo: customize()
+		return true
+	if e.keycode==KEY_F5:
+		if not e.echo: reload_menu()
+		return true
+	if e.ctrl_pressed or e.meta_pressed or e.alt_pressed:
+		return false
+	var action: String = config.bindings.get(e.keycode,"")
+	if action.is_empty():
+		return false
+	if not e.echo or action in ["previous","next"]:
+		activate(action)
+	return true
+
+
+func customize() -> void:
+	if not is_instance_valid(editor):
+		editor = Editor.new()
+		add_child(editor)
+		editor.setup(self)
+	editor.open()
+
+
+func _draw() -> void:
+	if art:
+		art.background(self)
+
+
+func _process(delta: float) -> void:
+	if not art or not visible or ui.field.instant:
+		return
+	if not art.backdrop.marker_speed and not art.art.marker_speed:
+		return
+	_animation_time += delta
+	if _animation_time<1./30.:
+		return
+	art.elapsed += _animation_time
+	_animation_time = 0.
+	if art.backdrop.marker_speed:
+		queue_redraw()
+	if art.art.marker_speed:
+		for picture in _pictures:
+			if picture.get_meta("art")!="histogram":
+				picture.queue_redraw()
 
 
 func launch(run_trial := false) -> void:

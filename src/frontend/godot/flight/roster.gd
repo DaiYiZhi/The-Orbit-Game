@@ -175,11 +175,10 @@ func refresh(turn_page := false) -> void:
 
 func verbs(id: String) -> Array:
 	var model = ui.model
-	var result := [["聚焦","focus",id],["设为参考系","reference",id],["取消比较","target",""] if id==model.partner else ["比较","target",id]]
+	var ref := ["恢复惯性系","reference",""] if id==model.reference else ["设为参考系","reference",id]
+	var result := [["聚焦","focus",id],ref,["取消比较","target",""] if id==model.partner else ["比较","target",id]]
 	if model.feed.lagrange.points.has(id):
 		return result.slice(0,2)
-	if model.engagement and (model.is_ship(id) or model.world_ids.has(id)):
-		result.append(["交战基准","basis",id])
 	if model.controllable.has(id):
 		result.append(["解除接管","pilot",""] if model.pilot==id else ["接管航天器","pilot",id])
 	if model.local() and model.controllable.has(id):
@@ -197,7 +196,7 @@ func update_details() -> void:
 	var model = ui.model
 	var id: String = model.selected
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
-	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,
+	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,
 		model.review.watched.keys(),model.review.time() if is_finite(model.review.time()) else -INF,
 		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
 	if model.fleet and stamp==last_update:
@@ -222,7 +221,7 @@ func update_details() -> void:
 		if node.get_text(2)!=text:
 			node.set_text(2,text)
 	changing = false
-	var state := "%s/%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.watched.has(id),model.engagement]
+	var state := "%s/%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.watched.has(id),model.reference]
 	if state==active_id:
 		detail.text = ui.readout(id,anchor)
 		return

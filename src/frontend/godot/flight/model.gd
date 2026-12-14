@@ -249,6 +249,8 @@ func on_catalog() -> void:
 			if not fresh:
 				notice.emit("对象已离开本局 · "+get(role))
 			set(role,"")
+	if engagement:
+		plot.choose(self,reference,plot.rotating)
 	for key in review.watched.keys():
 		if not feed.slots.has(key):
 			review.watched.erase(key)
@@ -313,6 +315,8 @@ func role(kind: String, id: String) -> void:
 			review.selection_track = id if local() and ships.has(id) else ""
 		"reference":
 			reference = id
+			if engagement:
+				plot.choose(self,id,plot.rotating)
 		"target": partner = id
 		"pilot":
 			if id!="" and not controllable.has(id):
@@ -334,8 +338,16 @@ func role(kind: String, id: String) -> void:
 	if kind in ["pilot","target"] and local():
 		feed.command("flight.roles",{"pilot":pilot,"target_id":partner})
 	tracks_dirty = true
-	if kind in ["reference","pilot","track","select"] or (engagement and kind=="target"):
+	if kind in ["reference","pilot","track"] or (kind=="select" and (local() or engagement)) or (engagement and kind=="target"):
 		refresh_track()
+
+
+func analysis_ship() -> String:
+	# Looking at a ship never takes control of it.
+	for id in [pilot,selected,plot.focus_ship,partner]:
+		if feed.slots.has(id) and is_ship(id):
+			return id
+	return ""
 
 
 func _watch(id: String) -> void:
@@ -356,7 +368,7 @@ func forecast_ids(focus := "") -> Array:
 		var ids: Array = review.watched.keys()
 		if engagement:
 			for id in [partner,plot.anchor,plot.primary]:
-				if id!="" and not ids.has(id):
+				if feed.slots.has(id) and not ids.has(id):
 					ids.append(id)
 		return ids
 	var result: Array[String] = []
@@ -410,8 +422,13 @@ func primary(id: String) -> String:
 	var key = feed.bodies.get(id,{}).get("tags",{}).get("primary")
 	if key and feed.slots.has(key):
 		return key
-	if feed.bodies.get(reference,{}).get("m",0)>0:
-		return reference
+	# A drawing reference must never change a maneuver's physical primary.
+	var parent = feed.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
+	if parent and feed.bodies.get(parent,{}).get("m",0)>0:
+		return parent
+	var central: String = feed.info.get("scene",{}).get("primary","")
+	if feed.bodies.get(central,{}).get("m",0)>0:
+		return central
 	if feed.slots.has("earth"):
 		return "earth"
 	for body_id in world_ids:

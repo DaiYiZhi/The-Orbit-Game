@@ -6,7 +6,10 @@ const Geo = preload("res://flight/geometry.gd")
 var zero_shift := PackedFloat64Array([0.,0.,0.])
 var anchor := ""
 var primary := ""
-var rotating := true
+var enabled := false
+var rotating := false
+var focus_ship := ""
+var reach_seconds := 120.
 var valid := false
 var reason := ""
 var axes := Basis.IDENTITY
@@ -18,17 +21,18 @@ var cone := true
 var plane_offset := 0.
 var crossings := true
 var proximity := true
-var section_focus := Vector3.ZERO
 
 
 func reset() -> void:
+	enabled = false
+	focus_ship = ""
 	anchor = ""
 	primary = ""
 	valid = false
 	reason = ""
 	axes = Basis.IDENTITY
 	spacing = 0.
-	rotating = true
+	rotating = false
 	grid = true
 	drops = true
 	sphere = true
@@ -36,20 +40,20 @@ func reset() -> void:
 	plane_offset = 0.
 	crossings = true
 	proximity = true
-	section_focus = Vector3.ZERO
 
 
 func active() -> bool:
-	return not anchor.is_empty()
+	# An empty ID is a valid choice: the session's initial inertial origin.
+	return enabled
 
 
-func choose(model, id: String) -> void:
-	section_focus = Vector3.ZERO
+func choose(model, id: String, use_rotating := false) -> void:
+	enabled = true
 	anchor = id
-	primary = model.primary(id) if model.is_ship(id) else model.feed.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
+	primary = model.parent_body(id) if model.feed.slots.has(id) else ""
 	if primary==anchor or not model.feed.slots.has(primary):
 		primary = ""
-	rotating = primary!=""
+	rotating = use_rotating and primary!=""
 	spacing = 0.
 	sync(model)
 
@@ -61,8 +65,11 @@ func sync(model) -> void:
 	if not active():
 		return
 	var feed = model.feed
-	if not feed.ready or not feed.slots.has(anchor):
-		reason = "基准状态缺失，请重新选择"
+	if not feed.ready or (anchor!="" and not model.known(anchor)):
+		reason = "参考系状态缺失，请重新选择"
+		return
+	if feed.lagrange.points.has(anchor) and not feed.display_relative(anchor,feed.lagrange.points[anchor].a).is_finite():
+		reason = "缺少拉格朗日点的轨道平面"
 		return
 	if rotating:
 		if not feed.slots.has(primary):
@@ -127,24 +134,33 @@ static func project(t: float, side: String, source: Dictionary, frame: Dictionar
 
 func projection(model, id: String, branch: String) -> Dictionary:
 	var f = model.feed
-	var tracks: Dictionary = f.tracks
+	var tracks: Dictionary = model.review.tracks_for(f,"base",anchor)
 	var source := {}
 	if branch in ["draft","ideal"]:
 		# Draft tracks are in metres. Use the original P and C as common
 		# references, never the draft's version of the controlled P.
-		var preview: Dictionary = model.review.tracks_for(f,branch)
-		if not preview.has(id) or not tracks.has(anchor):
+		var preview: Dictionary = model.review.tracks_for(f,branch,anchor)
+		if not rotating and anchor!=id:
+			var fixed := Sampling._basis(preview,id,anchor,1.,f.inertial_shift)
+			if fixed.is_empty():
+				return {}
+			var sources: Array = fixed.get("supports",[fixed.track,fixed.origin])
+			return {"track":fixed.track,"origin":fixed.origin,"supports":sources,"sample_at":project.bind(fixed,{})}
+		if not preview.has(id) or (anchor!="" and not tracks.has(anchor)):
 			return {}
 		var moving: Dictionary = preview[id]
 		if not Sampling.same_generation(moving,preview.get(anchor,{})):
 			return {}
-		source = {"track":moving,"origin":tracks[anchor],"scale":1.,"origin_scale":f.scale,"frame":PackedFloat64Array()}
+		source = {"track":moving,"origin":tracks.get(anchor,{}),"scale":1.,"origin_scale":f.scale if anchor!="" else 1.,
+			"frame":f.inertial_shift if anchor=="" else PackedFloat64Array()}
 	else:
-		source = Sampling._basis(tracks,id,anchor,f.scale,PackedFloat64Array())
+		source = Sampling._basis(tracks,id,anchor,f.scale,f.inertial_shift)
 	if source.is_empty():
 		return {}
 	var frame := {}
-	var supports := [source.track,source.origin]
+	var supports: Array = source.get("supports",[source.track,source.origin])
+	if source.origin.has("lagrange"):
+		supports = [source.track,source.origin.first,source.origin.second]
 	if rotating:
 		frame = Sampling._basis(tracks,anchor,primary,f.scale,PackedFloat64Array())
 		if frame.is_empty() or frame.track.stride!=7 or frame.origin.get("stride",7)!=7:

@@ -707,6 +707,7 @@ class LocalFlight:
         await web.TCPSite(self.runner, "127.0.0.1", 0).start()
         catalogue = wire(self.scenes)
         env = {"CDE2_FLIGHT_PORT": str(self.runner.addresses[0][1]), "CDE2_FLIGHT_KEY": self.secret,
+               "CDE2_FLIGHT_MENU_FILE": str(Path(self.data_root) / "ui" / "menu.json") if self.data_root else "",
                "CDE2_FLIGHT_LEVEL_ERRORS": "\n".join(self.level_errors)[:8192].replace("\0", ""),
                "CDE2_FLIGHT_SCENES": "", "CDE2_FLIGHT_CATALOG_FILE": ""}
         if len(catalogue.encode()) < 96*1024:

@@ -191,21 +191,28 @@ func check_layers() -> void:
 		check(f.near.render_rect.is_equal_approx(area),"map did not cover the correct area")
 		check(f.near.screen_point(-f.camera.z).is_equal_approx(origin),"panel mode shifted the chart")
 		check(f.near.project(-f.camera.z*f.near.DIST).distance_to(origin)<1.,"camera and marker disagree under panels")
-	check(m.plot.anchor==m.partner and m.plot.primary=="earth","wrong automatic comparison frame")
+	check(m.plot.anchor==m.reference and not m.plot.rotating and m.plot.primary=="earth","layer changed ordinary reference")
+	win.action("reference","SC-99")
+	check(p.token==draft[0] and p.nodes==draft[1] and m.plot.anchor=="SC-99","display reference discarded plan")
+	win.action("reference",start[-1])
+	await process_frame
+	await process_frame
 	var closest: Dictionary = f.near.geometry.profile.closest.duplicate()
 	check(closest.get("branch")=="draft","no simultaneous approach on the active preview")
 	var estimate = f.near.geometry.estimate
 	check(f.near.geometry.envelope and estimate.corrected and estimate.burn_s>0.,"missing finite burn estimate "+estimate.caption)
 	if f.near.geometry.envelope:
-		win.engagement.burn_mid.pressed.emit()
-		check(absf(estimate.elapsed-estimate.burn_s*.5)<1.e-6 and estimate.radius>0. and is_finite(estimate.preview_offset),"no midburn comparison")
+		win.engagement.jump_reach(30.)
+		check(estimate.elapsed==30. and estimate.radius>0. and m.review.branch=="base","potential must use original baseline")
 		var duration: float = estimate.duration
 		var radius: float = estimate.radius
+		var accel: float = estimate.accel
+		var dv: float = estimate.remaining_dv
+		p.hide()
 		f.span = 120.
 		f.refresh()
-		check(estimate.radius==radius and duration==estimate.duration,"zoom changed burn timing")
-		win.engagement.cutoff.pressed.emit()
-		check(absf(estimate.elapsed-estimate.burn_s)<1.e-6 and m.review.branch=="draft","wrong fitted cutoff time")
+		check(estimate.radius==radius and estimate.duration==duration and estimate.accel==accel and estimate.remaining_dv==dv,"zoom or closing planner changed capability")
+		p.show()
 		f.span = start[2]
 		win.timeline.current()
 	if not closest.is_empty():
@@ -226,7 +233,7 @@ func check_layers() -> void:
 	win.engagement.switches.drops.pressed.emit()
 	check(not m.plot.drops and f.near.geometry.drop_count==0 and m.plot.grid,"drop switch changed the plane")
 	win.engagement.switches.drops.pressed.emit()
-	check(m.plot.plane_offset==100. and m.plot.anchor==m.partner,"plane offset changed the reference object")
+	check(m.plot.plane_offset==100. and m.plot.anchor==m.reference,"plane offset changed the reference object")
 	var shifted: Dictionary = f.near.geometry.profile.closest
 	check(shifted.get("time")==closest.get("time") and shifted.get("distance")==closest.get("distance"),
 			"moving only the plane changed closest approach")
@@ -238,6 +245,7 @@ func check_layers() -> void:
 	win.engagement.toggle_geometry("crossings")
 	win.engagement.set_plane(0.)
 	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"enabling layers moved the observer")
+	win.engagement.toggle_axes()
 	win.engagement.orient(0)
 	f.instant = true
 	f.span = f.goal
@@ -248,7 +256,7 @@ func check_layers() -> void:
 	win.engagement.orient(2)
 	check(f.span==size_before and f.camera.z.is_equal_approx(m.plot.axes.x),"RTN side projection changed scale")
 	win.engagement.toggle_axes()
-	check(not m.plot.rotating and m.plot.anchor==m.partner,"fixed axes lost origin")
+	check(not m.plot.rotating and m.plot.anchor==m.reference,"fixed axes lost origin")
 	win.engagement.toggle_axes()
 	win.timeline.pin(90.,"left","draft")
 	check(m.review.time()==90. and not m.review.sample_scene(m,"draft",90.).is_empty(),"draft time not shared")
@@ -289,6 +297,7 @@ func check_layers() -> void:
 	check(not m.review.event_frame.is_empty() and win.feed.sequence==commands,"sky edited an event replay")
 	win.timeline.current()
 	m.event_log.clear()
+	win.engagement.restore_view()
 	win.clear_layers()
 	check(start==[f.focus,f.camera,f.span,f.goal,f.pan,m.pilot,m.partner,m.reference],"restore after comparison changed roles or camera")
 	check(p.visible and draft==[p.token,p.nodes,m.review.nodes] and not p.token.is_empty(),"lost current preview")
@@ -382,6 +391,99 @@ func check_sky() -> bool:
 	return await until(func(): return m.pending_point=="","body direction ack")
 
 
+func check_view_and_hover() -> void:
+	var m = win.model
+	var field = win.field
+	var f = m.feed
+	var original := [field.focus,field.camera,field.pan,field.span,field.goal]
+	var seq: int = f.sequence
+	win.set_layer("engage",true)
+	check(m.plot.valid and not m.plot.rotating and m.plot.anchor==m.reference and m.reference=="earth","empty engagement hijacked reference")
+	check(m.analysis_ship()=="" and not field.near.geometry.envelope and win.engagement.views[0].disabled==false,"empty view required a ship")
+	win.action("select","SC-37")
+	await process_frame
+	await process_frame
+	var estimate = field.near.geometry.estimate
+	check(m.pilot=="" and m.partner=="" and field.near.geometry.envelope and estimate.ship_id=="SC-37","single ship needs no pilot, pair or plan: "+estimate.caption)
+	check(estimate.accel>0. and estimate.remaining_dv>0. and estimate.radius>0. and estimate.elapsed==120.,"missing hardware limits")
+	var before: float = estimate.radius
+	win.engagement.set_horizon(60.)
+	check(estimate.radius>0. and estimate.radius<before*.3,"acceleration ignored elapsed time")
+	win.engagement.set_horizon(120.)
+	var at := Vector2.INF
+	for part in field.near.pick_paths:
+		if part.id!="SC-37":
+			continue
+		for pos in part.display:
+			var p: Vector2 = field.near.track_anchor(pos)
+			if field.get_rect_local().grow(-30.).has_point(p) and field.objects_at(p).is_empty():
+				at = p
+				break
+	if at.is_finite():
+		map_motion(at,false)
+		check(not is_finite(m.review.hover),"ordinary hover entered preview")
+		mouse(at,true)
+		check(field.grabbed!="time","ordinary click intercepted by a path")
+		field.cancel_pointer()
+		map_motion(at,false)
+		field.preview_modifier(true)
+		check(is_finite(m.review.hover),"stationary Shift missed a path")
+		var up := InputEventKey.new()
+		up.keycode = KEY_SHIFT
+		win._input(up)
+		check(not is_finite(m.review.time()),"Shift release retained temporary preview")
+		var motion := InputEventMouseMotion.new()
+		motion.position = at
+		motion.shift_pressed = true
+		field._gui_input(motion)
+		check(is_finite(m.review.hover),"Shift hover did not sample the path")
+		for down in [true,false]:
+			var click := InputEventMouseButton.new()
+			click.position = at
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = down
+			click.shift_pressed = true
+			field._gui_input(click)
+		var pinned: float = m.review.pinned
+		win._input(up)
+		check(is_finite(pinned) and m.review.time()==pinned,"Shift release lost a pinned preview")
+		win.timeline.pin(30.,"right","base")
+		field._gui_input(motion)
+		win._input(up)
+		check(m.review.pinned==30. and m.review.time()==30. and m.review.side=="right","hover failed to restore the previous pin")
+		win.timeline.current()
+	else:
+		check(false,"missing visible forecast for modifier test")
+	win.action("reference","")
+	check(m.plot.active() and m.plot.valid and m.plot.anchor=="" and field.near.pick_paths.size()>0,"inertial reference lost the map")
+	win.action("reference","L1/earth/moon")
+	check(m.plot.valid and m.plot.anchor==m.reference and field.near.pick_paths.size()>0,"virtual reference lost the map")
+	win.action("reference","SC-37")
+	check(m.plot.valid and field.near.geometry.envelope and estimate.center.is_equal_approx(field.near.plot_origin),"self-reference lost potential "+estimate.caption)
+	win.action("reference","SC-64")
+	check(m.plot.anchor=="SC-64" and not m.plot.rotating and m.selected=="SC-37","reference setter changed selection or axes")
+	check(original==[field.focus,field.camera,field.pan,field.span,field.goal],"reference changed camera")
+	win.engagement.frame_section()
+	var offset: Vector3 = field.near.focus_offset
+	win.action("reference","earth")
+	check(field.near.focus_offset==offset and field.focus==original[0],"changing reference shifted a framed section")
+	win.action("reference","SC-64")
+	win.engagement.restore_view()
+	win.engagement.orient(2)
+	win.action("focus","SC-58")
+	win.action("select","")
+	var manual := [field.focus,field.camera,field.pan,field.span,field.goal]
+	check(m.analysis_ship()=="SC-58" and estimate.ship_id=="SC-58","focus-only ship missing")
+	win.engagement.frame_section()
+	check(m.analysis_ship()=="SC-58" and estimate.ship_id=="SC-58" and field.near.geometry.envelope,"framing a focused ship switched subjects")
+	field.previous_view()
+	win.set_layer("engage",false)
+	check(m.reference=="SC-64" and manual==[field.focus,field.camera,field.pan,field.span,field.goal],"closing layer restored stale focus")
+	check(seq==f.sequence and m.pilot=="" and m.partner=="","view actions sent commands")
+	win.action("reference","earth")
+	field.home()
+
+
 func check_display_origins() -> void:
 	var m = win.model
 	var feed = win.feed
@@ -442,10 +544,95 @@ func check_display_origins() -> void:
 	f.previous_view()
 
 
+func check_menu() -> void:
+	var menu = win.menu
+	var items: Dictionary = menu.config.items
+	check(items.Brand.text=="轨道实验室" and items.Card.get_index()==0 and not items.Card.material,"personal menu layout")
+	check(menu.scenes.front().id=="practice2" and menu.options.front().text.contains("月球 · 自定义"),"personal scene labels and order")
+	check(menu.lookup("many").id=="many" and not menu.scenes.any(func(s): return s.id=="many"),"menu changed the session catalogue")
+	if not items.has("Jump"):
+		check(false,"missing custom action")
+		return
+	items.Jump.pressed.emit()
+	check(menu.scenes[menu.index].id=="solar" and not win.feed.socket,"selection launched a session")
+	var key := InputEventKey.new()
+	key.keycode = KEY_SPACE
+	key.pressed = true
+	win._input(key)
+	check(menu.index==2 and not win.feed.socket,"custom key was ignored")
+	var old = menu.config
+	for bad in ["{", "[]", '{"schema":"wrong"}', {"nodes":{"Missing":{"type":"script"}}},
+			{"nodes":{"Body":{"parent":"Browser"}}}, {"background":{"orbits":9999}},
+			{"palette":{"sky":"bad"}}, {"keys":{"Enter":"bad_action"}},
+			{"nodes":{"Quit":{"action":"bad"}}}, {"nodes":{"Heading":{"size":-1}}},
+			{"background":{"image":"../outside.png"}}, {"nodes":{"Logo":{"image":"missing.png"}}}]:
+		var raw: String = bad if bad is String else JSON.stringify(bad.merged({"schema":"cde2.flight-menu.v1"}))
+		check(menu.apply_json(raw)!="" and menu.config==old,"bad config replaced menu")
+	items.Customize.pressed.emit()
+	var editor = menu.editor
+	check(editor.visible and not editor.save.disabled,"editor unavailable")
+	editor.expand_document()
+	check(editor.source.text.contains("SceneItem") and editor.source.text.contains("Jump"),"lost controls in export")
+	editor.fields.Brand.text = "任务选择"
+	editor.fields.Brand.text_changed.emit("任务选择")
+	editor.preview()
+	check(not editor.visible and menu.config.items.Brand.text=="任务选择","preview failed "+editor.message.text)
+	menu.reload_menu()
+	check(menu.config.items.Brand.text=="轨道实验室","preview changed the disk file")
+	menu.customize()
+	editor.example()
+	editor.fields.swap.button_pressed = false
+	editor.fields.swap.button_pressed = true
+	editor.store_config()
+	check(not editor.visible and menu.config.items.has("Guide"),"save failed "+editor.message.text)
+	menu.reload_menu()
+	check(menu.config.items.has("Guide") and menu.config.items.Card.get_index()==0,"saved config did not reload")
+	var icon := Image.create(10,10,false,Image.FORMAT_RGBA8)
+	icon.fill(Color.CYAN)
+	check(icon.save_png(menu.custom_path.get_base_dir().path_join("徽标 01.png"))==OK,"personal image setup")
+	var custom := {"schema":"cde2.flight-menu.v1","background":{"image":"徽标 01.png"},
+		"nodes":{"Logo":{"image":"徽标 01.png"},"Live":{"parent":"Footer"},"Heading":{"visible":false},
+			"Floating":{"parent":"Canvas","type":"button","action":"help","text":"帮助","rect":[.7,.8,.95,.9]},
+			"Canvas":{"type":"canvas","parent":"Layout"}}}
+	check(menu.apply_json(JSON.stringify(custom)).is_empty() and menu.art.backdrop_image!=null,"personal artwork")
+	check(menu.config.items.Floating.get_anchor(SIDE_RIGHT)>.94,"free layout anchors lost")
+	check(not menu.config.items.Heading.visible and menu.config.items.Live.get_parent()==menu.config.items.Footer,"layout overrides")
+	var disk := FileAccess.open(menu.custom_path,FileAccess.WRITE)
+	disk.store_string("{")
+	disk.close()
+	menu.reload_menu()
+	check(menu.art.backdrop_image!=null and menu.result.text.contains("未应用"),"broken reload replaced valid config")
+	menu.customize()
+	editor.load_text(menu.builtin())
+	editor.store_config()
+	menu.reload_menu()
+	menu.customize()
+	editor.fields.Heading.text = "重开测试"
+	editor.fields.Heading.text_changed.emit("重开测试")
+	disk = FileAccess.open(menu.custom_path,FileAccess.WRITE)
+	disk.store_string(menu.builtin()+"\n")
+	disk.close()
+	editor.store_config()
+	check(editor.visible and editor.message.text.contains("变动"),"external menu changes overwritten")
+	editor.hide()
+	key.keycode = KEY_F5
+	win._input(key)
+	await process_frame
+	await process_frame
+	check(menu.scenes.size()==menu.catalog.size() and menu.config.items.Browser.get_index()==0,"default menu restore")
+	check(menu.config.bindings.get(KEY_KP_ENTER)=="start" and menu.config.bindings.get(KEY_DOWN)=="next","lost default controls")
+	menu.choose(0)
+	check(menu.start.visible and not menu.trial.visible,"wrong actions on standard scenario")
+	menu.activate("launch:practice2")
+	check(not menu.visible and not win.model.live and not win.feed.socket,"tutorial shortcut misrouted")
+	win.return_menu()
+
+
 func test():
 	win = load("res://flight/main.tscn").instantiate()
 	root.add_child(win)
 	await process_frame
+	await check_menu()
 	var m = win.model
 	var f = m.feed
 	var seen := {}
@@ -486,6 +673,7 @@ func test():
 	if not await until(func(): return f.tracks.size()==110,"integrated tracks"):
 		return
 	await check_display_origins()
+	await check_view_and_hover()
 	win.action("track","moon")
 	check(win.field.focus=="earth" and win.field.goal>9e8 and m.reference=="earth","lunar orbit framing")
 	win.action("track","moon")

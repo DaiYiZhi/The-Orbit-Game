@@ -19,7 +19,7 @@ var _now := -INF
 
 
 func sync(m) -> void:
-	var key := [m.review.get_instance_id(),m.review.path_revision,m.pilot,m.partner,m.plot.anchor,m.plot.rotating,m.plot.plane_offset]
+	var key := [m.review.get_instance_id(),m.review.path_revision,m.analysis_ship(),m.partner,m.plot.anchor,m.plot.rotating,m.plot.plane_offset]
 	if key!=_key:
 		rebuild(m)
 		_key = key
@@ -32,15 +32,18 @@ func rebuild(m) -> void:
 	_ranges.clear()
 	has_track = false
 	branch = "draft" if m.review.draft.has(m.pilot) else "base"
-	subject = m.pilot
-	reference = m.partner if m.partner!="" and m.partner!=subject else m.plot.anchor
+	subject = m.analysis_ship()
+	# A planet used as the display origin is not an implicit opponent.
+	reference = m.partner if m.partner!="" and m.partner!=subject else ""
+	if reference=="" and m.is_ship(m.plot.anchor):
+		reference = m.plot.anchor
 	if subject=="" or (subject==m.plot.anchor and branch=="base"):
 		subject = m.partner
 		reference = m.plot.anchor
 	if subject=="" or (subject==reference and branch=="base"):
 		return
-	var tracks: Dictionary = m.review.tracks_for(m.feed,branch)
-	var pair := Sampling._basis(tracks,subject,reference,1. if branch=="draft" else m.feed.scale,PackedFloat64Array())
+	var tracks: Dictionary = m.review.tracks_for(m.feed,branch,reference)
+	var pair := Sampling._basis(tracks,subject,reference,1. if branch=="draft" else m.feed.scale,PackedFloat64Array()) if reference!="" else {}
 	var strips := []
 	var next := 0
 	for path in m.review.groups:
@@ -55,7 +58,7 @@ func rebuild(m) -> void:
 		if strips.is_empty():
 			var projection := pair.duplicate()
 			projection.supports = path.supports.duplicate()
-			projection.supports.append_array([pair.track,pair.origin])
+			projection.supports.append_array(pair.get("supports",[pair.track,pair.origin]))
 			strips = Sampling.segments({},subject,reference,1.,path.times[0],PackedFloat64Array(),projection)
 		while next<strips.size() and strips[next].times[0]<path.times[-1]:
 			var strip: Dictionary = strips[next]
