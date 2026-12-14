@@ -62,6 +62,76 @@ func map_click(p: Vector2, alt := false, shift := false) -> void:
 	mouse(p,false,alt,shift)
 
 
+func check_personal_model():
+	var path := OS.get_environment("TEST_TRIAL_SHIP")
+	var m = win.model
+	var art = m.appearance
+	var menu = win.menu
+	var i: int = menu.ship_choices.find("personal:ferry")
+	check(i>=0,"personal ship discovery")
+	if i<0:
+		return false
+	menu.ship_picker.select(i+1)
+	menu.ship_picker.item_selected.emit(i+1)
+	win.enter("ferry")
+	if not await until(func(): return m.feed.ready and m.hull_models["SC-01"].mesh is ArrayMesh and m.hull_models["SC-02"].mesh is ArrayMesh,"personal model loading"):
+		return false
+	var pilot := "SC-01"
+	var first = m.hull_models[pilot].mesh
+	var twin = m.hull_models["SC-02"].mesh
+	var template: Dictionary = m.feed.frame.pilot_performance.duplicate(true)
+	check(template.ship_type=="personal:ferry" and first!=twin,"trial selected incorrect ship")
+	var config := path.path_join("ship.json")
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(config))
+	var file := FileAccess.open(path.path_join("model.glb"),FileAccess.WRITE)
+	file.store_buffer("glTF".to_ascii_buffer())
+	file.close()
+	if not await until(func(): return art.errors.has("ship/personal:ferry"),"incomplete GLB accepted"):
+		return false
+	check(m.hull_models[pilot].mesh==first and win.field.miniature.aft_mesh.mesh==first,"lost last good mesh")
+	check(art.warning.is_empty(),"transient save should not raise a warning")
+	if not await until(func(): return not art.warning.is_empty(),"no persistent model error"):
+		return false
+	file = FileAccess.open(path.path_join("model.glb"),FileAccess.WRITE)
+	file.store_buffer(FileAccess.get_file_as_bytes(path.path_join("替换 模型.glb")))
+	file.close()
+	if not await until(func(): return m.hull_models[pilot].mesh==twin and win.field.miniature.aft_mesh.mesh==twin,"same-path GLB swap or deduplication"):
+		return false
+	check(art.warning.is_empty(),"stale model warning after recovery")
+	doc.visual = {"model_path":"替换 模型.glb","scale":0.8,"offset_m":[1,0,0],"rotation_xyzw":[0,1,0,0]}
+	doc.systems.drive.thrust_n = 10
+	file = FileAccess.open(config,FileAccess.WRITE)
+	file.store_string(JSON.stringify(doc))
+	file.close()
+	if not await until(func(): return m.hull_models[pilot].offset.x==1.,"visual section reload"):
+		return false
+	var near = win.field.near
+	check(m.hull_models[pilot].basis.z.is_equal_approx(Vector3.FORWARD*.8),"visual rotation/scale")
+	check(near.typed_count>0 and near.typed_pool[0].mesh==twin and win.field.miniature.aft_mesh.position.length()>0.,"paused view refresh")
+	check(m.feed.info.ship_types["personal:ferry"].thrust_n==120000 and m.feed.frame.pilot_performance==template,"hot reload changed hardware")
+	check(art.current.has("body/phobos") and art.current["body/phobos"].surface is TriangleMesh,"body triangle mesh")
+	var rock = art.current["body/phobos"]
+	# This Rail has no Phobos. Exercise a mesh and restore the sphere with
+	# the very same body ID, including picks outside the mesh silhouette.
+	var old = art.current["body/moon"]
+	var radius: float = m.radius("moon")
+	art.current["body/moon"] = rock
+	near.present(m,Basis.IDENTITY,3.4*radius,Vector2.ZERO,"moon",1.)
+	check(near.shapes.moon.mesh==rock.mesh and near.surface_at(near.size*.5)=="moon","irregular mesh not picked")
+	check(near.surface_at(near.size*.5+Vector2.UP*near.size.y*.32)!="moon","mesh proxy blocked clear sky")
+	art.current["body/moon"] = old
+	near.present(m,Basis.IDENTITY,3.4*radius,Vector2.ZERO,"moon",1.)
+	check(near.shapes.moon.mesh is SphereMesh and near.shapes.moon.material_override.get_shader_parameter("albedo_map")==old.albedo,"globe not restored")
+	near.present(m,Basis.IDENTITY,radius,Vector2.ZERO,"moon",1.)
+	check(near.shapes.moon.mesh is QuadMesh and near.shapes.moon.material_override.get_shader_parameter("mapped"),"near globe lost texture")
+	check(art.rescan(),"appearance refresh unavailable")
+	win.return_menu()
+	menu.ship_picker.select(0)
+	menu.ship_picker.item_selected.emit(0)
+	await process_frame
+	return true
+
+
 func check_surfaces(m):
 	var chart = win.field.near
 	var radius: float = m.radius("earth")
@@ -809,7 +879,9 @@ func test():
 	await process_frame
 	var perf = win.performance_box
 	check(perf.visible and perf.rows.turn.text=="6.14 s" and perf.rows.tanks.text.contains("主舱"),"single tank readout")
-	check(m.hull_models.size()==2 and m.hull_models["SC-01"].mesh is BoxMesh,"installed ship mesh")
+	if not await until(func(): return m.hull_models.size()==2 and m.hull_models["SC-01"].mesh is ArrayMesh and m.hull_models["SC-02"].mesh is ArrayMesh,"installed ship GLBs"):
+		return
+	check(m.hull_models["SC-01"].mesh.get_surface_count()>=2,"missing GLB materials")
 	check(win.field.miniature.aft_mesh and win.field.miniature.aft_mesh.mesh==m.hull_models["SC-01"].mesh,"tail view mesh")
 	var near = win.field.near
 	near.place_model("SC-01",Vector3.ZERO)
@@ -823,6 +895,8 @@ func test():
 	check(delta_frame.centers["SC-02"][2]==2. and f.frame.attitudes["SC-02"].com_body_m[2]==1.,"sparse COM sample changed history")
 	win.return_menu()
 	await process_frame
+	if not await check_personal_model():
+		return
 	if not await check_fleet_models():
 		return
 	for i in 10:

@@ -17,6 +17,7 @@ from the_orbit_game.maneuvers.future import ManeuverFuture
 from the_orbit_game.maneuvers.storage import PlanStore
 from the_orbit_game.runtime.state_frame import encode
 from .flight_benchmark import RendezvousRun, preview_command
+from .flight_assets import FlightAssets
 from .flight_fleet_burn import FleetBurnPreview, FleetBurnRun
 from .flight_commands import FlightCommands
 from .flight_feedback import COMMAND as FEEDBACK_COMMAND, FlightFeedback
@@ -746,6 +747,7 @@ class LocalFlight:
         self.secret = secrets.token_urlsafe(32)
         self.level_errors = []
         self.data_root = data_root
+        self.assets = FlightAssets(data_root)
         self.scenes = scene_index(data_root=data_root, on_error=self.level_errors.append)
         self.lock = asyncio.Lock()
         self.sockets = set()
@@ -769,12 +771,14 @@ class LocalFlight:
             path = self.directory / "flight-catalog.json"
             path.write_text(catalogue, encoding="utf-8")
             env["THE_ORBIT_GAME_FLIGHT_CATALOG_FILE"] = str(path)
+        env["THE_ORBIT_GAME_FLIGHT_ASSETS"] = self.assets.start()
         return env
 
     async def close(self):
         for ws in tuple(self.sockets):
             await ws.close()
         await self.runner.cleanup()
+        await self.assets.close()
 
     async def connect(self, request):
         ws = web.WebSocketResponse(max_msg_size=256*1024, heartbeat=12)
@@ -789,7 +793,15 @@ class LocalFlight:
                 scene = auth["scene"]
                 if not any(s["id"] == scene and s["source"] == "rail" for s in self.scenes):
                     raise ValueError("场景不可用")
-                world = FlightWorld(scene, scenes=self.scenes)
+                scenes = self.scenes
+                if "trial_ship" in auth:
+                    # Only the two-ship trial has a replaceable, port-free pilot.
+                    kind = auth["trial_ship"]
+                    if scene != "ferry" or not isinstance(kind, str) or not kind.startswith("personal:"):
+                        raise ValueError("个人试飞船型无效")
+                    trial = next(s for s in scenes if s["id"] == scene)
+                    scenes = [dict(trial, ship_type=kind)]
+                world = FlightWorld(scene, scenes=scenes, data_root=self.data_root)
                 try:
                     if self.data_root is not None:
                         world.service.store = PlanStore(self.data_root)
@@ -798,8 +810,10 @@ class LocalFlight:
                     world.close()
                     raise
                 try:
+                    self.assets.active = frozenset(b["ship_type"] for b in world.bodies.values() if b["ship"])
                     await session.run(ws)
                 finally:
+                    self.assets.active = frozenset()
                     await session.close()
         except (ConnectionError, asyncio.CancelledError):
             pass

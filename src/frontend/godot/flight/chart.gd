@@ -63,6 +63,8 @@ class Surface:
 	var angular_radius: float
 	var tangent_cos2: float
 	var numerator: float
+	var triangles: TriangleMesh
+	var inverse: Transform3D
 
 	func _init(center: Vector3, distance: float, radius: float):
 		axis = center.normalized()
@@ -80,6 +82,14 @@ class Surface:
 			disc = angular_radius*angular_radius-ray.cross(axis).length_squared()
 		if disc<0.:
 			return INF
+		if triangles:
+			# The sphere only rejects misses. Convert the triangle hit back to
+			# distance along the original unit ray, before depth compression.
+			var direction := inverse.basis*ray
+			var result := triangles.intersect_ray(inverse.origin,direction.normalized())
+			if result.is_empty():
+				return INF
+			return inverse.origin.distance_to(result.position)/direction.length()
 		return numerator/(cosine+sqrt(disc))
 
 
@@ -284,6 +294,7 @@ func make_sphere(key: String) -> MeshInstance3D:
 	sphere.mesh = globe
 	var mat := ShaderMaterial.new()
 	mat.shader = Globe
+	mat.render_priority = Material.RENDER_PRIORITY_MIN
 	mat.set_shader_parameter("far_layer",FAR_LAYER)
 	mat.set_shader_parameter("max_depth",camera.far*.99)
 	sphere.material_override = mat
@@ -305,8 +316,10 @@ func clear_surfaces() -> void:
 	# eye inside a world. Back up along the optical axis until the whole
 	# near plane clears the surface. Every layer uses this corrected eye.
 	var margin := camera.near*maxf(2.,size.length()/pixels)
-	for item in worlds.values():
-		var r: float = item.r*unit_scale
+	for key in worlds:
+		var item: Dictionary = worlds[key]
+		item.art = model.appearance.current.get("body/"+key,{})
+		var r: float = item.r*unit_scale*item.art.get("bound",1.)
 		if r<=0.:
 			continue
 		var d := eye_distance(item)
@@ -319,9 +332,39 @@ func clear_surfaces() -> void:
 		eye += view.z*(shift*1.000001)
 
 
+func irregular_body(node: MeshInstance3D, art: Dictionary, surface: Surface,
+		p: Vector3, radius: float, distance: float, light: Vector3) -> void:
+	var local: Transform3D = art.local.scaled(Vector3.ONE*radius)
+	local.origin += p
+	surface.triangles = art.surface
+	surface.inverse = local.affine_inverse()
+	var ratio := minf(1.,FAR_LAYER/distance)
+	node.transform = local.scaled(Vector3.ONE*ratio)
+	if node.mesh!=art.mesh:
+		node.material_override = null
+		node.mesh = art.mesh
+		for i in node.mesh.get_surface_count():
+			var mat := ShaderMaterial.new()
+			mat.shader = Globe
+			mat.render_priority = Material.RENDER_PRIORITY_MIN
+			mat.set_shader_parameter("far_layer",FAR_LAYER)
+			mat.set_shader_parameter("max_depth",camera.far*.99)
+			mat.set_shader_parameter("irregular",true)
+			var src = node.mesh.surface_get_material(i)
+			if src is BaseMaterial3D:
+				mat.set_shader_parameter("tint",src.albedo_color)
+				mat.set_shader_parameter("mapped",src.albedo_texture!=null)
+				mat.set_shader_parameter("albedo_map",src.albedo_texture)
+			node.set_surface_override_material(i,mat)
+	for i in node.mesh.get_surface_count():
+		var mat: ShaderMaterial = node.get_surface_override_material(i)
+		mat.set_shader_parameter("inv_ratio",1./ratio)
+		mat.set_shader_parameter("sunlight",light)
+
+
 func place_spheres() -> void:
 	for key in shapes.keys():
-		if not worlds.has(key):
+		if not worlds.has(key) or worlds[key].art.has("mesh")!=(shapes[key].material_override==null):
 			shapes[key].queue_free()
 			shapes.erase(key)
 		else:
@@ -330,7 +373,8 @@ func place_spheres() -> void:
 	for key in worlds:
 		var item: Dictionary = worlds[key]
 		var p := camera_position(item.p)
-		var r: float = item.r*unit_scale
+		var art: Dictionary = item.art
+		var r: float = item.r*unit_scale*art.get("bound",1.)
 		var d := eye_distance(item)
 		if r<=0 or p.dot(view.z)>=r or pixels*r/d<.8:
 			continue
@@ -338,7 +382,16 @@ func place_spheres() -> void:
 		spheres[key] = surface
 		var sphere: MeshInstance3D = shapes[key] if shapes.has(key) else make_sphere(key)
 		sphere.visible = true
+		var light := Vector3.ZERO
+		if not art.is_empty() and worlds.has("sun"):
+			light = (worlds.sun.p-item.p).normalized()
+		if art.has("mesh"):
+			irregular_body(sphere,art,surface,p,item.r*unit_scale,d,light)
+			continue
 		var mat: ShaderMaterial = sphere.material_override
+		mat.set_shader_parameter("mapped",art.has("albedo"))
+		mat.set_shader_parameter("albedo_map",art.get("albedo"))
+		mat.set_shader_parameter("sunlight",light)
 		var close := surface.angular_radius>.35
 		mat.set_shader_parameter("analytic",close)
 		if close:
@@ -582,6 +635,8 @@ func place_ships() -> void:
 		pool[i].visible = false
 	used = 0
 	if not model.live:
+		fit_legacy(own,{})
+		fit_legacy(target,{})
 		vessel(own,"@own",model.practice_names[0],self_point,model.body(),ARM)
 		vessel(target,"@target",model.practice_names[1],other_point,model.port_frame*Basis(Vector3.UP,PI),ARM)
 		return
@@ -673,6 +728,7 @@ func place_ships() -> void:
 			node = pool[used]
 			used += 1
 		node.visible = true
+		fit_legacy(node,model.hull_for(key))
 		place(node,model.basis_for(key),at,r*unit_scale*ratio)
 
 

@@ -54,6 +54,7 @@ var controllable := {}
 var titles := {}
 var hull_radii := {}
 var hull_models := {}
+var appearance = preload("res://flight/appearance.gd").new()
 
 # Small coordinates below are always in the target port frame.
 var practice_tracking := {}
@@ -233,7 +234,7 @@ func on_catalog() -> void:
 	for kind in catalogue:
 		var spec: Dictionary = catalogue[kind]
 		if spec.get("schema") in ["the_orbit_game.ship-type.v2","cde2.ship-type.v2"]:
-			types[kind] = ship_mesh(spec)
+			types[kind] = ship_mesh(spec,kind)
 	for key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[]):
 		controllable[key] = true
 	for key in feed.order:
@@ -272,12 +273,38 @@ func on_catalog() -> void:
 	changed.emit()
 
 
-func ship_mesh(spec: Dictionary) -> Dictionary:
+func refresh_hulls() -> void:
+	if not local():
+		return
+	var by_type := {}
+	for key in hull_models:
+		var kind: String = feed.bodies[key].tags.ship_type
+		if not by_type.has(kind):
+			by_type[kind] = ship_mesh(feed.info.ship_types[kind],kind)
+		# A fresh value invalidates the paused aft view's last_hull snapshot.
+		hull_models[key] = by_type[kind]
+
+
+func hull_for(key: String) -> Dictionary:
+	if hull_models.has(key):
+		return hull_models[key]
+	if local() and feed.bodies.has(key):
+		var kind: String = feed.bodies[key].get("tags",{}).get("ship_type","")
+		var art: Dictionary = appearance.current.get("ship/"+kind,{})
+		if art.has("mesh") and hull_radii.get(key,0.)>0.:
+			return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":ARM/hull_radii[key]}
+	return {}
+
+
+func ship_mesh(spec: Dictionary, kind := "") -> Dictionary:
 	# Only the local installed catalogue may select a mesh. Share the loaded
 	# resource and the body-space transform across every instance of a type.
 	var d: Dictionary = spec.dimensions_m
 	var aft_scale := minf(5.8/float(d.height),8.5/float(d.width))
 	aft_scale = minf(aft_scale,44./float(d.length))
+	var art: Dictionary = appearance.current.get("ship/"+kind,{})
+	if art.has("mesh"):
+		return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":aft_scale}
 	var visual = spec.get("visual")
 	if visual is Dictionary:
 		var path: String = visual.model_path
@@ -289,7 +316,8 @@ func ship_mesh(spec: Dictionary) -> Dictionary:
 				var v: Array = visual.get("offset_m",[0.,0.,0.])
 				return {"mesh":mesh,"basis":rotation.scaled(Vector3.ONE*visual.get("scale",1.)),
 					"offset":Vector3(v[0],v[1],v[2]),"aft_scale":aft_scale}
-		notice.emit("模型加载失败，按船体尺寸显示 · "+spec.name)
+		if not path.ends_with(".glb"):
+			notice.emit("模型加载失败，按船体尺寸显示 · "+spec.name)
 	var placeholder := BoxMesh.new()
 	placeholder.size = Vector3(d.width,d.height,d.length)
 	return {"mesh":placeholder,"basis":Basis.IDENTITY,"offset":Vector3.ZERO,"aft_scale":aft_scale}

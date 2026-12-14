@@ -10,6 +10,9 @@ var index := 0
 var options := []
 var result: Label
 var trial: Button
+var ship_picker: OptionButton
+var ship_choices := []
+var trial_ship := ""
 var start: Button
 var config
 var art
@@ -135,6 +138,14 @@ func apply_json(raw: String) -> String:
 	config.root.theme = local_theme
 	add_child(config.root)
 	move_child(config.root,0)
+	ship_picker = OptionButton.new()
+	ship_picker.fit_to_longest_item = false
+	ship_picker.custom_minimum_size.x = 192.
+	ship_picker.tooltip_text = "渡舟试飞的 SC-01 · 载入个人船型的完整硬件和外观"
+	ship_picker.item_selected.connect(func(i): trial_ship = "" if i==0 else ship_choices[i-1])
+	start.get_parent().add_child(ship_picker)
+	start.get_parent().move_child(ship_picker,start.get_index())
+	update_ship_choices(ship_choices)
 	for item in config.items.values():
 		init_control(item)
 	var prototype: Button = config.items.SceneItem
@@ -266,9 +277,24 @@ func render(pattern: String, fields: Dictionary) -> String:
 	return text+pattern.substr(last)
 
 
+func update_ship_choices(choices: Array) -> void:
+	if not ship_picker or (ship_choices==choices and ship_picker.item_count>0):
+		return
+	ship_choices = choices
+	ship_picker.clear()
+	ship_picker.add_item("SC-01 · 内置渡舟")
+	for kind in choices:
+		ship_picker.add_item("个人 · "+kind.trim_prefix("personal:"))
+	if not choices.has(trial_ship):
+		trial_ship = ""
+	ship_picker.select(choices.find(trial_ship)+1)
+	ship_picker.visible = not choices.is_empty() and not scenes.is_empty() and index<scenes.size() and scenes[index].id=="ferry"
+
+
 func choose(i: int) -> void:
 	index = wrapi(i,0,scenes.size()) if not scenes.is_empty() else 0
 	var scene: Dictionary = scenes[index] if not scenes.is_empty() else {}
+	ship_picker.visible = not ship_choices.is_empty() and scene.get("id")=="ferry"
 	var fields := scene_words(scene,index)
 	var benchmark := scene.has("benchmark")
 	var fleet: bool = scene.get("benchmark",{}).get("kind")=="fleet_burn"

@@ -32,7 +32,7 @@
 
 | 字段 | 约定 |
 |---|---|
-| `schema`、`id`、`name`、`tags` | `the_orbit_game.ship-type.v2`。安装时文件名为 `<id>.json`。`id` 稳定，`name` 可改，`tags` 可省略。标签用于检索和展示，物理能力由实际设备决定。 |
+| `schema`、`id`、`name`、`tags` | `the_orbit_game.ship-type.v2`。入口为 `<id>/ship.json`，旧版 `<id>.json` 可继续读取。`id` 稳定，`name` 可改，`tags` 可省略。标签用于检索和展示，物理能力由实际设备决定。 |
 | `hull.dimensions_m` | 基准构型的船体外廓全长、全宽、全高。固定原点 O 取外廓包围盒中心，伸出的对接口单独给位置。 |
 | `hull.collision`、`hull.ports` | 显式给出碰撞代理及可选接口。接口键如 `bow` 区分同船位置，`standard` 如 `A1` 表示兼容规格。接触由 Jolt 裁定。 |
 | `visual` | 可选的模型资源路径、统一比例、旋转、偏移。无模型时按实际尺寸画占位外形。 |
@@ -50,7 +50,7 @@
 
 双舱样船把燃料分到 Z = −1 m 和 +5 m 两处。两舱满载时质量相同，合起来的燃料质心仍在 +2 m。
 
-`visual.model_path` 指向随 Godot 项目发布的网格。示例使用已有的 [utility.tres](../../../src/frontend/godot/art/ships/utility.tres)。原网格在 XYZ 方向的尺寸是 1.55、0.75、0.90。统一放大 10 倍，绕 Y 轴正转 90°，原 +X 转到船头 −Z，得到长 15.5、宽 9、高 7.5 米。变换顺序如下。
+实际[渡舟船型](../../../resources/ships/ferry/ship.json)的 `visual.model_path` 使用同目录的 `model.glb`。本文保留的旧格式示例使用 [utility.tres](../../../src/frontend/godot/art/ships/utility.tres)。原网格在 XYZ 方向的尺寸是 1.55、0.75、0.90。统一放大 10 倍，绕 Y 轴正转 90°，原 +X 转到船头 −Z，得到长 15.5、宽 9、高 7.5 米。两者的变换顺序相同。
 
 ```text
 p_body = offset_m + R(rotation_xyzw) · (scale × p_mesh)
@@ -58,7 +58,7 @@ p_body = offset_m + R(rotation_xyzw) · (scale × p_mesh)
 
 省略变换时取零偏移、单位四元数、比例 1。模型只影响显示。替换网格时核对外廓与接口，偏差由美术侧调整。镜头和近景裁剪要覆盖船体与附件，碰撞半径独立配置。示例的 10 m 球是简化包围球，无法精确贴合箱体，不用于精密对接。两艘样船都未声明对接口。
 
-路径限定为已随安装发布的 `res://art/ships/` 下的受信 Mesh 资源。校验规范路径、大小写、资源类型及依赖，拒绝外部地址、上级路径、链接逃逸或可执行脚本。个人关卡只能选已安装的型号。资源校验时报出丢失的模型，展示时如遇加载失败，使用占位外形并提示，保留船型物理数据。
+个人船型用相对路径引用 GLB。安装版可继续使用 `res://art/ships/` 下的受信 Mesh 资源。详见[实时换模与资源限制](../../../resources/ships/README.md)。外观加载失败时保留上次有效网格或占位外形，船型物理数据保持不变。
 
 ## 3　从载荷算质心与转动惯量
 

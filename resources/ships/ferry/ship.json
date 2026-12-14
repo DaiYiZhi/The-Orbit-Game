@@ -1,30 +1,22 @@
 {
   "schema": "the_orbit_game.ship-type.v2",
-  "id": "ferry-twin",
-  "name": "渡舟 · 双舱",
+  "id": "ferry",
+  "name": "渡舟 · 单舱",
   "tags": ["transport"],
   "hull": {
     "dimensions_m": { "length": 15.5, "width": 9, "height": 7.5 },
     "collision": { "kind": "sphere.v1", "center_m": [0, 0, 0], "radius_m": 10 }
   },
-  "visual": {
-    "model_path": "res://art/ships/utility.tres",
-    "scale": 10,
-    "rotation_xyzw": [0, 0.7071067811865476, 0, 0.7071067811865476],
-    "offset_m": [0, 0, 0]
-  },
+  "visual": { "model_path": "model.glb" },
   "mass": {
-    "model": "tanks.v1",
+    "model": "endpoints.v1",
     "dry_mass_kg": 4000,
     "dry_com_m": [0, 0, -1],
     "dry_inertia_kg_m2": [80000, 80000, 40000],
+    "initial_com_m": [0, 0, 1],
     "tanks": {
-      "fore": {
-        "capacity_kg": 4000, "initial_kg": 4000, "center_m": [0, 0, -1],
-        "inertia_per_kg_m2": [2, 2, 1]
-      },
-      "aft": {
-        "capacity_kg": 4000, "initial_kg": 4000, "center_m": [0, 0, 5],
+      "main": {
+        "capacity_kg": 8000, "initial_kg": 8000,
         "inertia_per_kg_m2": [2, 2, 1]
       }
     }
@@ -33,7 +25,7 @@
     "drive": {
       "kind": "main_engine.v1",
       "thrust_n": 120000, "isp_s": 1200,
-      "feed_order": ["fore", "aft"]
+      "feed_order": ["main"]
     },
     "control": {
       "kind": "torque.v1",

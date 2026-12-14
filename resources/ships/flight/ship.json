@@ -1,4 +1,5 @@
 {
+  "visual": { "model_path": "model.glb" },
   "dry_mass_kg": 4000,
   "fuel_mass_kg": 8000,
   "isp_s": 1200,

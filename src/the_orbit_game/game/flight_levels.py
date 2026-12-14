@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 import json
 import logging
 import math
@@ -16,7 +17,7 @@ from the_orbit_game.streams.rail_gravity import source_gravity_constant
 from the_orbit_game.streams.rail_table import read_rail_header
 from .flight_attitude import Attitude, pointing, product, rotation
 from .flight_performance import performance, turn_limits
-from .flight_ship import compile_ship
+from .flight_ship import compile_ship, ship_visual
 
 
 def _filename(name):
@@ -177,14 +178,34 @@ def _validate_hardware(specs):
         raise ValueError("Invalid ship port geometry")
 
 
-def _ship_hardware(name):
-    """Resolve a type only in the installed resources, never relative to a level."""
+def _ship_hardware(name, data_root=None):
+    """Resolve an installed type or explicitly selected personal package."""
     directory = runtime_paths().app_root / "resources" / "ships"
+    personal = isinstance(name, str) and name.startswith("personal:")
+    if personal:
+        name = name.removeprefix("personal:")
+        if data_root is None or not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
+            raise ValueError("Invalid personal ship ID")
+        directory = Path(data_root) / "ships"
     if directory.parent.is_symlink() or directory.is_symlink():
         raise ValueError("Invalid ship resources directory")
-    path = directory / (_filename(name)+".json")
-    if path.is_symlink() or path.exists():
-        specs = _load(path)
+    package = directory / _filename(name)
+    flat = directory / (name+".json")
+    if package.is_symlink():
+        raise ValueError("Invalid ship directory link")
+    if package.exists() or personal:
+        if flat.exists() or flat.is_symlink():
+            raise ValueError(f"Duplicate ship type {name!r}")
+        specs = _load(package / "ship.json")
+        if "visual" in specs and (personal or "schema" not in specs):
+            visual = specs["visual"]
+            if not isinstance(visual, dict) or not str(visual.get("model_path", "")).endswith(".glb"):
+                raise ValueError("Expected relative GLB asset")
+            if "schema" not in specs:
+                # Legacy hardware stays identical to the inline catalogue.
+                ship_visual(specs.pop("visual"))
+    elif flat.is_symlink() or flat.exists():
+        specs = _load(flat)
     elif name == "flight":
         # Older installations bundled the default type inline. A present but
         # malformed stand-alone file must never silently select the old data.
@@ -197,6 +218,8 @@ def _ship_hardware(name):
     try:
         if isinstance(specs, dict) and "schema" in specs:
             hw = compile_ship(name, specs)
+            if hw.get("visual") and hw["visual"]["model_path"].endswith(".glb") and not package.is_dir():
+                raise ValueError("GLB assets require a ship directory")
             for fuel in (0., hw["fuel_mass_kg"]):
                 sample = performance(hw, hw["dry_mass_kg"], fuel)
                 if hw["max_torque_nm"]:
@@ -217,7 +240,7 @@ def _ship_hardware(name):
     return specs
 
 
-def _ship_templates(scene, orbits, templates=None):
+def _ship_templates(scene, orbits, templates=None, data_root=None):
     """Reuse validated templates within one menu read. Recheck at deployment."""
     default = scene.get("ship_type", "flight")
     overrides = scene.get("ship_types", {})
@@ -229,14 +252,14 @@ def _ship_templates(scene, orbits, templates=None):
         if not _text(name):
             raise ValueError("Expected ship type name")
         if name not in templates:
-            templates[name] = _ship_hardware(name)
+            templates[name] = _ship_hardware(name, data_root)
     for row in orbits:
         if row[-1] is not None and "port" not in templates[overrides.get(row[0], default)]:
             raise ValueError(f"Docking ship {row[0]} requires a port")
     return templates
 
 
-def _validate_rail(level, rails, templates):
+def _validate_rail(level, rails, templates, data_root):
     name = _filename(level["rail"])
     if (not name.endswith(".trk") or not re.fullmatch(r"[a-f0-9]{64}", level["sha256"])
             or level["units"] != {"length": "m", "time": "s", "mass": "kg"}
@@ -259,7 +282,7 @@ def _validate_rail(level, rails, templates):
     if "pair" in level and not isinstance(level["pair"], dict):
         raise ValueError("Invalid deployment pair")
     orbits = list(_orbits(level))
-    _ship_templates(level, orbits, templates)
+    _ship_templates(level, orbits, templates, data_root)
     roster = {row[0] for row in orbits}
     for role in ("pilot", "target"):
         ship = level.setdefault(role, "")
@@ -292,7 +315,7 @@ def _validate_rail(level, rails, templates):
         validate_benchmark(level)
 
 
-def _validate_level(level, rails, templates):
+def _validate_level(level, rails, templates, data_root=None):
     if level.get("schema") == "cde2.flight-level.v1":
         level["schema"] = "the_orbit_game.flight-level.v1"
     if (level["schema"] != "the_orbit_game.flight-level.v1" or level["id"] in {".", "..", "live"}
@@ -304,7 +327,26 @@ def _validate_level(level, rails, templates):
         raise ValueError("Invalid flight scene")
     level["fleet"] = level["count"] > 128 or "benchmark" in level
     if level["source"] == "rail":
-        _validate_rail(level, rails, templates)
+        if data_root is not None:
+            # Bare IDs in personal levels may name an additional package. A
+            # matching built-in always wins unless personal: was explicit.
+            @lru_cache(maxsize=256)
+            def qualify(kind):
+                if not isinstance(kind, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", kind):
+                    return kind
+                installed = runtime_paths().app_root / "resources/ships"
+                if (kind == "flight" or (installed/kind).exists() or (installed/(kind+".json")).exists()
+                        or not (Path(data_root)/"ships"/kind).is_dir()):
+                    return kind
+                return "personal:"+kind
+
+            if "ship_type" in level:
+                if not _text(level["ship_type"]):
+                    raise ValueError("Invalid ship type")
+                level["ship_type"] = qualify(level["ship_type"])
+            if isinstance(level.get("ship_types"), dict):
+                level["ship_types"] = {k: qualify(v) if _text(v) else v for k, v in level["ship_types"].items()}
+        _validate_rail(level, rails, templates, data_root)
     elif level["source"] == "tutorial" and "benchmark" not in level and "regions" not in level:
         from .flight_practice import validate_practice
         validate_practice(level)
@@ -379,7 +421,7 @@ def _catalog(directory, *, builtin=None, on_error=None):
                             base.pop(optional, None)
                 resolved[key] = base
             level = deepcopy(resolved[name])
-            _validate_level(level, rails, templates)
+            _validate_level(level, rails, templates, directory.parent if builtin is not None else None)
             if level["id"] in ids:
                 raise ValueError(f"Duplicate flight scene ID {level['id']!r}")
             ids.add(level["id"])
@@ -405,7 +447,7 @@ def scene_index(*, data_root=None, on_error=None):
     return scenes
 
 
-def deploy(scene, table):
+def deploy(scene, table, *, data_root=None, templates=None):
     """Return display records, IAS15 rows (relative_to marks a pair) and attitudes."""
     meta = table.header
     if (not table.hermite or table.start != 0 or table.descriptor.to_dict()["sha256"] != scene["sha256"]
@@ -433,7 +475,7 @@ def deploy(scene, table):
                            extent=0 if duplicate else radius, barycenter=body["barycenter"])
     pair = scene.get("pair")
     orbits = list(_orbits(scene))
-    templates = _ship_templates(scene, orbits)
+    templates = _ship_templates(scene, orbits, templates, data_root)
     default = scene.get("ship_type", "flight")
     overrides = scene.get("ship_types", {})
     origin = scene["primary"]

@@ -11,6 +11,7 @@ const Sampling = preload("res://flight/sampling.gd")
 const Coordinates = preload("res://flight/coordinates.gd")
 var lagrange = preload("res://flight/lagrange.gd").new()
 var scene := ""
+var trial_ship := ""
 var frame := {}
 var craft_status := {}
 var url := ""
@@ -121,7 +122,10 @@ func poll() -> void:
 	if socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	if not subscribed and not scene.is_empty():
-		subscribed = send({"auth":OS.get_environment("THE_ORBIT_GAME_FLIGHT_KEY"),"scene":scene})
+		var auth := {"auth":OS.get_environment("THE_ORBIT_GAME_FLIGHT_KEY"),"scene":scene}
+		if scene=="ferry" and trial_ship!="":
+			auth.trial_ship = trial_ship
+		subscribed = send(auth)
 	elif not subscribed:
 		subscribed = send({"type":"display_subscribe", "state_format":"the_orbit_game.live-state.v1",
 				"kinematic_format":"the_orbit_game.kinematics.v1", "frame_credit":1,

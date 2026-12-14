@@ -37,7 +37,7 @@ MAX_TRAJECTORY_ROWS = 262144
 
 
 class FlightWorld:
-    def __init__(self, scene_id=None, *, seed=None, scenes=None):
+    def __init__(self, scene_id=None, *, seed=None, scenes=None, data_root=None, ship_templates=None):
         levels = scene_index() if scenes is None else scenes
         scene = next((deepcopy(s) for s in levels if s["source"] == "rail" and
                       (scene_id is None or s["id"] == scene_id)), None)
@@ -70,7 +70,9 @@ class FlightWorld:
         self.service = FlightService(lambda: self.flight, end_time=self.end_s, snapshot=self._snapshot)
         self.session_id = self.service.instance_id
         try:
-            self.bodies, ships, self._attitudes = deploy(scene, self.table)
+            self.ship_templates = {} if ship_templates is None else ship_templates
+            self.bodies, ships, self._attitudes = deploy(
+                scene, self.table, data_root=data_root, templates=self.ship_templates)
             self.service.attitude_for_burn = self._attitudes.__getitem__
             self.service.steering_for_burn = self.steering_initial
             self.inertial_origin = self._rail_tangent(scene["primary"], 0., 0)

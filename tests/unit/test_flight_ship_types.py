@@ -2,6 +2,7 @@
 from contextlib import closing
 import json
 import math
+import shutil
 
 import numpy as np
 import pytest
@@ -22,9 +23,7 @@ def ships(tmp_path, monkeypatch):
     original = paths.app_root / "resources/ships"
     app = tmp_path / "试飞 实例"
     directory = app / "resources/ships"
-    directory.mkdir(parents=True)
-    for name in ("flight.json", "catalog.json", "ferry.json", "ferry-twin.json"):
-        (directory/name).write_bytes((original/name).read_bytes())
+    shutil.copytree(original, directory)
     mesh = "art/ships/utility.tres"
     source = paths.app_root / "godot"
     if not source.is_dir():
@@ -39,6 +38,11 @@ def ships(tmp_path, monkeypatch):
 def test_default_file_matches_legacy_fallback_and_rejects_malformed_replacement(ships):
     path = ships / "flight.json"
     standalone = _ship_hardware("flight")
+    flat = json.loads((ships/"flight/ship.json").read_text())
+    del flat["visual"]
+    _write(path, flat)
+    (ships/"flight").rename(ships/"original")
+    assert _ship_hardware("flight") == standalone
     assert standalone == json.loads(path.read_text(encoding="utf-8"))
     path.unlink()
     assert _ship_hardware("flight") == standalone
@@ -137,7 +141,7 @@ def test_hardware_rejects_bad_physical_inputs(ships, override):
 def test_ferry_endpoints_and_feed_order(ships):
     single = _ship_hardware("ferry")
     twin = _ship_hardware("ferry-twin")
-    path = ships/"ferry-twin.json"
+    path = ships/"ferry-twin/ship.json"
     reverse = json.loads(path.read_text(encoding="utf-8"))
     reverse["systems"]["drive"]["feed_order"].reverse()
     _write(path, reverse)
@@ -175,7 +179,7 @@ def test_ferry_endpoints_and_feed_order(ships):
     ("hull.dimensions_m.width", -1), ("hull.collision.kind", "unknown"), ("extensions", {"raw":{}}),
 ])
 def test_bad_v2_inputs_fail_at_load(ships, key, value):
-    path = ships/"ferry-twin.json"
+    path = ships/"ferry-twin/ship.json"
     record = current = json.loads(path.read_text(encoding="utf-8"))
     *parents, name = key.split(".")
     for field in parents:
@@ -187,7 +191,7 @@ def test_bad_v2_inputs_fail_at_load(ships, key, value):
 
 
 def test_optional_hardware_and_missing_values(ships):
-    path = ships/"ferry-twin.json"
+    path = ships/"ferry-twin/ship.json"
     record = json.loads(path.read_text(encoding="utf-8"))
     record.update(systems={}, extensions={"studio.lore":{"name":"例"}})
     del record["visual"]
@@ -201,7 +205,7 @@ def test_optional_hardware_and_missing_values(ships):
 
 
 def test_feedback_component_names_are_declarative_only(ships):
-    path = ships/"ferry-twin.json"
+    path = ships/"ferry-twin/ship.json"
     record = json.loads(path.read_text(encoding="utf-8"))
     prior = _ship_hardware("ferry-twin")
     record["components"] = {"radiator": {"name":"散热板"}}

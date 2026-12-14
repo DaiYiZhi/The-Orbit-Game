@@ -27,6 +27,7 @@ CMakeLists.txt text eol=lf
 *.ico binary
 *.zip binary
 *.bin binary
+*.glb binary
 *.bsp binary
 *.bpc binary
 *.bc binary

@@ -101,7 +101,7 @@
       "additionalProperties": false,
       "required": ["model_path"],
       "properties": {
-        "model_path": { "type": "string", "pattern": "^res://art/ships/([^/:\\\\.]+/)*[^/:\\\\.]+\\.tres$" },
+        "model_path": { "type": "string", "pattern": "^(?:res://art/ships/([^/:\\\\.]+/)*[^/:\\\\.]+\\.tres|(?:(?!\\.{1,2}/)[^/:\\\\]+/)*[^/:\\\\]+\\.glb)$" },
         "scale": { "$ref": "#/$defs/positive" },
         "rotation_xyzw": {
           "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" }

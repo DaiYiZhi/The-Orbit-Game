@@ -1,0 +1,5 @@
+{
+  "mode": "mesh",
+  "model_path": "model.glb",
+  "reference_radius": 1
+}

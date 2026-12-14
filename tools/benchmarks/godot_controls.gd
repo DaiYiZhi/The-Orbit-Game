@@ -68,6 +68,17 @@ func earth(scale: float, name: String) -> bool:
 	result.earth.append(sample)
 	if filled<75 or chart.surface_at(chart.size*.5)!="earth":
 		return fail("Earth did not cover the central patch at "+name)
+	# Sparse sampling can miss single transparent pixels where the depth
+	# prepass and color pass disagree on a large analytic disk.
+	var holes := 0
+	var half := mini(128,frame.get_height()/8)
+	for y in range(-half,half):
+		for x in range(-half,half):
+			if frame.get_pixelv(mid+Vector2i(x,y)).a<.95:
+				holes += 1
+	sample.transparent_pixels = holes
+	if holes:
+		return fail("Transparent pixels on the globe at "+name)
 	# Leave the saved view pristine. Probe the actual depth buffer on the next frame.
 	var distance: float = chart.eye.length()
 	var radius: float = win.model.radius("earth")*chart.unit_scale

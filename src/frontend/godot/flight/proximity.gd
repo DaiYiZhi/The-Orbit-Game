@@ -147,6 +147,25 @@ func place(ship: Node3D, pose: Basis, position_m: Vector3, radius: float) -> voi
 	ship.transform = Transform3D(pose.scaled(Vector3.ONE*radius/ARM),position_m)
 
 
+func fit_legacy(ship: Node3D, art: Dictionary) -> void:
+	# Keep the existing normalized nose and port transforms for the HUD.
+	var visual := ship.get_node_or_null("HullGLB") as MeshInstance3D
+	if not visual and art.is_empty():
+		return
+	if not visual:
+		visual = MeshInstance3D.new()
+		visual.name = "HullGLB"
+		ship.add_child(visual)
+	if art.is_empty()!=(visual.mesh==null):
+		for child in ship.get_children():
+			child.visible = (child==visual) != art.is_empty()
+	if art.is_empty():
+		visual.mesh = null
+	else:
+		visual.mesh = art.mesh
+		visual.transform = Transform3D(art.basis,art.offset).scaled(Vector3.ONE*art.aft_scale)
+
+
 func project(p: Vector3) -> Vector2:
 	return render_rect.position+camera.unproject_position(p)*render_rect.size/Vector2(viewport.size)
 

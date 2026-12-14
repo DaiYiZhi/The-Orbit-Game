@@ -127,8 +127,8 @@ def test_fleet_surface_events_reach_the_live_socket_once_and_kinematics_continue
 
     deploy = flight_world.deploy
 
-    def low_pass(scene, table):
-        bodies, ships, poses = deploy(scene, table)
+    def low_pass(scene, table, **kwargs):
+        bodies, ships, poses = deploy(scene, table, **kwargs)
         # All 1000 hulls reach the surface in the same 50 ms tick. Keep
         # them laterally separated so there are no hull-to-hull events.
         for i, ship in enumerate(ships):

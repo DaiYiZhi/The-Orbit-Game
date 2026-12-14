@@ -52,7 +52,7 @@ def test_legacy_personal_levels_and_ship_type(tmp_path):
     (directory / "previous.json").write_text(json.dumps(level), encoding="utf-8")
     loaded = next(scene for scene in scene_index(data_root=tmp_path) if scene["id"] == "previous")
     assert loaded["schema"] == "the_orbit_game.flight-level.v1"
-    doc = read("resources/ships/ferry.json")
+    doc = read("resources/ships/ferry/ship.json")
     doc["schema"] = "cde2.ship-type.v2"
     assert compile_ship(doc["id"], doc)["schema"] == "the_orbit_game.ship-type.v2"
 

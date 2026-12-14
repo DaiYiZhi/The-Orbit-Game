@@ -149,9 +149,28 @@ def _vector(item, key, *, n=3, positive=False, inertia=False):
     return tuple(map(float, values))
 
 
-def _visual(data):
+def asset_parts(name):
+    if (not isinstance(name, str) or not name.isprintable() or "\\" in name or ":" in name
+            or any(part in ("", ".", "..") for part in name.split("/"))):
+        raise ValueError("Invalid relative asset path")
+    return name.split("/")
+
+
+def ship_visual(data):
     item = _object(data, "visual", ("model_path",), ("rotation_xyzw", "scale", "offset_m"))
     name = item["model_path"]
+    if "rotation_xyzw" in item and abs(math.hypot(*_vector(item, "rotation_xyzw", n=4))-1.) > 1e-8:
+        raise ValueError("Invalid ship model rotation")
+    if "offset_m" in item:
+        _vector(item, "offset_m")
+    scale = _number(item.get("scale", 1.), "visual.scale")
+    if not 1e-12 <= scale <= 1e12 or any(abs(v) > 1e12 for v in item.get("offset_m", ())):
+        raise ValueError("Visual transform out of range")
+    if isinstance(name, str) and name.endswith(".glb"):
+        # Relative assets may still be exporting. Only the appearance worker
+        # opens them. Their availability never changes the hardware snapshot.
+        asset_parts(name)
+        return item
     if (not isinstance(name, str) or not name.isprintable()
             or not re.fullmatch(r"res://art/ships/([^/:\\.]+/)*[^/:\\.]+\.tres", name)):
         raise ValueError("Invalid ship visual.model_path")
@@ -171,11 +190,6 @@ def _visual(data):
     if (not re.match(r'^\[gd_resource type="(ArrayMesh|BoxMesh|PrismMesh|CylinderMesh|SphereMesh)"', source)
             or re.search(r'(?im)^\s*(\[ext_resource|script\s*=|\[sub_resource type="(?!StandardMaterial3D"))', source)):
         raise ValueError(f"Unsupported ship mesh {name}")
-    if "rotation_xyzw" in item and abs(math.hypot(*_vector(item, "rotation_xyzw", n=4))-1.) > 1e-8:
-        raise ValueError("Invalid ship model rotation")
-    if "offset_m" in item:
-        _vector(item, "offset_m")
-    _number(item.get("scale", 1.), "visual.scale")
     return item
 
 
@@ -272,7 +286,7 @@ def compile_ship(name, doc):
     extent = radius + max(math.dist(center, c) for c in profile.centers)
     specs = dict(schema=SCHEMA, name=doc["name"], tags=tags, dimensions_m=size, part_names=tuple(part_names),
                  radius_m=radius, collision_center_m=center, extent=extent,
-                 visual=_visual(doc["visual"]) if "visual" in doc else None,
+                 visual=ship_visual(doc["visual"]) if "visual" in doc else None,
                  display_radius_m=math.hypot(*half)+max(math.hypot(*c) for c in profile.centers),
                  dry_mass_kg=profile.dry, fuel_mass_kg=profile.initial, profile=profile,
                  thrust_n=engine["thrust_n"] if engine else None, isp_s=engine["isp_s"] if engine else None,

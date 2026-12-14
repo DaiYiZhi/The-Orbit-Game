@@ -331,6 +331,7 @@ func enter(id: String, run_trial := false, shared_port := 0) -> void:
 		menu.result.text = "未找到指定的基准。"
 		return
 	menu.result.text = model.begin_session(id,scene,shared_port)
+	feed.trial_ship = menu.trial_ship if id=="ferry" else ""
 	if not menu.result.text.is_empty():
 		return
 	if run_trial:
@@ -1203,6 +1204,10 @@ func _input(e: InputEvent) -> void:
 		if menu.handle_key(e):
 			get_viewport().set_input_as_handled()
 		return
+	if e.keycode==KEY_F5 and not e.echo and model.appearance.rescan():
+		notify("重新检查船型和天体外观")
+		get_viewport().set_input_as_handled()
+		return
 	if e.keycode==KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		if field.grabbed=="roll":
@@ -1277,6 +1282,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if model.appearance.poll(self):
+		model.refresh_hulls()
+		display_dirty = true
 	if menu.visible:
 		return
 	if not session.poll():
@@ -1312,5 +1320,6 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	model.appearance.close()
 	if feed.socket:
 		feed.socket.close()

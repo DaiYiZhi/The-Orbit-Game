@@ -145,6 +145,9 @@ def test_godot_scene(tmp_path):
     stage = shutil.copytree(root / "src/frontend/godot", tmp_path / "project",
                             ignore=shutil.ignore_patterns(".godot"))
     shutil.copyfile(root / "tests/godot/flight_scene.gd", stage / "scene.gd")
+    package = tmp_path / "ships" / "ferry"
+    shutil.copytree(root / "resources/ships/ferry", package)
+    shutil.copyfile(root / "resources/ships/ferry-twin/model.glb", package / "替换 模型.glb")
     personal = tmp_path / "levels"
     personal.mkdir()
     (personal/"index.json").write_text(json.dumps(dict(schema="cde2.flight-levels.v1",
@@ -167,6 +170,7 @@ def test_godot_scene(tmp_path):
         host = LocalFlight(tmp_path, data_root=tmp_path)
         assert not host.level_errors
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(tmp_path / "data"),
+               "TEST_TRIAL_SHIP": str(package),
                "THE_ORBIT_GAME_EXAMPLES_ROOT": str(root / "examples")}
         assert env["THE_ORBIT_GAME_FLIGHT_CATALOG_FILE"] and not env["THE_ORBIT_GAME_FLIGHT_SCENES"]
         assert Path(env["THE_ORBIT_GAME_FLIGHT_MENU_FILE"]) == menu_file

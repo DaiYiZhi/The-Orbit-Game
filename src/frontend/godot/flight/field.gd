@@ -399,7 +399,7 @@ func refresh() -> void:
 	miniature.visible = ready and not port and (not model.plot.active() or model.review.shows_live_time(model.feed)) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
 	if miniature.visible:
 		var pose: Basis = model.body()
-		var hull: Dictionary = model.hull_models.get(model.subject(),{})
+		var hull: Dictionary = model.hull_for(model.subject())
 		if pose != last_pose or last_view != camera or hull!=last_hull:
 			last_pose = pose
 			last_view = camera
@@ -664,6 +664,9 @@ func draw_scene() -> void:
 		if not exposed or (item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES)):
 			continue
 		var pos := p+Vector2(12,27 if key==model.pilot else -20 if priority else 18)
+		if item.ship and item.radius>48. and priority:
+			# Leave the hull unobstructed when inspecting newly loaded geometry.
+			pos.y = minf(size.y-46.,p.y+item.radius+20.)
 		var title := str(item.name).left(20)
 		var box := Rect2(pos-Vector2(0,14),Vector2(get_theme_default_font().get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,20))
 		if ring.has_area() and ring.intersects(box):

@@ -61,7 +61,7 @@ def _review(snapshot, request):
 
     scene = request["scene"]
     spec = scene["benchmark"]
-    with closing(FlightWorld(scene["id"], scenes=[scene])) as world:
+    with closing(FlightWorld(scene["id"], scenes=[scene], ship_templates=request["ship_templates"])) as world:
         world.flight, _ = restore(snapshot, cache=world)
         world.reader = NativeSampler(world.flight, world.bodies)
         _schedule(world)
@@ -89,7 +89,10 @@ class FleetBurnPreview:
         self.request = dict(command="flight.benchmark_preview", request_id=request_id, body_id=world.scene["pilot"])
         snapshot = world.service.snapshot()
         self.basis = self._basis(world)
-        self.job = PredictionJob(snapshot, dict(scene=world.scene), evaluate=_review)
+        # A personal ship.json may have changed since deployment. Never reopen
+        # it in the preview worker or give that worker the user's data root.
+        self.job = PredictionJob(snapshot, dict(scene=world.scene, ship_templates=world.ship_templates),
+                                 evaluate=_review)
         self.token = self.preview = None
         self.deadline = 0.
 
