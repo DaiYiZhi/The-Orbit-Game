@@ -185,6 +185,17 @@ async function openOperator(page: Page): Promise<MockOperator> {
   return mock;
 }
 
+test("shipyard opens independently of Godot and the authenticated launcher", async ({ page }) => {
+  const mock = await openOperator(page);
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("link", { name: /飞船设计器/ }).click();
+  const designer = await opened;
+  await expect(designer).toHaveURL(/\/static\/assets\/shipyard\/index\.html$/);
+  await expect(designer.locator("#tree .part")).toHaveCount(8);
+  expect(await designer.evaluate(() => window.opener)).toBeNull();
+  expect(mock.actions).toEqual([]);
+});
+
 test("flight window starts without saving a configuration draft", async ({ page }) => {
   const mock = await openOperator(page);
   await expect(page).toHaveTitle("The Orbit Game · 启动器");

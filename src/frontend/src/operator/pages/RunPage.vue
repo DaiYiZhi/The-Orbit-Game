@@ -19,6 +19,7 @@
           <button class="op-button op-button--primary" :disabled="!runtime.canExecute('workflow.startFlight') || busy || active"
             @click="runtime.execute('workflow.startFlight')">{{ starting ? "正在启动…" : active ? "窗口已打开" : "启动 Godot" }}</button>
           <button class="op-button" :disabled="!runtime.canStop('flight') || !!runtime.safetyActing" @click="runtime.execute('process.stopFlight')">关闭飞行界面</button>
+          <a class="op-button" href="/static/assets/shipyard/index.html" target="_blank" rel="noopener">飞船设计器 ↗</a>
         </div>
         <p v-if="!runtime.canExecute('workflow.startFlight')" role="alert">{{ runtime.actionReason('workflow.startFlight') }}</p>
       </div>
@@ -76,7 +77,8 @@ const ready = computed(() => {
 .launch h2 { font-size: 16px; margin: 0; }
 .launch p:not(.op-eyebrow) { color: var(--op-muted); line-height: 1.8; margin: 8px 0 16px; }
 .launch-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
-.launch-actions button { min-height: 42px; padding-inline: 22px; }
+.launch-actions .op-button { min-height: 42px; padding-inline: 16px; }
+.launch-actions a { display: inline-flex; align-items: center; border: 1px solid var(--op-line); border-radius: var(--radius-control); text-decoration: none; }
 .launch-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
 .launch-tools > div { display: flex; flex-direction: column; align-items: start; padding: 18px; gap: 8px; }
 .launch-tools button { margin-top: auto; }
