@@ -13,12 +13,13 @@ from types import SimpleNamespace
 import numpy as np
 
 from cde2.maneuvers.native import NativeSampler
+from cde2.maneuvers.model import G0
 from cde2.maneuvers.preview import restore
 from cde2.streams.rail_table import RailTable
 from cde2.streams.rail_dynamics import RailDrivenReboundRuntime
 from .contacts import JoltContacts
 from .flight_attitude import axes, nose_direction, pointing
-from .flight_geometry import SweepLayout, port_state
+from .flight_geometry import SweepLayout, fuel_at, fuel_tracks, port_state
 from .flight_steering import Steering
 from .flight_levels import deploy, level_file, scene_index
 from .flight_planner import FlightService
@@ -56,6 +57,7 @@ class FlightWorld:
         self.motion_revision = 0
         self.window_timings = None
         self.changed_poses = set()
+        self.changed_centers = set()
         self.locked = {}
         self.allowed = set()
         self.nose_plans = set()
@@ -84,6 +86,7 @@ class FlightWorld:
             self.reader = NativeSampler(self.flight, self.bodies)
             self.jolt = JoltContacts()
             self._shapes = self._layout(self.bodies)
+            self._prepare_hulls(0., 0., set(), {})
             initial = self.state_rows()[:, :3]
             if self._contacts(self._shapes, 0., 0., initial, initial):
                 raise ValueError("Flight scene starts in contact")
@@ -176,6 +179,7 @@ class FlightWorld:
             preview.event_sink = preview.window_timings = None
             preview._attitudes = deepcopy(self._attitudes)
             preview.changed_poses = set()
+            preview.changed_centers = set()
             preview.locked = self.locked.copy()
             preview.allowed = self.allowed.copy()
             preview.nose_plans = self.nose_plans.copy()
@@ -207,13 +211,33 @@ class FlightWorld:
         return self.reader.sample()
 
     def attitudes(self, keys=None):
-        return {key: dict(self._attitudes[key].packet(), locked_to=self.locked.get(key))
-                for key in (self._attitudes if keys is None else keys)}
+        result = {key: dict(self._attitudes[key].packet(), locked_to=self.locked.get(key))
+                  for key in (self._attitudes if keys is None else keys)}
+        mounts = self._shapes[1].mounts
+        if mounts:
+            for key in result.keys() & mounts.keys():
+                result[key]["com_body_m"] = mounts[key][0].center(self.flight.crafts[key].fuel_mass_kg)
+        return result
 
     def steering_initial(self, body, epoch):
         pose = deepcopy(self._attitudes[body])
         pose.advance(epoch-self.time_s)
         return pose.q.copy(), pose.omega.copy(), self.bodies[body]["hardware"].copy(), pose.nozzle()
+
+    def center_updates(self, fuel_delta):
+        """Group equal COM samples by immutable profile and actual balance."""
+        groups = {}
+        mounts = self._shapes[1].mounts
+        for k, fuel in fuel_delta.items():
+            if k not in mounts or k in self.changed_poses:
+                continue
+            profile = mounts[k][0]
+            key = id(profile), fuel
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = dict(com_body_m=profile.center(fuel), slots=[])
+            group["slots"].append(self.bodies[k]["index"])
+        return list(groups.values())
 
     def _emit(self, kind, *, time_s=None, **fields):
         sequence = self.events[-1]["sequence"] + 1 if self.events else 1
@@ -226,6 +250,9 @@ class FlightWorld:
     def point(self, body_id, direction=None, *, q=None, sequence=None, align_to=None):
         if body_id not in self._attitudes or body_id in self.locked or self.stopped:
             raise ValueError("航天器无法转向")
+        hardware = self.bodies[body_id]["hardware"]
+        if not hardware["turn_deg_s"]:
+            raise ValueError("本船没有姿控系统")
         pose = self._attitudes[body_id]
         if pose.program is not None and pose.program.automatic:
             raise ValueError("自动机动正在控制船体，请先中止计划再手动转向")
@@ -241,19 +268,23 @@ class FlightWorld:
             raise ValueError("Specify one direction or one target quaternion")
         updated = deepcopy(pose)
         updated.command(goal, sequence)
-        hardware = self.bodies[body_id]["hardware"]
-        if hardware.get("turn_delay_s") or "torque_nm" in hardware:
+        if hardware.get("turn_delay_s") or "torque_nm" in hardware or "profile" in hardware:
             initial = self.steering_initial(body_id, self.time_s)
             fuel = self.flight.crafts[body_id].fuel_mass_kg
             updated.follow(Steering(initial, None, fuel, manual_goal=updated.goal), 0.)
         steered = self.nose_plans and self._steer_burn(body_id, updated)
         self._attitudes[body_id] = pose = updated
-        if self.bodies[body_id]["port"] or steered:
+        if "profile" in hardware:
+            self._shapes[1].dirty.add(body_id)
+        if self.bodies[body_id]["port"] or steered or "profile" in hardware:
             # Even an ordinary burn preview reviews the swept docking ports.
             self.service.invalidate()
         self.changed_poses.add(body_id)
         self.frame += 1
-        self._emit("point", bodies=[body_id], q=pose.q.tolist(), goal=pose.goal.tolist())
+        extra = {}
+        if "profile" in hardware:
+            extra["com_body_m"] = hardware["profile"].center(self.flight.crafts[body_id].fuel_mass_kg)
+        self._emit("point", bodies=[body_id], q=pose.q.tolist(), goal=pose.goal.tolist(), **extra)
         return pose.packet()
 
     def _steer_burn(self, body, pose):
@@ -297,6 +328,7 @@ class FlightWorld:
 
     def can_maneuver(self, body_id):
         return (not self.stopped and body_id in self.flight.crafts and body_id not in self.locked
+                and self.bodies[body_id]["thrust_n"] is not None
                 and not any(body_id in pair for pair in self.allowed))
 
     def _conflict(self, pair):
@@ -368,7 +400,22 @@ class FlightWorld:
             a, b = self._ports(body_id, target_id)
         except ValueError:
             return dict(distance_m=distance, compatible=False)
-        reading = port_state(delta, a, self._attitudes[body_id], b, self._attitudes[target_id],
+        adjusted = []
+        for key, port, sign in ((body_id, a, -1.), (target_id, b, 1.)):
+            if mount := self._shapes[1].mounts.get(key):
+                profile = mount[0]
+                fuel = self.flight.crafts[key].fuel_mass_kg
+                center = profile.center(fuel)
+                port = dict(port, position_m=np.subtract(port["position_m"], center))
+                exe = self.flight.executions.get(key)
+                segment = exe.active(self.time_s) if exe else None
+                if segment and fuel > 0.:
+                    flow = segment.thrust(segment.elapsed_at(self.time_s, exe.start_time_s))/(G0*segment.isp_s)
+                    arm = np.subtract(profile.stage(fuel).tank.center, center)
+                    dc = -flow * arm / (profile.dry + fuel)
+                    delta[3:] += sign * (axes(self._attitudes[key].q) @ dc)
+            adjusted.append(port)
+        reading = port_state(delta, adjusted[0], self._attitudes[body_id], adjusted[1], self._attitudes[target_id],
                              .6 * self.scene["capture"]["closing_m_s"])
         return dict(distance_m=distance, compatible=True, **reading,
                     allowed=frozenset((body_id, target_id)) in self.allowed,
@@ -378,6 +425,7 @@ class FlightWorld:
         if locked is None:
             locked = self.locked
         keys, indices, owners, radii, ports = [], [], [], [], []
+        mounts = {}
         for i, key in enumerate(ids):
             meta = self.bodies[key]
             if not meta["extent"]:
@@ -387,17 +435,28 @@ class FlightWorld:
             indices.append(i)
             owners.append(owner)
             radii.append(meta["radius"])
+            if meta["ship"] and "profile" in meta["hardware"]:
+                hw = meta["hardware"]
+                mounts[key] = hw["profile"], [(len(keys)-1, np.asarray(hw["collision_center_m"]))]
             port = meta["port"]
             if port:
                 # The axial tip is position_m. The contact sphere's centre is
                 # one radius behind it. The larger visual extent is never cast.
                 center = np.array(port["position_m"]) - port["radius_m"]*np.array(port["normal"])
-                ports.append((len(keys), key, center))
+                if key in mounts:
+                    mounts[key][1].append((len(keys), center))
+                else:
+                    ports.append((len(keys), key, center))
                 keys.append((key, port["id"]))
                 indices.append(i)
                 owners.append(owner)
                 radii.append(port["radius_m"])
-        return keys, SweepLayout(indices, radii), np.asarray(owners, dtype="<u4"), ports
+        return keys, SweepLayout(indices, radii, mounts), np.asarray(owners, dtype="<u4"), ports
+
+    def _prepare_hulls(self, start, end, times, tracks):
+        geometry = self._shapes[1]
+        if geometry.mounts:
+            geometry.prepare(self._attitudes, self.flight.crafts, tracks, times, start, start, end, live=True)
 
     def _contacts(self, layout, start, end, before, after, *, epoch=0., poses=None, engine=None):
         keys, geometry, owners, ports = layout
@@ -405,7 +464,7 @@ class FlightWorld:
                               start-epoch, end-epoch)
         return (engine or self.jolt).shapes(keys, owners, frame, start, end)
 
-    def contact_snapshot(self, steering=None):
+    def contact_snapshot(self, steering=None, proposal=None):
         """Freeze port motion on the simulation thread before preview review.
 
         Prediction uses its own stateless Jolt process, opened only if a
@@ -414,6 +473,11 @@ class FlightWorld:
         epoch = self.time_s
         locked = self.locked.copy()
         poses = {k: deepcopy(self._attitudes[k]) for _, k, _ in self._shapes[-1]}
+        mounts = self._shapes[1].mounts
+        if mounts:
+            poses.update({k: deepcopy(self._attitudes[k]) for k in mounts})
+            tracks = fuel_tracks(self.flight, mounts, proposal)
+            fuels = {k: self.flight.crafts[k].fuel_mass_kg for k in mounts}
         if steering is not None:
             body, pose = steering
             if body in poses:
@@ -438,6 +502,8 @@ class FlightWorld:
             # Split the short centre-line chord again if port rotation is
             # significant. A turn can finish inside this interval.
             times = {start_s, end_s}
+            if layout[1].mounts:
+                layout[1].prepare(poses, fuels, tracks, times, epoch, start_s, end_s)
             for _, key, _ in layout[-1]:
                 pose = poses[key]
                 times.update(max(start_s, min(end_s, epoch+t))
@@ -546,6 +612,8 @@ class FlightWorld:
         if timed:
             t0 = time.perf_counter()
         session = flight._session
+        mounts = self._shapes[1].mounts
+        tracks = fuel_tracks(flight, mounts, live=True) if mounts else None
         staged = session is not None and session.stage(flight)
         # A newly scheduled epoch can change velocities before the inner
         # transaction starts. Keep both rollback positions distinct then.
@@ -573,6 +641,8 @@ class FlightWorld:
             # Never bridge an accepted integrator step, a Rail knot, a burn,
             # or a large change of port orientation in one linear cast.
             times = {start, stop}
+            if mounts:
+                self._prepare_hulls(start, stop, times, tracks)
             times.update(t for t in tick_edges if start < t < stop)
             times.update(float(t) for t in flight.native.trajectory_intervals()[:, 1] if start < t < stop)
             dt = self.table.sample_dt
@@ -645,10 +715,17 @@ class FlightWorld:
         for hit in begins:
             dt = hit["time_s"]-start
             hit["attitudes"] = {k: self._attitudes[k].at(dt).tolist() for k in hit["bodies"] if k in self._attitudes}
+            for k in hit["attitudes"].keys() & mounts.keys():
+                fuel = self.flight.crafts[k].fuel_mass_kg
+                if k in tracks:
+                    fuel = fuel_at(tracks[k], mounts[k][0].dry, hit["time_s"], False)
+                hit["attitudes"][k] = dict(q=hit["attitudes"][k], com_body_m=mounts[k][0].center(fuel))
         for key, pose in self._attitudes.items():
             if pose.program is not None or pose.remaining:
                 pose.advance(elapsed)
                 self.changed_poses.add(key)
+        if tracks:
+            self.changed_centers.update(tracks)
         if boundary is not None and not capture:
             self.motion_revision += 1
         for hit in begins:
@@ -692,6 +769,11 @@ class FlightWorld:
         # coasts retain the ordinary offline one-second maximum Jolt chord.
         casts = max(4, min(30, 30000//len(self.bodies)))
         limit = float(casts)
+        geometry = self._shapes[1]
+        for key in geometry.dirty:
+            pose = self._attitudes[key]
+            if pose.remaining or pose.program is not None:
+                limit = min(limit, casts*geometry.spacing[key]/pose.rate)
         for _, key, _ in self._shapes[-1]:
             pose = self._attitudes[key]
             if pose.program is not None:

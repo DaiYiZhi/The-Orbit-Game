@@ -270,6 +270,11 @@ func collect(header: Dictionary, rows: PackedFloat64Array) -> void:
 	var pair: Dictionary = header.get("pair_delta",{})
 	var shift := Coordinates.transform(feed.info.get("inertial_origin",{}),header.get("inertial_origin",{}))
 	var poses: Dictionary = header.get("attitudes",{})
+	if not header.get("centers",{}).is_empty():
+		# Bake sparse COM updates into the initial replay sample only.
+		poses = poses.duplicate()
+		for id in header.centers:
+			poses[id] = poses[id].merged({"com_body_m":header.centers[id]},true)
 	if header.get("metadata_delta",false) and not samples.is_empty():
 		var previous: Dictionary = samples.back().attitudes
 		poses = previous if poses.is_empty() else previous.merged(poses,true)
@@ -417,12 +422,19 @@ func show_time(offset: float) -> void:
 			for id in b.attitudes:
 				var left: Dictionary = a.attitudes.get(id,{})
 				var right: Dictionary = b.attitudes[id]
-				if is_same(left,right) or not left.has("q") or not right.has("q") or left.q==right.q:
+				if is_same(left,right) or not left.has("q") or not right.has("q"):
+					continue
+				if left.has("com_body_m") and right.has("com_body_m"):
+					var c := []
+					for j in 3:
+						c.append(lerpf(left.com_body_m[j],right.com_body_m[j],u))
+					result.attitudes[id] = left.merged({"com_body_m":c},true)
+				if left.q==right.q:
 					continue
 				var q0 := Quaternion(left.q[0],left.q[1],left.q[2],left.q[3]).normalized()
 				var q1 := Quaternion(right.q[0],right.q[1],right.q[2],right.q[3]).normalized()
 				var q := q0.slerp(q1,u)
-				result.attitudes[id] = left.merged({"q":[q.x,q.y,q.z,q.w]},true)
+				result.attitudes[id] = result.attitudes[id].merged({"q":[q.x,q.y,q.z,q.w]},true)
 		feed.replay = result
 	seek.set_value_no_signal(cursor)
 	play.text = ("暂停预演" if running else "播放预演") if picking else ("暂停回放" if running else "继续回放")

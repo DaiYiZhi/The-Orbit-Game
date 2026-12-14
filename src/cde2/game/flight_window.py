@@ -344,6 +344,8 @@ def window_spec(cmd, world):
     if (craft == target or not all(key in world.flight.crafts and world.bodies[key]["primary"] == primary
                                    for key in (craft, target)) or not world.bodies[primary]["mu"]):
         raise ManeuverError("ineligible_target", "请选择绕同一主星的两艘航天器")
+    if world.bodies[craft].get("isp_s") is None and "hardware" in world.bodies[craft]:
+        raise ManeuverError("ineligible_target", "本船没有主发动机")
     for k in ("departures_s", "arrivals_s"):
         values = spec[k]
         if not isinstance(values, list) or not 1 <= len(values) <= 21:

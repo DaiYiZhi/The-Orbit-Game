@@ -48,6 +48,7 @@ var track_pair := false
 var follow_axes := Basis.IDENTITY
 var follow_origin := ""
 var miniature = Near.new()
+var last_hull := {}
 var last_pose := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 var pair_zoom := 1.
 var pick_cells := {}
@@ -387,10 +388,12 @@ func refresh() -> void:
 	miniature.visible = ready and not port and not (model.plot.active() and is_finite(model.review.time())) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
 	if miniature.visible:
 		var pose: Basis = model.body()
-		if pose != last_pose or last_view != camera:
+		var hull: Dictionary = model.hull_models.get(model.subject(),{})
+		if pose != last_pose or last_view != camera or hull!=last_hull:
 			last_pose = pose
 			last_view = camera
-			miniature.show_attitude(pose,pose)
+			last_hull = hull
+			miniature.show_attitude(pose,pose,hull)
 	cube.axes = model.plot.axes if model.plot.valid else model.axes()
 	cube.camera = camera
 	cube.orbital = model.plot.rotating if model.plot.valid else (not model.port_view and not model.inertial and model.node_frame().determinant()>.5)

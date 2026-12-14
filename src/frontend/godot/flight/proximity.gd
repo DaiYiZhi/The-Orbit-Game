@@ -4,6 +4,7 @@ var viewport := SubViewport.new()
 var render_rect := Rect2()
 var camera := Camera3D.new()
 var own := Node3D.new()
+var aft_mesh: MeshInstance3D
 var target := Node3D.new()
 var materials := {}
 const LIGHT := Color("#c5d2df")
@@ -150,9 +151,23 @@ func project(p: Vector3) -> Vector2:
 	return render_rect.position+camera.unproject_position(p)*render_rect.size/Vector2(viewport.size)
 
 
-func show_attitude(attitude: Basis, view: Basis) -> void:
+func show_attitude(attitude: Basis, view: Basis, spec: Dictionary = {}) -> void:
 	target.visible = false
-	place(own,attitude,Vector3.ZERO,ARM)
+	own.visible = spec.is_empty()
+	if own.visible:
+		place(own,attitude,Vector3.ZERO,ARM)
+		if aft_mesh:
+			aft_mesh.hide()
+	else:
+		if not aft_mesh:
+			aft_mesh = MeshInstance3D.new()
+			viewport.add_child(aft_mesh)
+		aft_mesh.show()
+		aft_mesh.mesh = spec.mesh
+		# Fit the hull's transverse envelope in this body-fixed view. A
+		# shifting COM moves the hull and camera together, not the outline.
+		var base := attitude.scaled(Vector3.ONE*float(spec.aft_scale))
+		aft_mesh.transform = Transform3D(base*spec.basis,base*spec.offset)
 	camera.set_orthogonal(7.8,.1,60)
 	camera.transform = Transform3D(view,view.z*24)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE

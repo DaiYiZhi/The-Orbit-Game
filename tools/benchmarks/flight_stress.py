@@ -70,7 +70,17 @@ async def measure(scene, ships, args, scratch):
     from cde2.game.flight_world import FlightWorld, REALTIME_HZ
     from cde2.runtime.state_frame import KinematicFrame
 
-    world, world_ms = timed(FlightWorld, scene)
+    def start():
+        if not args.detailed_ships:
+            return FlightWorld(scene)
+        from cde2.game.flight_levels import scene_index
+        level = next(row for row in scene_index() if row["id"] == scene)
+        # Keep both A1 ships, all original phases, the IAS15 differential and
+        # the same Jolt participants. Only ordinary ship hardware changes.
+        level.update(ship_type="ferry-twin", ship_types={"SC-01":"flight", "SC-02":"flight"})
+        return FlightWorld(scene, scenes=[level])
+
+    world, world_ms = timed(start)
     try:
         session, session_ms = timed(FlightSession, world, scratch / scene)
     except BaseException:
@@ -83,6 +93,9 @@ async def measure(scene, ships, args, scratch):
         if (args.warmup+args.steps)*dt >= world.end_s:
             raise ValueError("Requested steps exceed the flight ephemeris")
         count = len(world.bodies)
+        if args.detailed_ships:
+            session.handle(dict(type="command", command="flight.roles", request_id="pilot",
+                                stream_instance_id=world.session_id, pilot="SC-37", target_id=""))
         first, first_ms = timed(session.frame)
         first_state = KinematicFrame.read(first, 1, count)
         if first_state.header["t"] != 0. or first_state.header.get("metadata_delta"):
@@ -110,6 +123,12 @@ async def measure(scene, ships, args, scratch):
                 samples.append(dict(time_s=world.time_s, step_ms=step_ms, frame_ms=frame_ms,
                                     tick_ms=elapsed_ms, frame_bytes=len(frame)))
         final = KinematicFrame.read(frame, 1, count)
+        if args.detailed_ships:
+            perf = final.header["pilot_performance"]
+            if (perf["ship_type"] != "ferry-twin" or perf["tank_mass_kg"] != {"fore":4000., "aft":4000.}
+                    or len(world._shapes[1].mounts) != ships-2
+                    or world.scene["fleet"] and (final.header["attitudes"] or final.header["fuel"])):
+                raise RuntimeError("Detailed ship readout or sparse coast metadata mismatch")
         if (final.header["t"] != world.time_s or final.header["frame_sequence"] != world.frame
                 or not (final.rows != first_state.rows).any()):
             raise RuntimeError(f"Invalid or stationary {scene} output")
@@ -128,6 +147,7 @@ async def measure(scene, ships, args, scratch):
                    for key in ("step_ms", "frame_ms", "tick_ms", "frame_bytes")}
         metrics["snapshot_ms"] = summary(snapshot_ms)
         return dict(scene=scene, ships=ships, bodies=count, seed=world.scene["seed"],
+                    detailed_ships=ships-2 if args.detailed_ships else 0, pilot=session.pilot,
                     epoch=world.epoch, rail_sha256=world.scene["sha256"],
                     start_s=args.warmup/REALTIME_HZ, end_s=world.time_s,
                     world_init_ms=world_ms, session_init_ms=session_ms,
@@ -150,7 +170,9 @@ async def run(args):
                   installation=str(args.installation), python=platform.python_version(), platform=platform.platform(),
                   warmup_steps=args.warmup, steps=args.steps, step_s=.05, paced=not args.unpaced,
                   clock="perf_counter_ns", percentiles="nearest rank",
-                  scope="Unmodified scenes, no maneuvers or roles. Each tick measures FlightWorld.step "
+                  scope=("Detailed non-docking fleet, SC-37 piloted. " if args.detailed_ships
+                         else "Unmodified scenes, no maneuvers or roles. ") +
+                        "Each tick measures FlightWorld.step "
                         "with IAS15 and Jolt, then FlightSession.frame including KIN1 encoding. "
                         "Init and initial full frame measured once per case in the same process. "
                         "Snapshot probes repeat at the final epoch after one untimed call. "
@@ -182,6 +204,8 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=120, help="Measured steps per scene")
     parser.add_argument("--warmup", type=int, default=20, help="Unmeasured steps per scene")
     parser.add_argument("--unpaced", action="store_true", help="Advance 50 ms ticks without real-time pacing")
+    parser.add_argument("--detailed-ships", action="store_true",
+                        help="Use ferry-twin on every non-docking ship and sample the pilot each frame")
     args = parser.parse_args()
     if args.steps < 1 or args.warmup < 0:
         parser.error("--steps must be positive and --warmup nonnegative")

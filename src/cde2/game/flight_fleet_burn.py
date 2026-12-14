@@ -24,6 +24,8 @@ def _schedule(world):
     try:
         for key in flight.crafts:
             ship = world.bodies[key]
+            if not ship["thrust_n"] or thrust > ship["thrust_n"]:
+                raise ValueError(f"{key} 主机无法提供基准推力")
             segment = dict(id=burn["id"], kind="burn", start_s=burn["at_s"], duration_s=duration,
                 isp_s=ship["isp_s"], thrust_curve=[dict(t_s=t, thrust_n=thrust) for t in (0., duration)],
                 direction=dict(mode="frame", frame="RTN", reference_body_id=ship["primary"], vector=[0, 1, 0]))

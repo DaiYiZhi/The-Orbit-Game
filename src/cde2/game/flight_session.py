@@ -111,10 +111,11 @@ class FlightStep:
                       stream_instance_id=w.session_id, t=w.time_s, frame_sequence=w.frame,
                       origin_revision=w.origin_revision, motion_revision=w.motion_revision,
                       inertial_origin=w.inertial_origin, metadata_delta=True,
-                      attitudes=w.attitudes(w.changed_poses), fuel={})
+                      attitudes=w.attitudes(w.changed_poses | w.changed_centers), fuel={})
         if delta := w.pair_delta():
             header["pair_delta"] = delta
         w.changed_poses.clear()
+        w.changed_centers.clear()
         return encode(w.state_rows(), 1., 1, header)
 
     def advance(self, world):
@@ -163,6 +164,7 @@ class FlightSession:
         self.fleet = world.scene.get("fleet", False)
         self.track_ids = ()
         self.previous_fuel = None
+        self._last_sample = None
         self.trial_request = self.trial = None
         self.stepping = None
         # Both services drain the same live event ledger. Its final balances
@@ -193,6 +195,11 @@ class FlightSession:
                     ship_types[kind] = {k: item["hardware"][k] for k in (
                         "thrust_n", "isp_s", "turn_deg_s", "turn_delay_s", "gimbal_deg", "gimbal_rate_deg_s",
                         "torque_nm", "dry_inertia_kg_m2", "fuel_inertia_m2") if k in item["hardware"]}
+                    hw = item["hardware"]
+                    if "profile" in hw:
+                        ship_types[kind].update({k: hw[k] for k in (
+                            "schema", "name", "tags", "dimensions_m", "visual", "max_rate_deg_s",
+                            "max_torque_nm", "display_radius_m")})
             bodies.append(dict(idx=idx, body_id=key, id=item["name"],
                                r=item["radius"], m=item["mu"]/6.67430e-11, tags=tags))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
@@ -205,8 +212,13 @@ class FlightSession:
         if not isinstance(key, str) or key not in w.flight.crafts:
             raise ValueError("请选择本局的动态航天器")
         craft, item = w.flight.crafts[key], w.bodies[key]
+        # A ship coasting for hours has identical hardware and mass. Keep one
+        # readout only. Docking eligibility is deliberately sampled every time.
+        identity = (key, craft.dry_mass_kg, craft.fuel_mass_kg)
+        if self._last_sample is None or self._last_sample[0] != identity:
+            self._last_sample = identity, performance(item["hardware"], craft.dry_mass_kg, craft.fuel_mass_kg)
         return dict(body_id=key, ship_type=item["ship_type"], can_maneuver=w.can_maneuver(key),
-                    **performance(item["hardware"], craft.dry_mass_kg, craft.fuel_mass_kg))
+                    **self._last_sample[1])
 
     def frame(self, *, step_id=None):
         w = self.world
@@ -214,6 +226,8 @@ class FlightSession:
         if self.pilot and self.target and w.bodies[self.target]["ship"] and self.target != self.pilot:
             pair = w.proximity(self.pilot, self.target)
         delta_metadata = (self.fleet or step_id is not None) and self.previous_fuel is not None
+        if step_id is not None and w.changed_centers:
+            w.changed_poses.update(w.changed_centers)
         fuel = {k: c.fuel_mass_kg for k, c in w.flight.crafts.items()}
         header = dict(type="state", frame_sequence=w.frame, t=w.time_s, stream_instance_id=w.session_id,
                       inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
@@ -231,6 +245,8 @@ class FlightSession:
         if delta_metadata:
             header["metadata_delta"] = True
             header["fuel"] = {k:v for k,v in fuel.items() if self.previous_fuel.get(k) != v}
+            if w.changed_centers and step_id is None and header["fuel"]:
+                header["com_updates"] = w.center_updates(header["fuel"])
         if delta := w.pair_delta():
             header["pair_delta"] = delta
         if isinstance(self.trial, FleetBurnRun):
@@ -238,6 +254,7 @@ class FlightSession:
         if self.trial and self.trial.result:
             header["benchmark_result"] = self.trial.result
         payload = encode(w.state_rows(), 1., 1, header)
+        w.changed_centers.clear()
         if self.fleet or step_id is not None:
             self.previous_fuel = fuel
             w.changed_poses.clear()

@@ -172,6 +172,18 @@ Commands carry a request ID and stream instance ID. The routing field `target` r
 
 **Local ship performance and steering**
 
+For `cde2.ship-type.v2`, the local catalogue includes dimensions, optional installed mesh transform,
+display radius, three-axis rate and torque limits. The instantaneous readout adds `tank_mass_kg`,
+`com_body_m`, `inertia_body_kg_m2` (3×3), `max_angular_acceleration_rad_s2` (XYZ) and `pitch_90_s`.
+The scalar inertia and acceleration refer to pitch. Missing propulsion or control gives null readings.
+Local position rows follow the mass centre. Subtract the body-frame COM from fixed mesh and port coordinates
+before applying the attitude. Contact and pointing records retain the COM when available.
+
+Full v2 attitude records carry `com_body_m`. A local KIN1 metadata delta can additionally send
+`com_updates` as groups of `{slots,com_body_m}` for fuel changes without a pose update. Use the current
+init slot order. A new attitude replaces any previous COM override for that ship. Discard all overrides
+on full frames and on session changes. Step samples carry changed centres directly in attitude records.
+
 The local `init.ship_types` map carries one hardware summary per deployed [ship type](../resources/ships/README.md). Each dynamic body's `tags.ship_type` selects its entry. Each KIN1 frame with a pilot includes a complete `pilot_performance`, including on metadata deltas. The read-only `flight.performance` command accepts a dynamic `body_id` or defaults to the current pilot. Its `command_ack` contains `frame_sequence`, relative `t` and `performance`. It does not change the pilot, plan or simulation time.
 
 Performance uses the individual craft's current dry and fuel masses in kg. Fields include `mass_kg`, `max_acceleration_m_s2`, `mass_flow_kg_s`, `full_thrust_duration_s`, `remaining_delta_v_m_s` and `turn_deg_s`. Empty tanks give zero propulsion capacity. The nullable `inertia_kg_m2` and `angular_acceleration_rad_s2` require torque and inertia inputs. `can_maneuver` reflects world state and docking eligibility. Check fuel separately.

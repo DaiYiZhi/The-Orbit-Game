@@ -1,5 +1,7 @@
 # Godot 本机场景输入
 
+[渡舟 · 船型试飞](ferry.json)使用[详细船型](../../resources/ships/README.md)。SC-01 为单舱，SC-02 为双舱。两船没有对接口，点击主图右侧「本船性能」查看当前接管船的质量分布和转向能力。
+
 [场景索引](index.json)按 `scenes` 声明顺序提供[太阳系](solar.json)、[月轨教学](tutorial.json)、[木星](jupiter.json)、[海王星](neptune.json)、[2000 艘压力测试](stress.json)与 [1000 艘持续燃烧](stress-burn.json)。
 两个外行星入口复用太阳系的种子、星历、船型和捕获容差，分别以对应系统质心为主星、焦点和初始显示参考。
 浏览菜单时按种子生成部署摘要，个人关卡还会核对内置星历文件头。进入本机 Rail 场景才核验完整星历、启动

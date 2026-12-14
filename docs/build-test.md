@@ -351,6 +351,8 @@ $serverArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_stress.py',
 
 默认预热 20 步，再连续采样 120 步，每步真实推进 50 ms 仿真时间。加 `--unpaced` 可取消步间等待。脚本独占新建 `server/flight_stress.json`，保留安装摘要、种子、星历摘要和逐步数据。每组分别记录一次世界初始化、会话初始化与首个完整 KIN1。稳态 `metrics` 给出均值、最近秩 P50、P95、P99 和最大值。
 
+另选新的输出目录并追加 `--detailed-ships`，可在这两组场景中保留原始对接双船和轨道，把其余 98 或 1998 艘换成双舱渡舟，接管 SC-37，逐帧携带性能读数并检查大船队的增量元数据。此选项测量滑行与组帧，不含渲染。
+
 | 字段 | 统计范围 |
 |---|---|
 | `step_ms` | `FlightWorld.step`，含真实 IAS15 和 Jolt 查询 |

@@ -15,6 +15,8 @@ var worlds := {}
 var spheres := {}
 var shapes := {}
 var labels := {}
+var typed_pool: Array[MeshInstance3D] = []
+var typed_count := 0
 var curves := ImmediateMesh.new()
 var guides = preload("res://flight/orbit_guides.gd").new()
 var context_paths = preload("res://flight/forecast_context.gd").new()
@@ -123,6 +125,8 @@ func local_extent(key: String) -> float:
 			var point: Dictionary = model.feed.lagrange.points[key]
 			return maxf(1.,model.feed.display_relative(point.b,point.a).length()*.35)
 		if model.is_ship(key):
+			if model.hull_models.has(key):
+				return maxf(model.hull_radii[key]*5.,1.)
 			return maxf(model.radius(key)*14.,50.)
 		return maxf(model.radius(key)*3.4,1.)
 	if key=="earth":
@@ -527,17 +531,43 @@ func vessel(node: Node3D, key: String, title: String, p: Vector3, attitude: Basi
 		labels[key] = {"pos":q,"name":title,"radius":px,"ship":true}
 
 
+func place_model(key: String, at: Vector3) -> void:
+	var com = model.attitude(key).get("com_body_m")
+	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
+		com = model.feed.frame.get("centers",{}).get(key,com)
+	if not com is Array or com.size()!=3:
+		return
+	if typed_count==typed_pool.size():
+		var extra := MeshInstance3D.new()
+		viewport.add_child(extra)
+		typed_pool.append(extra)
+	var node := typed_pool[typed_count]
+	typed_count += 1
+	var spec: Dictionary = model.hull_models[key]
+	if node.mesh!=spec.mesh:
+		node.mesh = spec.mesh
+	var origin := Vector3(com[0],com[1],com[2])
+	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
+		origin = model.feed.motion.com(key,origin)
+	var base: Basis = model.basis_for(key).scaled(Vector3.ONE*unit_scale)
+	node.transform = Transform3D(base*spec.basis,at+base*(spec.offset-origin))
+	node.visible = true
+
+
 func place_ships() -> void:
 	own.visible = false
 	target.visible = false
+	for i in typed_count:
+		typed_pool[i].visible = false
+	typed_count = 0
+	for i in used:
+		pool[i].visible = false
+	used = 0
 	if not model.live:
 		vessel(own,"@own",model.practice_names[0],self_point,model.body(),ARM)
 		vessel(target,"@target",model.practice_names[1],other_point,model.port_frame*Basis(Vector3.UP,PI),ARM)
 		return
 	var f = model.feed
-	used = 0
-	for node in pool:
-		node.visible = false
 	var selected: String = model.subject()
 	var keys: Array = model.ship_ids
 	if model.fleet and close_pair() and not model.engagement:
@@ -550,11 +580,25 @@ func place_ships() -> void:
 	var attitudes: Dictionary = f.frame.get("attitudes",{})
 	var replay: bool = not model.review.event_frame.is_empty()
 	var preview: bool = model.plot.valid and is_finite(model.review.time())
+	# Resolve the common origin once per fleet draw. Subtract the FP64
+	# columns before constructing Vector3, retaining the dedicated relative
+	# particle path for the docking pair and virtual reference frames.
+	var state: PackedFloat64Array = f.display_rows
+	var slots: Dictionary = f.slots
+	var ref: int = int(slots.get(origin_id,-1))*6
+	var direct: bool = model.fleet and ref>=0 and not replay and not origin_id in f.pair_ids
+	var factor: float = f.scale
 	for key in keys:
 		if preview:
 			# A missing future sample must never leave a live hull at a future time.
 			continue
-		var p: Vector3 = f.display_relative(key,origin_id)
+		var p: Vector3
+		if direct:
+			var i: int = slots[key]*6
+			p = Vector3((state[i]-state[ref])*factor,(state[i+1]-state[ref+1])*factor,
+						(state[i+2]-state[ref+2])*factor)
+		else:
+			p = f.display_relative(key,origin_id)
 		if replay:
 			p = model.review.event_position(key,model.plot.anchor if model.plot.valid else origin_id)
 			if model.plot.valid:
@@ -581,13 +625,19 @@ func place_ships() -> void:
 		if key!=selected and key!=model.partner and not viewport_rect.grow(extent).has_point(q):
 			labels[key].radius = 0.
 			continue
+		if model.hull_models.has(key):
+			if key==selected or key==model.partner or used+typed_count<MAX_MODELS:
+				place_model(key,at)
+			else:
+				labels[key].radius = 0.
+			continue
 		var node: Node3D
 		if key==selected:
 			node = own
 		elif key==model.partner:
 			node = target
 		else:
-			if used>=MAX_MODELS:
+			if used+typed_count>=MAX_MODELS:
 				labels[key].radius = 0.
 				continue
 			if used==pool.size():

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from cde2.game.flight_levels import _ship_hardware, deploy, level_file, scene_index
+from cde2.game.flight_performance import performance
 from cde2.runtime.paths import runtime_paths
 from cde2.streams.rail_table import RailTable
 
@@ -22,8 +23,14 @@ def ships(tmp_path, monkeypatch):
     app = tmp_path / "试飞 实例"
     directory = app / "resources/ships"
     directory.mkdir(parents=True)
-    for name in ("flight.json", "catalog.json"):
+    for name in ("flight.json", "catalog.json", "ferry.json", "ferry-twin.json"):
         (directory/name).write_bytes((original/name).read_bytes())
+    mesh = "art/ships/utility.tres"
+    source = paths.app_root / "godot"
+    if not source.is_dir():
+        source = paths.app_root / "src/frontend/godot"
+    (app/"godot/art/ships").mkdir(parents=True)
+    (app/"godot"/mesh).write_bytes((source/mesh).read_bytes())
     monkeypatch.setenv("CDE2_APP_ROOT", str(app))
     monkeypatch.setenv("CDE2_EXAMPLES_ROOT", str(paths.examples_root))
     return directory
@@ -125,3 +132,69 @@ def test_hardware_rejects_bad_physical_inputs(ships, override):
     _write(ships/"invalid.json", dict(_ship_hardware("flight"), **override))
     with pytest.raises(ValueError):
         _ship_hardware("invalid")
+
+
+def test_ferry_endpoints_and_feed_order(ships):
+    single = _ship_hardware("ferry")
+    twin = _ship_hardware("ferry-twin")
+    path = ships/"ferry-twin.json"
+    reverse = json.loads(path.read_text(encoding="utf-8"))
+    reverse["systems"]["drive"]["feed_order"].reverse()
+    _write(path, reverse)
+    aft = _ship_hardware("ferry-twin")
+    for hw, fuel, z, inertia, duration in [
+            (single, 8000., 1., 120000., 6.140), (single, 4000., .5, 106000., 5.775),
+            (twin, 8000., 1., 192000., 7.767), (twin, 4000., 2., 160000., 7.090),
+            (aft, 4000., -1., 88000., 5.304), (aft, 0., -1., 80000., 5.094)]:
+        result = performance(hw, 4000., fuel)
+        assert result["com_body_m"] == pytest.approx([0., 0., z])
+        assert result["inertia_body_kg_m2"][0][0] == pytest.approx(inertia)
+        assert result["pitch_90_s"] == pytest.approx(duration, abs=.00051)
+        assert result["max_angular_acceleration_rad_s2"][0] == pytest.approx(20000./inertia)
+        assert result["max_acceleration_m_s2"] == (120000./(4000.+fuel) if fuel else 0.)
+        assert sum(result["tank_mass_kg"].values()) == fuel
+    for fuel in (0., .125, 3999.9999, 4000., 4000.0001, 7999., 8000.):
+        for hw in (twin, aft):
+            profile = hw["profile"]
+            m = profile.balances(fuel)
+            assert sum(m.values()) == pytest.approx(fuel)
+            z = (-4000.-m["fore"]+5.*m["aft"])/(4000.+fuel)
+            assert profile.center(fuel)[2] == pytest.approx(z)
+            expected = 80000. + 2.*fuel + (4000.+m["fore"])*(z+1.)**2 + m["aft"]*(z-5.)**2
+            assert profile.at(fuel)[1][0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("schema", "unknown"), ("id", "other"), ("name", "  "), ("visual.scale", False),
+    ("visual.model_path", "res://art/ships/../utility.tres"),
+    ("visual.model_path", "res://art/ships/missing.tres"), ("visual.rotation_xyzw", [1,1,1,1]),
+    ("systems.drive.kind", "unknown"), ("systems.drive.feed_order", ["fore","fore"]),
+    ("systems.drive.feed_order", ["aft"]), ("systems.control.max_torque_nm", [5,0,5]),
+    ("mass.tanks.fore.initial_kg", 4001), ("mass.tanks.aft.center_m", [0,0,50]),
+    ("mass.dry_inertia_kg_m2", [1,1,4]), ("mass.initial_com_m", [0,0,0]),
+    ("hull.dimensions_m.width", -1), ("hull.collision.kind", "unknown"), ("extensions", {"raw":{}}),
+])
+def test_bad_v2_inputs_fail_at_load(ships, key, value):
+    path = ships/"ferry-twin.json"
+    record = current = json.loads(path.read_text(encoding="utf-8"))
+    *parents, name = key.split(".")
+    for field in parents:
+        current = current[field]
+    current[name] = value
+    _write(path, record)
+    with pytest.raises(ValueError):
+        _ship_hardware("ferry-twin")
+
+
+def test_optional_hardware_and_missing_values(ships):
+    path = ships/"ferry-twin.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record.update(systems={}, extensions={"studio.lore":{"name":"例"}})
+    del record["visual"]
+    record["mass"]["tanks"] = {}
+    _write(path, record)
+    hw = _ship_hardware("ferry-twin")
+    reading = performance(hw, 4000., 0.)
+    assert reading["tank_mass_kg"] == {}
+    assert reading["com_body_m"] == [0., 0., -1.]
+    assert reading["pitch_90_s"] is reading["remaining_delta_v_m_s"] is None

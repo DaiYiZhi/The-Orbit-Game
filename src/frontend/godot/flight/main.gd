@@ -21,6 +21,7 @@ var sky = field.sky
 var engagement = preload("res://flight/engagement.gd").new()
 var lanes = preload("res://flight/event_lanes.gd").new()
 var dock_box := VBoxContainer.new()
+var performance_box = preload("res://flight/ship_performance.gd").new()
 var rail := BoxContainer.new()
 var modules := VBoxContainer.new()
 var rail_scroll := ScrollContainer.new()
@@ -156,6 +157,11 @@ func _ready() -> void:
 	period_button.hide()
 	navigation.add_child(field.integrated_switch)
 	navigation.add_child(field.guide_switch)
+	var performance_key = preload("res://flight/layer_key.gd").new()
+	navigation.add_child(performance_key)
+	performance_key.setup("performance","本船性能",CYAN)
+	performance_key.pressed.connect(toggle_layer.bind("performance"))
+	layers["performance"] = performance_key
 	field.integrated_switch.visibility_changed.connect(nav.reset_size)
 	navigation.add_child(point_system)
 	point_system.focus_mode = Control.FOCUS_NONE
@@ -189,7 +195,7 @@ func _ready() -> void:
 	rail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	rail_scroll.add_child(expand(modules))
 	modules.add_theme_constant_override("separation",12)
-	for group in [engagement,dock_box,tools,sidebar]:
+	for group in [engagement,dock_box,performance_box,tools,sidebar]:
 		modules.add_child(group)
 		group.add_theme_constant_override("separation",7)
 		group.hide()
@@ -197,6 +203,7 @@ func _ready() -> void:
 	sky.aimed.connect(func(_v): field_edited())
 	sky.readout.add_theme_stylebox_override("normal",style(Color("#0c141dcf"),Color("#8199ab54"),6))
 	engagement.setup(self)
+	performance_box.setup(self)
 	stack.add_child(lanes)
 	lanes.setup(self)
 	surface(stack,8).add_child(footer)
@@ -303,6 +310,7 @@ func return_menu() -> void:
 	sky.clear_pointer()
 	sky.hide()
 	dock_box.hide()
+	performance_box.hide()
 	clear(dock_box)
 	planner.hide()
 	roster.hide()
@@ -475,8 +483,10 @@ func toggle_layer(key: String) -> void:
 func set_layer(key: String, enabled: bool) -> void:
 	if benchmark.visible or not layers.has(key) or (key=="engage" and not model.live):
 		return
+	if enabled and key=="performance" and not model.local():
+		return
 	if enabled and key!="sky":
-		modules.move_child(dock_box if key=="dock" else engagement,0)
+		modules.move_child(performance_box if key=="performance" else dock_box if key=="dock" else engagement,0)
 		rail_scroll.scroll_vertical = 0
 	if enabled==opened.has(key):
 		return
@@ -515,6 +525,8 @@ func update_layers() -> void:
 	for key in layers:
 		layers[key].display(opened.has(key))
 	layers.engage.visible = model.live
+	layers.performance.visible = model.local()
+	performance_box.visible = model.local() and opened.has("performance")
 	engagement.visible = model.engagement
 	lanes.visible = model.engagement
 	sky.visible = model.sky_open
@@ -523,7 +535,7 @@ func update_layers() -> void:
 	overview.visible = point_system.visible and feed.lagrange.visible_pair!=""
 	nav.reset_size()
 	dock_box.visible = model.docking and model.live
-	side.visible = not model.live or model.docking or model.engagement
+	side.visible = not model.live or model.docking or model.engagement or performance_box.visible
 	tools.visible = not model.live
 	sidebar.visible = not model.live
 	layout_rail()
@@ -753,6 +765,9 @@ func open_plan() -> void:
 		notify("手动机动需要接管本船。请在列表中选船，点击「接管航天器」。")
 		if not roster.visible:
 			toggle_list()
+		return
+	if model.hull_models.has(id) and feed.bodies[id].tags.get("thrust_n")==null:
+		notify("本船没有主发动机")
 		return
 	roster.hide()
 	planner.open_manual(id,model.primary(id),model.physical_ref(),model.review.pinned)
@@ -1003,6 +1018,8 @@ func update_values() -> void:
 			rate = "目标 %s  当前约 %.1f×"%[rate,feed.timing.effective_time_scale]
 		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else rate]) if feed.ready else "等待数据…"
 		timeline.update()
+		if performance_box.visible:
+			performance_box.update()
 		if model.docking:
 			timeline.update_dock()
 		if model.engagement:

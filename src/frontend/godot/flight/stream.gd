@@ -284,6 +284,18 @@ func _merge_metadata(p: Dictionary) -> Dictionary:
 			var updated := previous.duplicate()
 			updated.merge(patch,true)
 			merged[key] = updated
+	# A shared burn can move thousands of mass centres without changing
+	# any orientation. Keep those vectors separate from the pose records.
+	var centers: Dictionary = frame.get("centers",{})
+	var changes: Array = p.get("com_updates",[])
+	if not changes.is_empty() or (not centers.is_empty() and not p.get("attitudes",{}).is_empty()):
+		centers = centers.duplicate()
+		for id in p.get("attitudes",{}):
+			centers.erase(id)
+		for group in changes:
+			for slot in group.slots:
+				centers[order[int(slot)]] = group.com_body_m
+	merged.centers = centers
 	return merged
 
 

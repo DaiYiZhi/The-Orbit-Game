@@ -449,6 +449,27 @@ func test():
 	var m = win.model
 	var f = m.feed
 	var seen := {}
+	win.enter("ferry")
+	if not await until(func(): return f.ready and f.frame.has("pilot_performance"),"ship type performance frame"):
+		return
+	win.set_layer("performance",true)
+	await process_frame
+	var perf = win.performance_box
+	check(perf.visible and perf.rows.turn.text=="6.14 s" and perf.rows.tanks.text.contains("主舱"),"single tank readout")
+	check(m.hull_models.size()==2 and m.hull_models["SC-01"].mesh is BoxMesh,"installed ship mesh")
+	check(win.field.miniature.aft_mesh and win.field.miniature.aft_mesh.mesh==m.hull_models["SC-01"].mesh,"tail view mesh")
+	var near = win.field.near
+	near.place_model("SC-01",Vector3.ZERO)
+	var ship = near.typed_pool[near.typed_count-1]
+	check(ship.mesh==m.hull_models["SC-01"].mesh and absf(ship.position.length()-near.unit_scale)<.0001,"mesh COM offset")
+	win.action("pilot","SC-02")
+	if not await until(func(): return perf.rows.turn.text=="7.77 s","twin tank readout"):
+		return
+	check(perf.rows.tanks.text.contains("前舱") and perf.rows.tanks.text.contains("后舱"),"tank balances")
+	var delta_frame: Dictionary = f._merge_metadata({"com_updates":[{"com_body_m":[0.,0.,2.],"slots":[f.slots["SC-02"]]}]})
+	check(delta_frame.centers["SC-02"][2]==2. and f.frame.attitudes["SC-02"].com_body_m[2]==1.,"sparse COM sample changed history")
+	win.return_menu()
+	await process_frame
 	for i in 10:
 		win.enter("solar")
 		if not await until(func(): return f.ready,"new world"):

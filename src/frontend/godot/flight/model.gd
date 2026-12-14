@@ -52,6 +52,7 @@ var ships := {}
 var controllable := {}
 var titles := {}
 var hull_radii := {}
+var hull_models := {}
 
 # Small coordinates below are always in the target port frame.
 var center: Vector3
@@ -185,6 +186,7 @@ func on_loss() -> void:
 	controllable.clear()
 	titles.clear()
 	hull_radii.clear()
+	hull_models.clear()
 	reset_geometry()
 	review = preload("res://flight/review.gd").new()
 	pilot = ""
@@ -213,6 +215,14 @@ func on_catalog() -> void:
 	controllable.clear()
 	titles.clear()
 	hull_radii.clear()
+	hull_models.clear()
+	var types := {}
+	if local():
+		var catalogue: Dictionary = feed.info.get("ship_types",{})
+		for kind in catalogue:
+			var spec: Dictionary = catalogue[kind]
+			if spec.get("schema")=="cde2.ship-type.v2":
+				types[kind] = ship_mesh(spec)
 	for key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[]):
 		controllable[key] = true
 	for key in feed.order:
@@ -221,6 +231,10 @@ func on_catalog() -> void:
 			ship_ids.append(key)
 			ships[key] = true
 			hull_radii[key] = -float(tags.port.position_m[2]) if tags.get("port") else radius(key)
+			if not types.is_empty() and types.has(tags.get("ship_type")):
+				var kind: String = tags.ship_type
+				hull_models[key] = types[kind]
+				hull_radii[key] = maxf(hull_radii[key],feed.info.ship_types[kind].display_radius_m)
 		else:
 			world_ids.append(key)
 	for key in feed.order:
@@ -242,6 +256,29 @@ func on_catalog() -> void:
 		review.selection_track = ""
 	reset_geometry()
 	changed.emit()
+
+
+func ship_mesh(spec: Dictionary) -> Dictionary:
+	# Only the local installed catalogue may select a mesh. Share the loaded
+	# resource and the body-space transform across every instance of a type.
+	var d: Dictionary = spec.dimensions_m
+	var aft_scale := minf(5.8/float(d.height),8.5/float(d.width))
+	aft_scale = minf(aft_scale,44./float(d.length))
+	var visual = spec.get("visual")
+	if visual is Dictionary:
+		var path: String = visual.model_path
+		if path.begins_with("res://art/ships/") and path.ends_with(".tres") and path.simplify_path()==path and ResourceLoader.exists(path,"Mesh"):
+			var mesh := load(path) as Mesh
+			if mesh:
+				var q: Array = visual.get("rotation_xyzw",[0.,0.,0.,1.])
+				var rotation := Basis(Quaternion(q[0],q[1],q[2],q[3]).normalized())
+				var v: Array = visual.get("offset_m",[0.,0.,0.])
+				return {"mesh":mesh,"basis":rotation.scaled(Vector3.ONE*visual.get("scale",1.)),
+					"offset":Vector3(v[0],v[1],v[2]),"aft_scale":aft_scale}
+		notice.emit("模型加载失败，按船体尺寸显示 · "+spec.name)
+	var placeholder := BoxMesh.new()
+	placeholder.size = Vector3(d.width,d.height,d.length)
+	return {"mesh":placeholder,"basis":Basis.IDENTITY,"offset":Vector3.ZERO,"aft_scale":aft_scale}
 
 
 func known(id: String) -> bool:

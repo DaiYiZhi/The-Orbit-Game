@@ -369,6 +369,15 @@ class FlightPlanner:
                     command["burn_fit"] = dict(mode="auto", thrust_n=self.world.bodies[body]["thrust_n"])
                 dv = self.world.translation(body, command["target_body_id"], command["port_mm_s"])
                 command["plan"]["segments"] = [impulse("translation", 0., dv, self.world.bodies[body].get("isp_s",1200.))]
+            hw = self.world.bodies[body]["hardware"]
+            if "profile" in hw:
+                if "burn_fit" in command and not hw["turn_deg_s"]:
+                    raise ValueError("本船没有姿控系统，无法拟合转向")
+                for segment in parse_plan(command["plan"]).segments:
+                    if segment.isp_s != hw["isp_s"]:
+                        raise ManeuverError("isp_limit", "比冲须与本船主机一致")
+                    if any(force > hw["thrust_n"] for _, force in segment.thrust_curve):
+                        raise ManeuverError("thrust_limit", "推力超过本船主机上限")
             if service is self.cli and (self.cli.context_revision != self.service.context_revision
                                         or self.cli._rail_identity != self.service._rail_identity):
                 self.cli.invalidate_origin()
@@ -388,6 +397,8 @@ class FlightPlanner:
             if steering is not None:
                 self.world._attitudes[body] = steering
                 self.world.changed_poses.add(body)
+                if "profile" in self.world.bodies[body]["hardware"]:
+                    self.world._shapes[1].dirty.add(body)
             if name == "maneuver.commit":
                 self.world.nose_plans = {entry for entry in self.world.nose_plans if entry[0] != body}
             if preview["preview"].get("burn_fit", {}).get("mode") == "nose":
@@ -454,7 +465,7 @@ class FlightPlanner:
                 service._remember(original, failure)
                 return failure
         poses = (body, steering) if steering is not None else None
-        frozen = SimpleNamespace(bodies=self.world.bodies, query_contacts=self.world.contact_snapshot(poses),
+        frozen = SimpleNamespace(bodies=self.world.bodies, query_contacts=self.world.contact_snapshot(poses, command),
             flight=SimpleNamespace(crafts={body: deepcopy(self.world.flight.crafts[body])}))
         task = self.pool.submit(review, frozen, packet["preview"], command)
         self.reviews[key] = SimpleNamespace(task=task, service=service, packet=packet, size=size, deadline=deadline,

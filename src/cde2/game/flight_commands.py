@@ -236,8 +236,11 @@ class FlightCommands:
             for key, meta in self.world.bodies.items():
                 kind = "ship" if meta["ship"] else "body"
                 if key in available and args.get("type", kind) == kind and args.get("primary_id", meta.get("primary")) == meta.get("primary"):
+                    hw = meta.get("hardware", {})
                     rows.append(dict(body_id=key, name=meta["name"], type=kind, primary_id=meta.get("primary"),
-                                     capabilities=dict(point=meta["ship"], maneuver=meta["ship"], port=bool(meta.get("port")))))
+                                     capabilities=dict(point=meta["ship"] and hw.get("turn_deg_s", 1) is not None,
+                                                       maneuver=meta["ship"] and hw.get("thrust_n", 1) is not None,
+                                                       port=bool(meta.get("port")))))
             return _reply(dict(total=len(rows), bodies=rows[int(offset):int(offset + limit)]))
         if op in ("state", "observe", "watch"):
             return self._observe(op, args, available)

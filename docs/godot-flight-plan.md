@@ -196,7 +196,7 @@ point SC-37 --frame RTN --ref earth --az 21.2deg --el 13.8deg
 
 ## 6. 默认场景与数据
 
-另见[船型数据与实时性能设计](godot-flight/ships/README.md)。草案用两份船型 JSON 和[载油与转向对照页](godot-flight/ships/balance.html)说明船体尺寸、外形、质量分布与设备能力的关系。示例尚未接入游戏。
+另见[船型数据与实时性能设计](godot-flight/ships/README.md)和[载油与转向对照页](godot-flight/ships/balance.html)。本机菜单的「渡舟 · 船型试飞」使用[已安装船型](../resources/ships/README.md)，通过右侧「本船性能」可比较两种布局。
 
 建议在 `examples/levels/` 放场景索引和每关一份 JSON，声明版本、场景 ID、标题、简介、数据源、历元和单位、初始名册或生成规则、随机种子、开局镜头、可选角色、部署分组、目标列表、能力及接触规则。船型、对接口局部位置、法向、滚转基准、模型和动力参数归[船型目录](../resources/ships/catalog.json)。运行时核验 ID 唯一、角色引用、单位、合法姿态、物理半径和覆盖时间。界面只读名册与能力。用另一份同格式配置即可换主星、数量、名称和目标。没有预设操控船或目标时从自由观察开始，不按名册顺序自动配对。
 

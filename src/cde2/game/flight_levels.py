@@ -15,7 +15,8 @@ from cde2.runtime.paths import runtime_paths
 from cde2.streams.rail_gravity import source_gravity_constant
 from cde2.streams.rail_table import read_rail_header
 from .flight_attitude import Attitude, pointing, product, rotation
-from .flight_performance import performance
+from .flight_performance import performance, turn_limits
+from .flight_ship import compile_ship
 
 
 def _filename(name):
@@ -194,19 +195,36 @@ def _ship_hardware(name):
     else:
         raise ValueError(f"Unknown ship type {name!r}")
     try:
+        if isinstance(specs, dict) and "schema" in specs:
+            hw = compile_ship(name, specs)
+            for fuel in (0., hw["fuel_mass_kg"]):
+                sample = performance(hw, hw["dry_mass_kg"], fuel)
+                if hw["max_torque_nm"]:
+                    rate, accel = turn_limits(hw, fuel)
+                    if min(rate, accel, *sample["max_angular_acceleration_rad_s2"]) <= 0.:
+                        raise ValueError("Invalid ship control limits")
+                if hw["thrust_n"] and (not math.isfinite(hw["thrust_n"]/hw["dry_mass_kg"])
+                                       or fuel and not sample["mass_flow_kg_s"]):
+                    raise ValueError("Invalid ship engine")
+                json.dumps([sample, hw["extent"], hw["display_radius_m"], hw.get("port_extent")],
+                           allow_nan=False)
+            return hw
+        if isinstance(specs, dict) and "profile" in specs:
+            raise ValueError("Reserved ship field profile")
         _validate_hardware(specs)
     except ArithmeticError as exc:
         raise ValueError(f"Invalid hardware for ship type {name!r}") from exc
     return specs
 
 
-def _ship_templates(scene, orbits):
-    """Load each referenced type once per validation or deployment."""
+def _ship_templates(scene, orbits, templates=None):
+    """Reuse validated templates within one menu read. Recheck at deployment."""
     default = scene.get("ship_type", "flight")
     overrides = scene.get("ship_types", {})
     if not isinstance(overrides, dict) or not overrides.keys() <= {row[0] for row in orbits}:
         raise ValueError("ship_types must map deployed ship IDs to ship types")
-    templates = {}
+    if templates is None:
+        templates = {}
     for name in (default, *overrides.values()):
         if not _text(name):
             raise ValueError("Expected ship type name")
@@ -218,7 +236,7 @@ def _ship_templates(scene, orbits):
     return templates
 
 
-def _validate_rail(level, rails):
+def _validate_rail(level, rails, templates):
     name = _filename(level["rail"])
     if (not name.endswith(".trk") or not re.fullmatch(r"[a-f0-9]{64}", level["sha256"])
             or level["units"] != {"length": "m", "time": "s", "mass": "kg"}
@@ -241,7 +259,7 @@ def _validate_rail(level, rails):
     if "pair" in level and not isinstance(level["pair"], dict):
         raise ValueError("Invalid deployment pair")
     orbits = list(_orbits(level))
-    _ship_templates(level, orbits)
+    _ship_templates(level, orbits, templates)
     roster = {row[0] for row in orbits}
     for role in ("pilot", "target"):
         ship = level.setdefault(role, "")
@@ -274,7 +292,7 @@ def _validate_rail(level, rails):
         validate_benchmark(level)
 
 
-def _validate_level(level, rails):
+def _validate_level(level, rails, templates):
     if (level["schema"] != "cde2.flight-level.v1" or level["id"] in {".", "..", "live"}
             or not re.fullmatch(r"[\w.-]{1,128}", level["id"])
             or type(level["count"]) is not int or not 1 <= level["count"] <= 10000
@@ -284,7 +302,7 @@ def _validate_level(level, rails):
         raise ValueError("Invalid flight scene")
     level["fleet"] = level["count"] > 128 or "benchmark" in level
     if level["source"] == "rail":
-        _validate_rail(level, rails)
+        _validate_rail(level, rails, templates)
     elif level["source"] == "tutorial" and "benchmark" not in level and "regions" not in level:
         from .flight_practice import validate_practice
         validate_practice(level)
@@ -336,6 +354,7 @@ def _catalog(directory, *, builtin=None, on_error=None):
     resolved = dict(inherited)
     ids = {level["id"] for level in inherited.values()}
     levels = {}
+    templates = {}
     for name in docs:
         try:
             parent, chain = name, {}
@@ -358,7 +377,7 @@ def _catalog(directory, *, builtin=None, on_error=None):
                             base.pop(optional, None)
                 resolved[key] = base
             level = deepcopy(resolved[name])
-            _validate_level(level, rails)
+            _validate_level(level, rails, templates)
             if level["id"] in ids:
                 raise ValueError(f"Duplicate flight scene ID {level['id']!r}")
             ids.add(level["id"])
@@ -453,16 +472,23 @@ def deploy(scene, table):
                 state += offsets[primary]
         q = pointing(np.array([0., 0., 0., 1.]), along, up=radial)
         ship_type = overrides.get(key, default)
-        specs = deepcopy(templates[ship_type])
+        template = templates[ship_type]
+        # A compiled type has no mutable per-ship fields. Each craft owns only
+        # its balance and pose. Preserve editable legacy hardware dictionaries.
+        detailed = "profile" in template
+        specs = template if detailed else deepcopy(template)
         ship_port = None
-        extent = radius = specs["radius_m"]
+        radius = specs["radius_m"]
+        extent = specs["extent"] if detailed else radius
         if side is not None:
             ship_port = specs["port"]
-            extent = -ship_port["position_m"][2]
-            radius = specs["docking_radius_m"]
+            extent = specs["port_extent"] if detailed else -ship_port["position_m"][2]
+            if not detailed:
+                radius = specs["docking_radius_m"]
             q = pointing(q, (0., 1. - 2*side, 0.), up=np.array([1., 0., 0.]))
             q = product(rotation([0., 0., 1.], math.radians(pair["tilt_deg"])), q)
-        attitudes[key] = Attitude(q, specs["turn_deg_s"])
+        attitudes[key] = Attitude(q, max(specs["max_rate_deg_s"]) if detailed and specs["max_rate_deg_s"]
+                                  else specs["turn_deg_s"] or 0.)
         bodies[key] = dict(id=key, name=name, radius=radius, extent=extent, primary=primary,
                            mu=0., ship=True, port=ship_port, index=len(bodies), isp_s=specs["isp_s"],
                            thrust_n=specs["thrust_n"], ship_type=ship_type, hardware=specs)

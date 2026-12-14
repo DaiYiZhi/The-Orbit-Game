@@ -8,7 +8,7 @@ import numpy as np
 
 from cde2.maneuvers.model import G0, ManeuverError
 from .flight_attitude import axes, pointing, product, rotation, unit
-from .flight_performance import angular_acceleration
+from .flight_performance import angular_acceleration, turn_limits
 
 
 def _angle(a, b):
@@ -71,21 +71,25 @@ class Steering:
 
         def brake(at, omega, fuel):
             speed = math.hypot(*omega)
-            accel = angular_acceleration(hardware, fuel)
-            if accel and speed:
+            if not speed:
+                return at
+            _, accel = turn_limits(hardware, fuel, omega/speed)
+            if accel:
                 arc(at, speed/accel, omega/speed, speed, -accel)
                 return at+speed/accel
             return at
 
         def turn_to(target, ready, until=None):
-            accel = angular_acceleration(hardware, fuel)
             if q @ target < 0.:
                 target = -target
             delta = product(q*(-1., -1., -1., 1.), target)
             distance = 2.*math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
-            duration, up = _slew(distance, rate, accel)
+            if distance <= 1.e-14:
+                return 0., distance
+            body_axis = unit(delta[:3])
+            axis_rate, accel = turn_limits(hardware, fuel, body_axis)
+            duration, up = _slew(distance, axis_rate, accel)
             if duration:
-                body_axis = unit(delta[:3])
                 peak = distance/(duration-up)
                 begin = ready+delay if until is None else until-duration
                 if up:
@@ -114,7 +118,7 @@ class Steering:
             tracking = (angle-deflection)/dt
             if tracking > rate+1.e-12:
                 raise ManeuverError("turn_rate", "燃烧方向变化超过本船转速和喷管能力")
-            accel = angular_acceleration(hardware, fuel)
+            accel = angular_acceleration(hardware, fuel) if tracking else None
             ramp = tracking/accel if accel else 0.
             # Reach the requested angular velocity at ignition, not after it.
             axis = unit(np.cross(left, right)) if tracking > 1.e-14 and angle > 1.e-14 else None
@@ -171,16 +175,34 @@ class Steering:
             yield from np.linspace(lo, hi, n+1)
 
 
+def _rest_pose(initial, fuel):
+    q, omega, hardware, nozzle = initial
+    speed = math.hypot(*omega)
+    if not speed:
+        return q, 0.
+    _, accel = turn_limits(hardware, fuel, omega/speed)
+    brake = speed/accel if accel else 0.
+    return (product(q, rotation(omega, .5*speed*brake)) if brake else q), brake
+
+
+def _nose_turn(q, direction, hw, fuel):
+    target = pointing(q, direction)
+    delta = product(q*(-1., -1., -1., 1.), target)
+    angle = 2.*math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
+    if angle <= 1.e-14:
+        return target, 0.
+    return target, _slew(angle, *turn_limits(hw, fuel, unit(delta[:3])))[0]
+
+
 def earliest_ignition(initial, direction, fuel):
     """The first steering window starts at activation, never in executed history."""
-    q, omega, hardware, nozzle = initial
-    accel = angular_acceleration(hardware, fuel)
-    speed = math.hypot(*omega)
-    brake = speed/accel if accel else 0.
-    if brake:
-        q = product(q, rotation(omega, .5*speed*brake))
-    angle = math.pi if direction is None else _angle(-axes(q)[:, 2], np.asarray(direction))
-    duration, _ = _slew(angle, math.radians(hardware["turn_deg_s"]), accel)
+    hardware, nozzle = initial[2:]
+    q, brake = _rest_pose(initial, fuel)
+    if direction is not None and "profile" in hardware:
+        _, duration = _nose_turn(q, direction, hardware, fuel)
+    else:
+        angle = math.pi if direction is None else _angle(-axes(q)[:, 2], np.asarray(direction))
+        duration, _ = _slew(angle, *turn_limits(hardware, fuel))
     reset = nozzle/math.radians(hardware["gimbal_rate_deg_s"]) if nozzle else 0.
     return max(brake, reset)+duration+(hardware.get("turn_delay_s", 0.) if duration else 0.)
 
@@ -188,6 +210,7 @@ def earliest_ignition(initial, direction, fuel):
 def time_burns(initial, plan, fuel, limit, reserve_turn):
     """Allow coast time for physical turns without moving any ideal handle."""
     first, *rest = plan.segments
+    initial_fuel = fuel
     earliest = earliest_ignition(initial, first.direction.vector, fuel)
     if first.start_s < earliest and reserve_turn:
         # A subsequent budget repair may change the departure direction.
@@ -198,15 +221,20 @@ def time_burns(initial, plan, fuel, limit, reserve_turn):
     start = max(first.start_s, earliest)
     segments = [replace(first, start_s=start)]
     hw = initial[2]
+    if rest and "profile" in hw:
+        q = pointing(_rest_pose(initial, fuel)[0], first.direction.vector)
     for node in rest:
         prev = segments[-1]
         fuel = max(0., fuel-prev.impulse_ns(prev.duration_s)/(prev.isp_s*G0))
-        angle = _angle(np.asarray(prev.direction.vector), np.asarray(node.direction.vector))
-        turn, _ = _slew(angle, math.radians(hw["turn_deg_s"]), angular_acceleration(hw, fuel))
+        if "profile" in hw:
+            q, turn = _nose_turn(q, node.direction.vector, hw, fuel)
+        else:
+            angle = _angle(np.asarray(prev.direction.vector), np.asarray(node.direction.vector))
+            turn, _ = _slew(angle, *turn_limits(hw, fuel))
         start = max(node.start_s, prev.end_s+turn+(hw.get("turn_delay_s", 0.) if turn else 0.))
         segments.append(replace(node, start_s=start))
     if segments[-1].end_s > limit:
         if reserve_turn and first.start_s < earliest:
-            return time_burns(initial, plan, fuel, limit, False)
+            return time_burns(initial, plan, initial_fuel, limit, False)
         raise ManeuverError("turn_time", "点火前没有足够转向时间，请提前准备或延后到达")
     return replace(plan, segments=tuple(segments))
