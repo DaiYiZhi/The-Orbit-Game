@@ -9,6 +9,7 @@ import numpy as np
 from cde2.maneuvers.model import G0, ManeuverError
 from .flight_attitude import axes, pointing, product, rotation, unit
 from .flight_performance import angular_acceleration, turn_limits
+from .ship_native import Arc, Control
 
 
 def _angle(a, b):
@@ -22,6 +23,16 @@ def _slew(angle, rate, acceleration):
     ramp = min(rate/acceleration, math.sqrt(angle/acceleration)) if acceleration else 0.
     peak = ramp*acceleration if ramp else rate
     return angle/peak+ramp, ramp
+
+
+def _turn(hardware, fuel, axis=None, angle=0., speed=0.):
+    """Return acceleration, rest-to-rest time, ramp and braking time."""
+    if profile := hardware.get("profile"):
+        control = Control.from_hardware(hardware)
+        return profile.native.turn(control, fuel, axis, angle, speed)[1:]
+    rate, acceleration = turn_limits(hardware, fuel, axis)
+    duration, ramp = _slew(angle, rate, acceleration)
+    return acceleration, duration, ramp, speed/acceleration if acceleration else 0.
 
 
 @dataclass(frozen=True)
@@ -47,6 +58,7 @@ class Steering:
     def __init__(self, initial, plan, fuel, *, manual_goal=None):
         q, omega, hardware, nozzle = initial
         self.automatic = manual_goal is None
+        self.detailed = "profile" in hardware
         self.initial = q
         self.arcs = []
         self.nozzles = []
@@ -67,16 +79,16 @@ class Steering:
                 return
             turn = _Arc(start, start+duration, q, axis, speed, accel)
             self.arcs.append(turn)
-            q, _ = turn.sample(turn.end)
+            q, _ = (Arc.from_arc(turn) if self.detailed else turn).sample(turn.end)
 
         def brake(at, omega, fuel):
             speed = math.hypot(*omega)
             if not speed:
                 return at
-            _, accel = turn_limits(hardware, fuel, omega/speed)
+            accel, _, _, stop = _turn(hardware, fuel, omega/speed, speed=speed)
             if accel:
-                arc(at, speed/accel, omega/speed, speed, -accel)
-                return at+speed/accel
+                arc(at, stop, omega/speed, speed, -accel)
+                return at+stop
             return at
 
         def turn_to(target, ready, until=None):
@@ -87,8 +99,7 @@ class Steering:
             if distance <= 1.e-14:
                 return 0., distance
             body_axis = unit(delta[:3])
-            axis_rate, accel = turn_limits(hardware, fuel, body_axis)
-            duration, up = _slew(distance, axis_rate, accel)
+            accel, duration, up, _ = _turn(hardware, fuel, body_axis, distance)
             if duration:
                 peak = distance/(duration-up)
                 begin = ready+delay if until is None else until-duration
@@ -149,9 +160,17 @@ class Steering:
                 ready = max(ready, segment.end_s+reset)
         self.end = max(ready, self.arcs[-1].end if self.arcs else 0.)
         self.final = q
+        self.native_arcs = Arc.pack(self.arcs) if self.detailed else None
+
+    def __getstate__(self):
+        return {k:v for k,v in self.__dict__.items() if k != "native_arcs"}
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.native_arcs = Arc.pack(self.arcs) if self.detailed else None
 
     def sample(self, t):
-        for arc in reversed(self.arcs):
+        for arc in reversed(self.native_arcs if self.detailed else self.arcs):
             if t >= arc.start:
                 return arc.sample(t)
         return self.initial, np.zeros(3)
@@ -180,8 +199,7 @@ def _rest_pose(initial, fuel):
     speed = math.hypot(*omega)
     if not speed:
         return q, 0.
-    _, accel = turn_limits(hardware, fuel, omega/speed)
-    brake = speed/accel if accel else 0.
+    brake = _turn(hardware, fuel, omega/speed, speed=speed)[3]
     return (product(q, rotation(omega, .5*speed*brake)) if brake else q), brake
 
 
@@ -191,7 +209,7 @@ def _nose_turn(q, direction, hw, fuel):
     angle = 2.*math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
     if angle <= 1.e-14:
         return target, 0.
-    return target, _slew(angle, *turn_limits(hw, fuel, unit(delta[:3])))[0]
+    return target, _turn(hw, fuel, unit(delta[:3]), angle)[1]
 
 
 def earliest_ignition(initial, direction, fuel):
@@ -202,7 +220,7 @@ def earliest_ignition(initial, direction, fuel):
         _, duration = _nose_turn(q, direction, hardware, fuel)
     else:
         angle = math.pi if direction is None else _angle(-axes(q)[:, 2], np.asarray(direction))
-        duration, _ = _slew(angle, *turn_limits(hardware, fuel))
+        duration = _turn(hardware, fuel, angle=angle)[1]
     reset = nozzle/math.radians(hardware["gimbal_rate_deg_s"]) if nozzle else 0.
     return max(brake, reset)+duration+(hardware.get("turn_delay_s", 0.) if duration else 0.)
 

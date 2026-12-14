@@ -172,6 +172,16 @@ Commands carry a request ID and stream instance ID. The routing field `target` r
 
 **Local ship performance and steering**
 
+The local v2 owner compiles the ordered tank layout once per type. The
+[flight_core ship API](../src/native/jolt_consumer/flight_core/flight_core.h)
+borrows the numeric stage table and immutable plan handles for one call.
+Coasting hulls reuse their last offset. A batch may mix types, per-ship
+thrust curves, steering arcs and pending revisions. Every hull uses its
+own plan balance at each end of the Jolt chord. The left limit is used at
+the end of a nonzero chord, including a replacement exactly at that time.
+Only the maneuver ledger commits fuel. Worker requests contain values and
+rebuild process-local views on restore. This adds no wire fields.
+
 For `cde2.ship-type.v2`, the local catalogue includes dimensions, optional installed mesh transform,
 display radius, three-axis rate and torque limits. The instantaneous readout adds `tank_mass_kg`,
 `com_body_m`, `inertia_body_kg_m2` (3×3), `max_angular_acceleration_rad_s2` (XYZ) and `pitch_90_s`.

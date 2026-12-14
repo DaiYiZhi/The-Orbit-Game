@@ -7,10 +7,11 @@ import math
 
 import numpy as np
 
-from cde2.maneuvers.native import NativeContext, library
+from cde2.maneuvers.native import NativeContext, NativePlan, library
 from cde2.maneuvers.dynamics import Execution
 from cde2.maneuvers.model import parse_plan
 from .flight_attitude import axes
+from .ship_native import Mount, core
 
 
 _Doubles = ct.POINTER(ct.c_double)
@@ -59,55 +60,134 @@ def fuel_at(track, dry, t, left):
     return track[-1].fuel_at(t, dry, left=left)
 
 
-def _fuel_edges(times, track, profile, start, end):
-    for exe in track:
-        for node in exe.plan.segments:
-            for t in (exe.start_time_s+node.start_s, exe.start_time_s+node.end_s):
-                if start < t < end:
-                    times.add(t)
-    # Split the sweep at tank switches without adding IAS15 stops.
-    hi = fuel_at(track, profile.dry, start, False)
-    lo = fuel_at(track, profile.dry, end, True)
-    if lo >= hi:
-        return
-    for limit in profile.limits[:-1]:
-        if lo < limit < hi:
-            a, b = start, end
-            for _ in range(52):
-                mid = .5*(a+b)
-                if mid == a or mid == b:
-                    break
-                if fuel_at(track, profile.dry, mid, False) > limit:
-                    a = mid
-                else:
-                    b = mid
-            if start < b < end:
-                times.add(b)
+class _ShipBatch:
+    """Position-only rows for one sweep layout. Never copied to another world."""
 
-
-class _CoordinatedBurn:
-    """One mass curve, many fixed orientations. Keep each ship's own basis."""
-
-    def __init__(self, keys, mounts, poses):
+    def __init__(self, mounts, keys, spacing):
         self.keys = keys
-        self.attitudes = [poses[k].q for k in keys]
-        slots, arms, rotations = [], [], []
-        for k, q in zip(keys, self.attitudes):
-            basis = axes(q)
-            for slot, p in mounts[k][1]:
-                slots.append(slot)
-                arms.append(basis @ p)
-                rotations.append(basis)
-        self.slots = np.asarray(slots, dtype=np.intp)
-        self.arms = np.stack(arms)
-        self.rotations = np.stack(rotations)
+        self.rows = (Mount*sum(len(mounts[k][1]) for k in keys))()
+        self.parts = {}
+        self.pinned = {}
+        self.fixed_q = {}
+        self.programs = {}
+        self.rotating = []
+        self.edges = (ct.c_double*16)()
+        offset = 0
+        for key in keys:
+            profile, shapes = mounts[key]
+            entries = []
+            for slot, arm in shapes:
+                row = self.rows[offset]
+                row.mass = ct.pointer(profile.native)
+                row.slot = slot
+                row.arm[:] = arm
+                row.spacing = spacing[key]
+                entries.append(row)
+                offset += 1
+            self.parts[key] = entries
 
-    def matches(self, keys, poses):
-        return self.keys == keys and all(poses[k].q is q for k, q in zip(keys, self.attitudes))
+    def unchanged(self, tracks, poses):
+        """The steady burn path needs no buffer writes or repacking."""
+        if len(self.fixed_q) != len(self.keys) or self.keys != tracks.keys():
+            return False
+        for key, track in tracks.items():
+            if len(track) != 1:
+                return False
+            pinned = self.pinned.get(key)
+            if not pinned or len(pinned) != 1:
+                return False
+            plan, epoch = pinned[0]
+            exe, pose = track[0], poses[key]
+            if (plan.plan is not exe.plan or plan.fuel != exe.initial_fuel_kg or epoch != exe.start_time_s
+                    or pose.program is not None or pose.remaining or self.fixed_q[key] is not pose.q):
+                return False
+        return True
 
-    def offsets(self, profile, track, time, left):
-        fuel = fuel_at(track, profile.dry, time, left)
-        return self.arms - self.rotations @ profile.center(fuel)
+    def bind(self, key, pose, profile, fuel, track):
+        rows = self.parts[key]
+        if track:
+            previous = self.pinned.get(key)
+            # Keep an owner for every borrowed plan handle, including a
+            # superseded revision until the last Jolt chord has been read.
+            if previous is None or not _same_track(previous, track):
+                pinned = tuple((_plan_for_geometry(e, profile.dry), e.start_time_s) for e in track)
+                for row in rows:
+                    row.plan, row.epoch = pinned[0][0].handle, pinned[0][1]
+                    row.pending = pinned[1][0].handle if len(pinned) == 2 else None
+                    row.replacement = pinned[1][1] if len(pinned) == 2 else 0.
+                self.pinned[key] = pinned
+        else:
+            for row in rows:
+                row.plan = row.pending = None
+                row.fuel = fuel
+            self.pinned.pop(key, None)
+
+        program = pose.program
+        self.fixed_q.pop(key, None)
+        if pose.prefix is not None or (pose.remaining and program is None) or (
+                program is not None and program.arcs and program.native_arcs is None):
+            # A future handover can cross several nested programs. Evaluate
+            # only these exceptional orientations through the existing cursor.
+            self.rotating.append((pose, rows))
+            self.programs.pop(key, None)
+            for row in rows:
+                row.count = 0
+            return
+        arcs = program.native_arcs if program else None
+        if not arcs:
+            self.fixed_q[key] = pose.q
+            self.programs.pop(key, None)
+        elif self.programs.get(key) is program:
+            for row in rows:
+                row.elapsed = pose.elapsed
+            return
+        else:
+            self.programs[key] = program
+        for row in rows:
+            if arcs:
+                row.q[:] = program.initial
+                row.arcs, row.count, row.elapsed = arcs, len(arcs), pose.elapsed
+            else:
+                row.count = 0
+                row.q[:] = row.end_q[:] = pose.q
+
+    def boundaries(self, times, epoch, start, end):
+        for pose, rows in self.rotating:
+            times.update(min(end, max(start, epoch+t)) for t in
+                         pose.edges(start-epoch, end-epoch, rows[0].spacing))
+        n = ct.c_size_t()
+        while True:
+            code = core().cde2_fc_ship_edges(self.rows, len(self.rows), epoch, start, end,
+                                             self.edges, len(self.edges), ct.byref(n))
+            if code != 12:
+                NativeContext.check(code)
+                break
+            self.edges = (ct.c_double*n.value)()
+        if n.value:
+            times.update(self.edges[:n.value])
+
+    def apply(self, epoch, start, end, result):
+        for pose, rows in self.rotating:
+            first, last = pose.at(start), pose.at(end)
+            for row in rows:
+                row.q[:], row.end_q[:] = first, last
+        NativeContext.check(core().cde2_fc_ship_sweep(self.rows, len(self.rows), epoch, start, end,
+                                                      result.ctypes.data_as(_Doubles), result.size))
+
+
+def _plan_for_geometry(exe, dry):
+    # Detached review plans have no live handles. The fuel law uses no
+    # particle references, so compile a private plan without binding a world.
+    plan = exe._compiled
+    if plan and plan.plan is exe.plan and plan.fuel == exe.initial_fuel_kg and plan.dry == dry:
+        return plan
+    return NativePlan(exe.plan, exe.initial_fuel_kg, dry, {})
+
+
+def _same_track(pinned, track):
+    return len(pinned) == len(track) and all(
+        plan.plan is exe.plan and epoch == exe.start_time_s and plan.fuel == exe.initial_fuel_kg
+        for (plan, epoch), exe in zip(pinned, track))
 
 
 class SweepLayout:
@@ -128,78 +208,53 @@ class SweepLayout:
         for key, (profile, parts) in self.mounts.items():
             radius = max(math.dist(p, c) for _, p in parts for c in profile.centers)
             self.spacing[key] = min(math.pi, math.sqrt(8.*5.6e-6/radius)) if radius else math.pi
-        self.cached = {}
-        self.moving = []
         self.dirty = set(self.mounts)
-        self.groups = {}
-        self.batches = []
+        self.batch = None
         if self.mounts:
             self.offsets = np.zeros((self.count, 3))
 
     def prepare(self, poses, fuels, tracks, times, epoch, start, end, *, live=False):
-        """Cache coasting offsets once. Only a slew or a burn needs sampling."""
-        self.moving.clear()
-        self.batches.clear()
+        """Repack only changed bindings. Coast rows need no per-chord sampling."""
         self.epoch = epoch
+        if (live and self.batch is not None and self.dirty == self.batch.keys
+                and self.batch.unchanged(tracks, poses)):
+            self.batch.boundaries(times, epoch, start, end)
+            return
         pending = self.dirty | tracks.keys() if live else self.mounts
-        self.dirty.clear()
-        groups = {}
-        # Match the complete fuel law, not just a shared type or a matching
-        # balance. Never combine a revision, a rotating hull or a multi-burn.
-        if live and len(tracks) >= 8:
-            for k, track in tracks.items():
-                pose = poses[k]
-                if len(track) != 1 or pose.program is not None or pose.remaining:
-                    continue
-                exe = track[0]
-                if len(exe.plan.segments) != 1 or exe.plan.segments[0].kind != "burn":
-                    continue
-                node = exe.plan.segments[0]
-                signature = (id(self.mounts[k][0]), exe.start_time_s, exe.initial_fuel_kg,
-                             node.start_s, node.duration_s, node.isp_s, node.thrust_curve)
-                groups.setdefault(signature, []).append(k)
-        active = {}
-        for signature, keys in groups.items():
-            if len(keys) < 8:
-                continue
-            batch = self.groups.get(signature)
-            if batch is None or not batch.matches(keys, poses):
-                batch = _CoordinatedBurn(keys, self.mounts, poses)
-                self.offsets[batch.slots] = 0.
-                for key in keys:
-                    self.cached.pop(key, None)
-            active[signature] = batch
-            profile, track = self.mounts[keys[0]][0], tracks[keys[0]]
-            _fuel_edges(times, track, profile, start, end)
-            self.batches.append((batch, profile, track))
-            self.dirty.update(keys)
-            pending.difference_update(keys)
-        self.groups = active
+        moving = set()
+        idle = []
         for k in pending:
-            profile, parts = self.mounts[k]
             pose = poses[k]
+            if pose.program is not None or pose.remaining or k in tracks:
+                moving.add(k)
+            else:
+                idle.append(k)
+        if idle:
+            fixed = _ShipBatch(self.mounts, idle, self.spacing)
+            for k in idle:
+                fuel = fuels[k].fuel_mass_kg if live else fuels[k]
+                fixed.bind(k, poses[k], self.mounts[k][0], fuel, None)
+            scratch = np.zeros((self.count, 7))
+            fixed.apply(epoch, 0., 0., scratch)
+            for k in idle:
+                for slot, _ in self.mounts[k][1]:
+                    self.offsets[slot] = scratch[slot, 1:4]
+        if not moving:
+            self.dirty.clear()
+            self.batch = None
+            return
+        self.dirty = moving.copy()
+        if self.batch is None or self.batch.keys != moving:
+            self.batch = _ShipBatch(self.mounts, moving, self.spacing)
+            for k in moving:
+                for slot, _ in self.mounts[k][1]:
+                    self.offsets[slot] = 0.
+        batch = self.batch
+        batch.rotating.clear()
+        for k in moving:
             fuel = fuels[k].fuel_mass_kg if live else fuels[k]
-            track = tracks.get(k)
-            if pose.program is not None or pose.remaining or track:
-                self.dirty.add(k)
-                if pose.program is not None or pose.remaining:
-                    times.update(min(end, max(start, epoch+t))
-                                 for t in pose.edges(start-epoch, end-epoch, self.spacing[k]))
-                if track:
-                    _fuel_edges(times, track, profile, start, end)
-                self.moving.append((pose, profile, parts, fuel, track))
-                if self.cached.pop(k, None) is not None:
-                    for slot, _ in parts:
-                        self.offsets[slot] = 0.
-                continue
-            old = self.cached.get(k)
-            if old is not None and old[0] is pose.q and old[1] == fuel:
-                continue
-            center = profile.center(fuel)
-            basis = axes(pose.q)
-            for slot, p in parts:
-                self.offsets[slot] = basis @ (p-center)
-            self.cached[k] = pose.q, fuel
+            batch.bind(k, poses[k], self.mounts[k][0], fuel, tracks.get(k))
+        batch.boundaries(times, epoch, start, end)
 
     def rows(self, before, after, ports, poses, start, end):
         before = np.require(before, dtype=np.float64, requirements=["C", "A"])
@@ -231,16 +286,6 @@ class SweepLayout:
         if self.mounts:
             result[:, 1:4] += self.offsets
             result[:, 4:7] += self.offsets
-            for batch, profile, track in self.batches:
-                result[batch.slots, 1:4] += batch.offsets(profile, track, self.epoch+start, False)
-                result[batch.slots, 4:7] += batch.offsets(profile, track, self.epoch+end, bool(end > start))
-            for pose, profile, parts, fuel, track in self.moving:
-                # Port edges can be NumPy scalars. The native fuel ABI takes
-                # an integer flag, not a NumPy comparison result.
-                for t, col, left in ((start, 1, False), (end, 4, bool(end > start))):
-                    mass = fuel_at(track, profile.dry, self.epoch+t, left) if track else fuel
-                    center = profile.center(mass)
-                    basis = axes(pose.at(t))
-                    for slot, p in parts:
-                        result[slot, col:col+3] += basis @ (p-center)
+            if self.batch is not None:
+                self.batch.apply(self.epoch, start, end, result)
         return result

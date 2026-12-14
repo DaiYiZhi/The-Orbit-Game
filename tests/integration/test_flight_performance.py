@@ -205,7 +205,7 @@ def test_detailed_burn_batches_keep_independent_hull_positions_and_sparse_frames
         update, = h["com_updates"]
         assert len(update["slots"]) == len(h["fuel"]) == 12 and not h["attitudes"]
         layout = w._shapes[1]
-        assert len(layout.batches)==1
+        assert len(layout.batch.rows) == 12 and len(layout.batch.pinned) == 12
         zeros = np.zeros((len(w.bodies), 3))
         elapsed = w.time_s-layout.epoch
         rows = layout.rows(zeros, zeros, [], w._attitudes, 0., elapsed)
@@ -215,12 +215,15 @@ def test_detailed_burn_batches_keep_independent_hull_positions_and_sparse_frames
             assert update["com_body_m"] == pytest.approx(com)
             assert rows[slot, 0] == 10.
             np.testing.assert_allclose(rows[slot, 4:7], -axes(w._attitudes[k].q) @ com, atol=1e-13)
-        # A single manual slew exits the batch. No other ship's pose is resent.
+        # One manual slew uses a timed arc inside the same batch. Only this
+        # ship's pose is resent, and none of the other bindings are rebuilt.
+        batch = layout.batch
         w.point("SC-01", axes(w._attitudes["SC-01"].q)[:, 1], sequence=1)
         w.step(.05)
         h = _frame(session)
         assert set(h["attitudes"]) == {"SC-01"} and len(h["com_updates"][0]["slots"]) == 11
-        assert len(layout.moving)==1 and len(layout.batches[0][0].keys)==11
+        assert layout.batch is batch and len(batch.fixed_q) == 11
+        assert batch.parts["SC-01"][0].count > 0 and not batch.rotating
     finally:
         asyncio.run(session.close())
 

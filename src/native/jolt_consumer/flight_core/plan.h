@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -226,3 +227,5 @@ public:
         return balance(m);
     }
 };
+
+using PlanHandle = std::shared_ptr<const Plan>;

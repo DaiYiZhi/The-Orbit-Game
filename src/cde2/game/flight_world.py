@@ -225,19 +225,26 @@ class FlightWorld:
         return pose.q.copy(), pose.omega.copy(), self.bodies[body]["hardware"].copy(), pose.nozzle()
 
     def center_updates(self, fuel_delta):
-        """Group equal COM samples by immutable profile and actual balance."""
+        """Sample each distinct balance once, in one bulk call per type."""
         groups = {}
         mounts = self._shapes[1].mounts
         for k, fuel in fuel_delta.items():
             if k not in mounts or k in self.changed_poses:
                 continue
             profile = mounts[k][0]
-            key = id(profile), fuel
-            group = groups.get(key)
-            if group is None:
-                group = groups[key] = dict(com_body_m=profile.center(fuel), slots=[])
-            group["slots"].append(self.bodies[k]["index"])
-        return list(groups.values())
+            key = id(profile)
+            if key not in groups:
+                groups[key] = profile, {}
+            groups[key][1].setdefault(fuel, []).append(self.bodies[k]["index"])
+        updates = []
+        for profile, balances in groups.values():
+            if len(balances) == 1:
+                fuel, slots = next(iter(balances.items()))
+                updates.append(dict(com_body_m=profile.center(fuel), slots=slots))
+            else:
+                updates.extend(dict(com_body_m=c, slots=slots) for c, slots in
+                               zip(profile.native.centers(balances), balances.values(), strict=True))
+        return updates
 
     def _emit(self, kind, *, time_s=None, **fields):
         sequence = self.events[-1]["sequence"] + 1 if self.events else 1

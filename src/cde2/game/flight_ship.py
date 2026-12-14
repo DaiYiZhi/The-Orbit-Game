@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 
 from cde2.runtime.paths import runtime_paths
+from .ship_native import Mass
 
 
 SCHEMA = "cde2.ship-type.v2"
@@ -55,6 +56,17 @@ class MassProfile:
     limits: tuple
     stages: tuple
     centers: tuple
+    native: Mass = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "native", Mass.pack(self))
+
+    def __reduce__(self):
+        # Never serialize the stage pointer into a worker request.
+        return type(self), (self.dry, self.limits, self.stages, self.centers)
+
+    def __deepcopy__(self, memo):
+        return self
 
     @classmethod
     def compile(cls, dry, center, inertia, tanks):
@@ -82,19 +94,22 @@ class MassProfile:
         return self.stages[min(bisect_left(self.limits, fuel), len(self.stages)-1)]
 
     def at(self, fuel):
-        return self.stage(fuel).at(fuel)
+        sample, _ = self.native.sample(fuel)
+        return tuple(sample[:3]), tuple(sample[3:9])
 
     def center(self, fuel):
         if fuel == self.initial:
             return self.centers[-1]
-        if fuel <= 0.:
+        if fuel == 0.:
             return self.centers[0]
-        stage = self.stage(fuel)
-        k = (fuel-stage.fuel)/(self.dry+fuel)
-        return tuple(c + k*(r-c) for c, r in zip(stage.center, stage.tank.center))
+        return self.native.center(fuel)
 
     def balances(self, fuel):
-        return {s.tank.key: min(s.tank.initial, max(0., fuel-s.fuel)) for s in reversed(self.stages)
+        _, amounts = self.native.sample(fuel, tanks=True)
+        return self.tank_map(amounts)
+
+    def tank_map(self, amounts):
+        return {s.tank.key: amount for s, amount in zip(reversed(self.stages), reversed(amounts))
                 if s.tank.key}
 
 

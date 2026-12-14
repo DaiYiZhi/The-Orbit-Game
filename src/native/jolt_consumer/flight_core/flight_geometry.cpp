@@ -1,5 +1,5 @@
 #include "flight_core.h"
-#include "plan.h"
+#include "ship_dynamics.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +23,37 @@ Basis axes(const double* q) noexcept {
 
 Vec rotate(const Basis& basis,const double* v) noexcept {
     return plus(plus(times(basis[0],v[0]),times(basis[1],v[1])),times(basis[2],v[2]));
+}
+
+// A revision's opening impulse belongs only to the right side. The old
+// plan remains pinned in the caller through staging, Jolt and any rollback.
+double balance(const FCShipMount& item,double t,bool left) noexcept {
+    if (!item.plan) return item.fuel;
+    const bool pending=item.pending && (t>item.replacement || (!left && t==item.replacement));
+    const auto& plan=**static_cast<const PlanHandle*>(pending ? item.pending : item.plan);
+    return plan.remaining(t,pending ? item.replacement : item.epoch,left);
+}
+
+bool arm(const FCShipMount& item,double epoch,double dt,bool right,double* position) noexcept {
+    double offset[3];
+    const double fuel=balance(item,epoch+dt,right);
+    if (!ship::center(*item.mass,fuel,offset)) return false;
+    for (size_t i=0;i<3;++i) offset[i]=item.arm[i]-offset[i];
+    const double* q=right ? item.end_q : item.q;
+    Quaternion temp;
+    if (item.count) {
+        const double t=item.elapsed+dt;
+        const auto it=std::upper_bound(item.arcs,item.arcs+item.count,t,
+            [](double time,const FCShipArc& a) { return time<a.start; });
+        q=item.q;
+        if (it!=item.arcs) {
+            if (!ship::sample_arc(*(it-1),t,temp.data(),nullptr)) return false;
+            q=temp.data();
+        }
+    }
+    const Vec shift=rotate(axes(q),offset);
+    for (size_t i=0;i<3;++i) position[i]+=shift[i];
+    return finite_row(position,3);
 }
 
 // The owner schedules a constant-rate shortest slew. Do not advance the
@@ -52,6 +83,89 @@ bool arm_at(const double* port,double seconds,double* position) noexcept {
     for (size_t k=0;k<3;++k) position[k]+=shift[k];
     return finite_row(position,3);
 }
+}
+
+int cde2_fc_ship_sweep(const FCShipMount* items,size_t count,double epoch,double start,double end,
+                       double* rows,size_t capacity) {
+    if (!items || !rows || count>65536 || count>capacity/7 || !(end>=start) ||
+        !std::isfinite(epoch+start) || !std::isfinite(epoch+end)) return 1;
+    for (size_t i=0;i<count;++i) {
+        const auto& item=items[i];
+        if (!ship::valid(item.mass) || item.slot>=capacity/7 || (item.pending && !item.plan) ||
+            (item.count && !item.arcs) || item.count>SIZE_MAX/sizeof(FCShipArc)) return 1;
+        double* row=rows+item.slot*7;
+        if (!arm(item,epoch,start,false,row+1) || !arm(item,epoch,end,end>start,row+4)) return 9;
+    }
+    return 0;
+}
+
+int cde2_fc_ship_edges(const FCShipMount* items,size_t count,double epoch,double start,double end,
+                       double* out,size_t capacity,size_t* written) {
+    if (!items || !written || (capacity && !out) || count>65536 || !std::isfinite(epoch) || !std::isfinite(start) ||
+        !std::isfinite(end) || end<start) return 1;
+    size_t size=0;
+    auto add=[&](double t) {
+        if (start<t && t<end) {
+            if (size<capacity) out[size]=t;
+            ++size;
+        }
+    };
+    for (size_t i=0;i<count;++i) {
+        const auto& item=items[i];
+        if (!ship::valid(item.mass) || (item.pending && !item.plan)) return 1;
+        // Match Steering.edges, including acceleration ramps, without one
+        // NumPy array and Python iteration per ship per control interval.
+        if (item.count) {
+            if (!item.arcs || !(item.spacing>0.) || !std::isfinite(item.elapsed) ||
+                item.count>SIZE_MAX/sizeof(FCShipArc)) return 1;
+            for (size_t j=0;j<item.count;++j) {
+                const auto& arc=item.arcs[j];
+                const double lo=std::max(item.elapsed+(start-epoch),arc.start);
+                const double hi=std::min(item.elapsed+(end-epoch),arc.end);
+                if (hi<=lo) continue;
+                const double speed=std::max(arc.speed,arc.speed+(arc.end-arc.start)*arc.acceleration);
+                const double n=std::ceil((hi-lo)*speed/item.spacing);
+                if (!std::isfinite(n) || n>double(INT32_MAX)) return 9;
+                const auto pieces=std::max(1,static_cast<int>(n));
+                const double step=(hi-lo)/pieces;
+                add(epoch+(lo-item.elapsed));
+                for (int k=1;k<pieces;++k) add(epoch+(lo+step*k-item.elapsed));
+                add(epoch+(hi-item.elapsed));
+            }
+        }
+        if (!item.plan) continue;
+        auto nodes=[&](void* handle,double epoch,double until) {
+            const auto& plan=**static_cast<const PlanHandle*>(handle);
+            for (const auto& s:plan.segments) {
+                if (epoch+s.data.start>=until) break;
+                add(epoch+s.data.start);
+                if (s.data.kind && s.end_at(epoch)<until) add(s.end_at(epoch));
+            }
+        };
+        nodes(item.plan,item.epoch,item.pending ? std::min(end,item.replacement) : end);
+        if (item.pending) {
+            add(item.replacement);
+            nodes(item.pending,item.replacement,end);
+        }
+        if (item.mass->count<2) continue;
+        const double hi=balance(item,start,false), lo=balance(item,end,true);
+        if (!(lo<hi)) continue;
+        const auto* last=item.mass->stages+item.mass->count-1;
+        const auto* stage=std::upper_bound(item.mass->stages,last,lo,
+            [](double f,const FCShipStage& s) { return f<s.limit; });
+        for (;stage!=last && stage->limit<hi;++stage) {
+            double a=start, b=end;
+            for (int n=0;n<52;++n) {
+                const double mid=.5*(a+b);
+                if (mid==a || mid==b) break;
+                if (balance(item,mid,false)>stage->limit) a=mid;
+                else b=mid;
+            }
+            add(b);
+        }
+    }
+    *written=size;
+    return size>capacity ? 12 : 0;
 }
 
 int cde2_fc_sweep_rows(const double* before,const double* after,size_t bodies,size_t stride,

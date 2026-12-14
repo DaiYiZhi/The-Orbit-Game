@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -65,6 +66,46 @@ def timed(action, *args):
     return value, (time.perf_counter_ns()-start)/1e6
 
 
+def schedule_burn(world, mode):
+    """Disposable benchmark world only. Both modes use the same native scheduler."""
+    from cde2.maneuvers.model import SCHEMA, parse_plan
+    spec = world.scene["benchmark"]["burn"]
+    thrusts = {}
+    for i, key in enumerate(world.flight.crafts):
+        ship = world.bodies[key]
+        force = spec["thrust_n"] if mode=="shared" else 11000.+2.*i
+        thrusts[key] = force
+        segment = dict(id=spec["id"], kind="burn", start_s=spec["at_s"], duration_s=spec["duration_s"],
+                       isp_s=ship["isp_s"], thrust_curve=[dict(t_s=t, thrust_n=force)
+                                                         for t in (0., spec["duration_s"])],
+                       direction=dict(mode="frame", frame="RTN", reference_body_id=ship["primary"], vector=[0,1,0]))
+        world.flight.schedule(parse_plan(dict(schema=SCHEMA, body_id=key, id="stress",
+                              scene_frame=world.axes, segments=[segment])), 0.)
+    return thrusts
+
+
+def verify_burn(world, header, thrusts):
+    from cde2.maneuvers.model import G0
+    spec = world.scene["benchmark"]["burn"]
+    centers = {slot: group["com_body_m"] for group in header["com_updates"] for slot in group["slots"]}
+    if len(centers)!=len(thrusts) or header["attitudes"]:
+        raise RuntimeError("Missing incremental COM samples or redundant poses")
+    balances = []
+    for key, thrust in thrusts.items():
+        ship = world.bodies[key]
+        fuel = 8000.-(world.time_s-spec["at_s"])*thrust/(G0*ship["isp_s"])
+        if not 4000. < fuel < 8000.:
+            raise RuntimeError("Expected the forward ferry tank to be in use")
+        # Independent ferry-twin oracle. Aft stays full at +5 m and the
+        # dry hull and remaining forward tank are centred at -1 m.
+        z = (20000.-fuel)/(4000.+fuel)
+        if (abs(header["fuel"][key]-fuel)>1.e-8 or
+                math.dist(centers[ship["index"]], (0.,0.,z))>1.e-11):
+            raise RuntimeError(f"Incorrect balance or centre for {key}")
+        balances.append((key, header["fuel"][key], centers[ship["index"]]))
+    return hashlib.sha256(json.dumps(balances, allow_nan=False).encode()).hexdigest()
+
+
 async def measure(scene, ships, args, scratch):
     from cde2.game.flight_session import FlightSession
     from cde2.game.flight_world import FlightWorld, REALTIME_HZ
@@ -77,7 +118,7 @@ async def measure(scene, ships, args, scratch):
         level = next(row for row in scene_index() if row["id"] == scene)
         # Keep both A1 ships, all original phases, the IAS15 differential and
         # the same Jolt participants. Only ordinary ship hardware changes.
-        level.update(ship_type="ferry-twin", ship_types={"SC-01":"flight", "SC-02":"flight"})
+        level.update(ship_type="ferry-twin", ship_types={"SC-01":"flight", "SC-02":"flight"} if "pair" in level else {})
         return FlightWorld(scene, scenes=[level])
 
     world, world_ms = timed(start)
@@ -93,6 +134,13 @@ async def measure(scene, ships, args, scratch):
         if (args.warmup+args.steps)*dt >= world.end_s:
             raise ValueError("Requested steps exceed the flight ephemeris")
         count = len(world.bodies)
+        warmup = args.warmup
+        if args.ship_burn:
+            burn = world.scene["benchmark"]["burn"]
+            warmup += math.ceil(burn["at_s"]*REALTIME_HZ)
+            if (warmup+args.steps)*dt >= burn["at_s"]+burn["duration_s"]:
+                raise ValueError("Measurement must end before cutoff")
+            thrusts = schedule_burn(world, args.ship_burn)
         if args.detailed_ships:
             session.handle(dict(type="command", command="flight.roles", request_id="pilot",
                                 stream_instance_id=world.session_id, pilot="SC-37", target_id=""))
@@ -102,8 +150,8 @@ async def measure(scene, ships, args, scratch):
             raise RuntimeError("Expected initial full state at t=0")
         world.paused = False
         samples = []
-        for n in range(args.warmup+args.steps):
-            if n == 0 or n == args.warmup:
+        for n in range(warmup+args.steps):
+            if n == 0 or n == warmup:
                 # Reset pacing after warmup without resetting physical time.
                 deadline = time.perf_counter()
             if not args.unpaced:
@@ -117,13 +165,19 @@ async def measure(scene, ships, args, scratch):
             session.elapsed_ms = step_ms
             frame, frame_ms = timed(session.frame)
             elapsed_ms = (time.perf_counter_ns()-start)/1e6
-            if (world.time_s != (n+1)/REALTIME_HZ or world.stopped or world.events or world.flight.executions):
-                raise RuntimeError(f"{scene} coast interrupted at t={world.time_s}, events={world.events[:1]}")
-            if n >= args.warmup:
+            if (world.time_s != (n+1)/REALTIME_HZ or world.stopped or world.events
+                    or (not args.ship_burn and world.flight.executions)):
+                raise RuntimeError(f"{scene} interrupted at t={world.time_s}, events={world.events[:1]}")
+            if n >= warmup:
+                if args.ship_burn and len(world.flight._forces)!=ships:
+                    raise RuntimeError("Not all ships are burning")
                 samples.append(dict(time_s=world.time_s, step_ms=step_ms, frame_ms=frame_ms,
                                     tick_ms=elapsed_ms, frame_bytes=len(frame)))
         final = KinematicFrame.read(frame, 1, count)
-        if args.detailed_ships:
+        balance_digest = None
+        if args.ship_burn:
+            balance_digest = verify_burn(world, final.header, thrusts)
+        elif args.detailed_ships:
             perf = final.header["pilot_performance"]
             if (perf["ship_type"] != "ferry-twin" or perf["tank_mass_kg"] != {"fore":4000., "aft":4000.}
                     or len(world._shapes[1].mounts) != ships-2
@@ -147,9 +201,11 @@ async def measure(scene, ships, args, scratch):
                    for key in ("step_ms", "frame_ms", "tick_ms", "frame_bytes")}
         metrics["snapshot_ms"] = summary(snapshot_ms)
         return dict(scene=scene, ships=ships, bodies=count, seed=world.scene["seed"],
-                    detailed_ships=ships-2 if args.detailed_ships else 0, pilot=session.pilot,
+                    detailed_ships=len(world._shapes[1].mounts) if args.detailed_ships else 0, pilot=session.pilot,
+                    ship_burn=args.ship_burn, fuel_com_sha256=balance_digest,
+                    final_state_sha256=hashlib.sha256(final.rows.tobytes()).hexdigest(),
                     epoch=world.epoch, rail_sha256=world.scene["sha256"],
-                    start_s=args.warmup/REALTIME_HZ, end_s=world.time_s,
+                    start_s=warmup/REALTIME_HZ, end_s=world.time_s,
                     world_init_ms=world_ms, session_init_ms=session_ms,
                     first_frame_ms=first_ms, first_frame_bytes=len(first),
                     final_metadata_delta=bool(final.header.get("metadata_delta")),
@@ -170,7 +226,8 @@ async def run(args):
                   installation=str(args.installation), python=platform.python_version(), platform=platform.platform(),
                   warmup_steps=args.warmup, steps=args.steps, step_s=.05, paced=not args.unpaced,
                   clock="perf_counter_ns", percentiles="nearest rank",
-                  scope=("Detailed non-docking fleet, SC-37 piloted. " if args.detailed_ships
+                  scope=(f"1000 ferry-twin burns ({args.ship_burn}), SC-37 piloted. " if args.ship_burn
+                         else "Detailed non-docking fleet, SC-37 piloted. " if args.detailed_ships
                          else "Unmodified scenes, no maneuvers or roles. ") +
                         "Each tick measures FlightWorld.step "
                         "with IAS15 and Jolt, then FlightSession.frame including KIN1 encoding. "
@@ -181,7 +238,8 @@ async def run(args):
     with tempfile.TemporaryDirectory(prefix="cde2-flight-stress-") as tmp:
         scratch = Path(tmp)
         report["identity"] = configure(args.installation, scratch)
-        for scene, ships in (("solar", 100), ("stress", 2000)):
+        cases = (("stress-burn", 1000),) if args.ship_burn else (("solar", 100), ("stress", 2000))
+        for scene, ships in cases:
             case = await measure(scene, ships, args, scratch)
             report["cases"].append(case)
             metrics = case["metrics"]
@@ -206,7 +264,11 @@ if __name__ == "__main__":
     parser.add_argument("--unpaced", action="store_true", help="Advance 50 ms ticks without real-time pacing")
     parser.add_argument("--detailed-ships", action="store_true",
                         help="Use ferry-twin on every non-docking ship and sample the pilot each frame")
+    parser.add_argument("--ship-burn", choices=("shared", "independent"),
+                        help="Run the 1000-ship ferry burn. Warmup starts at ignition.")
     args = parser.parse_args()
+    if args.ship_burn:
+        args.detailed_ships = True
     if args.steps < 1 or args.warmup < 0:
         parser.error("--steps must be positive and --warmup nonnegative")
     asyncio.run(run(args))

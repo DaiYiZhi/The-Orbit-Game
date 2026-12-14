@@ -210,6 +210,53 @@ CDE2_API int cde2_fc_forecast_refine(const double* times, size_t epochs,
     const double* states, size_t bodies, const double* centers, size_t references,
     const int32_t* pairs, size_t count, double* out, size_t limit, size_t* written);
 
+/* Detailed ship types. Stages are immutable, ordered from empty to full,
+ * with one downstream dry+fuel aggregate per outlet. All pointers are
+ * borrowed only for the call. Counts are in records, capacities in doubles.
+ * Six inertia components are xx,yy,zz,xy,xz,yz. SI, body XYZ, XYZW. */
+struct FCShipStage {
+    double base, limit, initial, center[3], inertia[6], tank[3], specific[3];
+};
+struct FCShipMass {
+    const struct FCShipStage* stages;
+    size_t count;
+    double dry;
+};
+struct FCShipControl { double torque[3], rate[3]; }; /* Nm, rad/s */
+struct FCShipArc {
+    double start, end, q[4], axis[3], speed, acceleration;
+};
+struct FCShipMount {
+    const struct FCShipMass* mass;
+    void *plan, *pending;
+    double epoch, replacement, fuel;
+    size_t slot;
+    double arm[3], q[4], end_q[4];
+    const struct FCShipArc* arcs;
+    size_t count;
+    double elapsed, spacing;
+};
+/* Sample[13]: COM, inertia, three axial accelerations and pitch-90 time
+ * without delay. NULL control means no actuators. Optional balances in
+ * stage order. For a COM-only query use capacity 3 and NULL control. */
+CDE2_API int cde2_fc_ship_sample(const struct FCShipMass*, double fuel,
+    const struct FCShipControl*, double* out, size_t capacity, double* balances, size_t count);
+CDE2_API int cde2_fc_ship_centers(const struct FCShipMass*, const double* fuels,
+    size_t count, double* xyz, size_t capacity);
+/* Turn[5]: rate, acceleration, rest-to-rest duration, ramp and braking time.
+ * A null axis reserves a turn in any transverse direction. */
+CDE2_API int cde2_fc_ship_turn(const struct FCShipMass*, double fuel,
+    const struct FCShipControl*, const double* axis, double angle, double speed,
+    double* out, size_t capacity);
+CDE2_API int cde2_fc_ship_arc(const struct FCShipArc*, double time, double* out, size_t capacity);
+/* Add two lever arms to private Jolt rows. Absolute time is epoch+offset.
+ * An impulse on a nonzero chord's right endpoint belongs to the next chord.
+ * For edges, a short buffer returns 12 with the required count in written. */
+CDE2_API int cde2_fc_ship_sweep(const struct FCShipMount*, size_t count,
+    double epoch, double start, double end, double* rows, size_t capacity);
+CDE2_API int cde2_fc_ship_edges(const struct FCShipMount*, size_t count,
+    double epoch, double start, double end, double* out, size_t capacity, size_t* written);
+
 /* Prepare a single Jolt query. No contact decision is made here. Each port
  * descriptor holds a shape slot, local lever arm, XYZW attitude and goal,
  * body angular velocity, angle remaining and rate. Positions are in metres. */

@@ -25,7 +25,6 @@
 namespace {
 std::atomic<uint64_t> context_count{0};
 std::atomic<uint64_t> trajectory_handle_count{0};
-using PlanHandle = std::shared_ptr<const Plan>;
 struct Burn {
     // The owning immutable plan pins the segment even if the slot is revised.
     PlanHandle plan;

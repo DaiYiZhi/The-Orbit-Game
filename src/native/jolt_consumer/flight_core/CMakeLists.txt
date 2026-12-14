@@ -11,7 +11,7 @@ file(STRINGS "${REBOUND_SOURCE}/rebound.c" REBOUND_VERSION_LINE REGEX "^const ch
 string(REGEX MATCH "\"([^\"]+)\"" REBOUND_VERSION_MATCH "${REBOUND_VERSION_LINE}")
 set(REBOUND_VERSION "${CMAKE_MATCH_1}")
 add_library(cde2_flight_core SHARED flight_core.cpp display_json.cpp lambert.cpp review.cpp tradeoff.cpp
-    burn_fit.cpp forecast.cpp flight_geometry.cpp maneuver_session.h event_queue.h work_pool.h)
+    burn_fit.cpp forecast.cpp flight_geometry.cpp ship_dynamics.cpp maneuver_session.h event_queue.h work_pool.h)
 find_package(Threads REQUIRED)
 target_link_libraries(cde2_flight_core PRIVATE Threads::Threads)
 target_compile_features(cde2_flight_core PRIVATE cxx_std_17)

@@ -353,6 +353,25 @@ $serverArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_stress.py',
 
 另选新的输出目录并追加 `--detailed-ships`，可在这两组场景中保留原始对接双船和轨道，把其余 98 或 1998 艘换成双舱渡舟，接管 SC-37，逐帧携带性能读数并检查大船队的增量元数据。此选项测量滑行与组帧，不含渲染。
 
+**千船独立点火**　沿用上面的安装变量，在一次性诊断世界中比较同推力和各船独立推力。
+每轮使用一份已校验的 Release 安装。比较新旧版本时分别传入它们的安装根，并换用新的输出目录。
+
+```powershell
+foreach ($mode in @('shared', 'independent')) {
+    $burnArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_stress.py',
+        '--installation', $installation, '--output', (Join-Path $reports $mode),
+        '--ship-burn', $mode, '--warmup', '20', '--steps', '120', '--unpaced')
+    .\tools\wsl\run.ps1 @runner -DevArguments $burnArgs
+}
+```
+
+两组均在 `stress-burn` 的 1,000 条轨道上使用双舱船，接管 SC-37。各船沿自己的 RTN 顺轨方向推进，
+从点火时刻开始预热。共享组全部为 12,000 N，独立组按从零开始的部署序号 i 使用 `11000 + 2i` N。
+测量期间检查在烧数量和事件，结束后逐船用恒推力耗油及两舱位置核对余量和质心。
+同一负载、步数和预热条件下，可比对报告中的 `final_state_sha256` 与 `fuel_com_sha256`。
+前者覆盖末帧的 FP64 位置速度列，后者覆盖末帧各船 ID、余量和质心。计时不含预测、网络和绘制。
+运行 `tools/benchmarks/native_sanitize.py` 时也会检查[船型原生用例](../tests/native/test_ship_dynamics.py)。
+
 | 字段 | 统计范围 |
 |---|---|
 | `step_ms` | `FlightWorld.step`，含真实 IAS15 和 Jolt 查询 |
@@ -360,7 +379,7 @@ $serverArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_stress.py',
 | `tick_ms`、`tick_over_50_ms` | 同一步从开始推进到编码完成的耗时及超过 50 ms 的次数 |
 | `snapshot_ms` | 在最终时刻暂停，额外预热一次后重复调用 `world.service.snapshot()` 共 `--steps` 次，独立计时 |
 
-该对照没有接管飞船、机动、预测、网络、客户端回执或渲染。步间等待不计入耗时，不能从 `tick_ms` 推算客户端 FPS。
+默认滑行对照没有接管飞船或安排机动。各组的步间等待均不计入耗时，不能从 `tick_ms` 推算客户端 FPS。
 
 ### C++ 机动会话对照
 
