@@ -13,6 +13,17 @@
     "hull": { "$ref": "#/$defs/hull" },
     "visual": { "$ref": "#/$defs/visual" },
     "mass": { "$ref": "#/$defs/mass" },
+    "components": {
+      "description": "可选的附加部件目录。键为稳定本地 ID，运行时以 part. 为前缀。没有物理或初始损伤参数。",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "pattern": "\\S", "maxLength": 128 } }
+      }
+    },
     "systems": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/id" },

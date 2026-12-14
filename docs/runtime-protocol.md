@@ -180,6 +180,12 @@ The optional `tracking` object has a `kind` and a string `id`. For `body` the ID
 
 **Local ship performance and steering**
 
+Local Rail sessions advertise [read-only component feedback](godot-flight/ships/feedback.md)
+in `init.ship_feedback`. A `flight.feedback` command reads one ship's current snapshot.
+Send the previous `catalog_revision` and integer `after` together for ordered changes.
+The reply is a separate `command_ack.feedback`. Its sequence belongs to the ship in the
+current session. Physical frame sequencing and KIN1 credit are independent.
+
 The local v2 owner compiles the ordered tank layout once per type. The
 [flight_core ship API](../src/native/jolt_consumer/flight_core/flight_core.h)
 borrows the numeric stage table and immutable plan handles for one call.

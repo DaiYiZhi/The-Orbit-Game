@@ -198,3 +198,19 @@ def test_optional_hardware_and_missing_values(ships):
     assert reading["tank_mass_kg"] == {}
     assert reading["com_body_m"] == [0., 0., -1.]
     assert reading["pitch_90_s"] is reading["remaining_delta_v_m_s"] is None
+
+
+def test_feedback_component_names_are_declarative_only(ships):
+    path = ships/"ferry-twin.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    prior = _ship_hardware("ferry-twin")
+    record["components"] = {"radiator": {"name":"散热板"}}
+    _write(path, record)
+    updated = _ship_hardware("ferry-twin")
+    assert ("part.radiator","散热板") in updated["part_names"]
+    assert performance(prior,4000.,3250.) == performance(updated,4000.,3250.)
+    for invalid in ({"a/b":{"name":"散热板"}}, {"panel":{"name":" "}},
+                    {"panel":{"name":"散热板","integrity":0}}, ["a"]):
+        _write(path, dict(record, components=invalid))
+        with pytest.raises(ValueError):
+            _ship_hardware("ferry-twin")

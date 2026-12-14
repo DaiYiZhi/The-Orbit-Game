@@ -19,6 +19,7 @@ from the_orbit_game.runtime.state_frame import encode
 from .flight_benchmark import RendezvousRun, preview_command
 from .flight_fleet_burn import FleetBurnPreview, FleetBurnRun
 from .flight_commands import FlightCommands
+from .flight_feedback import COMMAND as FEEDBACK_COMMAND, FlightFeedback
 from .flight_performance import performance
 from .flight_planner import FlightPlanner
 from .flight_world import FlightWorld, REALTIME_HZ, scene_index
@@ -145,6 +146,7 @@ class FlightSession:
         self.world = world
         self.planner = FlightPlanner(world)
         self.commands = FlightCommands(world, self.planner, directory)
+        self.feedback = FlightFeedback(world)
         self.pilot = self.target = ""
         self.generation = (world.service.context_revision, world.motion_revision)
         self.future = ManeuverFuture()
@@ -209,7 +211,7 @@ class FlightSession:
                                r=item["radius"], m=item["mu"]/6.67430e-11, tags=tags))
         return dict(type="init", **w.service.capabilities(), scene=w.scene,
                     axes=w.axes, inertial_origin=w.inertial_origin, origin_revision=w.origin_revision,
-                    metadata_revision=1, position_scale=1., G=6.67430e-11,
+                    metadata_revision=1, position_scale=1., G=6.67430e-11, ship_feedback=self.feedback.capabilities(),
                     units={"position": "m", "velocity": "m/s"}, bodies=bodies, ship_types=ship_types)
 
     def _performance(self, key):
@@ -416,6 +418,10 @@ class FlightSession:
         if name == "flight.performance":
             return dict(ack, frame_sequence=w.frame, t=w.time_s,
                         performance=self._performance(packet.get("body_id", self.pilot)))
+        if name == FEEDBACK_COMMAND:
+            if self.stepping:
+                raise ValueError("步进期间无法查询当前部件状态")
+            return dict(ack, feedback=self.feedback.read(packet, self.pilot))
         if name == "flight.cancel_step":
             if not self.stepping or self.stepping.reason or packet.get("step_id") != self.stepping.request_id:
                 raise ValueError("没有匹配的步进任务")
@@ -721,6 +727,7 @@ class FlightSession:
     async def close(self):
         self.world.paused = True
         self.world.event_sink = None
+        self.feedback.close()
         try:
             if self.stepping:
                 self.stepping.close()

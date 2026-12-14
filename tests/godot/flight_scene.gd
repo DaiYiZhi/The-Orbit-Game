@@ -779,6 +779,32 @@ func test():
 	win.enter("ferry")
 	if not await until(func(): return f.ready and f.frame.has("pilot_performance"),"ship type performance frame"):
 		return
+	var reader = preload("res://flight/ship_feedback.gd").new(f)
+	var replies := []
+	reader.received.connect(func(state, changes): replies.append([state,changes]))
+	check(not reader.request("SC-02").is_empty(),"optional feedback command unavailable")
+	if not await until(func(): return replies.size()==1,"component snapshot"):
+		return
+	var parts: Dictionary = replies[0][0].parts
+	check(parts["tank.aft"].status=="unknown" and parts["tank.aft"].integrity==null,"missing component state was invented")
+	reader.request("SC-02")
+	if not await until(func(): return replies.size()==2,"component delta"):
+		return
+	check(replies[1][0].mode=="delta" and replies[1][1].is_empty(),"unchanged feedback should be empty")
+	reader.request("SC-01")
+	if not await until(func(): return replies.size()==3,"switch component reader"):
+		return
+	check(replies[2][0].parts.has("tank.main") and not replies[2][0].parts.has("tank.aft"),"component states crossed ships")
+	# A test-only producer exercises nonempty events and atomic gap handling.
+	var baseline: Dictionary = replies[2][0]
+	var event := {"sequence":1,"frame":baseline,"condition":{"part_id":"hull","status":"damaged","integrity":0.6}}
+	var patch: Dictionary = baseline.merged({"mode":"delta","after":0,"sequence":1,"changes":[event]},true)
+	patch.erase("parts")
+	var gap: Dictionary = patch.merged({"sequence":3,"changes":[event,event.merged({"sequence":3},true)]},true)
+	check(not reader._apply(gap) and reader._baseline.sequence==0,"partial component changes escaped")
+	check(reader._apply(patch) and reader._baseline.parts.hull.integrity==0.6,"component change not applied")
+	check(not reader._apply(patch) and baseline.parts.hull.status=="unknown","duplicate component event or mutated snapshot")
+	reader.clear()
 	win.set_layer("performance",true)
 	await process_frame
 	var perf = win.performance_box

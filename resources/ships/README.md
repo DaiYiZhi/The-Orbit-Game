@@ -6,6 +6,10 @@
 
 ## 详细船型 v2
 
+[部件目录与状态回传](../../docs/godot-flight/ships/feedback.md)沿用船型的系统、油箱与已装接口 ID。
+可在船型 JSON 顶层增加 `"components": {"left_panel": {"name": "左侧散热板"}}`，
+对应的部件 ID 为 `part.left_panel`。这项声明只提供静态目录信息，实际状态由单船的反馈模块报告。
+
 在本机菜单选择[渡舟 · 船型试飞](../../examples/levels/ferry.json)，点击主图右侧「本船性能」。
 初始接管的 SC-01 使用[单舱船型](ferry.json)。按 Tab 接管 SC-02 可查看[双舱船型](ferry-twin.json)。
 两船的初始质心相同，俯仰 90° 并停稳的估计时间分别为 6.14 s 和 7.77 s。

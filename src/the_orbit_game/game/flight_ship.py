@@ -236,7 +236,7 @@ def _profile(data, engine, half):
 def compile_ship(name, doc):
     """Translate the authoring schema to the local Rail hardware interface."""
     _object(doc, "ship", ("schema", "id", "name", "hull", "mass", "systems"),
-            ("tags", "extensions", "visual"))
+            ("tags", "extensions", "visual", "components"))
     if doc["schema"] not in (SCHEMA, "cde2.ship-type.v2") or _id(doc["id"]) != name:
         raise ValueError(f"Unknown schema or mismatched ship ID {name}")
     tags = doc.get("tags", [])
@@ -256,10 +256,21 @@ def compile_ship(name, doc):
     radius = _number(shape["radius_m"], "radius_m")
     engine, control = _systems(doc["systems"])
     profile = _profile(doc["mass"], engine, half)
+    # Preserve the authoring IDs without attaching mutable condition data to
+    # a template shared by all ships. Optional extra parts are descriptive.
+    part_names = [("system."+key, "主机" if system is engine else "姿控")
+                  for key, system in doc["systems"].items()]
+    part_names.extend(("tank."+key, key) for key in doc["mass"]["tanks"])
+    for key, component in _object(doc.get("components", {}), "components").items():
+        _object(component, "components."+_id(key), ("name",))
+        label = component["name"]
+        if not isinstance(label, str) or not label.strip() or not label.isprintable() or len(label) > 128:
+            raise ValueError("Invalid ship component name")
+        part_names.append(("part."+key, label))
     rates = tuple(control["max_rate_deg_s"]) if control else None
     torque = tuple(control["max_torque_nm"]) if control else None
     extent = radius + max(math.dist(center, c) for c in profile.centers)
-    specs = dict(schema=SCHEMA, name=doc["name"], tags=tags, dimensions_m=size,
+    specs = dict(schema=SCHEMA, name=doc["name"], tags=tags, dimensions_m=size, part_names=tuple(part_names),
                  radius_m=radius, collision_center_m=center, extent=extent,
                  visual=_visual(doc["visual"]) if "visual" in doc else None,
                  display_radius_m=math.hypot(*half)+max(math.hypot(*c) for c in profile.centers),
@@ -280,6 +291,7 @@ def compile_ship(name, doc):
                 or _vector(port, "up") != (0., 1., 0.)):
             raise ValueError("Invalid axial ship port")
         specs["port"] = dict(id=port["standard"], **port)
+        specs["port_key"] = key
         arm = (tip[0], tip[1], tip[2]+port["radius_m"])
         specs["port_extent"] = max(extent, port["radius_m"] + max(math.dist(arm, c) for c in profile.centers))
         specs["display_radius_m"] = max(specs["display_radius_m"], specs["port_extent"])
