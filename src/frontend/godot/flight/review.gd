@@ -142,21 +142,37 @@ func rebuild(model) -> void:
 		for id in ids:
 			if id!=plot.anchor:
 				add_relative(model,id,"base")
-		if not draft.is_empty() and model.pilot!="":
-			if not ideal.is_empty():
-				add_relative(model,model.pilot,"ideal")
-			add_relative(model,model.pilot,"draft")
+	else:
+		var tracks := tracks_for(feed,"base",ref)
+		for id in _visible_ids():
+			if not feed.slots.has(id):
+				continue
+			_history(id,ref,feed.lagrange.points)
+			add_path(tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
+	_add_draft(model)
+
+
+func refresh_draft(model) -> void:
+	# The paused preview changes only its own branches. Keep the existing
+	# base, including any event splits and the moving reference trajectory.
+	path_revision += 1
+	groups = groups.filter(func(group): return group.branch not in ["draft","ideal"])
+	_add_draft(model)
+
+
+func _add_draft(model) -> void:
+	if draft.is_empty() or model.pilot=="":
 		return
-	var tracks := tracks_for(feed,"base",ref)
-	for id in _visible_ids():
-		if not feed.slots.has(id):
+	var feed = model.feed
+	var ref: String = model.reference
+	var plot = model.get("plot")
+	for path in ["ideal","draft"]:
+		if path=="ideal" and ideal.is_empty():
 			continue
-		_history(id,ref,feed.lagrange.points)
-		add_path(tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
-	if not draft.is_empty() and model.pilot!="":
-		if not ideal.is_empty():
-			add_path(tracks_for(feed,"ideal",ref),model.pilot,ref,1.,feed.clock,"ideal",feed.inertial_shift)
-		add_path(tracks_for(feed,"draft",ref),model.pilot,ref,1.,feed.clock,"draft",feed.inertial_shift)
+		if plot and plot.active():
+			add_relative(model,model.pilot,path)
+		else:
+			add_path(tracks_for(feed,path,ref),model.pilot,ref,1.,feed.clock,path,feed.inertial_shift)
 
 
 func add_relative(model, id: String, path: String) -> void:

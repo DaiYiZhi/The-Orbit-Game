@@ -44,10 +44,11 @@ async def run(args):
     with tempfile.TemporaryDirectory(prefix="the-orbit-game-flight-") as tmp:
         root = Path(tmp)
         stage = shutil.copytree(project, root/"project", ignore=shutil.ignore_patterns(".godot"))
-        mode = "stress" if args.stress or args.fleet_burn else "controls" if args.controls else "flight"
+        mode = ("stress" if args.stress or args.fleet_burn else "manual_burn" if args.manual_burn
+                else "controls" if args.controls else "flight")
         script = Path(__file__).with_name(f"godot_{mode}.gd")
         shutil.copyfile(script, stage/"measure.gd")
-        host = LocalFlight(root, data_root=root / "personal" if args.controls else None)
+        host = LocalFlight(root, data_root=root / "personal" if args.controls or args.manual_burn else None)
         env = {**os.environ, **await host.start(), "XDG_DATA_HOME": str(root/"data"),
                "THE_ORBIT_GAME_EXAMPLES_ROOT": str(runtime_paths().examples_root)}
         env["THE_ORBIT_GAME_FLIGHT_REPORTS"] = str(directory)
@@ -100,6 +101,8 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--stress", action="store_true", help="Run the 2,000-ship benchmark through its rendered confirmation dialog")
     modes.add_argument("--fleet-burn", action="store_true", help="Render the 1,000-ship continuous burn through cutoff")
+    modes.add_argument("--manual-burn", action="store_true",
+                       help="Edit a solar maneuver, confirm in a disposable session and render through cutoff at 10x")
     modes.add_argument("--controls", action="store_true",
                        help="Check rendered planetary depth, Moon track, ship selection, preview and 10x playback")
     parser.add_argument("--no-captures", action="store_true", help="Skip screenshot readbacks during a stress level")

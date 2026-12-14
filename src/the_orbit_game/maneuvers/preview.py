@@ -826,8 +826,8 @@ def _child(connection: Any, snapshot: FrozenSnapshot | None = None, request: dic
                                      legacy_metadata=request.get("progress_protocol") == CHUNK_SCHEMA)
                 incremental = persistent and future_format is None
                 initial = snapshot.restore()
-                review_flight = (initial.get("fleet") and request.get("command") == "maneuver.preview"
-                                 and request.get("purpose") == "confirm" and initial.get("contact_extents_m"))
+                review_flight = (request.get("command") == "maneuver.preview" and request.get("purpose") == "confirm"
+                                 and "_review_tracks" in request and initial.get("contact_extents_m"))
                 if evaluate is not None:
                     # Private, disposable jobs can review a complete flight
                     # without sending thousands of trajectory columns over IPC.

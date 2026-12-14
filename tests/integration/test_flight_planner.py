@@ -220,6 +220,9 @@ def test_local_draft_finite_burn_revision_boundary_and_abort(tmp_path):
     try:
         session.handle(dict(type="command", command="flight.roles", request_id="pilot",
                             stream_instance_id=world.session_id, pilot=pilot, target_id="SC-64"))
+        worker = world.service.worker
+        assert worker is not None and worker.active is None and not world.service.previews
+
         def request(key, name, **fields):
             return dict(type="command", command="maneuver."+name, request_id=key, body_id=pilot,
                         stream_instance_id=world.session_id, basis_frame_sequence=world.frame,
@@ -239,6 +242,7 @@ def test_local_draft_finite_burn_revision_boundary_and_abort(tmp_path):
         assert not command(planner, "cli", "maneuver.save", plan=plan, source="cli")["ok"]
         initial = world.flight.crafts[pilot].fuel_mass_kg
         first = preview(planner, template["segments"], horizon_s=16.)
+        assert world.service.worker is worker
         assert first["review"]["fuel_kg"] > 0 and world.flight.crafts[pilot].fuel_mass_kg == initial
         assert session.handle(request("put", "commit", preview_token=first["preview_token"]))["ok"]
         world.step(1.)

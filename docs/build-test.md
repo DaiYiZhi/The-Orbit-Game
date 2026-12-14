@@ -316,6 +316,16 @@ $burnArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
 
 #### 其他飞行诊断
 
+**手动机动预览和执行**　沿用上面的安装变量，在临时本机太阳系关卡中接管 SC-02，编辑 T+60 s 节点。前两次手动请求完整预览，后两次勾选松手自动预览。脚本在本次临时会话中通过确认框提交最后一份方案，以 10× 运行到关机后至少 10 仿真秒，核对实际耗油和预览是否一致。
+
+```powershell
+$manualArgs = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
+    '--installation', $installation, '--output', (Join-Path $reports 'manual'), '--manual-burn')
+.\tools\wsl\run.ps1 @runner -DevArguments $manualArgs
+```
+
+`manual/frames.json` 中的 `preview_ms` 和 `release_ms` 分别从手动请求和松手计时到结果绘制完成，后者含自动预览等待。`render_ms` 统计运行中的帧间隔，`burn_render_ms` 单列燃烧期间的帧间隔，`step_ms` 仅统计窗口收到的 KIN1 对应的服务端推进耗时。`slow_frames` 按仿真秒、帧间隔毫秒、预测版本记录超过 33.33 毫秒的帧。对照时匹配 `gpu` 和 `window`。
+
 下方的 `--controls` 检查空选和仅选中一艘船时打开交战视角、手动换轴、+100 m 基准面、穿面、分色时间轴与可达范围。对比 `reach-before.png` 和 `reach-after.png`，检查编辑手柄从 1 m/s 改到 180 m/s 时，`frames.json` 里 `reach.radius_m` 与 `reach.edited_m` 保持一致。脚本只做预览，不确认机动。
 
 主图还会检查选中其他航天器作为参考系时保留原相机和图层、按 SC-37 的积分轨迹截取两圈、地月与日地拉格朗日点取景，以及 L1 的名册选择和居中。`frames.json` 的 `orbits` 记录请求时长、实际截止时间、圈数、交互样本数和背景轨迹数。

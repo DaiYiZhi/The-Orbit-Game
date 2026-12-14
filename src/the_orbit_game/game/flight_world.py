@@ -200,7 +200,7 @@ class FlightWorld:
                         motion_revision=self.motion_revision)
         if self.scene.get("fleet"):
             snapshot["fleet"] = True
-            snapshot["contact_extents_m"] = {k: v["extent"] for k, v in self.bodies.items()}
+        snapshot["contact_extents_m"] = {k: v["extent"] for k, v in self.bodies.items()}
         if self._pair and self.locked:
             snapshot["rigid_pair"] = self._pair
         snapshot["render_indices"] = {k: v["index"] for k, v in self.bodies.items()}
@@ -631,7 +631,7 @@ class FlightWorld:
             raise ValueError("Invalid flight checkpoint")
         return self.table
 
-    def _window(self, end, tick_edges=(), *, batch=False):
+    def _window(self, end, tick_edges=(), *, batch_after_s=math.inf):
         """Stage an accepted window privately until every Jolt interval has an answer."""
         start = self.time_s
         flight = self.flight
@@ -691,6 +691,9 @@ class FlightWorld:
             count = math.ceil((stop-start)/max_dt)
             times.update(start+(stop-start)*i/count for i in range(1, count))
             grid = sorted(times)
+            # Decide on the accepted interval, which can end early at a
+            # maneuver event. A single chord keeps the direct Jolt query.
+            batch = stop-start > batch_after_s and len(grid) > 2
             if timed:
                 t3 = time.perf_counter()
             # A turning port can require hundreds of casts in a single
@@ -706,7 +709,7 @@ class FlightWorld:
                 # A certified empty chord ends any prior overlap. Gaps between
                 # retained chords must re-arm the pair just like empty replies.
                 following = 0
-                with closing(self._window_contacts(chunk, rows, start, batch and stop-start > 1.)) as replies:
+                with closing(self._window_contacts(chunk, rows, start, batch)) as replies:
                     for i, hits in replies:
                         if i != following:
                             touching = set()
@@ -782,10 +785,11 @@ class FlightWorld:
         if not math.isfinite(dt_s) or dt_s <= 0:
             raise ValueError("Invalid step")
         if dt_s == 1/REALTIME_HZ:
-            return self.step_ticks(1)
+            # The fixed-step benchmark uses the original per-chord protocol.
+            return self.step_ticks(1, batch_maneuvers=False)
         self._advance(min(self.end_s, self.time_s+dt_s))
 
-    def step_ticks(self, count):
+    def step_ticks(self, count, *, batch_maneuvers=True):
         """Share IAS15 work across due ticks, retaining the full Jolt grid."""
         if type(count) is not int or not 1 <= count <= 10:
             raise ValueError("Invalid real-time tick count")
@@ -795,7 +799,12 @@ class FlightWorld:
             self._tick_epoch, self._ticks = self.time_s, 0
         end = self._tick_epoch+(self._ticks+count)/REALTIME_HZ
         edges = tuple(self._tick_epoch+(self._ticks+i)/REALTIME_HZ for i in range(1, count))
-        self._advance(min(self.end_s, end), edges)
+        # A guided port can sweep 150 chords in a 10x tick batch. Keep
+        # every endpoint, but share the same candidate pass and Jolt pipe
+        # transaction as a long paused step, including the pre-ignition turn.
+        active = batch_maneuvers and (bool(self.flight.replacements) or any(
+            e.status in ("scheduled", "running") for e in self.flight.executions.values()))
+        self._advance(min(self.end_s, end), edges, batch_after_s=0. if active else math.inf)
         if self.time_s == end:
             self._ticks += count
 
@@ -860,11 +869,11 @@ class FlightWorld:
             # without turning the rendering cadence into IAS15 stop times.
             first = math.floor(self.time_s*REALTIME_HZ)+1
             edges = tuple(i/REALTIME_HZ for i in range(first, math.ceil(end*REALTIME_HZ)))
-        self._advance(end, edges, single_window=True, batch=not realtime_sweeps)
+        self._advance(end, edges, single_window=True, batch_after_s=math.inf if realtime_sweeps else 1.)
 
-    def _advance(self, end, tick_edges=(), *, single_window=False, batch=False):
+    def _advance(self, end, tick_edges=(), *, single_window=False, batch_after_s=math.inf):
         while self.time_s < end:
-            self._window(min(end, self.time_s+60.), tick_edges, batch=batch)
+            self._window(min(end, self.time_s+60.), tick_edges, batch_after_s=batch_after_s)
             self._maybe_rebase()
             if single_window:
                 break

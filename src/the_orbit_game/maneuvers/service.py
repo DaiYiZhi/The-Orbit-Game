@@ -340,13 +340,17 @@ class ManeuverService:
             return self._packet(command, state=self.state_packet())
         raise ManeuverError("unsupported_command", f"Unsupported maneuver command {name}")
 
-    def _start_prediction(self, snapshot: FrozenSnapshot, request: dict, command: dict, context: int) -> None:
+    def prepare_prediction_worker(self) -> PredictionWorker:
+        """Start the isolated process without taking a snapshot or submitting work."""
         if self.worker is not None and not self.worker.closed and (
                 self.worker.mailbox.error is not None or not self.worker.process.is_alive()):
             self.worker.close()
         if self.worker is None or self.worker.closed:
             self.worker = PredictionWorker(retain_blocks=True, activity=self.activity)
-        job = self.worker.submit(snapshot, request)
+        return self.worker
+
+    def _start_prediction(self, snapshot: FrozenSnapshot, request: dict, command: dict, context: int) -> None:
+        job = self.prepare_prediction_worker().submit(snapshot, request)
         job.request = request
         job.wire_count = job.wire_sequence = 0
         self.pending = (job, command, context)

@@ -51,10 +51,13 @@ class FlightService(ManeuverService):
                     # portion of any running burn before the revision takes over.
                     request["_flight"]["_replacement_fuel_kg"] = old.committed_fuel_at(
                         request["effective_time_s"], scene["crafts"][body].dry_mass_kg)
+            # Select IPC columns only after propagation. Ordinary scenes keep
+            # all node reference states, even on a replay with new watch IDs.
+            requested = _requested_tracks(command)
+            request["_review_tracks"] = [key for key in request["required_body_ids"] if key in requested]
+            request["_progress_enabled"] = False
             if scene.get("fleet"):
-                requested = _requested_tracks(command)
-                request["review_ids"] = [key for key in request["required_body_ids"] if key in requested]
-                request["_progress_enabled"] = False
+                request["review_ids"] = request["_review_tracks"]
             if pair := prediction_pair(scene):
                 if "column" in pair:
                     request["required_body_ids"].append(PAIR_DELTA)

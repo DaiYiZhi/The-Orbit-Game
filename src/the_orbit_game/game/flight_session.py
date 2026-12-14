@@ -470,6 +470,13 @@ class FlightSession:
                 raise ValueError("角色不可用")
             if pilot != self.pilot:
                 self.planner.invalidate()
+                if pilot and w.paused and not self.fleet and w.service.worker is None:
+                    # Overlap process startup with editing the first node.
+                    # Taking control must still work if preloading fails.
+                    try:
+                        w.service.prepare_prediction_worker()
+                    except (OSError, RuntimeError):
+                        pass  # The preview will retry through the ordinary error path.
             elif target != self.target:
                 self.planner.invalidate_ports()
             if (pilot, target) != (self.pilot, self.target):

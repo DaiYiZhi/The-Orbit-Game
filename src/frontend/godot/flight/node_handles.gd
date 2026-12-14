@@ -51,7 +51,8 @@ func setup(panel, axes: Array) -> void:
 	automatic.toggled.connect(func(enabled): planner.auto_preview = enabled; debounce.stop())
 	tools.add_child(automatic)
 	debounce.one_shot = true
-	debounce.wait_time = .38
+	# Dragging never submits work. Locally only coalesce quick re-grabs.
+	debounce.wait_time = .08 if not panel.feed.scene.is_empty() else .38
 	debounce.timeout.connect(_preview)
 	add_child(debounce)
 	visibility_changed.connect(func():

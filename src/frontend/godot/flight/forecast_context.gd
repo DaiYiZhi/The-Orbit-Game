@@ -46,16 +46,29 @@ func present(chart) -> void:
 
 
 func rebuild(model, parent: String) -> void:
+	mesh.clear_surfaces()
+	var arrays := _line_arrays(model,parent)
+	if not arrays.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
+
+
+func _line_arrays(model, parent: String) -> Array:
 	var f = model.feed
 	var origin: Dictionary = f.tracks[parent]
 	var a: PackedFloat64Array = origin.a
-	mesh.clear_surfaces()
 	count = 0
+	if a.size()<14 or a.size()%7 or origin.stride!=7 or not origin.get("gaps",[]).is_empty():
+		return []
 	_epoch = f.display_clock
 	var positions := PackedVector3Array()
 	var times := PackedVector2Array()
+	var indices := PackedInt32Array()
 	# Local FT2 delivers a shared time grid. Never guess a missing reference,
 	# join two event sides, repeat an arc or borrow samples from another run.
+	var grid := PackedVector2Array()
+	for i in range(0,a.size(),7):
+		grid.append(Vector2(a[i]-_epoch,0.))
+	var scale_m: float = f.scale
 	var subject: String = model.analysis_ship() if model.engagement else ""
 	for id in f.tracks:
 		if model.engagement and (id==model.partner or id==subject):
@@ -64,28 +77,30 @@ func rebuild(model, parent: String) -> void:
 			continue
 		var track: Dictionary = f.tracks[id]
 		var b: PackedFloat64Array = track.a
-		if b.size()!=a.size() or b.size()<14 or origin.stride!=7 or track.stride!=7 or not track.get("gaps",[]).is_empty() or not origin.get("gaps",[]).is_empty():
+		if b.size()!=a.size() or track.stride!=7 or not track.get("gaps",[]).is_empty():
 			continue
 		var before := positions.size()
-		var prior := Vector3.ZERO
+		var first_index := indices.size()
 		for i in range(0,b.size(),7):
 			if a[i]!=b[i]:
-				positions.resize(before)
-				times.resize(before)
+				indices.resize(first_index)
 				break
-			var p := Vector3((b[i+1]-a[i+1])*f.scale,(b[i+2]-a[i+2])*f.scale,(b[i+3]-a[i+3])*f.scale)
+			# Share endpoints within a continuous arc. Equal-time knots still
+			# have distinct vertices, even when their positions coincide.
 			if i>0 and b[i]>b[i-7]:
-				positions.append(prior)
-				positions.append(p)
-				times.append(Vector2(b[i-7]-_epoch,0.))
-				times.append(Vector2(b[i]-_epoch,0.))
-			prior = p
-		if positions.size()>before:
-			count += 1
-	if positions.is_empty():
-		return
+				indices.append(positions.size()-1)
+				indices.append(positions.size())
+			positions.append(Vector3((b[i+1]-a[i+1])*scale_m,(b[i+2]-a[i+2])*scale_m,(b[i+3]-a[i+3])*scale_m))
+		if indices.size()==first_index:
+			positions.resize(before)
+			continue
+		times.append_array(grid)
+		count += 1
+	if indices.is_empty():
+		return []
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = positions
 	arrays[Mesh.ARRAY_TEX_UV] = times
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays

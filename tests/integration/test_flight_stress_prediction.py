@@ -1,4 +1,4 @@
-"""The 2000-craft level limits displayed columns without reducing the IAS15 world."""
+"""Filter local review columns without reducing the IAS15 world."""
 from contextlib import closing
 import json
 import time
@@ -7,13 +7,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from the_orbit_game.game import flight_planner
 from the_orbit_game.game.flight_planner import FlightPlanner
 from the_orbit_game.game.flight_window import impulse, sample_pair_preview
 from the_orbit_game.game.flight_world import FlightWorld
 from the_orbit_game.maneuvers.dynamics import PAIR_DELTA
 from the_orbit_game.maneuvers.future import ManeuverFuture
 from the_orbit_game.maneuvers.model import parse_plan
+from the_orbit_game.maneuvers.preview import PredictionCache, calculate
 from the_orbit_game.runtime.future_wire import FUTURE_MAGIC_V2, HEADER_PREFIX
+from tests.integration.test_flight_burn_fit import BODY, draft, review
 
 
 PAIR = ("SC-01", "SC-02")
@@ -25,25 +28,76 @@ def _plan(world, body):
                                                   impulse("end", 19., [-.01, 0., 0.], 1200.)])
 
 
-def _preview(planner, body, seconds, samples):
+def _preview(planner, body, seconds, samples, *, watch="SC-1000", request_id="preview"):
     world = planner.world
-    command = dict(command="maneuver.preview", request_id="preview", stream_instance_id=world.session_id,
+    command = dict(command="maneuver.preview", request_id=request_id, stream_instance_id=world.session_id,
                    effective_time_s=0., horizon_s=seconds, samples=samples, body_id=body,
-                   reference_body_id="earth", target_body_id=PAIR[1], watch_ids=["SC-1000"],
+                   reference_body_id="earth", target_body_id=PAIR[1], watch_ids=[watch],
                    plan=_plan(world, body))
     ack = planner.handle(command)
     assert ack.get("queued"), ack
-    assert "preview_token" not in ack and not planner.lookup_request("preview")
+    assert "preview_token" not in ack and not planner.lookup_request(request_id)
     deadline = time.monotonic()+35
     while time.monotonic() < deadline:
         for packet in planner.poll():
-            if packet.get("request_id") == "preview" and not packet.get("progress"):
+            if packet.get("request_id") == request_id and not packet.get("progress"):
                 assert packet["ok"], packet.get("error")
                 assert packet["review"]["reviewed_bodies"] == len(world.bodies)
                 assert PAIR_DELTA not in json.dumps(packet)
                 return packet
         time.sleep(.005)
-    pytest.fail("No terminal stress preview")
+    pytest.fail("No terminal flight preview")
+
+
+def test_solar_manual_burn_filters_before_review_and_preserves_full_metadata(monkeypatch):
+    seen = []
+    original = flight_planner.review
+
+    def observe(frozen, preview, command):
+        seen.append(set(preview["tracks_m"]))
+        return original(frozen, preview, command)
+
+    monkeypatch.setattr(flight_planner, "review", observe)
+    with closing(FlightWorld("solar")) as world, closing(FlightPlanner(world)) as planner:
+        command = draft(world, thrust=world.bodies[BODY]["thrust_n"])
+        command["plan"]["segments"][0]["delta_v_m_s"] = 1.
+        command.update(horizon_s=7200., samples=601, view_reference_body_id="SC-64", watch_ids=["SC-24"])
+        snapshot = world.service.snapshot()
+        result = review(planner, command)
+        assert result.get("preview_token"), result.get("error", result.get("review"))
+        assert result["review"]["reviewed_bodies"] == len(world.bodies)
+        visible = {BODY, "earth", "SC-64", "SC-24"}
+        retained, = seen
+        assert visible | set(PAIR) | {PAIR_DELTA} <= retained < set(world.bodies) | {PAIR_DELTA}
+        preview = result["preview"]
+        assert set(preview["burn_fit"]["ideal"]["tracks_m"]) == visible
+        # Replay the same powered plan without IPC filtering. All 601 samples,
+        # both event sides and the complete ordinary scene metadata must match.
+        request = dict(command="maneuver.preview", purpose="confirm", required_body_ids=[*world.bodies, PAIR_DELTA],
+                       horizon_s=7200., samples=601, plan=preview["burn_fit"]["plan"])
+        with closing(PredictionCache()) as cache:
+            full = calculate(snapshot, request, cache=cache)
+        for field in ("times_s", "sample_kinds", "nodes", "crafts", "final_states"):
+            assert preview[field] == full[field]
+        for field in ("tracks_m", "velocities_m_s"):
+            assert preview[field] == {key: full[field][key] for key in visible}
+        for event, expected in zip(preview["trajectory_events"], full["trajectory_events"], strict=True):
+            assert event["time_s"] == expected["time_s"]
+            for side in ("left", "right"):
+                assert event[side] == {key: expected[side][key] for key in visible}
+        assert world.time_s == 0. and not world.flight.executions and not world.events
+
+
+def test_solar_replay_reselects_watched_tracks_from_full_branch():
+    with closing(FlightWorld("solar")) as world, closing(FlightPlanner(world)) as planner:
+        first = _preview(planner, BODY, 30., 61, watch="SC-64")
+        second = _preview(planner, BODY, 30., 61, watch="SC-24", request_id="replay")
+        a, b = first["preview"], second["preview"]
+        assert b["trajectory_cache_hit"] and a["trajectory_id"] == b["trajectory_id"]
+        assert set(a["tracks_m"]) == {BODY, "earth", PAIR[1], "SC-64"}
+        assert set(b["tracks_m"]) == {BODY, "earth", PAIR[1], "SC-24"}
+        assert a["nodes"] == b["nodes"] and a["tracks_m"][BODY] == b["tracks_m"][BODY]
+        assert first["preview_token"] != second["preview_token"]
 
 
 @pytest.mark.parametrize("seconds,samples", [(30., 61), (7200., 601), (600., 1025)])
@@ -72,21 +126,22 @@ def test_complete_stress_preview(seconds, samples):
                                        rtol=0., atol=1e-7)
 
 
-def test_unwatched_body_can_block_stress_confirmation():
-    with closing(FlightWorld("stress")) as world, closing(FlightPlanner(world)) as planner:
+@pytest.mark.parametrize("scene,hidden", [("stress", "SC-2000"), ("solar", "SC-100")])
+def test_unwatched_body_can_block_confirmation(scene, hidden):
+    with closing(FlightWorld(scene)) as world, closing(FlightPlanner(world)) as planner:
         # Move an ordinary unselected ship into a crossing path with SC-03.
         # The candidate has no requested display trail and must reach Jolt.
-        p, other = (world.flight.sim.particles[world.flight.body_indices[key]] for key in ("SC-03", "SC-2000"))
+        p, other = (world.flight.sim.particles[world.flight.body_indices[key]] for key in ("SC-03", hidden))
         other.x, other.y, other.z = p.x+30., p.y, p.z
         other.vx, other.vy, other.vz = p.vx-20., p.vy, p.vz
         world.flight.sim.reset_integrator()
         world.flight.bind()
-        result = _preview(planner, "SC-03", 30., 61)
+        result = _preview(planner, "SC-03", 30., 61, watch="SC-64")
         assert not result.get("preview_token") and result["review"]["failures"]
         hit = result["review"]["contact"]
-        assert set(hit["bodies"]) == {"SC-03", "SC-2000"}
+        assert set(hit["bodies"]) == {"SC-03", hidden}
         assert hit["shapes"] == ["hull", "hull"]
-        assert "SC-2000" not in result["preview"]["tracks_m"]
+        assert hidden not in result["preview"]["tracks_m"]
         assert result["preview"]["times_s"][-1] == hit["time_s"]
         assert not world.events and world.time_s == 0.
 

@@ -33,7 +33,7 @@ def select_review_tracks(preview, request, snapshot):
         for side, target in (("left", left), ("right", right)):
             target[event["time_s"]] = np.asarray([event[side][key] for key in ids]).reshape(len(ids), 6)
     times = sorted(left)
-    keep = set(request["review_ids"])
+    keep = set(request["_review_tracks"])
     # The pair's inertial difference may lose submillimetre detail. Retain
     # its raw differential unconditionally for the downstream review.
     keep.update(snapshot.get("relative_pair") or snapshot.get("rigid_pair") or ())
@@ -48,6 +48,9 @@ def select_review_tracks(preview, request, snapshot):
     for event in events:
         for side in ("left", "right"):
             event[side] = {key: event[side][key] for key in retained}
+    if not snapshot.get("fleet"):
+        # Only fleet levels restrict the public roster and node metadata.
+        return
     preview["crafts"] = [item for item in preview["crafts"] if item["body_id"] in keep]
     preview["final_states"] = {key: state for key, state in preview["final_states"].items() if key in keep}
     requested = set(request["review_ids"])

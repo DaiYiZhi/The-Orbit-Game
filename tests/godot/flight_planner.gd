@@ -97,6 +97,80 @@ func check_origin() -> void:
 	later.frame_sequence += 1
 	feed.accept(later,rows,true,1200000)
 	assert(feed.binary(packet) and feed.tracks.is_empty())
+	assert(not model.review.groups.any(func(g): return g.branch=="base"))
+
+
+func check_local_paths() -> void:
+	var model = preload("res://flight/model.gd").new()
+	model.session.source = model.Session.Source.LOCAL
+	var feed = model.feed
+	feed.scene = "solar"
+	feed.control({"type":"init","stream_instance_id":"local","units":{"position":"m"},
+		"maneuver_capabilities":{"target_ids":["ship"]},
+		"bodies":[{"idx":0,"id":"ship"},{"idx":1,"id":"earth","m":1.}]})
+	var review = model.review
+	model.role("pilot","ship")
+	var header := {"stream_instance_id":"local","frame_sequence":1,"t":0.,
+		"origin_revision":0,"motion_revision":1,"context_revision":2}
+	feed.accept(header,PackedFloat64Array([12,0,0,1,0,0, 10,0,0,0,0,0]),true)
+	var event := {"time_s":2.,"left":{"ship":[[14,0,0],[1,0,0]]},"right":{"ship":[[14,0,0],[2,0,0]]}}
+	var preview := {"times_s":[0.,2.,4.],"trajectory_events":[event],
+		"tracks_m":{"ship":[[12,0,0],[14,0,0],[18,0,0]],"earth":[[10,0,0],[10,0,0],[10,0,0]]},
+		"velocities_m_s":{"ship":[[1,0,0],[1,0,0],[2,0,0]],"earth":[[0,0,0],[0,0,0],[0,0,0]]}}
+	feed._receive_forecast(header,Sampling.preview_tracks(preview),{}, {})
+	var base: Dictionary = review.groups[1]
+	var revision: int = review.path_revision
+	assert(base.branch=="base" and base.xyz[0]==2. and base.times[-1]==2.)
+	assert(not model.set_preview({}, {}, []) and review.path_revision==revision)
+	assert(model.set_preview(Sampling.preview_tracks(preview),Sampling.preview_tracks(preview),[{"node_id":"test"}]))
+	assert(review.groups.size()==7 and is_same(base,review.groups[1]))
+	assert(review.groups[3].branch=="ideal" and review.groups[5].branch=="draft")
+	assert(model.set_preview({}, {}, []) and review.groups.size()==3 and review.nodes.is_empty())
+	assert(is_same(base,review.groups[1]))
+	revision = review.path_revision
+	feed.control({"type":"runtime_timing","paused":false,"time_scale":1.})
+	for t in [1.,2.,3.]:
+		var next := header.duplicate()
+		next.t = t
+		next.frame_sequence += int(t)
+		feed.accept(next,PackedFloat64Array([12+t+maxf(t-2.,0.),0,0,1,0,0, 10,0,0,0,0,0]),true)
+		assert(review.path_revision==revision and is_same(base,review.groups[1]))
+		assert(review.groups[0].branch=="history" and review.groups[0].times[-1]==t)
+	var zero := PackedFloat64Array([0,0,0])
+	assert(Sampling.display_group(base,zero,3.,Vector3(6,0,0),10.,700.).is_empty())
+	var part := Sampling.display_group(review.groups[2],zero,3.,Vector3(6,0,0),10.,700.)
+	assert(part.times[0]==3. and part.display[0].x==6. and part.display[-1].x==8.)
+	model.role("reference","")
+	assert(review.path_revision>revision and review.groups[1].xyz[0]==16.)
+	feed.control({"type":"maneuver_event","stream_instance_id":"local"})
+	var cutoff := header.duplicate()
+	cutoff.t = 3.05
+	cutoff.frame_sequence = 5
+	cutoff.motion_revision += 1
+	feed.accept(cutoff,feed.rows,true)
+	assert(feed.frame.trajectory_break and not review.groups.any(func(g): return g.branch=="base"))
+
+
+func check_background_lines() -> void:
+	var model = preload("res://flight/model.gd").new()
+	model.session.source = model.Session.Source.LOCAL
+	var feed = model.feed
+	feed.scene = "solar"
+	feed.control({"type":"init","stream_instance_id":"local","units":{"position":"m"},
+		"maneuver_capabilities":{"target_ids":["a","b","c"]},
+		"bodies":[{"idx":0,"id":"earth","m":1.},{"idx":1,"id":"a"},{"idx":2,"id":"b"},{"idx":3,"id":"c"}]})
+	for id in ["earth","a","b","c"]:
+		var rows := PackedFloat64Array()
+		for t in [0.,1.,1.,2.]:
+			rows.append_array(PackedFloat64Array([t,1.e13+(0. if id=="earth" else .25),0,0,0,0,0]))
+		feed.tracks[id] = {"a":rows,"stride":7}
+	feed.tracks.b.a[21] = 3. # Mismatched final knot must roll back only this ship.
+	var background = preload("res://flight/forecast_context.gd").new()
+	var arrays: Array = background._line_arrays(model,"earth")
+	assert(background.count==2 and arrays[Mesh.ARRAY_VERTEX].size()==8)
+	assert(arrays[Mesh.ARRAY_VERTEX][4].x==.25 and arrays[Mesh.ARRAY_TEX_UV][7].x==2.)
+	assert(arrays[Mesh.ARRAY_INDEX]==PackedInt32Array([0,1,2,3,4,5,6,7]))
+	background.free()
 
 
 func check_event_grid() -> void:
@@ -416,6 +490,7 @@ func check_recommendation(panel,feed,cell: Dictionary) -> void:
 
 func check_handles(panel, feed) -> void:
 	var handles = panel.handles
+	assert(handles.debounce.wait_time<=.1)
 	assert(handles.labels==["R","T","N","T+"] and not handles.automatic.button_pressed)
 	handles.bars.size = Vector2(455.,112.)
 	var sent: int = feed.sent.size()
@@ -550,6 +625,8 @@ func exercise() -> void:
 	check_plan_library()
 	check_picker()
 	check_origin()
+	check_local_paths()
+	check_background_lines()
 	check_event_grid()
 	check_rebasing()
 	check_display_window()
@@ -583,6 +660,7 @@ func exercise() -> void:
 	root.add_child(planner)
 	planner.setup(feed)
 	planner.open_manual("a","earth","b",20.)
+	assert(is_equal_approx(planner.handles.debounce.wait_time,.38))
 	assert(planner.nodes[0].start_s == 20.)
 	planner._append_node()
 	assert(planner.nodes.size() == 2 and planner.nodes[0].id != planner.nodes[1].id)

@@ -789,11 +789,10 @@ func node_edited() -> void:
 
 func draft_changed(paths: Dictionary,nodes: Array) -> void:
 	field.node_hits.clear()
-	model.review.draft = paths
-	model.review.ideal = planner.ideal_tracks
-	model.review.nodes = nodes
-	model.refresh_track()
-	field.refresh()
+	var redraw: bool = model.set_preview(paths,planner.ideal_tracks,nodes)
+	# The engagement cursor needs its own refresh before updating the profile.
+	if redraw and not model.engagement:
+		field.refresh()
 	cursor_changed()
 
 

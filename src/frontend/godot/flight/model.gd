@@ -39,7 +39,7 @@ var horizon := 7200.0
 var orbit_window = preload("res://flight/orbit_window.gd").new()
 var last_history := -INF
 var last_future := -INF
-var forecast_dirty := false
+var last_forecast_revision := -1
 var events: Array[String] = []
 var track_request := ""
 var subscribed_ids := []
@@ -169,7 +169,7 @@ func radius(key: String) -> float:
 func reset_geometry() -> void:
 	last_history = -INF
 	last_future = -INF
-	forecast_dirty = true
+	last_forecast_revision = -1
 
 
 func on_loss() -> void:
@@ -445,19 +445,20 @@ func on_state() -> void:
 		review.ideal = {}
 		review.nodes = []
 		review.current()
-		forecast_dirty = true
+		last_forecast_revision = -1
 	if is_finite(review.pinned) and last_history<review.pinned and feed.clock>=review.pinned:
 		notice.emit("已到达固定预览时刻")
 		review.current()
 	if feed.clock > last_history or feed.frame.get("trajectory_break",false) or feed.frame.get("trajectory_events"):
 		review.remember(feed)
 		last_history = feed.clock
-	if forecast_dirty or feed.frame.get("trajectory_break",false) or feed.frame.get("trajectory_events"):
+	# A context change can revoke the forecast without a motion cut.
+	if last_forecast_revision!=feed.forecast_revision or feed.frame.get("trajectory_break",false) or feed.frame.get("trajectory_events"):
 		refresh_track()
 	elif feed.clock-last_future >= 1.:
-		if fleet:
-			# display_group clips the same immutable forecast at display time.
-			# Refreshing the accepted history must not resample all FT2 curves.
+		if local():
+			# Local FT2 groups retain their event sides. Drawing and picking
+			# clip them together at the advancing presentation clock.
 			review.refresh_history(self)
 			last_future = feed.clock
 		else:
@@ -466,8 +467,23 @@ func on_state() -> void:
 
 func refresh_track() -> void:
 	last_future = feed.clock
-	forecast_dirty = false
+	last_forecast_revision = feed.forecast_revision
 	review.rebuild(self)
+
+
+func set_preview(paths: Dictionary, ideal: Dictionary, nodes: Array) -> bool:
+	var had_preview: bool = not review.draft.is_empty() or not review.ideal.is_empty()
+	review.draft = paths
+	review.ideal = ideal
+	review.nodes = nodes
+	if not local() or last_forecast_revision!=feed.forecast_revision:
+		refresh_track()
+	elif had_preview or not paths.is_empty() or not ideal.is_empty():
+		review.refresh_draft(self)
+	else:
+		# Invalidating an unpreviewed edit has no geometry to remove.
+		return false
+	return true
 
 
 func on_message(p: Dictionary) -> void:

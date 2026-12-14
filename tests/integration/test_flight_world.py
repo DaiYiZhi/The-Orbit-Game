@@ -8,6 +8,7 @@ import pytest
 
 from the_orbit_game.game.flight_attitude import axes
 from the_orbit_game.game.flight_planner import FlightPlanner
+from the_orbit_game.game.flight_steering import Steering
 from the_orbit_game.game.flight_window import impulse
 from the_orbit_game.game.flight_world import FlightWorld, scene_index
 from the_orbit_game.maneuvers.model import parse_plan
@@ -198,6 +199,83 @@ def test_ten_ticks_share_one_checkpoint_but_review_each_sweep(monkeypatch):
         assert {i/20 for i in range(2, 12)} <= {end for _, end in intervals}
         assert [a for a, _ in intervals] == [.05]+[b for _, b in intervals[:-1]]
         np.testing.assert_allclose(fast.state_rows(), single.state_rows(), rtol=0., atol=1.e-5)
+
+
+def _guided_port_burn(w, body):
+    initial = w.steering_initial(body, 0.)
+    angle = math.radians(9.)
+    direction = axes(initial[0]) @ (math.sin(angle), 0., -math.cos(angle))
+    burn = dict(id="burn", kind="burn", start_s=.31, duration_s=.15, isp_s=1200.,
+                direction=dict(mode="vector", vector=direction.tolist()),
+                thrust_curve=[dict(t_s=t, thrust_n=1200.) for t in (0., .15)])
+    plan = parse_plan(_plan(w, body, burn))
+    w.flight.schedule(plan, 0.)
+    w.flight.advance(0.)
+    w._attitudes[body].follow(Steering(initial, plan, w.flight.crafts[body].fuel_mass_kg), 0.)
+    w.paused = False
+
+
+@pytest.mark.parametrize("body,ticks", [(PAIR[0], 1), (PAIR[1], 10)])
+def test_realtime_guided_port_burn_matches_every_original_sweep(body, ticks, monkeypatch):
+    with closing(FlightWorld()) as w, closing(FlightWorld()) as ref:
+        for item in (w, ref):
+            if ticks == 10:
+                # Bring both swept envelopes together during the turn.
+                _translation(item, closing_speed=5000.)
+            _guided_port_burn(item, body)
+
+        calls = []
+        batch, shapes = w.jolt.batch, w.jolt.shapes
+
+        def batched(keys, owners, intervals, rows):
+            calls.append(len(intervals))
+            return batch(keys, owners, intervals, rows)
+
+        def direct(*args):
+            calls.append(1)
+            return shapes(*args)
+
+        monkeypatch.setattr(w.jolt, "batch", batched)
+        monkeypatch.setattr(w.jolt, "shapes", direct)
+        w.step_ticks(ticks)
+        ref.step_ticks(ticks, batch_maneuvers=False)
+        if ticks == 1:
+            assert not calls and not w.events
+            assert math.hypot(*w._attitudes[body].omega) > 0.
+        else:
+            assert max(calls) > 30 and len(calls) < 10
+            assert w.events[0]["source"] == "Jolt" and w.events[0]["time_s"] < .31
+            assert w.flight.executions[body].status == "completed"
+        assert w.events == ref.events and w._touching == ref._touching
+        assert w.attitudes() == ref.attitudes() and w.flight.status() == ref.flight.status()
+        assert w.flight.nodes == ref.flight.nodes and w.time_s == ref.time_s
+        np.testing.assert_array_equal(w.state_rows(), ref.state_rows())
+
+
+def test_realtime_late_batch_failure_rewinds_guidance_and_ignition(monkeypatch):
+    with closing(FlightWorld()) as w:
+        _translation(w, closing_speed=5000.)
+        _guided_port_burn(w, PAIR[1])
+        before = w.state_rows(), w.attitudes(), w.flight.status(), w.flight.nodes.copy()
+        original = w.jolt.batch
+
+        @contextmanager
+        def interrupted(*args):
+            with original(*args) as replies:
+                yield replies
+            raise TimeoutError("late reply")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(w.jolt, "batch", interrupted)
+            with pytest.raises(TimeoutError, match="late reply"):
+                w.step_ticks(10)
+        assert w.paused and w.time_s == 0. and not w.events and not w._touching
+        np.testing.assert_array_equal(w.state_rows(), before[0])
+        assert (w.attitudes(), w.flight.status(), w.flight.nodes) == before[1:]
+        w.paused = False
+        w.step_ticks(10)
+        assert w.time_s == .5 and len(w.events) == 1
+        assert [node["node_id"] for node in w.flight.nodes] == ["port", "burn"]
 
 
 @pytest.mark.parametrize("scene", ["solar", "ferry"])
