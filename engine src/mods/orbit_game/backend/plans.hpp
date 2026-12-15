@@ -26,6 +26,20 @@ struct Sample {
     orbit::Row ideal{}, ideal_primary{}; // fit only, same sample times as the powered branch
 };
 
+struct Journey {
+    std::string target;
+    std::vector<std::string> via;
+    double departure_s{}, flight_s{}, altitude_m{};
+    bool optimize=true, capture=true, finite=false, auto_via=false;
+    orbit::WorldSpec background{};
+    double coverage_s{};
+};
+
+struct Encounter {
+    std::string id;
+    double time_s{}, altitude_m{}, speed_m_s{}, turn_rad{};
+};
+
 struct Proposal {
     std::string token, plan_id, kind;
     std::uint64_t revision{};
@@ -35,6 +49,8 @@ struct Proposal {
     double total_fuel_kg{}; // whole fleet for fleet previews, otherwise the pilot
     std::vector<Node> nodes;  // replacement suffix, empty for abort
     std::vector<Sample> samples;
+    std::vector<Encounter> encounters;
+    std::size_t candidates{};
 };
 
 struct Status {
@@ -64,6 +80,7 @@ public:
     Proposal fleet(orbit::Host&, const Craft& pilot, const std::vector<Craft>& ships,
                    double delay_s, double duration_s, double thrust_n, double stop_s);
     Proposal transfer(orbit::Host&, const Craft&, double target_altitude_m, double departure_s);
+    Proposal journey(orbit::Host&, const Craft&, const Journey&);
     Proposal rendezvous(orbit::Host&, const Craft&, const orbit::Handle& target,
                         double clearance_m, double flight_s);
     Proposal abort(orbit::Host&, const Craft&, double boundary_s);

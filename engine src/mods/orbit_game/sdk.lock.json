@@ -1,0 +1,7 @@
+{
+  "schema": "orbit.game.sdk.v1",
+  "engine": "0.6.0",
+  "application_api": 393217,
+  "controller_abi": 1,
+  "extensions": ["orbit_constraints","orbit_planner"]
+}

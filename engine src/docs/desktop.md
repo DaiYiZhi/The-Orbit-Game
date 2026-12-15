@@ -1,4 +1,4 @@
-# Orbit 0.5 · 原生桌面与 Godot 前端
+# Orbit 0.6 · 原生桌面与 Godot 前端
 
 ## 直接运行
 

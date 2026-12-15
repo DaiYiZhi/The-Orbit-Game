@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -20,6 +21,7 @@ using Polynomial = std::array<double,3>; // a + b*t + c*t*t (local seconds)
 enum class Frame { Inertial, RTN, VNB };
 enum class Mode { NBody, Rail };
 enum class Ias15Step { Default, Global };
+enum class GravityBackend { Reference, Direct, OpenCL, CUDA };
 
 struct Origin {
     double epoch_s{};
@@ -36,7 +38,18 @@ struct WorldSpec {
     // Select the global acceleration scale for symmetric N-body systems.
     // Rail and ordinary worlds retain their existing method by default.
     Ias15Step ias15_step = Ias15Step::Default;
+    // Opt-in direct summation for Mode::NBody. Threads include the caller.
+    GravityBackend gravity_backend = GravityBackend::Reference;
+    std::uint32_t gravity_threads = 1;
 };
+
+struct GravityInfo {
+    std::string implementation, device;
+    std::uint32_t threads{};
+};
+// Resolves the actual CPU path or probes the requested GPU.
+// Throws on unsupported configurations. No implicit GPU-to-CPU fallback.
+GravityInfo gravity_info(const WorldSpec&, std::size_t bodies);
 
 struct MassStage {
     double limit_kg{}, base_kg{};

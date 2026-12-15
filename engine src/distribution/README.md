@@ -1,4 +1,4 @@
-# Orbit Engine 0.5
+# Orbit Engine 0.6
 
 C++17 太空多体引力与刚体运行库。支持有限质量全 N 体、指定星历引力、质量曲线、力矩和 Jolt 接触。可以直接链接共享库、加载原生控制器、运行无窗口科学实验或连接桌面视口。
 
@@ -14,6 +14,7 @@ cmake --build build --parallel 4
 ctest --test-dir build --no-tests=error --output-on-failure
 cmake --install build --prefix "$PWD/install"
 ./install/bin/orbit_nbody --periods 100 --verify
+./install/bin/orbit_nbody --backend direct --threads 4 --bodies 1000 --steps 100 --sample-every 10 --verify --compare --json cpu.json
 ./install/bin/orbit_mod_check --json ./install/mods/sunlight
 ```
 
@@ -22,6 +23,8 @@ cmake --install build --prefix "$PWD/install"
 只构建物理库可关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_SCIENCE`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。接触功能需要匹配的 JoltConsumer。开启 `ORBIT_TEST_DESKTOP` 会要求实际安装 Linux Godot 4.6，额外检查实验台、零包和模块生命周期。
 
 ## 开发与研究
+
+完整相互引力默认使用 REBOUND BASIC。显式选择 `direct` 可启用双精度 CPU 并行，在支持的机器上使用 AVX2。GPU 路径 `cuda` 与 `opencl` 只在显式选择时加载本机驱动。使用 `-DORBIT_BUILD_GPU=OFF` 可以在构建时移除这两条路径。它们共用原 IAS15，不改写 Rail 外场和接触判定。
 
 - [外部 SDK 与 Mod 模板](docs/sdk.md)　[静态检查](sdk_check/README.md)　[独立 C++ 示例](examples/free_flight.cpp)
 - [全 N 体实验与 CSV 输入输出](science/README.md)　[插件调度](docs/host.md)　[回归验证](docs/mod-validation.md)

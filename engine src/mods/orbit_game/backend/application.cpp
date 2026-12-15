@@ -1,5 +1,6 @@
 #include "scenes.hpp"
 #include "plans.hpp"
+#include <orbit_constraints.hpp>
 #include <orbit/application.hpp>
 #include <orbit/mod.h>
 #include "rail_metadata.h"
@@ -15,6 +16,9 @@ using namespace orbit;
 using the_orbit_game_rail::Json;
 using the_orbit_game_rail::JsonParser;
 using std::string;
+using constraints::Rig;
+static_assert(ORBIT_REQUIRED_APP_API==application_api,"Application and installed engine disagree");
+static_assert(ORBIT_REQUIRED_CONTROLLER_ABI==ORBIT_MOD_ABI_VERSION,"Controller ABI mismatch");
 
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid game request");
@@ -52,8 +56,15 @@ string metadata(const SceneInfo& s) {
     return "\"id\":"+q(s.id)+",\"title\":"+q(s.title)+",\"primary\":"+q(s.primary)+
         ",\"epoch\":"+q(s.epoch)+",\"coverage_s\":"+n(s.coverage_s)+",\"count\":"+n(s.count);
 }
-string catalog(const Scenes& scenes) {
-    const auto levels=list(scenes.list(),[](const SceneInfo& s) {
+SceneInfo dock_scene(bool contacts) {
+    return {"docking","双船对接 · 接触与锁定","双船对向接近。选择锁定或回弹，再观察分离后的相对速度。",
+        "SC-02","局部惯性系",2,0.,contacts,contacts?"":"需要 Jolt 接触服务"};
+}
+
+string catalog(const Scenes& scenes,bool contacts) {
+    auto choices=scenes.list();
+    choices.insert(choices.begin()+std::min<size_t>(2,choices.size()),dock_scene(contacts));
+    const auto levels=list(choices,[](const SceneInfo& s) {
         return "{"+metadata(s)+",\"summary\":"+q(s.summary)+",\"available\":"+(s.available?"true":"false")+
             ",\"reason\":"+q(s.reason)+"}";
     });
@@ -144,13 +155,31 @@ string tracks(const Craft& c,const std::vector<Sample>& samples,bool draft,bool 
     return result+path(draft?"draft":"base",&Sample::state,&Sample::primary)+"]";
 }
 string preview_json(const Craft& c,const Proposal& p) {
+    const auto encounters=list(p.encounters,[](const Encounter& e){
+        return "{\"id\":"+q(e.id)+",\"time_s\":"+n(e.time_s)+",\"altitude_m\":"+n(e.altitude_m)+
+            ",\"speed_m_s\":"+n(e.speed_m_s)+",\"turn_rad\":"+n(e.turn_rad)+"}";
+    });
     return "{\"token\":"+q(p.token)+",\"plan_id\":"+q(p.plan_id)+",\"revision\":"+n(p.revision)+
         ",\"effective_s\":"+n(p.boundary_s)+",\"end_s\":"+n(p.end_s)+",\"fuel_kg\":"+n(p.fuel_kg)+
         ",\"total_fuel_kg\":"+n(p.total_fuel_kg)+",\"mass_after_kg\":"+n(p.remaining_kg+c.dry_mass_kg)+
         ",\"remaining_kg\":"+n(p.remaining_kg)+
         ",\"delta_v_m_s\":"+n(p.delta_v_m_s)+",\"miss_m\":"+n(p.miss_m)+
         ",\"relative_speed_m_s\":"+n(p.relative_speed_m_s)+",\"altitude_m\":"+n(p.altitude_m)+
+        ",\"encounters\":"+encounters+",\"candidates\":"+n(p.candidates)+
         ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+",\"tracks\":"+tracks(c,p.samples,true,p.kind=="fit")+"}";
+}
+
+string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
+    const auto a=rig.center_m(0,"port"), b=rig.center_m(1,"port");
+    const double gap=std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])-.5;
+    const auto events=list(hits,[](const auto& h){
+        return "{\"time_s\":"+n(h.time_s)+",\"first\":"+q(h.first_shape)+",\"second\":"+q(h.second_shape)+
+            ",\"closing_m_s\":"+n(h.closing_m_s)+",\"impulse_ns\":"+n(h.impulse_ns)+
+            ",\"locked\":"+(h.locked?"true":"false")+"}";
+    });
+    return string("{\"armed\":")+(rig.armed()?"true":"false")+",\"locked\":"+(rig.locked()?"true":"false")+
+        ",\"gap_m\":"+n(gap)+",\"mass_kg\":"+n(rig.totals().mass_kg)+
+        ",\"ports_m\":["+list(a,n)+","+list(b,n)+"],\"hits\":"+events+"}";
 }
 
 class Game final:public Application {
@@ -161,27 +190,80 @@ class Game final:public Application {
     Craft pending;
     double effective{};
     bool fleet_pending=false, fleet_active=false;
+    std::optional<Rig> rig;
 
-    AppResult replace(Host& host,Deployment next) {
+    AppResult replace(Host& host,Deployment next,std::optional<Rig> local={}) {
         next.spec.contacts=context.defaults.contacts;
         next.spec.jolt_executable=context.defaults.jolt_executable;
         Host staged(next.spec,std::move(next.bodies));
         staged.load(context.controllers);
         const auto& scene=next.scene;
         string result="{"+metadata(scene)+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
-            ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+"}";
+            ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+
+            (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
         host=std::move(staged);
         current=std::move(next);
+        rig=std::move(local);
         planner=std::move(fresh);
         fleet_pending=fleet_active=false;
         pending={};
         return {std::move(result),{},true};
     }
 
+    AppResult dock(Host& host,const string& verb,const Json& args) {
+        // Stage both the physical pair and its presentation world. The latter
+        // never integrates independently or emits an authoritative contact.
+        Rig next=*rig;
+        std::vector<constraints::Hit> hits;
+        if (verb=="step") {
+            const double dt=args.at("duration_s").numeric();
+            require(dt>0. && dt<=60.);
+            hits=next.advance_to(next.time_s()+dt,current.spec);
+        } else if (verb=="dock.arm") {
+            const char flag=args.at("enabled").kind;
+            require(flag=='t'||flag=='f');
+            next.set_armed(flag=='t');
+        } else {
+            require(verb=="dock.release" && args.at("confirmed").kind=='t' && next.locked());
+            next.separate(.2);
+        }
+        auto spec=current.spec;
+        spec.initial_time_s=next.time_s();
+        Host staged(spec,next.bodies());
+        staged.load(context.controllers);
+        const string result="{\"dock\":"+rig_json(next,hits)+"}";
+        host=std::move(staged);
+        rig=std::move(next);
+        return {result,{}};
+    }
+
     Proposal preview(Host& host,const Craft& craft,const Json& args) {
         const auto& mode=args.at("mode").string();
         const auto start=args.at("effective_s").numeric();
+        if (mode=="journey") {
+            require(current.scene.coverage_s>86400. && current.ships.size()==1 && host.passive());
+            Journey j;
+            j.background=current.spec;
+            j.coverage_s=current.scene.coverage_s;
+            j.target=args.at("target_id").string();
+            j.departure_s=start;
+            j.flight_s=args.at("flight_s").numeric();
+            j.altitude_m=args.at("altitude_m").numeric();
+            const auto flag=[&](const char* k) {
+                const char v=args.at(k).kind;
+                require(v=='t' || v=='f');
+                return v=='t';
+            };
+            j.capture=flag("capture");
+            j.finite=flag("finite");
+            j.optimize=flag("optimize");
+            j.auto_via=flag("auto_via");
+            const auto& via=args.at("via");
+            require(via.kind=='a' && via.array.size()<=6 && (!j.auto_via || via.array.empty()));
+            for (const auto& body:via.array) j.via.push_back(body.string());
+            return planner->journey(host,craft,j);
+        }
         if (mode=="fleet") {
             const auto& f=current.fleet;
             require(current.scene.id=="stress-burn" && start==f.delay);
@@ -207,16 +289,34 @@ class Game final:public Application {
 
     AppResult process(Host& host,const string& verb,const Json& args,bool paused) {
         require(args.kind=='o');
-        if (verb=="catalog") return {catalog(scenes),{}};
+        if (verb=="catalog") return {catalog(scenes,context.defaults.contacts),{}};
         require(paused);
         if (verb=="menu") return replace(host,{});
         if (verb=="load") {
+            if (args.at("level").string()=="docking") {
+                require(context.defaults.contacts && !args.object.count("custom_ship") && !args.object.count("pilot_ship"));
+                auto pair=Rig::exercise();
+                Deployment d;
+                d.scene=dock_scene(true);
+                d.bodies=pair.bodies();
+                d.pilot=d.focus="SC-01";
+                d.target="SC-02";
+                for (const auto& b:d.bodies) {
+                    const bool pilot=b.id==d.pilot;
+                    d.names[b.id]=pilot?"渡口一号":"渡口二号";
+                    d.primaries[b.id]=pilot?d.target:d.pilot;
+                    d.ships[b.id]={"flight",d.names.at(b.id),b.inertial_mass_kg,0.,0.,0.,b.radius_m,0.,
+                                   "port",{0.,0.,-3.},.25};
+                }
+                return replace(host,std::move(d),std::move(pair));
+            }
             auto next=scenes.deploy(args.at("level").string(),
                 args.object.count("pilot_ship")?args.at("pilot_ship").string():"");
             if (args.object.count("custom_ship")) customize(next,args.at("custom_ship"));
             return replace(host,std::move(next));
         }
         require(!current.scene.id.empty());
+        if (rig) return dock(host,verb,args);
         if (verb=="step") {
             const double duration=args.at("duration_s").numeric();
             const auto large=fleet_active?std::max(120.,current.fleet.stop-host.time_s()):120.;
@@ -249,7 +349,14 @@ class Game final:public Application {
         }
         require(verb=="preview");
         planner->invalidate();
-        const auto plan=preview(host,c,args);
+        Proposal plan;
+        try {plan=preview(host,c,args);}
+        catch (const std::exception& e) {
+            if (args.at("mode").string()!="journey") throw;
+            if (string(e.what())=="Preview time budget exceeded")
+                return {{},"远航复核超出时间预算。可缩短飞行时间或减少途经站。"};
+            return {{},"未找到通过复核的航线。请检查目标、途经顺序、星历时长、推进剂和控制器。"};
+        }
         fleet_pending=args.at("mode").string()=="fleet";
         pending=c;
         effective=plan.boundary_s;
@@ -279,7 +386,7 @@ public:
             ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.id)+","+params(it->second)+"}"};
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
-        if (current.scene.id.empty()) return false;
+        if (current.scene.id.empty() || rig) return false;
         if (command=="runtime_timing" || command=="clock.step") return true;
         return command=="mod.command" && (verb=="status" ||
             ((mod=="attitude" || mod=="sunlight") && current.ships.count(id)));

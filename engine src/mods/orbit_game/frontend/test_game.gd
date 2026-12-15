@@ -134,6 +134,79 @@ func _draft() -> bool:
 	return _check(game.draft.size()==1 and game.draft[0].id==saved[0].id,"Draft removal changed surviving ID")
 
 
+func _docking() -> bool:
+	if not await _request(game.load_level("docking"),"dock launch"):
+		return false
+	if not _check(game.dock.visible and not game.dock.data.armed,"Initial docking state"):
+		return false
+	game.dock.advance.pressed.emit()
+	if not await _settle("bounce") or not _check(not game.dock.data.locked and
+			game.dock.data.hits.size()==1 and game.dock.data.hits[0].impulse_ns>0.,"Unarmed bounce"):
+		return false
+	if not await _request(game.load_level("docking"),"dock reset"):
+		return false
+	game.dock.arm.pressed.emit()
+	if not await _settle("arm") or not _check(game.dock.data.armed,"Not armed"):
+		return false
+	game.dock.advance.pressed.emit()
+	if not await _settle("lock") or not _check(game.dock.data.locked and
+			game.dock.release.is_visible_in_tree(),"Jolt lock did not reach UI"):
+		return false
+	if not await _capture("docking"):
+		return false
+	game.dock.release.pressed.emit()
+	if not await _settle("release") or not await _request(game.step_seconds(2.),"drift"):
+		return false
+	if not _check(not game.dock.data.locked and game.dock.data.gap_m>.39,"Expected separation"):
+		return false
+	return await _request(game.return_menu(),"exit dock")
+
+
+func _tour() -> bool:
+	if not await _request(game.load_level("jovian"),"Jupiter system"):
+		return false
+	game.show_editor()
+	var controls=game.editor.journey
+	for i in controls.destination.item_count:
+		if controls.destination.get_item_metadata(i)=="ganymede":
+			controls.destination.select(i)
+	controls.days.text="3"
+	controls.auto_via.button_pressed=true
+	controls.finite.button_pressed=true
+	if not _check(controls.save_route(),"Route save failed"):
+		return false
+	controls.days.text="1"
+	controls.finite.button_pressed=false
+	var loaded: bool=controls.load_route()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls._path()))
+	if not _check(loaded and controls.days.text.to_float()==3. and controls.finite.button_pressed and
+			game.preview.is_empty(),"Route draft reload did not preserve parameters"):
+		return false
+	if not await _request(game.preview_plan("journey"),"finite gravity assist"):
+		return false
+	if not _check(game.preview.encounters.size()>=2 and game.preview.nodes[0].duration_s>0.
+			and game.preview.encounters[-1].id=="ganymede" and host.time_s==0.,"Incomplete tour preview"):
+		return false
+	var arrival:=float(game.preview.end_s)
+	var mass:=float(game.preview.mass_after_kg)
+	if not await _capture("tour") or not await _request(game.confirm_plan(),"confirm tour"):
+		return false
+	game._next_station.pressed.emit()
+	while game._cruise and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not await _settle("intermediate flyby") or not _check(host.time_s>0 and host.time_s<arrival
+			and game.reference==game._route[0].id,"Missed intermediate stop"):
+		return false
+	game._arrival.pressed.emit()
+	while game._cruise and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not await _settle("tour arrival") or not _check(absf(float(host.time_s)-arrival)<1.e-6
+			and game.reference=="ganymede" and absf(_mass()-mass)<1.e-6,"Tour fuel or clock mismatch"):
+		return false
+	print("ORBIT_TOUR live arrival=",arrival," mass=",mass)
+	return await _request(game.return_menu(),"tour exit")
+
+
 func _suite() -> bool:
 	if not await _settle("catalog"):
 		return false
@@ -213,7 +286,9 @@ func _suite() -> bool:
 		return false
 	if not _check(menu.visible and host.bodies.is_empty(),"Old roster survived return to menu"):
 		return false
-	if not await _fleet():
+	if not await _docking() or not await _fleet():
+		return false
+	if OS.get_environment("ORBIT_GAME_TEST_TOUR")=="1" and not await _tour():
 		return false
 	if not await _request(game.load_level("tutorial"),"lunar tutorial"):
 		return false

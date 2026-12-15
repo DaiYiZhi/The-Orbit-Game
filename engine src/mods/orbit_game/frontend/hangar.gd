@@ -21,6 +21,7 @@ var launch: Button
 var custom: CheckBox
 var retry: Button
 var ship_override := false
+var _ship_controls: VBoxContainer
 var busy := false
 var designer = Designer.new()
 
@@ -57,6 +58,11 @@ func setup(game) -> void:
 	description = _description(stack,Ui.INK)
 	details = _description(stack,Ui.MUTED)
 	stack.add_child(HSeparator.new())
+	_ship_controls=VBoxContainer.new()
+	_ship_controls.add_theme_constant_override("separation",10)
+	stack.add_child(_ship_controls)
+	var bottom:=stack
+	stack=_ship_controls
 	var line := Ui.row(stack)
 	var name_label := Ui.label(line,"出发船型",Ui.INK,18)
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -77,6 +83,7 @@ func setup(game) -> void:
 	var storage := Ui.row(builder)
 	Ui.button(storage,"保存本地船型",_save_ship)
 	Ui.button(storage,"读取船型",_load_ship)
+	stack=bottom
 	feedback = Ui.note(stack)
 	launch = Ui.button(stack,"正在读取任务…",_launch,true)
 	launch.custom_minimum_size.y = 50
@@ -142,10 +149,13 @@ func populate() -> void:
 
 func _mission(index: int) -> void:
 	var data: Dictionary = owner_mod.levels[index]
+	_ship_controls.visible=data.id!="docking"
 	description.text = str(data.get("summary",""))
 	var epoch := str(data.get("epoch",""))
 	var seconds := float(data.get("coverage_s",0.))
 	var span := "多体引力" if seconds==0. else ("%.0f 天"%(seconds/86400.) if seconds>86400. else "%.1f h"%(seconds/3600.))
+	if data.id=="docking":
+		span="固定双船配置"
 	details.text = "%s   /   %d 艘   /   %s\n%s"%[str(data.get("primary","")).to_upper(),int(data.get("count",0)),span,epoch]
 	launch.disabled = busy or not data.get("available",true)
 	error(str(data.get("reason","")) if not data.get("available",true) else "")
@@ -191,6 +201,9 @@ func set_loading(value: bool) -> void:
 
 func _launch() -> void:
 	if busy or missions.selected < 0:
+		return
+	if missions.get_item_metadata(missions.selected)=="docking":
+		owner_mod.load_level("docking")
 		return
 	var design := {}
 	if custom.button_pressed:

@@ -44,6 +44,8 @@ struct Session {
         CHECK(!result.error.empty() && !result.replaced);
         const auto after=host.state();
         CHECK(after.ids==before.ids && after.rows==before.rows && after.mass_kg==before.mass_kg);
+        CHECK(after.orientations_xyzw==before.orientations_xyzw);
+        CHECK(after.angular_velocity_rad_s==before.angular_velocity_rad_s);
         CHECK(after.revision==before.revision && after.time_s==before.time_s);
     }
 
@@ -56,6 +58,7 @@ struct Session {
 };
 
 const std::string ferry=R"({"level":"ferry"})";
+const std::string docking=R"({"level":"docking"})";
 const std::string impulse=R"({"body_id":"SC-01","generation":1,"mode":"manual",)"
     R"("effective_s":1,"horizon_s":3,"nodes":[{"kind":"impulse","id":"M0001",)"
     R"("frame":"inertial","at_s":0,"duration_s":0,"vector":[0.1,0,0]}]})";
@@ -72,6 +75,96 @@ void no_jolt(const Path& root) {
     CHECK(!s.host.contacts_enabled());
     s.rejected("preview",impulse);
     CHECK(s.host.events(0,"impulse").empty());
+    const auto catalog=s.run("catalog");
+    const auto& levels=catalog.at("levels").array;
+    const auto disabled=std::find_if(levels.begin(),levels.end(),[](const Json& level){
+        return level.at("id").string()=="docking";
+    });
+    CHECK(disabled!=levels.end() && disabled->at("available").kind=='f');
+    CHECK(!disabled->at("reason").string().empty());
+    s.rejected("load",docking);
+    CHECK(s.mass("SC-01")==12000.);
+}
+
+void docking_exercise(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    const auto levels=s.run("catalog").at("levels").array;
+    CHECK(std::any_of(levels.begin(),levels.end(),[](const Json& row){
+        return row.at("id").string()=="docking" && row.at("available").kind=='t';
+    }));
+    const auto start=s.run("load",docking);
+    CHECK(start.at("pilot").string()=="SC-01" && start.at("target").string()=="SC-02");
+    CHECK(s.host.state().ids==std::vector<std::string>({"SC-01","SC-02"}));
+    CHECK(!s.app->permits("runtime_timing","","",""));
+    CHECK(!s.app->permits("clock.step","","",""));
+    CHECK(!s.app->permits("mod.command","attitude","hold","SC-01"));
+    const auto tags=JsonParser(s.app->describe("SC-01").tags).parse();
+    CHECK(tags.at("port_id").string()=="port" && tags.at("port_radius_m").numeric()==.25);
+    CHECK(tags.at("port_position_m").array.at(2).numeric()==-3.);
+    const auto& initial=start.at("dock");
+    CHECK(initial.at("locked").kind=='f' && initial.at("armed").kind=='f');
+    CHECK(std::abs(initial.at("gap_m").numeric()-2.)<1.e-10);
+    CHECK(initial.at("ports_m").array.size()==2 && initial.at("mass_kg").numeric()==2000.);
+    const std::string arm=R"({"enabled":true})", release=R"({"confirmed":true})";
+    const std::string advance=R"({"duration_s":3})";
+    s.rejected("load",R"({"level":"docking","pilot_ship":"ferry"})");
+    s.rejected("load",R"({"level":"docking","custom_ship":{}})");
+    s.rejected("preview",impulse);
+    s.rejected("dock.release",release);
+    s.rejected("dock.arm",R"({"enabled":1})");
+    s.rejected("dock.arm",arm,false);
+    s.rejected("step",advance,false);
+    s.rejected("step",R"({"duration_s":61})");
+
+    // Explicitly withdraw authorization. Hulls remain separated when
+    // the two offset interface spheres first meet at T + 10 s.
+    CHECK(s.run("dock.arm",arm).at("dock").at("armed").kind=='t');
+    CHECK(s.run("dock.arm",R"({"enabled":false})").at("dock").at("armed").kind=='f');
+    const auto bounced=s.run("step",R"({"duration_s":12})").at("dock");
+    CHECK(bounced.at("locked").kind=='f' && bounced.at("hits").array.size()==1);
+    const auto& bounce=bounced.at("hits").array.front();
+    CHECK(bounce.at("first").string()=="port" && bounce.at("second").string()=="port");
+    CHECK(bounce.at("locked").kind=='f' && std::abs(bounce.at("time_s").numeric()-10.)<2.e-6);
+    CHECK(std::abs(bounce.at("closing_m_s").numeric()-.2)<1.e-9);
+    CHECK(std::abs(bounce.at("impulse_ns").numeric()-150.)<1.e-8);
+    CHECK(std::abs(bounced.at("gap_m").numeric()-.2)<1.e-6);
+    CHECK(std::abs(s.host.state().rows[0][3]+.05)<1.e-9 && s.host.time_s()==12.);
+    s.rejected("dock.release",release);
+
+    // Re-enter the same exercise, authorize near contact and reject an
+    // invalid step. The next successful step must retain that authorization.
+    s.run("load",docking);
+    CHECK(s.run("step",R"({"duration_s":9})").at("dock").at("hits").array.empty());
+    s.run("dock.arm",arm);
+    const auto id=s.host.handle("SC-01").world;
+    s.rejected("step",R"({"duration_s":0})");
+    s.rejected("dock.release",release);
+    CHECK(s.host.time_s()==9. && s.host.handle("SC-01").world==id);
+    const auto captured=s.run("step",advance).at("dock");
+    CHECK(captured.at("armed").kind=='f' && captured.at("locked").kind=='t');
+    CHECK(captured.at("hits").array.size()==1 && captured.at("hits").array[0].at("locked").kind=='t');
+    CHECK(std::abs(captured.at("hits").array[0].at("time_s").numeric()-10.)<2.e-6);
+    CHECK(std::abs(captured.at("gap_m").numeric())<1.e-6);
+    CHECK(s.host.time_s()==12. && s.mass("SC-01")==1000. && s.mass("SC-02")==1000.);
+    s.rejected("dock.arm",arm);
+    s.rejected("dock.release",R"({"confirmed":false})");
+    s.rejected("dock.release",release,false);
+    const auto held=s.run("step",advance).at("dock");
+    CHECK(held.at("hits").array.empty() && held.at("locked").kind=='t');
+    CHECK(std::abs(held.at("gap_m").numeric())<1.e-6 && s.host.time_s()==15.);
+    const auto separated=s.run("dock.release",release).at("dock");
+    CHECK(separated.at("locked").kind=='f' && separated.at("armed").kind=='f');
+    CHECK(std::abs(s.host.state().rows[1][3]-s.host.state().rows[0][3]-.2)<1.e-9);
+    s.rejected("dock.release",release);
+    const auto drift=s.run("step",advance).at("dock");
+    CHECK(drift.at("hits").array.empty() && std::abs(drift.at("gap_m").numeric()-.6)<1.e-6);
+    s.run("menu");
+    CHECK(s.host.state().ids.empty() && s.host.time_s()==0.);
+    s.run("load",ferry);
+    s.rejected("dock.arm",arm);
+    CHECK(s.app->permits("clock.step","","",""));
 }
 
 void application(const Path& root) {
@@ -158,6 +251,7 @@ int main(int argc,char** argv) {
         CHECK(argc==2);
         const auto root=std::filesystem::u8path(argv[1]);
         no_jolt(root);
+        docking_exercise(root);
         application(root);
     } catch (const std::exception& error) {
         std::cerr<<"Orbit application test failed: "<<error.what()<<'\n';

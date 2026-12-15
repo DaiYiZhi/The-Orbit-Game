@@ -12,6 +12,13 @@ const GUIDE := "orbit_game.guide"
 var api
 var menu = Hangar.new()
 var editor = Editor.new()
+var dock = preload("res://mods/orbit_game/frontend/docking.gd").new()
+var arrival_time := 0.
+var _cruise := false
+var _arrival: Button
+var _next_station: Button
+var _route: Array=[]
+var _cruise_until:=0.
 var hud = Overlay.new()
 var levels: Array = []
 var ships: Array = []
@@ -138,6 +145,12 @@ func _build() -> void:
 	Ui.button(origin,"轨道视角",overview).size_flags_horizontal = Control.SIZE_SHRINK_END
 	_readout = Ui.label(_column,"",Ui.INK,13)
 	_readout.clip_text = true
+	_column.add_child(dock)
+	dock.setup(self)
+	_arrival = Ui.button(_column,"推进至到达时刻",_toggle_cruise,true)
+	_arrival.hide()
+	_next_station=Ui.button(_column,"推进至下一站",_go_next)
+	_next_station.hide()
 	_build_fleet()
 	var actions := Ui.row(_column)
 	_edit = Ui.button(actions,"机动计划",show_editor,true)
@@ -283,6 +296,7 @@ func _toggle_settings() -> void:
 	_reveal.visible = not _reveal.visible
 	for child in _reveal.get_children():
 		if child is CheckBox:
+			child.visible=not dock.visible
 			child.set_pressed_no_signal(api.frontend_ids().has(child.text))
 
 
@@ -395,6 +409,7 @@ func _reply(packet: Dictionary) -> void:
 	if _verb in ["load","catalog"]:
 		menu.set_loading(false)
 	if packet.get("ok",false) != true or result.has("error"):
+		_cruise=false
 		if _verb == "commit":
 			invalidate()
 		var reason := str(result.get("error",packet.get("error","后端未接受此操作。")))
@@ -402,6 +417,9 @@ func _reply(packet: Dictionary) -> void:
 		_refresh()
 		return
 	match _verb:
+		"dock.arm","dock.release":
+			dock.receive(result.dock)
+			inform("已分离，步进查看相对运动。" if _verb=="dock.release" else "已更新锁定许可。")
 		"status":
 			_show_history(result)
 		"catalog":
@@ -410,9 +428,14 @@ func _reply(packet: Dictionary) -> void:
 			menu.populate()
 		"load":
 			level = result
+			_cruise=false
+			_route.clear()
+			arrival_time=0.
 			_awaiting_roster = true
 			menu.set_loading(true)
 		"menu":
+			_cruise=false
+			arrival_time=0.
 			_awaiting_roster = false
 			level = {}
 			pilot = ""
@@ -437,7 +460,11 @@ func _reply(packet: Dictionary) -> void:
 				else:
 					inform("已收到后端轨迹。")
 				_paths(result.get("tracks",[]))
+				if _verb=="preview" and preview_mode=="journey":
+					_frame_route()
 		"commit":
+			arrival_time=float(preview.end_s) if preview_mode=="journey" else 0.
+			_route=preview.get("encounters",[]).duplicate(true)
 			if preview_mode == "fleet":
 				fleet_confirmed = true
 				_fleet_estimate = float(preview.get("total_fuel_kg",0.))
@@ -449,6 +476,8 @@ func _reply(packet: Dictionary) -> void:
 				inform("计划已确认   /   修订 %d   ·   生效 T + %.2f s"%[
 						int(result.get("revision",0)),float(result.get("effective_s",api.time_s))])
 		"step":
+			if result.has("dock"):
+				dock.receive(result.dock)
 			invalidate()
 			inform("步进完成，已回到暂停状态。")
 	_refresh()
@@ -464,6 +493,15 @@ func _arrive() -> void:
 	_origin.clear()
 	_practice_complete = false
 	_reset_fleet()
+	dock.visible=level.has("dock")
+	_timer.visible=not dock.visible
+	_readout.visible=not dock.visible
+	_edit.visible=not dock.visible
+	_predict.visible=not dock.visible
+	_reveal.hide()
+	for child in api.panels.get_children():
+		if child != _column.get_parent():
+			child.visible=not dock.visible
 	for body in api.bodies:
 		var id := str(body.body_id)
 		var title := str(body.id) + ("  ·  "+id if id != body.id else "")
@@ -485,13 +523,19 @@ func _arrive() -> void:
 	api.select(selected)
 	_select(selected)
 	overview()
-	if level.get("level") == "tutorial":
+	if dock.visible:
+		dock.receive(level.dock,true)
+		close_view()
+		inform("步进观察双船接近，或直接推进到第 12 秒。")
+	elif level.get("level") == "tutorial":
 		var target := str(level.get("target",""))
 		if not api.body(target).is_empty():
 			_choose_origin(int(api.body(target).idx))
 			_origin.select(int(api.body(target).idx))
 			close_view()
 		inform("练习  ·  选择近距交会，保持正净距并将相对速率降至 1 mm/s 以内。")
+	elif editor.mode.selected==4:
+		inform("远航任务   /   打开机动计划，选择目标天体与到达方式。")
 	else:
 		inform("选择飞船后可预览机动或直接运行。" if not pilot.is_empty() else "此场景仅供观测。")
 
@@ -521,7 +565,7 @@ func _select(id: String) -> void:
 	if selected.is_empty():
 		return
 	_picker.select(int(selected.idx))
-	if selected.tags.get("dynamic",false) and pilot != id:
+	if selected.tags.get("dynamic",false) and pilot != id and not dock.visible:
 		pilot = id
 		reference = str(selected.tags.get("primary",reference))
 		_editor_reset()
@@ -548,7 +592,60 @@ func _step() -> void:
 	step_seconds(_seconds.text.to_float())
 
 
+func _toggle_cruise() -> void:
+	_cruise=not _cruise
+	if _cruise:
+		_cruise_until=arrival_time
+	else:
+		inform("当前步进结束后将停下。")
+	_refresh()
+
+
+func _go_next() -> void:
+	for station in _route:
+		if station.time_s>api.time_s:
+			_cruise_until=float(station.time_s)
+			_cruise=true
+			_refresh()
+			return
+
+
+func _at_station() -> void:
+	for station in _route:
+		if absf(float(station.time_s)-float(api.time_s))<1.e-5:
+			reference=station.id
+			_origin.select(int(api.body(reference).idx))
+			var radius:=float(api.body(reference).r)
+			var altitude:=relative(pilot,reference).length()-radius
+			var v=api.viewport_3d
+			v.anchor=reference
+			v.distance=(radius+altitude)*4.6
+			v.goal=v.distance
+			v.pan=Vector3.ZERO
+			v.destination=Vector3.ZERO
+			v.dirty=true
+			inform("已到达 %s   /   高度 %.3f km"%[reference,altitude/1000.])
+			return
+
+
+func _frame_route() -> void:
+	var span:=0.
+	for row in tracks:
+		if row.kind!="draft":
+			continue
+		for p in row.points_m:
+			span=maxf(span,Vector3(p[0],p[1],p[2]).length())
+	if span>0. and is_finite(span):
+		overview()
+		var view=api.viewport_3d
+		view.distance=span*4.5
+		view.goal=view.distance
+		view.dirty=true
+
+
 func step_seconds(seconds: float) -> String:
+	if dock.visible and seconds>60.:
+		return problem("双船练习每次最多推进 60 秒。")
 	if not is_finite(seconds) or seconds <= 0. or seconds > 86400.:
 		return problem("步进时长必须在 0 到 86,400 秒之间。")
 	return _send("step",{"duration_s":seconds})
@@ -588,6 +685,15 @@ func invalidate() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _cruise and api.idle() and _pending.is_empty():
+		var remaining:=_cruise_until-float(api.time_s)
+		if remaining<=0. or not api.paused or menu.visible:
+			_cruise=false
+			if remaining<=0. and not menu.visible:
+				_at_station()
+			_refresh()
+		elif step_seconds(minf(remaining,86400.)).is_empty():
+			_cruise=false
 	if not preview.is_empty() and _pending.is_empty() and Time.get_ticks_msec() >= _preview_expiry:
 		invalidate()
 		problem("预览已过期，请重新计算。")
@@ -630,6 +736,11 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1.) -> String:
 	args.mode = mode
 	args.effective_s = float(api.time_s)+delay
 	match mode:
+		"journey":
+			var mission: Dictionary=editor.journey.arguments()
+			if mission.is_empty():
+				return ""
+			args.merge(mission)
 		"manual","fit":
 			if not editor.flush():
 				return ""
@@ -787,17 +898,23 @@ func _refresh() -> void:
 		return
 	var busy := not _pending.is_empty() or not bool(api.ready_state)
 	_timer.text = "运行" if api.paused else "暂停"
-	_timer.disabled = busy
-	_forward.disabled = busy or not api.paused
+	_timer.disabled = busy or dock.visible or _cruise
+	dock.refresh(busy)
+	_arrival.visible=_cruise or arrival_time>api.time_s
+	_arrival.disabled=not _cruise and (busy or not api.paused)
+	_arrival.text="停止连续步进" if _cruise else "推进至到达时刻"
+	_next_station.visible=not _cruise and _route.size()>1 and float(_route[-2].time_s)>api.time_s
+	_next_station.disabled=busy or not api.paused
+	_forward.disabled = busy or not api.paused or _cruise
 	_picker.disabled = busy
 	_origin.disabled = busy
 	_home.disabled = busy
-	_edit.disabled = busy or pilot.is_empty()
+	_edit.disabled = busy or pilot.is_empty() or dock.visible
 	_history_request.disabled = busy or pilot.is_empty() or not api.paused
 	_predict.disabled = busy or not api.paused or pilot.is_empty()
 	if _fleet.visible:
 		_fleet_buttons(busy)
-	editor.refresh({} if preview_mode == "fleet" else preview,busy)
+	editor.refresh({} if preview_mode == "fleet" else preview,busy or _cruise)
 	hud.queue_redraw()
 
 
@@ -808,6 +925,15 @@ func _sync() -> void:
 		_arrive()
 		return
 	if menu.visible or level.is_empty():
+		return
+	if dock.visible:
+		if api.selected.is_empty():
+			api.select(pilot)
+		if api.selected==pilot and api.viewport_3d.anchor==pilot:
+			var mid:=relative(str(level.target),pilot)*.5
+			api.viewport_3d.pan=mid
+			api.viewport_3d.destination=mid
+		_refresh()
 		return
 	if not _basis.is_empty() and _stamp() != _basis:
 		var armed := not preview.is_empty()

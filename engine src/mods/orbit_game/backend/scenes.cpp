@@ -132,8 +132,8 @@ SceneInfo describe(const Path& directory,const Json& doc) {
     scene.summary=doc.at("summary").string();
     if (scene.id=="tutorial") scene.summary="月轨双船，练习手动机动、近距交会与相对速度匹配。";
     if (scene.id=="expedition") {
-        scene.title="深空远航 · 行星星历";
-        scene.summary="7,300 天 · 17 天体。可观察星历，手动编排近程机动。";
+        scene.title="深空远航 · 行星转移";
+        scene.summary="7,300 天 · 17 天体。搜索转移窗口并复核借力方案。";
     }
     if (scene.id=="journey") scene.summary="730 天 · 地球 420 km 停泊轨道。需提供已生成的地月与行星星历。";
     scene.available=scene.id=="tutorial";
@@ -558,6 +558,7 @@ Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship
         return d;
     }
     d.spec.mode=Mode::Rail;
+    if (d.scene.coverage_s>86400. && d.scene.count==1) d.spec.window_s=3600.;
     d.spec.rail_path=rail_path(directory,doc);
     d.spec.rail_sha256=doc.at("sha256").string();
     require(d.spec.rail_sha256.size()==64 && doc.at("axes").string()=="ECLIPJ2000" &&

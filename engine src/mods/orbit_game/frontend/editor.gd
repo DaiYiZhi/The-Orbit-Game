@@ -27,6 +27,7 @@ var confirm: Button
 var result: Label
 var adopt: Button
 var edit_lock := false
+var journey = preload("res://mods/orbit_game/frontend/journey.gd").new()
 
 
 func _option(parent: Control, options: Array, choose: Callable = Callable()) -> OptionButton:
@@ -52,7 +53,7 @@ func _group() -> VBoxContainer:
 func setup(root) -> void:
 	game = root
 	add_theme_constant_override("separation",8)
-	mode = _option(self,["手动节点","转移至圆轨道","近距交会","终止已确认计划"],_mode)
+	mode = _option(self,["手动节点","转移至圆轨道","近距交会","终止已确认计划","远航与引力借力"],_mode)
 	var times := Ui.fields(self,"生效延迟 s   /   预测跨度 s",[1,300],["相对当前仿真时间，至少 0.05 秒","从当前时刻起算"])
 	delay = times[0]
 	horizon = times[1]
@@ -85,6 +86,8 @@ func setup(root) -> void:
 	var meet_params := Ui.fields(meeting,"目标净距 m   /   飞行时间 s",[5,20],["表面之间的距离","1 至 600 秒"])
 	clearance = meet_params[0]
 	flight_time = meet_params[1]
+	add_child(journey)
+	journey.setup(game)
 	var line2 := Ui.row(self)
 	submit = Ui.button(line2,"预览计划",_preview,true)
 	confirm = Ui.button(line2,"确认执行",func(): game.confirm_plan(),true)
@@ -98,6 +101,10 @@ func setup(root) -> void:
 
 
 func populate() -> void:
+	var long_rail := float(game.level.get("coverage_s",0.))>86400. and int(game.level.get("count",0))==1
+	mode.set_item_disabled(4,not long_rail)
+	if long_rail:
+		journey.populate()
 	target.clear()
 	var choice := -1
 	for b in game.api.bodies:
@@ -115,8 +122,8 @@ func populate() -> void:
 	clearance.text = ".5"
 	horizon.text = str(int(minf(300.,game.max_horizon())))
 	delay.text = "1"
-	mode.select(0)
-	_mode(0)
+	mode.select(4 if long_rail else 0)
+	_mode(mode.selected)
 	render_nodes(0)
 
 
@@ -129,11 +136,12 @@ func _mode(i: int) -> void:
 	manual.visible = i == 0
 	transfer.visible = i == 1
 	meeting.visible = i == 2
+	journey.visible = i == 4
 	delay.editable = i != 2
 	if i == 2:
 		delay.text = "0.05"
 	horizon.editable = i == 0
-	submit.text = ["预览计划","规划并预览","规划并预览","预览终止"][i]
+	submit.text = ["预览计划","规划并预览","规划并预览","预览终止","搜索并复核"][i]
 	_discard()
 
 
@@ -225,7 +233,7 @@ func _remove() -> void:
 
 
 func _preview() -> void:
-	var type: String = ["manual","circularize","rendezvous","abort"][mode.selected]
+	var type: String = ["manual","circularize","rendezvous","abort","journey"][mode.selected]
 	if type == "circularize" and (not altitude.text.is_valid_float() or altitude.text.to_float() <= 0.):
 		game.problem("目标高度必须大于零。")
 		return
@@ -262,5 +270,7 @@ func refresh(review: Dictionary, busy: bool) -> void:
 					titles[game.preview_mode],float(review.get("miss_m",0.)),1000.*float(review.get("relative_speed_m_s",0.))]
 			if game.preview_mode == "circularize":
 				summary += "\n复核高度  %.3f km"%(float(review.get("altitude_m",0.))/1000.)
+		if game.preview_mode=="journey":
+			summary += "\n"+journey.summary(review)
 		result.text = summary
 		result.add_theme_color_override("font_color",Ui.CYAN)

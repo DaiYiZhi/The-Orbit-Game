@@ -1,4 +1,5 @@
 #include "kernel.hpp"
+#include "gravity.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -217,6 +218,7 @@ int integrate(Sim& sim, double target) {
 
 struct Kernel::Impl {
     std::unique_ptr<Sim,decltype(&reb_simulation_free)> sim{nullptr,reb_simulation_free};
+    std::unique_ptr<Gravity> direct;
     RailData rail;
     std::vector<VectorLaw> inputs;
     Trajectory window;
@@ -224,8 +226,28 @@ struct Kernel::Impl {
     bool velocity=false;
     const char* failure=nullptr;
 
+    // REB_GRAVITY_NONE clears the acceleration at each IAS15 evaluation.
+    // Compute mutual gravity once for the stage, before superposing loads.
+    bool accumulate_gravity(Sim& s) noexcept {
+        if (s.N!=direct->rows.size()) return false;
+        for (unsigned i=0;i<s.N;++i) {
+            const auto& p=s.particles[i];
+            direct->rows[i]={p.x,p.y,p.z,p.m};
+        }
+        if (!direct->evaluate(s.G,s.softening*s.softening)) return false;
+        for (unsigned i=0;i<s.N;++i) {
+            const auto& a=direct->accelerations[i];
+            if (!finite_row(a.data(),3)) return false;
+            auto& p=s.particles[i];
+            p.ax=a[0]; p.ay=a[1]; p.az=a[2];
+        }
+        return true;
+    }
+
     static void forces(Sim* simulation) noexcept {
         auto& k=*static_cast<Impl*>(simulation->extras);
+        if (!k.failure && k.direct && !k.accumulate_gravity(*simulation))
+            k.failure="Direct gravity failed: singularity, non-finite state or unavailable accelerator";
         auto* background=k.rail.source.get();
         if (!k.failure && background && (!background->sample(simulation->t) ||
             !rail_gravity(simulation->particles,0,simulation->N,*background)))
@@ -296,6 +318,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     if (dynamic.size()>(Trajectory::MAX_BYTES-3*sizeof(TrajectoryStep))/sizeof(std::array<double,42>))
         throw std::invalid_argument("One IAS15 step exceeds the accepted trajectory buffer");
     const bool rail=spec.mode==Mode::Rail;
+    impl_->direct=create_gravity(spec,dynamic.size());
     const bool global=spec.ias15_step==Ias15Step::Global;
     if ((rail || !global) && spec.ias15_step!=Ias15Step::Default)
         throw std::invalid_argument("Explicit IAS15 global mode requires an N-body world");
@@ -314,7 +337,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
         restore_simulation(s,saved);
         if (s.N!=dynamic.size() || s.t!=time_s || s.G!=gravity ||
             s.integrator!=Sim::REB_INTEGRATOR_IAS15 || s.collision!=Sim::REB_COLLISION_NONE ||
-            (rail && s.gravity!=Sim::REB_GRAVITY_NONE) ||
+            ((rail || impl_->direct) && s.gravity!=Sim::REB_GRAVITY_NONE) ||
             (global && s.ri_ias15.adaptive_mode!=reb_integrator_ias15::REB_IAS15_GLOBAL))
             throw std::invalid_argument("Checkpoint and world disagree");
         for (size_t i=0;i<dynamic.size();++i)
@@ -350,6 +373,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     } else if (prefix && sources<s.N) {
         s.N_active=static_cast<int>(sources);
     }
+    if (impl_->direct) s.gravity=Sim::REB_GRAVITY_NONE;
     if (global) s.ri_ias15.adaptive_mode=reb_integrator_ias15::REB_IAS15_GLOBAL;
 }
 
@@ -440,7 +464,7 @@ void Kernel::rollback(const std::vector<char>& saved, const std::vector<std::arr
     const auto& old=*impl_->sim;
     if (fresh->N!=old.N || fresh->G!=old.G || fresh->N_active!=old.N_active ||
         fresh->integrator!=Sim::REB_INTEGRATOR_IAS15 || fresh->collision!=Sim::REB_COLLISION_NONE ||
-        (impl_->rail.source && fresh->gravity!=Sim::REB_GRAVITY_NONE))
+        ((impl_->rail.source || impl_->direct) && fresh->gravity!=Sim::REB_GRAVITY_NONE))
         throw std::runtime_error("Mismatched solver checkpoint during rollback");
     // The layout is unchanged. Validate and detach the prior input set before
     // switching solvers. Never reset the restored IAS15 history or reopen Rail.

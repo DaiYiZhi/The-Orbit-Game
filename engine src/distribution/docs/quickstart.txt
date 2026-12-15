@@ -1,4 +1,4 @@
-Orbit Engine 0.5
+Orbit Engine 0.6
 Windows 运行 orbit.exe，Linux 运行 ./orbit。
 默认载入实验台，使用 --empty 打开空世界。
 单击选择，双击跟随，左键旋转，右键平移，滚轮缩放。

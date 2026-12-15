@@ -38,9 +38,12 @@ void require(bool ok, const std::string& message) {
 
 struct Options {
     std::string fixture = "disk";
+    std::string backend = "reference";
+    unsigned threads = 1;
     unsigned bodies = 64, steps = 32, warmup = 4, every = 1, seed = 42, periods = 0;
     double dt = .05;
     bool verify = false;
+    bool compare = false;
     bool global_step = false;
     Path input, json, csv;
 };
@@ -60,6 +63,7 @@ Options arguments(const std::vector<Path>& args) {
         const auto key=args[i].u8string();
         require(used.insert(key).second,"Duplicate option "+key);
         if (key=="--verify") { opt.verify=true; continue; }
+        if (key=="--compare") { opt.compare=true; continue; }
         if (key=="--global-step") { opt.global_step=true; continue; }
         require(++i<args.size(),"Missing value for "+key);
         const auto& value=args[i];
@@ -67,6 +71,8 @@ Options arguments(const std::vector<Path>& args) {
         else if (key=="--csv") opt.csv=value;
         else if (key=="--input") opt.input=value;
         else if (key=="--fixture") opt.fixture=value.u8string();
+        else if (key=="--backend") opt.backend=value.u8string();
+        else if (key=="--threads") opt.threads=parse<unsigned>(value.u8string());
         else if (key=="--bodies") opt.bodies=parse<unsigned>(value.u8string());
         else if (key=="--steps") opt.steps=parse<unsigned>(value.u8string());
         else if (key=="--warmup") opt.warmup=parse<unsigned>(value.u8string());
@@ -77,6 +83,9 @@ Options arguments(const std::vector<Path>& args) {
         else throw std::invalid_argument("Unknown option "+key);
         require(!value.empty(),"Empty option "+key);
     }
+    require(opt.backend=="reference" || opt.backend=="direct" || opt.backend=="opencl" || opt.backend=="cuda",
+            "Choose --backend reference, direct, opencl or cuda");
+    require(!opt.compare || opt.backend!="reference","--compare requires an accelerated backend");
     if (!opt.input.empty()) {
         require(!used.count("--bodies") && !used.count("--fixture") && !used.count("--periods"),
                 "CSV input cannot be combined with generated initial conditions");
@@ -374,9 +383,15 @@ struct Sample {
 struct Report {
     std::vector<Sample> samples;
     std::vector<double> times;
+    GravityInfo gravity;
+    Num reference_position{},reference_velocity{},reference_m{},reference_m_s{};
+    bool reference_exact=true;
     Error maximum;
     Num min_separation=std::numeric_limits<Num>::infinity();
     double elapsed_ms{}, total_ms{};
+    bool passed() const {
+        return maximum.passed() && reference_position<=1.e-8L && reference_velocity<=1.e-8L;
+    }
 };
 
 void write_rows(std::ostream& out,const State& state) {
@@ -393,6 +408,8 @@ void write_report(std::ostream& out,const Initial& initial,const Options& opt,co
     auto timings=report.times;
     std::sort(timings.begin(),timings.end());
     const auto quantile=[&](size_t p) {return timings[(timings.size()*p+99)/100-1];};
+    std::string device=report.gravity.device;
+    for (char& ch:device) if (static_cast<unsigned char>(ch)<32 || static_cast<unsigned char>(ch)>126) ch='?';
     out<<std::setprecision(std::numeric_limits<Num>::max_digits10)
        <<"{\n\"schema\":\"orbit.nbody.v1\","
        <<"\n\"build\":{\"engine\":\""<<SCI_ENGINE<<"\",\"rebound\":\""<<SCI_REBOUND
@@ -400,13 +417,18 @@ void write_report(std::ostream& out,const Initial& initial,const Options& opt,co
        <<"\",\"arch\":\""<<SCI_ARCH<<"\",\"config\":\""<<SCI_CONFIG
        <<"\",\"diagnostic_mantissa_bits\":"<<std::numeric_limits<Num>::digits
        <<",\"ias15_source_sha256\":\""<<SCI_IAS_SHA<<"\",\"gravity_source_sha256\":\""<<SCI_GRAVITY_SHA
-       <<"\",\"kernel_source_sha256\":\""<<SCI_KERNEL_SHA<<"\"},"
+       <<"\",\"kernel_source_sha256\":\""<<SCI_KERNEL_SHA
+       <<"\",\"direct_source_sha256\":\""<<SCI_DIRECT_SHA<<"\",\"opencl_source_sha256\":\""<<SCI_OPENCL_SHA
+       <<"\",\"cuda_source_sha256\":\""<<SCI_CUDA_SHA<<"\"},"
        <<"\n\"simulation\":{\"fixture\":\""<<opt.fixture<<"\",\"fixture_version\":1,\"seed\":";
     if (opt.fixture=="disk") out<<opt.seed;
     else out<<"null";
     out<<",\"units\":\"SI\",\"frame\":\"inertial\",\"bodies\":"<<initial.bodies.size()
        <<",\"pairs\":"<<initial.bodies.size()*(initial.bodies.size()-1)/2
        <<",\"gravity\":\"mutual\",\"test_particles\":0,\"contacts\":false,\"softening_m\":0"
+       <<",\"backend\":\""<<opt.backend<<"\",\"implementation\":\""<<report.gravity.implementation<<"\""
+       <<",\"device\":"<<std::quoted(device)<<",\"threads_requested\":"<<opt.threads
+       <<",\"threads\":"<<report.gravity.threads
        <<",\"G_m3_kg_s2\":"<<G<<",\"integrator\":\"IAS15\",\"adaptive_mode\":\""<<(opt.global_step?"GLOBAL":SCI_MODE)
        <<"\",\"epsilon\":"<<SCI_EPSILON<<",\"initial_time_s\":"<<initial.epoch
        <<",\"final_time_s\":"<<report.samples.back().time<<",\"steps\":"<<opt.steps
@@ -427,7 +449,14 @@ void write_report(std::ostream& out,const Initial& initial,const Options& opt,co
        <<",\n\"verification\":{\"requested\":"<<(opt.verify?"true":"false")
        <<",\"binary_analytic\":"<<(opt.fixture=="binary"?"true":"false")
        <<",\"conservation_limit\":1e-9,\"binary_relative_limit\":1e-8,\"passed\":"
-       <<(report.maximum.passed()?"true":"false")<<"}";
+       <<(report.passed()?"true":"false")<<"}";
+    if (opt.compare) {
+        out<<",\n\"reference_comparison\":{\"sampled_states_equal\":"<<(report.reference_exact?"true":"false")
+           <<",\"max_position_m\":"<<report.reference_m<<",\"max_velocity_m_s\":"<<report.reference_m_s
+           <<",\"position_normalized\":"<<report.reference_position
+           <<",\"velocity_normalized\":"<<report.reference_velocity
+           <<",\"limit\":1e-8}";
+    }
     if (!full) {
         out<<"\n}\n";
         return;
@@ -460,6 +489,10 @@ double elapsed(Clock::time_point from) {
 Report run(const Initial& initial,const Options& opt,std::ostream* csv) {
     WorldSpec spec;
     spec.mode=Mode::NBody;
+    if (opt.backend=="direct") spec.gravity_backend=GravityBackend::Direct;
+    if (opt.backend=="opencl") spec.gravity_backend=GravityBackend::OpenCL;
+    if (opt.backend=="cuda") spec.gravity_backend=GravityBackend::CUDA;
+    spec.gravity_threads=opt.threads;
     if (opt.global_step) spec.ias15_step=Ias15Step::Global;
     spec.contacts=false;
     spec.initial_time_s=initial.epoch;
@@ -467,8 +500,15 @@ Report run(const Initial& initial,const Options& opt,std::ostream* csv) {
     const auto target=[&](unsigned i){ return initial.epoch+opt.dt*i; };
     require(std::isfinite(spec.window_s) && std::isfinite(target(std::max(opt.steps,opt.warmup))) &&
             target(1)>initial.epoch,"Unrepresentable times");
-    World world(spec,initial.bodies);
     Report report;
+    report.gravity=gravity_info(spec,initial.bodies.size());
+    std::vector<std::vector<Row>> comparison;
+    if (opt.compare) {
+        const size_t snapshots=1+(opt.steps-1)/opt.every;
+        require(snapshots*initial.bodies.size()<=1000000,"Increase --sample-every for comparison");
+        comparison.reserve(snapshots);
+    }
+    World world(spec,initial.bodies);
     report.times.reserve(opt.steps);
     const State baseline=world.state();
     const Invariants reference=measure(baseline);
@@ -478,6 +518,7 @@ Report run(const Initial& initial,const Options& opt,std::ostream* csv) {
         report.samples.push_back({step,state.time_s,metrics,delta});
         report.maximum.include(delta);
         report.min_separation=std::min(report.min_separation,metrics.min_separation);
+        if (opt.compare && step) comparison.push_back(state.rows);
         if (csv) write_rows(*csv,state);
     };
     sample(0,baseline,reference);
@@ -506,6 +547,29 @@ Report run(const Initial& initial,const Options& opt,std::ostream* csv) {
     }
     if (csv) csv->flush();
     report.elapsed_ms=elapsed(start);
+    if (opt.compare) {
+        // Run the untimed reference only after all measured windows.
+        spec.gravity_backend=GravityBackend::Reference;
+        spec.gravity_threads=1;
+        World oracle(spec,initial.bodies);
+        size_t snapshot=0;
+        for (unsigned i=1;i<=opt.steps;++i) {
+            oracle.advance_to(target(i));
+            if (i%opt.every && i!=opt.steps) continue;
+            const auto expected=oracle.state();
+            const auto& actual=comparison.at(snapshot++);
+            report.reference_exact &= actual==expected.rows;
+            for (size_t j=0;j<actual.size();++j) {
+                const auto& row=expected.rows.at(j);
+                const Num dr=norm(difference(column(actual[j],0),column(row,0)));
+                const Num dv=norm(difference(column(actual[j],3),column(row,3)));
+                report.reference_m=std::max(report.reference_m,dr);
+                report.reference_m_s=std::max(report.reference_m_s,dv);
+                report.reference_position=std::max(report.reference_position,dr/scales.length);
+                report.reference_velocity=std::max(report.reference_velocity,dv*reference.mass/scales.linear);
+            }
+        }
+    }
     return report;
 }
 
@@ -524,6 +588,7 @@ int execute(const std::vector<Path>& args) {
     if (args.size()==1 && (args[0]=="--help" || args[0]=="-h")) {
         std::cout<<"orbit_nbody [--fixture disk|ring|binary] [--bodies N] [--seed N] [--global-step]\n"
                  <<"            [--dt SECONDS | --periods COUNT] [--steps N] [--warmup N]\n"
+                 <<"            [--backend reference|direct|opencl|cuda] [--threads N] [--compare]\n"
                  <<"            [--sample-every N] [--verify] [--csv NEW_PATH] [--json NEW_PATH]\n"
                  <<"            [--input INITIAL_CSV]  (instead of a generated system)\n"
                  <<"Defaults: disk, 64 bodies, seed 42, dt 0.05 s, 32 calls, 4 warmup calls, stride 1.\n"
@@ -552,7 +617,7 @@ int execute(const std::vector<Path>& args) {
     std::cout.imbue(std::locale::classic());
     write_report(std::cout,initial,opt,report,opt.json.empty());
     if (!std::cout.flush()) throw std::runtime_error("Cannot write JSON output");
-    return opt.verify && !report.maximum.passed()?2:0;
+    return opt.verify && !report.passed()?2:0;
 }
 } // namespace
 

@@ -43,8 +43,14 @@ Invoke-OrbitEngineDiagnostic @('cmake','--install',$gameBuild,'--prefix',$combin
 Invoke-OrbitEngineDiagnostic @(($combined + '/orbit'),'--godot',$godot,'--application','orbit_game','--headless','--self-test')
 ```
 
-这条路径使用 `find_package(orbit_engine 0.5.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
+这条路径使用 `find_package(orbit_engine 0.6.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
 
 ## 生成 SDK 压缩包
 
 对干净的独立安装运行 `tools/desktop_bundle.py --sdk-only --target linux|windows --sdk <安装目录> --toolroot <工具链根> --output <新外部目录>`。使用与桌面打包相同的受管 Python 3.11 和工具链许可文件。Linux 打包需要 patchelf。SDK 含头文件、共享库、CMake 导入目标、检查器、模板、科学工具和桌面脚本，未内置 Godot。运行桌面自检可用 `--godot` 指定外部可执行文件。分别复核归档内的 SHA256SUMS、重定位构建和样例控制器。
+
+## 生成独立 OrbitGame 包
+
+先用前述受管入口执行 `cmake --build <游戏构建目录> --target orbit_game_source`。生成的 ZIP 位于构建目录的 packages 下。解到全新临时位置后，用独立 SDK 执行[游戏构建说明](../mods/orbit_game/README.md)中的配置和 `orbit_game_package` 目标。运行库不含游戏，游戏包不含运行库。游戏前后端一起发布，解压后核对 OrbitGame-SHA256SUMS。以未修改的 SDK 为底加载 `--application orbit_game`，另外验证不加载应用的 `--empty` 和 `--sandbox`。
+
+开发者可以在验证专用进程中设置 `ORBIT_GAME_TEST_TOUR=1` 并提供 `ORBIT_RAIL_DIR`，再执行 `--headless --self-test`。额外检查木卫巡游设置读写、有限推力、选择途经站、确认和分段实况推进。此选项仅在自检中有效。日常无需外部星历即可运行默认测试。

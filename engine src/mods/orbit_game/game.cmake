@@ -1,13 +1,39 @@
 set(game_dir "${CMAKE_CURRENT_LIST_DIR}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${game_dir}/sdk.lock.json" "${game_dir}/mod.json")
+file(READ "${game_dir}/sdk.lock.json" game_lock)
+file(READ "${game_dir}/mod.json" game_manifest)
+string(JSON required_sdk GET "${game_lock}" engine)
+string(JSON required_api GET "${game_lock}" application_api)
+string(JSON supplied_api GET "${game_manifest}" application_api)
+string(JSON required_abi GET "${game_lock}" controller_abi)
+string(JSON game_version GET "${game_manifest}" version)
+string(JSON ext_count LENGTH "${game_lock}" extensions)
+string(JSON constraint_ext GET "${game_lock}" extensions 0)
+string(JSON planner_ext GET "${game_lock}" extensions 1)
+if(NOT ext_count EQUAL 2 OR NOT constraint_ext STREQUAL "orbit_constraints" OR NOT planner_ext STREQUAL "orbit_planner")
+    message(FATAL_ERROR "Unsupported game extension set")
+endif()
+if(NOT required_sdk VERSION_EQUAL PROJECT_VERSION OR NOT required_api STREQUAL supplied_api)
+    message(FATAL_ERROR "Official game, Orbit SDK and application API versions must match sdk.lock.json")
+endif()
+foreach(extension IN ITEMS "${constraint_ext}" "${planner_ext}")
+    add_subdirectory("${game_dir}/../${extension}" "${CMAKE_CURRENT_BINARY_DIR}/${extension}")
+endforeach()
 set(game_dest "mods/orbit_game/backend/${orbit_platform}")
 set(game_assets "${mods_dir}/orbit_game/assets")
 add_library(game_logic STATIC "${game_dir}/backend/scenes.cpp" "${game_dir}/backend/plans.cpp")
 target_include_directories(game_logic PUBLIC "${game_dir}/backend" "${jolt_headers}")
 target_include_directories(game_logic PRIVATE "${propulsion_headers}")
-target_link_libraries(game_logic PUBLIC orbit::host ${orbit_crypto})
+target_link_libraries(game_logic PUBLIC orbit::host orbit_planner orbit_constraints ${orbit_crypto})
+if(ORBIT_BUILD_DIAGNOSTICS AND NOT WIN32)
+    add_executable(test_journey "${game_dir}/../orbit_planner/exercise.cpp")
+    target_link_libraries(test_journey PRIVATE game_logic)
+endif()
 add_library(orbit_game MODULE "${game_dir}/backend/application.cpp")
 target_link_libraries(orbit_game PRIVATE game_logic)
 target_compile_definitions(orbit_game PRIVATE ORBIT_BUILD_MOD)
+target_compile_definitions(orbit_game PRIVATE ORBIT_REQUIRED_APP_API=${required_api})
+target_compile_definitions(orbit_game PRIVATE ORBIT_REQUIRED_CONTROLLER_ABI=${required_abi})
 foreach(target IN ITEMS game_logic orbit_game)
     target_compile_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:GNU>:-fno-gnu-unique>")
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE YES
@@ -39,6 +65,18 @@ foreach(kind IN ITEMS flight ferry ferry-twin)
     install(FILES "${hull}/model.glb" DESTINATION "frontend/mods/orbit_game/frontend/ships/${kind}" COMPONENT Game)
 endforeach()
 install(TARGETS orbit_game LIBRARY DESTINATION "${game_dest}" COMPONENT Game)
-install(FILES "${game_dir}/mod.json" DESTINATION mods/orbit_game COMPONENT Game)
+install(FILES "${game_dir}/mod.json" "${game_dir}/sdk.lock.json" DESTINATION mods/orbit_game COMPONENT Game)
 install(DIRECTORY "${game_assets}" DESTINATION mods/orbit_game COMPONENT Game)
 install(DIRECTORY "${game_dir}/frontend" DESTINATION frontend/mods/orbit_game COMPONENT Game)
+
+# Package the game without an engine, generic viewer or platform libraries.
+add_custom_target(orbit_game_package
+    COMMAND "${CMAKE_COMMAND}" "-Dbuild=${CMAKE_BINARY_DIR}" "-Dconfig=$<CONFIG>"
+        "-Dname=OrbitGame-${game_version}-${orbit_platform}" "-Dsource=${game_dir}"
+        -P "${game_dir}/package.cmake"
+    DEPENDS orbit_game VERBATIM)
+add_custom_target(orbit_game_source
+    COMMAND "${CMAKE_COMMAND}" "-Dbuild=${CMAKE_BINARY_DIR}" "-Dsource=${game_dir}"
+        "-Dassets=${ORBIT_ENGINE_SOURCE_ROOT}" "-Dname=OrbitGame-${game_version}-source"
+        -P "${game_dir}/package.cmake"
+    VERBATIM)

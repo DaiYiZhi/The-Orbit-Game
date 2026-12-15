@@ -1,5 +1,6 @@
 #include "plans.hpp"
 #include "propulsion.hpp"
+#include "mission.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -164,6 +165,7 @@ struct Trial {
     std::size_t pilot, primary;
     HostCheckpoint snapshot;
     double limit;
+    double wall_limit_s=20.;
 
     Trial(const Host& h, const Craft& c)
         : host(h), craft(c), initial(h.state()), bodies(h.specification()),
@@ -178,7 +180,9 @@ struct Trial {
     double now() const { return initial.time_s; }
     double mass() const { return initial.mass_kg.at(pilot); }
     double elapsed() const { return std::chrono::duration<double>(Clock::now()-started).count(); }
-    void budget() const { require(elapsed()<20.,"Preview time budget exceeded"); }
+    void budget() const {
+        if (!(elapsed()<wall_limit_s)) throw std::runtime_error("Preview time budget exceeded");
+    }
 
     Host branch(double end) const {
         budget();
@@ -198,7 +202,7 @@ struct Trial {
         // The default 30 s engine window, controls and all event stops remain
         // authoritative. In particular a live controller can have short periods.
         const bool controlled=!world.mods().empty();
-        const double slice=controlled ? 1. : 120.;
+        const double slice=controlled ? 1. : (wall_limit_s>20. ? 21600. : 120.);
         while (world.time_s()<t) {
             const double next=std::min(t,world.time_s()+slice);
             require(next>world.time_s(),"Preview clock resolution exhausted");
@@ -252,6 +256,8 @@ struct Goal {
     double boundary{}, end{}, target_radius{};
     std::size_t target{};
     Vec3 offset{};
+    const orbit_planner::Solution* route{};
+    bool capture{};
 };
 
 // Convert a set of trial inertial delta-v vectors to constant-thrust burns.
@@ -294,31 +300,6 @@ std::vector<Node> powered(const Craft& craft, double initial_mass, const std::ve
         available-=loss;
     }
     return burns;
-}
-
-// Six independent corrections to the first and last inertial vectors.
-// The caller differentiates the *actual* finite schedule through IAS15,
-// including timing clamps. Singular local endpoint maps are not accepted.
-using Jacobian = std::array<Row,6>;
-Row correction(Jacobian matrix, Row residual) {
-    for (int column=0; column<6; ++column) {
-        int pivot=column;
-        for (int i=column+1; i<6; ++i)
-            if (std::abs(matrix[i][column])>std::abs(matrix[pivot][column])) pivot=i;
-        std::swap(matrix[pivot],matrix[column]);
-        std::swap(residual[pivot],residual[column]);
-        const auto diagonal=matrix[column][column];
-        require(std::abs(diagonal)>1.e-10,"Singular finite-thrust correction");
-        for (int j=column; j<6; ++j) matrix[column][j]/=diagonal;
-        residual[column]/=diagonal;
-        for (int i=0; i<6; ++i) {
-            if (i==column) continue;
-            const auto factor=matrix[i][column];
-            for (int j=column; j<6; ++j) matrix[i][j]-=factor*matrix[column][j];
-            residual[i]-=factor*residual[column];
-        }
-    }
-    return residual;
 }
 
 void validate_parameters(const Craft& c, const BodySpec& body, double mass) {
@@ -371,15 +352,32 @@ struct Planner::Impl {
     }
 
     Proposal review(const Trial& trial, Ledger ledger, std::vector<Node> suffix, const Goal& goal,
-                    const Ledger* ideal=nullptr) {
+                    const Ledger* ideal=nullptr, Host* coast_display=nullptr) {
         const auto& craft = trial.craft;
         const auto boundary = goal.boundary, end = goal.end;
         require(end>=boundary,"The preview must include its effective boundary");
         ledger.revise(craft,suffix,boundary,end);
-        auto baseline = trial.branch(end);
+        // Interbody coasts have one unforced craft. Only the detached comparison
+        // curve can omit event collection. The proposal itself always uses the
+        // exact checkpoint with every collision shape and real Jolt checks.
+        auto baseline = coast_display ? std::move(*coast_display) : trial.branch(end);
         auto candidate = trial.branch(end);
         trial.schedule(candidate,boundary,ledger);
         std::set<double> times{trial.now(),boundary,end};
+        std::map<double,Vec3> approach;
+        if (goal.route) {
+            const auto& visits=goal.route->visits;
+            for (std::size_t i=0; i<visits.size(); ++i) {
+                const auto& visit=visits[i];
+                times.insert(visit.time_s);
+                if (i+1<visits.size()) {
+                    const auto span=std::min(visit.lead_s,.04*(visits[i+1].time_s-visit.time_s));
+                    approach.emplace(visit.time_s,Vec3{});
+                    times.insert(visit.time_s-span);
+                    times.insert(visit.time_s+span);
+                }
+            }
+        }
         std::optional<Host> impulse;
         if (ideal) {
             impulse.emplace(trial.branch(end));
@@ -419,6 +417,37 @@ struct Planner::Impl {
             }
             require(std::abs(state.mass_kg.at(trial.pilot)-ledger.plan.mass_at(t))<=1.e-8,
                     "Propulsion ledger differs from the accepted physical state");
+            if (goal.route) {
+                const auto& visits=goal.route->visits;
+                for (std::size_t i=0;i<visits.size();++i) {
+                    const auto& visit=visits[i];
+                    const auto j=slot(state,visit.id);
+                    const auto& b=trial.bodies.at(j);
+                    const Relative rel(state.rows.at(trial.pilot),state.rows.at(j));
+                    if (t==visit.time_s) {
+                        const double radius=norm(rel.position);
+                        const double error=std::abs(radius-visit.radius_m);
+                        const auto radial=unit(rel.position);
+                        const auto v=rel.velocity;
+                        const auto drift=std::abs(radial[0]*v[0]+radial[1]*v[1]+radial[2]*v[2]);
+                        require(error<=500. && drift<=1.,"Reviewed encounter missed the requested periapsis");
+                        out.encounters.push_back({visit.id,t,radius-b.radius_m,norm(v),0.});
+                        out.altitude_m=radius-b.radius_m;
+                        out.relative_speed_m_s=norm(v);
+                        out.miss_m=std::max(out.miss_m,error);
+                        if (i+1==visits.size() && goal.capture)
+                            require(std::abs(norm(v)-std::sqrt(G*b.gravity_mass_kg/radius))<=1.,
+                                    "Reviewed arrival missed circular capture");
+                    }
+                    if (i+1==visits.size()) continue;
+                    const auto span=std::min(visit.lead_s,.04*(visits[i+1].time_s-visit.time_s));
+                    if (t==visit.time_s-span) approach.at(visit.time_s)=unit(rel.velocity);
+                    if (t==visit.time_s+span) {
+                        const auto a=approach.at(visit.time_s),d=unit(rel.velocity);
+                        out.encounters.at(i).turn_rad=std::atan2(norm(cross(a,d)),a[0]*d[0]+a[1]*d[1]+a[2]*d[2]);
+                    }
+                }
+            }
         }
         trial.no_contacts(candidate);
         const auto& final=out.samples.back();
@@ -427,7 +456,10 @@ struct Planner::Impl {
         out.fuel_kg=trial.mass()-mass;
         out.total_fuel_kg=out.fuel_kg;
         out.delta_v_m_s=craft.isp_s*standard_gravity_m_s2*std::log(trial.mass()/mass);
-        if (trial.pilot!=trial.primary) {
+        if (goal.route) {
+            require(out.encounters.size()==goal.route->visits.size(),"Missing encounter samples");
+            out.candidates=goal.route->candidates;
+        } else if (trial.pilot!=trial.primary) {
             const Relative relative(final.state,final.primary);
             const auto radius=norm(relative.position);
             out.altitude_m=radius-trial.bodies[trial.primary].radius_m;
@@ -589,7 +621,7 @@ Proposal Planner::fit(Host& h, const Craft& c, std::vector<Node> ideal, double b
             const auto actual=shoot(burns);
             const Relative error(target,actual);
             if (norm(error.position)<.025 && norm(error.velocity)<.0005) break;
-            Jacobian matrix{};
+            orbit_planner::Matrix matrix{};
             Row residual{};
             for (int j=0; j<6; ++j) {
                 auto probe=ideal;
@@ -599,7 +631,7 @@ Proposal Planner::fit(Host& h, const Craft& c, std::vector<Node> ideal, double b
                 for (int i=0; i<6; ++i) matrix[i][j]=(perturbed[i]-actual[i])/step;
                 residual[j]=target[j]-actual[j];
             }
-            const auto update=correction(matrix,residual);
+            const auto update=orbit_planner::correction(matrix,residual);
             for (int i=0; i<6; ++i) component(ideal,i)+=update[i];
             burns=powered(c,before,ideal,boundary,end);
         }
@@ -648,6 +680,46 @@ Proposal Planner::transfer(Host& h, const Craft& c, double altitude, double depa
     const auto brake=sub(scale(arrival.tangent(),circular),arrival.velocity);
     nodes.push_back({"",end,0.,brake});
     return impl_->review(trial,std::move(ledger),std::move(nodes),{"transfer",departure,end,goal});
+}
+
+Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
+    invalidate();
+    Trial trial(h,c);
+    require(h.passive() && path.background.mode==Mode::Rail && !path.background.rail_sha256.empty() &&
+            std::isfinite(path.coverage_s) && path.coverage_s>trial.now(),
+            "Transfers require idle controllers and a verified long Rail");
+    // This solver models exactly one test particle over prescribed ephemeris.
+    // All previous craft inputs must be settled before the new departure search.
+    trial.limit=path.coverage_s-trial.now();
+    trial.wall_limit_s=70.;
+    auto ledger=impl_->basis(trial,path.departure_s);
+    require(!ledger.active(trial.now()) && trial.bodies.size()<=32 && trial.primary!=trial.pilot,
+            "Finish or cancel the previous trajectory before interbody planning");
+    const auto& initial=trial.initial.rows.at(trial.pilot);
+    BodySpec pilot=trial.bodies.at(trial.pilot);
+    std::copy_n(initial.begin(),3,pilot.position_m.begin());
+    std::copy_n(initial.begin()+3,3,pilot.velocity_m_s.begin());
+    pilot.inertial_mass_kg=trial.mass();
+    orbit_planner::Request request{path.background,pilot,c.primary,path.target,path.via,
+        trial.now(),path.departure_s,path.flight_s,path.coverage_s,path.altitude_m,
+        c.dry_mass_kg,c.isp_s*standard_gravity_m_s2,c.max_thrust_n,
+        path.optimize,path.capture,path.finite,path.auto_via};
+    const auto route=orbit_planner::solve(request,[&]{ trial.budget(); });
+    std::vector<Node> nodes;
+    for (const auto& action:route.commands)
+        nodes.push_back({"",action.time_s,action.duration_s,action.vector});
+    const double arrival=route.visits.back().time_s;
+    auto display=path.background;
+    display.contacts=false;
+    display.initial_time_s=trial.now();
+    display.window_s=21600.;
+    pilot.epoch_s=trial.now();
+    pilot.orientation_xyzw=trial.initial.orientations_xyzw[trial.pilot];
+    pilot.angular_velocity_rad_s=trial.initial.angular_velocity_rad_s[trial.pilot];
+    Host comparison(display,{pilot});
+    require(comparison.state().ids==trial.initial.ids,"Unexpected transfer roster");
+    return impl_->review(trial,std::move(ledger),std::move(nodes),
+                         {"journey",path.departure_s,arrival,0.,0,{},&route,path.capture},nullptr,&comparison);
 }
 
 Proposal Planner::rendezvous(Host& h, const Craft& c, const Handle& target, double clearance, double duration) {

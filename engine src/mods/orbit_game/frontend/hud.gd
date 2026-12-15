@@ -58,6 +58,10 @@ func _draw() -> void:
 	_text(Vector2(size_x-26.-_width(clock,19),43),clock,Ui.INK,19)
 	var mode := "已暂停" if api.paused else "运行中    ×1"
 	_text(Vector2(size_x-26.-_width(mode),71),mode,Ui.AMBER if api.paused else Ui.CYAN)
+	if game.dock.visible and not game.dock.data.is_empty():
+		_draw_connection(size_x,size_y)
+	if game.preview_mode=="journey" and not game.preview.get("encounters",[]).is_empty():
+		_draw_stations(size_x,size_y)
 	if not game.tracks.is_empty():
 		draw_line(Vector2(30.,106.),Vector2(52.,106.),Ui.CYAN,2.,true)
 		_text(Vector2(64.,111.),"当前轨迹",Ui.CYAN,13)
@@ -77,10 +81,64 @@ func _draw() -> void:
 		_text(Vector2(28.,size_y-83.),"距离   %s     相对速率   %s/s"%[_distance(distance),_distance(speed)],Ui.INK,15)
 		if game.reference != api.selected:
 			var sum := float(api.body(api.selected).get("r",0.))+float(api.body(game.reference).get("r",0.))
-			_text(Vector2(28.,size_y-58.),"表面净距  "+_distance(distance-sum),Ui.MUTED,13)
-	_text(Vector2(28.,size_y-25.),"拖动旋转   ·   滚轮缩放   ·   F 跟随   ·   Home 轨道视角   ·   M 计划",Ui.MUTED,13)
+			var surface:="船体净距  " if game.dock.visible else "表面净距  "
+			_text(Vector2(28.,size_y-58.),surface+_distance(distance-sum),Ui.MUTED,13)
+	var help: String="拖动旋转   ·   滚轮缩放   ·   F 跟随"
+	if not game.dock.visible:
+		help+="   ·   Home 轨道视角   ·   M 计划"
+	_text(Vector2(28.,size_y-25.),help,Ui.MUTED,13)
 	if size_x > 615.:
 		_scale(size_x,size_y)
+
+
+func _draw_connection(w:float,h:float) -> void:
+	var data: Dictionary=game.dock.data
+	var ink:=Ui.CYAN if data.locked else Ui.AMBER
+	var label: String="A1   /   已锁定" if data.locked else ("A1   /   允许锁定" if data.armed else "A1   /   未授权")
+	var center := Vector2(w*.5,h*.22)
+	_text(center-Vector2(_width(label,17)*.5,0),label,ink,17)
+	var value:="接口净距   %.3f m"%maxf(0.,float(data.gap_m))
+	_text(center+Vector2(-_width(value,14)*.5,25.),value,Ui.INK,14)
+	var a: Vector2=view.screen_position("SC-01")
+	var b: Vector2=view.screen_position("SC-02")
+	if a.is_finite() and b.is_finite():
+		var distance: float=game.relative("SC-01","SC-02").length()
+		if distance>0. and a.distance_to(b)>35.:
+			var pa:=a.lerp(b,3./distance)
+			var pb:=b.lerp(a,3./distance)
+			var radius:=clampf(a.distance_to(b)*.25/distance,2.,60.)
+			for pair in [[a,pa],[b,pb]]:
+				var p: Vector2=pair[1]
+				var start: Vector2=pair[0].lerp(p,.61)
+				draw_line(start,p,Color("#546276"),radius*1.2,true)
+				draw_line(start,p,Color("#b7cad8"),radius*.65,true)
+				draw_circle(p,radius,Ui.WELL)
+				draw_arc(p,radius,0.,TAU,28,ink,2.,true)
+				draw_circle(p,radius*.42,ink)
+			if data.locked:
+				draw_line(pa,pb,ink,radius*.7,true)
+
+
+func _draw_stations(w:float,h:float) -> void:
+	if w<710.:
+		return
+	var review: Dictionary=game.preview
+	var left:=Vector2(378.,h-112.)
+	var right:=Vector2(w-76.,left.y)
+	var duration:=float(review.end_s)-float(api.time_s)
+	if duration<=0.:
+		return
+	draw_line(left,right,Ui.OUTLINE,2.,true)
+	_text(left-Vector2(0,17),"转移窗口   /   %.2f 天"%(duration/86400.),Ui.MUTED,14)
+	draw_circle(left,4.,Ui.CYAN)
+	var last:=-INF
+	for station in review.encounters:
+		var p:=left.lerp(right,(float(station.time_s)-float(api.time_s))/duration)
+		draw_circle(p,5.,Ui.AMBER)
+		var text:=str(station.id)
+		if p.x>last+80.:
+			_text(p+Vector2(-.5*_width(text),26.),text,Ui.AMBER)
+			last=p.x
 
 
 func compare(rows: Array) -> void:

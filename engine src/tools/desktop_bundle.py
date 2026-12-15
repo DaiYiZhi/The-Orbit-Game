@@ -38,7 +38,7 @@ def put(source: Path, target: Path):
 def linux_deps(stage, sdk, compiler_root):
     runtime = stage/"lib"
     if not runtime.exists():
-        for name in ("liborbit_engine.so.2", "liborbit_host.so.2", "liborbit_rebound.so"):
+        for name in ("liborbit_engine.so.3", "liborbit_host.so.3", "liborbit_rebound.so"):
             put(sdk/"lib"/name, runtime/name)
     for name in ("libstdc++.so.6", "libgcc_s.so.1", "libcrypto.so.3"):
         put(compiler_root/"lib"/name, runtime/name)
@@ -141,7 +141,7 @@ def main():
     if any(out.is_relative_to(p) for p in (root,args.sdk.resolve(),args.toolroot.resolve())):
         parser.error("Use a fresh path outside the source, SDK and toolchain")
     out.mkdir(parents=True,exist_ok=True)
-    name=("OrbitEngine-SDK-" if args.sdk_only else "Orbit-")+"0.5.0-"+args.target+"-x86_64"
+    name=("OrbitEngine-SDK-" if args.sdk_only else "Orbit-")+"0.6.0-"+args.target+"-x86_64"
     dest=out/(name+(".zip" if args.target=="windows" else ".tar.gz"))
     if dest.exists():
         parser.error(f"File already exists: {dest}")
