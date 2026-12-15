@@ -8,6 +8,9 @@ const EDGE := Color("#bdcede38")
 const INK := Color("#05070a")
 const INPUT := Color("#03070c85")
 const Frost = preload("res://flight/frost.gdshader")
+const ChartFrost = preload("res://flight/chart_frost.gdshader")
+var chart_texture: ViewportTexture
+var _panel_materials := {}
 signal transparency_changed(reduced: bool)
 var reduced_transparency := false:
 	set(value):
@@ -73,24 +76,35 @@ func style(bg: Color, border: Color = EDGE, pad := 6) -> StyleBoxFlat:
 	return s
 
 
-func frost(p: PanelContainer, pad: int, floating := false) -> void:
+func set_chart_texture(texture: ViewportTexture) -> void:
+	chart_texture = texture
+	for glass in _panel_materials.values():
+		glass.set_shader_parameter("chart",texture)
+
+
+func frost(p: PanelContainer, pad: int, floating := false, menu_panel := false) -> void:
 	# The background is drawn by the panel itself. Its children never
 	# inherit the blur, and no mouse-opaque rectangle is put over them.
 	var box := style(PANEL,Color("#3b4957"),pad)
 	box.set_corner_radius_all(14 if floating else 10)
 	p.add_theme_stylebox_override("panel",box)
-	var glass := ShaderMaterial.new()
-	glass.shader = Frost
-	glass.set_shader_parameter("blur_px",3.2 if floating else 1.7)
+	var glass: ShaderMaterial = null if menu_panel else _panel_materials.get(floating)
+	if glass==null:
+		glass = ShaderMaterial.new()
+		glass.shader = Frost if menu_panel else ChartFrost
+		glass.set_shader_parameter("blur_px",3.2 if floating else 1.7)
+		if not menu_panel:
+			glass.set_shader_parameter("chart",chart_texture)
+			_panel_materials[floating] = glass
 	p.material = null if reduced_transparency else glass
 	var apply_material := func(reduced): p.material = null if reduced else glass
 	transparency_changed.connect(apply_material)
 	p.tree_exiting.connect(func(): transparency_changed.disconnect(apply_material),CONNECT_ONE_SHOT)
 
 
-func surface(parent: Node, pad := 12, floating := false) -> PanelContainer:
+func surface(parent: Node, pad := 12, floating := false, menu_panel := false) -> PanelContainer:
 	var p := PanelContainer.new()
-	frost(p,pad,floating)
+	frost(p,pad,floating,menu_panel)
 	parent.add_child(p)
 	return p
 

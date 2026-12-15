@@ -134,6 +134,8 @@ func _ready() -> void:
 	field.set_under_panels(not reduced_transparency)
 	transparency_changed.connect(func(reduced): field.set_under_panels(not reduced))
 	content.add_child(expand(field))
+	field.near.visibility_changed.connect(sync_panel_map)
+	sync_panel_map()
 	field.planner = planner
 	field.edited.connect(field_edited)
 	field.picked.connect(func(id): action("select",id))
@@ -228,7 +230,7 @@ func _ready() -> void:
 	read_line.offset_top = 42.
 	read_line.clip_text = true
 	read_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Keep the HUD out of the map captured by frosted panes.
+	# Keep the HUD above the chart and its labels.
 	for control in [role_line,read_line,toast,sky.readout,field.cube]:
 		control.z_index = 1
 	for reading in [role_line,read_line]:
@@ -290,6 +292,11 @@ func _ready() -> void:
 	timeline.setup(self)
 	stack.hide()
 	print("The Orbit Game flight ready")
+
+
+func sync_panel_map() -> void:
+	# Do not sample an old session while loading or editing the main menu.
+	set_chart_texture(field.near.viewport.get_texture() if field.near.is_visible_in_tree() else null)
 
 
 func return_menu() -> void:

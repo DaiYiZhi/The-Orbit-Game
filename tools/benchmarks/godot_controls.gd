@@ -410,6 +410,46 @@ func layer_views() -> bool:
 	return initial==[f.focus,f.camera,f.span,f.goal] or fail("Failed to restore map")
 
 
+func check_hud_frames() -> bool:
+	# Follow bright text strokes at fixed positions while the map beneath
+	# the panels moves. Test each area independently so one cannot hide a loss.
+	var controls := [win.header.get_child(0),planner.heading,win.timeline.pause]
+	var masks := [[],[],[]]
+	var dimmest := [1.,1.,1.]
+	var start: Vector2 = win.field.pan
+	var scale := Vector2(root.size)/Vector2(win.size)
+	const FRAMES := 90
+	for i in FRAMES:
+		win.field.pan = start+Vector2(110.,50.)*sin(TAU*i/FRAMES)
+		win.field.refresh()
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		for j in controls.size():
+			if i==0:
+				var rect: Rect2 = controls[j].get_global_rect()
+				var pixels := Rect2i(Vector2i(rect.position*scale),Vector2i(rect.size*scale))
+				pixels = pixels.intersection(Rect2i(Vector2i.ZERO,image.get_size()))
+				for y in range(pixels.position.y,pixels.end.y):
+					for x in range(pixels.position.x,pixels.end.x):
+						if image.get_pixel(x,y).g>.7:
+							masks[j].append(Vector2i(x,y))
+				if masks[j].size()<12:
+					return fail("Missing HUD text at sample %d"%j)
+			var visible_strokes := 0
+			for pixel in masks[j]:
+				if image.get_pixelv(pixel).g>.55:
+					visible_strokes += 1
+			var ratio: float = float(visible_strokes)/masks[j].size()
+			dimmest[j] = minf(dimmest[j],ratio)
+			if ratio<.9:
+				image.save_png(output.path_join("hud-failure.png"))
+				return fail("HUD text lost at frame %d, sample %d"%[i,j])
+	win.field.pan = start
+	win.field.refresh()
+	result.hud = {"frames":FRAMES,"minimum_visible_fraction":dimmest}
+	return true
+
+
 func panel_views() -> bool:
 	# Frame the selected ship on the near side, then pan it behind the
 	# planner. Capture both finishes without moving the camera between them.
@@ -457,7 +497,8 @@ func panel_views() -> bool:
 	f.pan = pan
 	win.action("select",previous)
 	win.reduced_transparency = false
-	return true
+	await process_frame
+	return await check_hud_frames()
 
 
 func preview() -> bool:

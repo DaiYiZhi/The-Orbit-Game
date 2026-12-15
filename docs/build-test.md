@@ -351,6 +351,8 @@ $fitArgs = @('exec', '--', 'python', 'tools/benchmarks/flight_fit.py',
 
 磨砂模式下，`map_pixels` 应匹配整个窗口的物理像素，镜头中心仍对准可操作的主图区 `field`。诊断把选中船平移到编辑器下方，比较同一镜头的 `glass-flight.png` 和 `solid-flight.png`，检查目标颜色、拾取隔离和投影中心。实色模式只渲染主图区。
 
+随后诊断在磨砂模式下连续平移星图 90 帧，按顺序跟踪主菜单按钮、机动编辑器标题和底栏暂停按钮的文字。报告 `hud.minimum_visible_fraction` 记录各区域最差一帧仍清晰可见的笔画像素比例。任一区域低于 90% 时保留 `hud-failure.png`。采样读取 Godot 已绘制的窗口图像，无法覆盖宿主桌面合成后的显示异常。
+
 ```powershell
 $controls = @('exec', '--', 'python', 'tools/benchmarks/godot_flight.py',
     '--controls', '--installation', $installation, '--output', (Join-Path $reports 'controls'))

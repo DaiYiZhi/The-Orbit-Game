@@ -260,6 +260,12 @@ func check_layers() -> void:
 		win.reduced_transparency = reduced
 		for panel in panels:
 			check((panel.material==null)==reduced,"inconsistent panel transparency")
+			if not reduced:
+				check(panel.material.get_shader_parameter("chart")==f.near.viewport.get_texture(),
+					"HUD must sample the map viewport directly")
+				check(not panel.material.shader.code.contains("hint_screen_texture"),"flight HUD reads its own canvas")
+				check(panel.get_theme_stylebox("panel").bg_color.a==1.,"translucent HUD base")
+		check(f.panel_marks.visible!=reduced,"chart marker pass does not match the panel mode")
 		var area := Rect2(Vector2.ZERO,f.size) if reduced else Rect2(-f.global_position,win.get_viewport_rect().size)
 		check(f.near.render_rect.is_equal_approx(area),"map did not cover the correct area")
 		check(f.near.screen_point(-f.camera.z).is_equal_approx(origin),"panel mode shifted the chart")

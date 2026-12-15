@@ -28,7 +28,7 @@ func setup(owner_menu) -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.z_index = 4
 	visibility_changed.connect(func(): shade.visible = visible)
-	var card = ui.surface(self,20,true)
+	var card = ui.surface(self,20,true,true)
 	var column := VBoxContainer.new()
 	column.custom_minimum_size = Vector2(920,540)
 	column.add_theme_constant_override("separation",12)

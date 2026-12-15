@@ -30,6 +30,7 @@ var planner
 var gizmo = preload("res://flight/node_gizmo.gd").new()
 var cube = Cube.new()
 var near = preload("res://flight/chart.gd").new()
+var panel_marks := Node2D.new()
 var sky = preload("res://flight/sky.gd").new()
 var overlay := Control.new()
 var guide_switch := Button.new()
@@ -60,8 +61,7 @@ const MAX_COUNTS := 32
 
 
 func _ready() -> void:
-	# Draw the complete map before any screen-reading panel, including the
-	# header which precedes us in layout order. The input rect stays local.
+	# The map extends under the HUD. Its interactive rectangle stays local.
 	z_index = -1
 	mouse_exited.connect(func(): preview_cursor = Vector2.INF; release_hover())
 	mouse_exited.connect(sky.clear_pointer)
@@ -69,6 +69,8 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_DRAG
 	resized.connect(func(): refresh.call_deferred())
 	add_child(near)
+	near.viewport.add_child(panel_marks)
+	panel_marks.draw.connect(draw_panel_marks)
 	near.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(sky)
 	sky.setup(self)
@@ -394,6 +396,11 @@ func refresh() -> void:
 		near.pair_only = track_pair and near.frame_pair
 		near.planner = planner
 		near.present(model,camera,span,pan,focus,zoom)
+		panel_marks.visible = near.under_panels
+		if near.under_panels and near.render_rect.has_area():
+			panel_marks.scale = Vector2(near.viewport.size)/near.render_rect.size
+			panel_marks.position = -near.render_rect.position*panel_marks.scale
+			panel_marks.queue_redraw()
 	if sky.visible:
 		sky.refresh()
 	miniature.visible = ready and not port and (not model.plot.active() or model.review.shows_live_time(model.feed)) and not (model.docking and not model.live) and (not model.live or not model.attitude(model.subject()).is_empty())
@@ -505,6 +512,33 @@ func mark(q: Vector2, title: String, col: Color, d: Vector2) -> void:
 	caption(q+d+Vector2(4,4),title,col,13,false,overlay)
 
 
+func draw_panel_marks() -> void:
+	# Markers outside the picking area belong to the chart texture. Keep
+	# text and controls on the window canvas, out of the frosted background.
+	if not near.is_visible_in_tree() or (model.live and not model.feed.ready):
+		return
+	var area := get_rect_local()
+	var important := [model.pilot,model.partner,model.selected,hovered,focus]
+	var dots := PackedVector2Array()
+	for key in near.labels:
+		var item: Dictionary = near.labels[key]
+		if area.has_point(item.pos) or item.has("lagrange"):
+			continue
+		if model.live:
+			draw_marker(panel_marks,key,item,key in important,dots)
+		else:
+			draw_practice_dot(panel_marks,key,item)
+	draw_fleet_dots(panel_marks,dots)
+
+
+func draw_practice_dot(layer: CanvasItem, key: String, item: Dictionary) -> void:
+	if item.radius<2:
+		var c := Color("#ffcb80") if key=="sun" or key=="@target" else (CYAN if item.ship else DIM)
+		if key=="sun":
+			layer.draw_circle(item.pos,10,Color(c,.17),true,-1,true)
+		layer.draw_circle(item.pos,4 if key=="sun" else 2,c,true,-1,true)
+
+
 func draw_map_labels() -> void:
 	if model.live:
 		draw_scene()
@@ -525,12 +559,9 @@ func draw_map_labels() -> void:
 		var item: Dictionary = anchors[key]
 		var q: Vector2 = item.pos
 		var c := Color("#ffcb80") if key=="sun" or key==other else (CYAN if item.ship else DIM)
-		if item.radius<2:
-			if key=="sun":
-				overlay.draw_circle(q,10,Color(c,.17),true,-1,true)
-			overlay.draw_circle(q,4 if key=="sun" else 2,c,true,-1,true)
 		if not get_rect_local().has_point(q):
 			continue
+		draw_practice_dot(overlay,key,item)
 		hits[key] = q
 		if key==own_key or (key==other and pin.distance_to(q)<30):
 			continue
@@ -571,6 +602,42 @@ func draw_map_labels() -> void:
 					mark(ap,"远月点  %.0f km"%(model.example.ap/1000),AMBER,Vector2(16,-30))
 
 
+func draw_marker(layer: CanvasItem, key: String, item: Dictionary, priority: bool, dots: PackedVector2Array) -> Color:
+	var p: Vector2 = item.pos
+	var col := AMBER if key==model.pilot else (Color("#8ad6ff") if key==model.partner else CYAN if priority else DIM)
+	var marker := 2.6 if priority else 1.9
+	if not model.local():
+		col = model.visual_color(key,"geometry_color",col)
+		var meta: Dictionary = model.feed.bodies.get(key,{}).get("visual",{})
+		marker = clampf(meta.get("icon_size_px",marker*2.),3.,96.)*.5
+	if item.radius<2 or priority:
+		if model.fleet and item.ship and not priority:
+			dots.append(p-Vector2(1.5,0.))
+			dots.append(p+Vector2(1.5,0.))
+		elif is_finite(model.review.time()):
+			layer.draw_rect(Rect2(p-Vector2.ONE*2,Vector2.ONE*4),Color(col,.48))
+		else:
+			layer.draw_circle(p,marker,col,true,-1,true)
+	if priority and item.radius<15:
+		layer.draw_arc(p,9,0,TAU,5,col,1.6,true)
+	if item.ship and (priority or item.radius>2.) and not model.docking and model.attitude(key).has("q"):
+		var pose: Basis = model.basis_for(key)
+		var heading: Vector3 = camera.transposed()*-pose.z
+		var end := p+Vector2(heading.x,-heading.y)*maxf(18,item.radius*1.25)
+		layer.draw_line(p,end,col,1.8,true)
+		layer.draw_circle(end,2,col)
+		if priority:
+			var v: Vector3 = camera.transposed()*model.feed.display_relative(key,model.reference,true).normalized() if model.review.event_frame.is_empty() else Vector3.ZERO
+			if v.is_finite():
+				layer.draw_dashed_line(p,p+Vector2(v.x,-v.y)*maxf(40,item.radius*1.5),DIM,1.2,5,true)
+	return col
+
+
+func draw_fleet_dots(layer: CanvasItem, dots: PackedVector2Array) -> void:
+	if not dots.is_empty():
+		layer.draw_multiline(dots,Color(DIM,.48) if is_finite(model.review.time()) else DIM,2.)
+
+
 func draw_scene() -> void:
 	boxes_for_hits.clear()
 	node_hits.clear()
@@ -585,8 +652,6 @@ func draw_scene() -> void:
 	var important := [model.pilot,model.partner,model.selected,hovered,focus]
 	var interactive := get_rect_local()
 	var ring: Rect2 = sky.roll.bounds() if sky.visible else Rect2()
-	var crowded: bool = model.fleet
-	var reviewing := is_finite(review.time())
 	var bar := pow(10,floor(log(maxf(1e-24,span*136/size.y))/log(10)))
 	var base := Vector2(24,size.y-27)
 	overlay.draw_line(base,base+Vector2(bar*size.y/span,0),DIM,2)
@@ -599,37 +664,28 @@ func draw_scene() -> void:
 		var item: Dictionary = near.labels[key]
 		var p: Vector2 = item.pos
 		var priority: bool = key in important
-		var col := AMBER if key==model.pilot else (Color("#8ad6ff") if key==model.partner else CYAN if priority else DIM)
-		var marker := 2.6 if priority else 1.9
-		if not model.local():
-			col = model.visual_color(key,"geometry_color",col)
-			var meta: Dictionary = model.feed.bodies.get(key,{}).get("visual",{})
-			marker = clampf(meta.get("icon_size_px",marker*2.),3.,96.)*.5
-		# Continue real markers under the panels, but don't add hidden labels
-		# to the hit index or let them crowd out names in the clear area.
-		var exposed := interactive.has_point(p)
-		if exposed:
-			hits[key] = p
-			var bucket := Vector2i(p/30.)
-			if not pick_cells.has(bucket):
-				pick_cells[bucket] = []
-			pick_cells[bucket].append(key)
-			if item.radius>30.:
-				large_disks.append(key)
-			if item.ship and not priority and item.radius<2:
-				var cell := Vector2i(p/12.)
-				if used.has(cell):
-					used[cell].append(key)
-					continue
-				used[cell] = [key]
+		if not interactive.has_point(p):
+			continue
+		hits[key] = p
+		var bucket := Vector2i(p/30.)
+		if not pick_cells.has(bucket):
+			pick_cells[bucket] = []
+		pick_cells[bucket].append(key)
+		if item.radius>30.:
+			large_disks.append(key)
+		if item.ship and not priority and item.radius<2:
+			var cell := Vector2i(p/12.)
+			if used.has(cell):
+				used[cell].append(key)
+				continue
+			used[cell] = [key]
 		if item.has("lagrange"):
 			var ink := Color("#95f2d4") if key!=model.reference else Color("#ffd78c")
 			var center := p
 			if item.crowded and key!=focus:
 				center += Vector2(-32,-36) if item.lagrange==1 else Vector2(32,36)
 				overlay.draw_line(p,center,Color(ink,.65),1.,true)
-				if exposed:
-					boxes_for_hits[key] = Rect2(center-Vector2(13,21),Vector2(54,36))
+				boxes_for_hits[key] = Rect2(center-Vector2(13,21),Vector2(54,36))
 			for j in 4:
 				var dir := Vector2.RIGHT.rotated(j*PI*.5)
 				overlay.draw_line(center+dir*6.,center+dir*13.,ink,1.5,true)
@@ -638,30 +694,11 @@ func draw_scene() -> void:
 				overlay.draw_arc(center,16.,0,TAU,40,ink,1.,true)
 			var pos := center+Vector2(15,-9)
 			caption(pos,"L%d"%item.lagrange,ink,15,false,overlay)
-			if exposed and center==p:
+			if center==p:
 				boxes_for_hits[key] = Rect2(pos-Vector2(0,16),Vector2(28,20))
 			continue
-		if item.radius<2 or priority:
-			if crowded and item.ship and not priority:
-				dots.append(p-Vector2(1.5,0.))
-				dots.append(p+Vector2(1.5,0.))
-			elif reviewing:
-				overlay.draw_rect(Rect2(p-Vector2.ONE*2,Vector2.ONE*4),Color(col,.48))
-			else:
-				overlay.draw_circle(p,marker,col,true,-1,true)
-		if priority and item.radius<15:
-			overlay.draw_arc(p,9,0,TAU,5,col,1.6,true)
-		if item.ship and (priority or item.radius>2.) and not model.docking and model.attitude(key).has("q"):
-			var pose: Basis = model.basis_for(key)
-			var heading: Vector3 = camera.transposed()*-pose.z
-			var end := p+Vector2(heading.x,-heading.y)*maxf(18,item.radius*1.25)
-			overlay.draw_line(p,end,col,1.8,true)
-			overlay.draw_circle(end,2,col)
-			if priority:
-				var v: Vector3 = camera.transposed()*model.feed.display_relative(key,model.reference,true).normalized() if model.review.event_frame.is_empty() else Vector3.ZERO
-				if v.is_finite():
-					overlay.draw_dashed_line(p,p+Vector2(v.x,-v.y)*maxf(40,item.radius*1.5),DIM,1.2,5,true)
-		if not exposed or (item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES)):
+		var col := draw_marker(overlay,key,item,priority,dots)
+		if item.ship and not priority and (not density or boxes_for_hits.size()>=MAX_NAMES):
 			continue
 		var pos := p+Vector2(12,27 if key==model.pilot else -20 if priority else 18)
 		if item.ship and item.radius>48. and priority:
@@ -678,8 +715,7 @@ func draw_scene() -> void:
 			continue
 		boxes_for_hits[key] = box
 		caption(pos,title,col,14,false,overlay)
-	if not dots.is_empty():
-		overlay.draw_multiline(dots,Color(DIM,.48) if reviewing else DIM,2.)
+	draw_fleet_dots(overlay,dots)
 	var counts := 0
 	for cell in used:
 		if used[cell].size()>1 and not ring.has_point(hits[used[cell][0]]):
