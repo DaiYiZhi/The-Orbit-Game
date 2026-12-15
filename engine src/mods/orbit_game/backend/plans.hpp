@@ -1,6 +1,7 @@
 #pragma once
 
 #include <orbit/host.hpp>
+#include <utility>
 
 namespace orbit_game {
 
@@ -10,6 +11,7 @@ struct Craft {
     orbit::Handle body;
     std::string primary;
     double dry_mass_kg{}, isp_s{}, max_thrust_n{};
+    std::vector<std::string> watched{};
 };
 
 struct Node {
@@ -24,6 +26,9 @@ struct Sample {
     orbit::Row state{}, primary{};  // inertial SI, right side of any impulse
     orbit::Row baseline{}, baseline_primary{};
     orbit::Row ideal{}, ideal_primary{}; // fit only, same sample times as the powered branch
+    std::vector<std::pair<std::string,orbit::Row>> context{};
+    // A fleet proposal changes more than the controlled vessel.
+    std::vector<std::pair<std::string,orbit::Row>> fleet_context{};
 };
 
 struct Journey {

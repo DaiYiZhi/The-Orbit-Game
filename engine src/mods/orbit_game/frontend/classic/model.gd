@@ -1,0 +1,493 @@
+extends RefCounted
+const Geo = preload("res://mods/orbit_game/frontend/classic/geometry.gd")
+const ARM = preload("res://mods/orbit_game/frontend/classic/proximity.gd").ARM
+signal changed
+signal notice(value: String)
+var feed = preload("res://mods/orbit_game/frontend/classic/feed.gd").new()
+var game
+var sky_open := false
+var docking := false
+var port_view := false
+var engagement := false
+var plot = preload("res://mods/orbit_game/frontend/classic/relative_plot.gd").new()
+var edit_pose := false
+var grid := true
+var inertial := false
+var selected := ""
+var reference := ""
+var partner := ""
+var pilot := ""
+var review = preload("res://mods/orbit_game/frontend/classic/review.gd").new()
+var pending_point := ""
+var pending_direction := Vector3.ZERO
+var point_sequence := 0
+var event_log := []
+var instance := ""
+const Solar = preload("res://mods/orbit_game/frontend/classic/solar.gd")
+var port_frame: Basis
+var horizon := 7200.0
+var orbit_window = preload("res://mods/orbit_game/frontend/classic/orbit_window.gd").new()
+var last_history := -INF
+var last_future := -INF
+var last_forecast_revision := -1
+var events: Array[String] = []
+var track_request := ""
+var subscribed_ids := []
+var tracks_dirty := true
+var subscribed_focus := ""
+var fleet := false
+var ship_ids := []
+var world_ids := []
+var ships := {}
+var controllable := {}
+var titles := {}
+var hull_radii := {}
+var hull_models := {}
+var appearance := {"current":{}}
+
+func label(key: String) -> String:
+	if feed.lagrange.points.has(key):
+		return feed.lagrange.points[key].name
+	if titles.has(key):
+		return titles[key]
+	var title := str(feed.bodies.get(key,{}).get("id",key))
+	if not is_ship(key):
+		return Solar.NAMES.get(key,title)+("质心" if key.ends_with("_barycenter") and Solar.NAMES.has(key) else "")
+	return key+" · "+title if not title.contains(key) else title
+
+
+func is_ship(key: String) -> bool:
+	if not ships.is_empty():
+		return ships.has(key)
+	var tags = feed.bodies.get(key,{}).get("tags",{})
+	return tags.get("dynamic",false) or tags.get("group","") in ["ship","probe"] or key in feed.info.get("maneuver_capabilities",{}).get("target_ids",[])
+
+
+func visual_color(key: String, field: String, fallback: Color) -> Color:
+	var metadata: Dictionary = feed.bodies.get(key,{}).get("visual",{})
+	return Color.from_string(metadata.get(field,""),fallback)
+
+
+func radius(key: String) -> float:
+	var info: Dictionary = feed.info
+	return float(feed.bodies.get(key,{}).get("r",0.0))*feed.scale*float(info.get("position_scale",1.0))/maxf(1e-30,float(info.get("radius_scale",info.get("position_scale",1.0))))
+
+
+func reset_geometry() -> void:
+	last_history = -INF
+	last_future = -INF
+	last_forecast_revision = -1
+
+
+func known(id: String) -> bool:
+	return feed.slots.has(id) or feed.lagrange.points.has(id)
+
+
+func physical_ref() -> String:
+	return feed.lagrange.points[reference].a if feed.lagrange.points.has(reference) else reference
+
+
+func parent_body(id: String) -> String:
+	if is_ship(id):
+		return primary(id)
+	var tags: Dictionary = feed.bodies.get(id,{}).get("tags",{})
+	var key = tags.get("parent_body_id",tags.get("primary",""))
+	var parent := str(key) if key else ""
+	if id=="moon" and feed.slots.has("earth"):
+		parent = "earth"
+	elif parent=="" and Solar.NAMES.has(id):
+		parent = "sun"
+	return parent if parent!=id and feed.slots.has(parent) else ""
+
+
+func analysis_ship() -> String:
+	# Looking at a ship never takes control of it.
+	for id in [pilot,selected,plot.focus_ship,partner]:
+		if feed.slots.has(id) and is_ship(id):
+			return id
+	return ""
+
+
+func _watch(id: String) -> void:
+	if fleet and is_ship(id) and not review.watched.has(id):
+		var dynamic := []
+		for key in review.watched:
+			if is_ship(key):
+				dynamic.append(key)
+		if dynamic.size()>=16:
+			var dropped: String = dynamic[1] if dynamic[0]==pilot else dynamic[0]
+			review.watched.erase(dropped)
+			notice.emit("最多关注 16 艘船，已取消 "+dropped+" 的轨迹")
+	review.watched[id] = true
+
+
+func primary(id: String) -> String:
+	var key = feed.bodies.get(id,{}).get("tags",{}).get("primary")
+	if key and feed.slots.has(key):
+		return key
+	# A drawing reference must never change a maneuver's physical primary.
+	var parent = feed.bodies.get(id,{}).get("tags",{}).get("parent_body_id","")
+	if parent and feed.bodies.get(parent,{}).get("m",0)>0:
+		return parent
+	var central: String = feed.info.get("scene",{}).get("primary","")
+	if feed.bodies.get(central,{}).get("m",0)>0:
+		return central
+	if feed.slots.has("earth"):
+		return "earth"
+	for body_id in world_ids:
+		if float(feed.bodies[body_id].get("m",0))>0.:
+			return body_id
+	return ""
+
+
+func node_frame() -> Basis:
+	var key := pilot if pilot!="" else selected
+	var ref := primary(key)
+	return Geo.rtn(feed.display_relative(key,ref),feed.display_relative(key,ref,true))
+
+
+func axes() -> Basis:
+	if port_view:
+		return port_frame
+	if inertial:
+		return Basis.IDENTITY
+
+	var b := node_frame()
+	return b if b.determinant()>0.5 else Basis.IDENTITY
+
+
+func attitude(key: String) -> Dictionary:
+	if not feed.replay.is_empty():
+		return feed.replay.attitudes.get(key,{})
+	if not review.event_frame.is_empty():
+		var value = review.event_frame.get("attitudes",{}).get(key,{})
+		return {"q":value,"goal":value} if value is Array else value
+	return feed.frame.get("attitudes",{}).get(key,{})
+
+
+func basis_for(key: String, field := "q") -> Basis:
+	var q = attitude(key).get(field)
+	if q is Array and q.size()==4:
+		var orientation := Quaternion(q[0],q[1],q[2],q[3]).normalized()
+		if local() and field=="q" and review.event_frame.is_empty():
+			orientation = feed.motion.attitude(key,orientation)
+		return Basis(orientation)
+	return Basis.IDENTITY
+
+
+func subject() -> String:
+	return pilot if pilot!="" else selected
+
+
+func body() -> Basis:
+
+	return basis_for(subject())
+
+
+func pair_ready() -> bool:
+	return feed.ready and feed.metric and not pilot.is_empty() and subject()!=partner and is_ship(subject()) and is_ship(partner) and feed.slots.has(subject()) and feed.slots.has(partner)
+
+
+
+const Assets = preload("res://mods/orbit_game/frontend/classic/assets.gd")
+var targets: Dictionary = {}
+var tracked: Dictionary = {}
+var pending := {}
+var last_track := -INF
+var times := PackedFloat64Array()
+var forecast_fuel: Array = []
+var branch_kind := ""
+var mesh_cache := {}
+
+
+func local() -> bool:
+	return true
+
+
+func begin(owner_mod) -> void:
+	game=owner_mod
+	var api=game.api
+	var scene: Dictionary=game.level.duplicate()
+	instance="%s-%s"%[scene.level,api.header.metadata_revision]
+	fleet=api.bodies.size()>256
+	scene.fleet=fleet
+	scene.reference=scene.primary
+	pilot=scene.pilot
+	selected=pilot
+	partner=scene.target
+	reference=scene.primary
+	if scene.level in ["tutorial","docking"]:
+		reference=partner
+	feed.info={"scene":scene,"G":6.67430e-11,"position_scale":1.,"ship_types":{}}
+	feed.scene=scene.level
+	for s in game.ships:
+		feed.info.ship_types[s.id]=s
+	feed.ready=true
+	feed.metric=true
+	for item in api.bodies:
+		var id: String=item.body_id
+		var b: Dictionary=item.duplicate(true)
+		feed.order.append(id)
+		feed.bodies[id]=b
+		feed.slots[id]=int(b.idx)
+		if b.tags.dynamic:
+			ship_ids.append(id)
+			ships[id]=true
+			if not scene.has("dock"):
+				controllable[id]=true
+			if b.tags.port_id!="":
+				b.tags.port={"id":b.tags.port_id,"position_m":b.tags.port_position_m,"radius_m":b.tags.port_radius_m}
+			var kind: String=b.tags.ship_type
+			hull_radii[id]=maxf(.01,float(b.r))
+			if not mesh_cache.has(kind):
+				mesh_cache[kind]=load_mesh(kind)
+			var mesh: Dictionary=mesh_cache[kind]
+			if mesh.has("mesh"):
+				var local_transform:Transform3D=mesh.local
+				var ratio:=1.
+				if scene.has("dock") or scene.level=="tutorial":
+					ratio=float(b.r)/float(mesh.extent)
+				hull_models[id]={"mesh":mesh.mesh,"basis":local_transform.basis.scaled(Vector3.ONE*ratio),
+					"offset":local_transform.origin*ratio,"aft_scale":ARM/(float(mesh.extent)*ratio)}
+				hull_radii[id]=float(mesh.extent)*ratio
+		else:
+			world_ids.append(id)
+		titles[id]=label(id)
+	for id in ["earth","moon"]:
+		if feed.slots.has(id):
+			var path:="res://mods/orbit_game/frontend/bodies/%s/albedo.jpg"%id
+			var image:=Image.new()
+			if FileAccess.file_exists(path) and image.load_jpg_from_buffer(FileAccess.get_file_as_bytes(path))==OK:
+				image.generate_mipmaps()
+				appearance.current["body/"+id]={"albedo":ImageTexture.create_from_image(image)}
+	feed.lagrange.configure(self)
+	_watch(pilot)
+	if partner!="":
+		_watch(partner)
+	sync()
+
+
+func load_mesh(kind: String) -> Dictionary:
+	if kind.begins_with("personal:"):
+		var key:=kind.trim_prefix("personal:")
+		if key.is_empty() or not key.is_valid_filename() or key.contains("."):
+			return {}
+		var root:=OS.get_environment("ORBIT_SHIP_DIR")
+		if not root.is_absolute_path():
+			root=ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir().path_join("ships")
+		return Assets.decode(root.path_join(key).path_join("model.glb"))
+	if kind in ["flight","ferry","ferry-twin"]:
+		return Assets.decode("res://mods/orbit_game/frontend/ships/%s/model.glb"%kind)
+	return {}
+
+
+func hull_for(id: String) -> Dictionary:
+	return hull_models.get(id,{})
+
+
+func sync() -> void:
+	var api=game.api
+	var h:Dictionary=api.header
+	feed.clock=api.time_s
+	feed.rows=api.rows
+	feed.timing={"paused":api.paused}
+	feed.frame={"frame_sequence":h.frame_sequence,"origin_revision":h.origin_revision,
+		"context_revision":h.context_revision,"attitudes":{},"centers":{},"pilot":pilot,"target":partner}
+	for id in ship_ids:
+		var i:int=feed.slots[id]
+		var q:Array=h.orientation_xyzw[i]
+		feed.frame.attitudes[id]={"q":q,"goal":targets.get(id,q),"tracking":tracked.get(id,{}),
+			"omega":h.angular_velocity_rad_s[i]}
+		feed.frame.centers[id]=h.centers_m[i]
+	feed.frame.proximity=ports()
+	if not api.paused:
+		feed.motion.add(feed.clock,feed.rows,feed.frame,1.,Time.get_ticks_usec())
+	else:
+		feed.motion.clear()
+	if feed.clock>last_history:
+		review.remember(feed)
+		last_history=feed.clock
+		if feed.clock-last_future>.5:
+			review.refresh_history(self)
+			last_future=feed.clock
+	if not api.paused and not tracked.is_empty() and feed.clock-last_track>=.25 and api.idle():
+		last_track=feed.clock
+		for id in tracked.keys():
+			if id!=pilot:
+				continue
+			var target:Dictionary=tracked[id]
+			var dir:=tracking_direction(target)
+			if dir.is_finite() and dir.length_squared()>.5:
+				command_direction(dir,target.kind=="align",target)
+
+
+func ports() -> Dictionary:
+	if not pair_ready():
+		return {}
+	var a:Dictionary=feed.bodies[pilot].tags
+	var b:Dictionary=feed.bodies[partner].tags
+	var pos:=feed.relative(pilot,partner)
+	var vel:=feed.relative(pilot,partner,true)
+	var pair:={"distance":pos.length(),"speed":vel.length(),"compatible":false}
+	if not a.has("port") or not b.has("port") or a.port.id!=b.port.id:
+		return pair
+	var own:=pose(pilot)
+	var other:=pose(partner)
+	var first:=own*vec(a.port.position_m)
+	var second:=other*vec(b.port.position_m)
+	var shift:Vector3=pos+first-second
+	var relative:Vector3=vel+(own*vec(attitude(pilot).omega)).cross(first)-(other*vec(attitude(partner).omega)).cross(second)
+	# Target interface +Z points outwards. The same frame resolves all
+	# corrections, including the component of velocity due to rotation.
+	var axes_target:=Basis(-other.x,other.y,-other.z)
+	port_frame=axes_target
+	var delta:=axes_target.transposed()*shift
+	var rate:=axes_target.transposed()*relative
+	var projected:=own.y.slide(axes_target.z)
+	var align:Vector3=other.z
+	var roll:=0. if projected.length_squared()<1.e-10 else rad_to_deg(axes_target.y.signed_angle_to(projected.normalized(),axes_target.z))
+	var gap:=float(delta.z)
+	if game.level.has("dock"):
+		gap=float(game.dock.data.get("gap_m",gap))
+	pair.merge({"gap_m":gap,"closing_m_s":-rate.z,"offset_m":[delta.x,delta.y],"drift_m_s":[rate.x,rate.y],
+		"angle_deg":rad_to_deg((-own.z).angle_to(align)),"roll_deg":roll,"align_direction":[align.x,align.y,align.z],
+		"frame":axes_target,"rate":rate,"displacement":delta,"locked":game.level.has("dock") and bool(game.dock.data.get("locked",false))})
+	pair.compatible=true
+	return pair
+
+
+static func vec(a: Array) -> Vector3:
+	return Vector3(a[0],a[1],a[2])
+
+
+func pose(id:String) -> Basis:
+	var q:Array=attitude(id).get("q",[0.,0.,0.,1.])
+	return Basis(Quaternion(q[0],q[1],q[2],q[3]).normalized())
+
+
+func refresh_track() -> void:
+	review.rebuild(self)
+
+
+func clear_prediction() -> void:
+	review.current()
+	review.draft={}
+	review.ideal={}
+	review.nodes=[]
+	feed.tracks={}
+	feed.forecast_revision+=1
+	times=PackedFloat64Array()
+	forecast_fuel=[]
+	refresh_track()
+
+
+func bind_prediction(packet:Dictionary) -> void:
+	times=PackedFloat64Array(packet.times_s)
+	forecast_fuel=packet.fuel_samples_kg
+	var shared:Dictionary={}
+	for id in packet.reference_states:
+		shared[id]=track(packet.reference_states[id])
+	for path in packet.tracks:
+		var data:=shared.duplicate()
+		data[path.id]=track(path.states)
+		match path.kind:
+			"base": feed.tracks=data
+			"draft":
+				for id in packet.get("draft_states",{}):
+					data[id]=track(packet.draft_states[id])
+				review.draft=data
+			"ideal": review.ideal=data
+	review.nodes=[]
+	for node in packet.get("nodes",[]):
+		review.nodes.append({"node_id":node.id,"time_s":packet.effective_s+node.at_s,"duration_s":node.duration_s})
+	feed.forecast_revision+=1
+	horizon=times[-1]-feed.clock
+	refresh_track()
+
+
+func track(states:Array) -> Dictionary:
+	var data:=PackedFloat64Array()
+	for i in states.size():
+		data.append(times[i])
+		data.append_array(PackedFloat64Array(states[i]))
+	return {"a":data,"stride":7,"trajectory_id":instance,"snapshot_id":instance}
+
+
+func can_aim() -> bool:
+	return feed.ready and not pilot.is_empty() and not game.level.has("dock") and feed.bodies[pilot].tags.get("rotational",false) and game.api.commands.has("attitude.hold") and not is_finite(review.time()) and review.event_frame.is_empty() and not game._cruise
+
+
+func tracking_direction(target:Dictionary) -> Vector3:
+	match target.kind:
+		"align": return pose(target.id).z if pair_ready() and target.id==partner else Vector3.ZERO
+		"body": return feed.relative(target.id,pilot).normalized()
+		"xyz","rtn":
+			var i:=int(target.id)
+			var axes_target:=Basis.IDENTITY if target.kind=="xyz" else node_frame()
+			return axes_target[i%3]*(1. if i<3 else -1.)
+	return Vector3.ZERO
+
+
+func command_direction(dir:Vector3, align:=false, tracking:={}) -> void:
+	if not can_aim() or not dir.is_finite() or dir.is_zero_approx():
+		return
+	var frame:=axes()
+	var desired:=Geo.look(-dir.normalized(),frame.z,frame.y)
+	if align and pair_ready():
+		desired=Geo.look(-dir.normalized(),pose(partner).y,pose(partner).x)
+	hold(desired,tracking)
+
+
+func command_roll(degrees:float) -> void:
+	var previous:=basis_for(pilot,"goal")
+	hold(Basis(-previous.z,deg_to_rad(degrees))*previous,tracked.get(pilot,{}))
+
+
+func hold(desired:Basis,tracking:={}) -> void:
+	if not can_aim() or pending_point!="" or not desired.is_finite():
+		return
+	var q:=desired.orthonormalized().get_rotation_quaternion()
+	var v:=[float(q.x),float(q.y),float(q.z),float(q.w)]
+	var mag:=sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]+v[3]*v[3])
+	for i in 4:
+		v[i]/=mag
+	var inertia:float=feed.bodies[pilot].tags.fixed_pitch_inertia_kg_m2
+	pending_point=game.api.mod_command("attitude","hold",pilot,v+[inertia*.15,inertia*.8])
+	if pending_point.is_empty():
+		notice.emit("姿态控制器不可用。")
+		return
+	pending_direction=-desired.z
+	pending={"id":pilot,"q":v,"tracking":tracking}
+	point_sequence+=1
+
+
+func stop_hold() -> void:
+	if not can_aim() or not pending_point.is_empty():
+		return
+	pending_point=game.api.mod_command("attitude","stop",pilot,[])
+	pending={"id":pilot}
+	point_sequence+=1
+
+
+func reply(packet:Dictionary) -> void:
+	if pending_point=="" or pending_point!=packet.request_id:
+		return
+	pending_point=""
+	var id:String=pending.id
+	if packet.ok:
+		if pending.has("q"):
+			targets[id]=pending.q
+		else:
+			targets.erase(id)
+		tracked.erase(id)
+		if not pending.get("tracking",{}).is_empty():
+			tracked[id]=pending.tracking
+	else:
+		notice.emit("姿态命令被拒绝。")
+	if feed.frame.get("attitudes",{}).has(id):
+		var item:Dictionary=feed.frame.attitudes[id]
+		item.goal=targets.get(id,item.q)
+		item.tracking=tracked.get(id,{})
+	pending.clear()
+	game.ui.update_values()
+	game.ui.field.refresh()

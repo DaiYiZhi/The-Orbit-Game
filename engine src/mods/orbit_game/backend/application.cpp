@@ -50,7 +50,9 @@ string params(const Ship& s) {
     return "\"dry_kg\":"+n(s.dry_kg)+",\"fuel_kg\":"+n(s.fuel_kg)+",\"isp_s\":"+n(s.isp_s)+
         ",\"thrust_n\":"+n(s.thrust_n)+",\"radius_m\":"+n(s.radius_m)+",\"port_id\":"+q(s.port_id)+
         ",\"port_position_m\":"+list(s.port_position_m,n)+",\"port_radius_m\":"+n(s.port_radius_m)+
-        ",\"spin_rate_deg_s\":"+n(s.spin_rate_deg_s);
+        ",\"spin_rate_deg_s\":"+n(s.spin_rate_deg_s)+
+        ",\"rotational\":"+(s.fixed_pitch_inertia>0.?"true":"false")+
+        ",\"fixed_pitch_inertia_kg_m2\":"+n(s.fixed_pitch_inertia);
 }
 string metadata(const SceneInfo& s) {
     return "\"id\":"+q(s.id)+",\"title\":"+q(s.title)+",\"primary\":"+q(s.primary)+
@@ -66,10 +68,18 @@ string catalog(const Scenes& scenes,bool contacts) {
     choices.insert(choices.begin()+std::min<size_t>(2,choices.size()),dock_scene(contacts));
     const auto levels=list(choices,[](const SceneInfo& s) {
         return "{"+metadata(s)+",\"summary\":"+q(s.summary)+",\"available\":"+(s.available?"true":"false")+
-            ",\"reason\":"+q(s.reason)+"}";
+            ",\"reason\":"+q(s.reason)+",\"reference\":"+q(s.primary)+",\"goals\":"+list(s.goals,q)+
+            ",\"altitudes_km\":"+list(s.altitudes_km,n)+(s.regions.empty()?"":",\"regions\":"+list(s.regions,[](const auto& r){
+                return "{\"primary\":"+q(r.primary)+",\"label\":"+q(r.label)+",\"count\":"+n(r.count)+"}";
+            }))+"}";
     });
     const auto ships=list(scenes.ships(),[](const Ship& s) {
-        return "{\"id\":"+q(s.id)+",\"name\":"+q(s.name)+","+params(s)+"}";
+        const auto tanks=list(s.tanks,[](const Ship::Tank& t){
+            return "{\"id\":"+q(t.id)+",\"empty_kg\":"+n(t.empty_kg)+",\"full_kg\":"+n(t.full_kg)+
+                ",\"pitch_inertia\":"+n(t.pitch_inertia)+",\"specific_pitch\":"+n(t.specific_pitch)+
+                ",\"lever_squared\":"+n(t.lever_squared)+"}";
+        });
+        return "{\"id\":"+q(s.id)+",\"name\":"+q(s.name)+",\"tanks\":"+tanks+","+params(s)+"}";
     });
     return "{\"levels\":"+levels+",\"ships\":"+ships+"}";
 }
@@ -104,6 +114,7 @@ void customize(Deployment& d,const Json& design) {
     pilot->radius_m=s.radius_m;
     pilot->inertial_mass_kg=s.dry_kg+s.fuel_kg;
     const auto inertia=.4*pilot->inertial_mass_kg*s.radius_m*s.radius_m;
+    s.fixed_pitch_inertia=inertia;
     pilot->inertia_kg_m2=Tensor{inertia,inertia,inertia,0.,0.,0.};
 }
 
@@ -139,7 +150,9 @@ string nodes_json(const std::vector<Node>& nodes,double origin) {
     });
 }
 
-string tracks(const Craft& c,const std::vector<Sample>& samples,bool draft,bool fitted=false) {
+// JSON fields shared by the forecast and proposal replies. The legacy
+// primary-relative points remain available alongside the absolute SI states.
+string trajectory_fields(const Craft& c,const std::vector<Sample>& samples,bool draft,bool fitted=false) {
     auto path=[&](const char* kind,Row Sample::*row,Row Sample::*primary){
         const auto points=list(samples,[&](const Sample& s){
             Vec3 xyz;
@@ -147,12 +160,31 @@ string tracks(const Craft& c,const std::vector<Sample>& samples,bool draft,bool 
             return list(xyz,n);
         });
         return "{\"id\":"+q(c.body.id)+",\"origin\":"+q(c.primary)+",\"kind\":"+q(kind)+
-            ",\"points_m\":"+points+"}";
+            ",\"points_m\":"+points+",\"states\":"+list(samples,[&](const Sample& s){return list(s.*row,n);})+"}";
     };
-    string result="[";
+    string result="\"tracks\":[";
     if (draft) result+=path("base",&Sample::baseline,&Sample::baseline_primary)+",";
     if (fitted) result+=path("ideal",&Sample::ideal,&Sample::ideal_primary)+",";
-    return result+path(draft?"draft":"base",&Sample::state,&Sample::primary)+"]";
+    result+=path(draft?"draft":"base",&Sample::state,&Sample::primary);
+    result+="],\"times_s\":"+list(samples,[](const Sample& s){return n(s.time_s);})+
+            ",\"fuel_samples_kg\":"+list(samples,[](const Sample& s){return n(s.fuel_kg);});
+    auto references=[&](auto member){
+        string data="{";
+        if (!samples.empty()) {
+            const auto& first=samples.front().*member;
+            for (size_t i=0;i<first.size();++i) {
+                if (i) data+=',';
+                data+=q(first[i].first)+":"+list(samples,[&](const Sample& s){
+                    return list((s.*member).at(i).second,n);
+                });
+            }
+        }
+        return data+"}";
+    };
+    result+=",\"reference_states\":"+references(&Sample::context);
+    if (!samples.empty() && !samples.front().fleet_context.empty())
+        result+=",\"draft_states\":"+references(&Sample::fleet_context);
+    return result;
 }
 string preview_json(const Craft& c,const Proposal& p) {
     const auto encounters=list(p.encounters,[](const Encounter& e){
@@ -166,7 +198,7 @@ string preview_json(const Craft& c,const Proposal& p) {
         ",\"delta_v_m_s\":"+n(p.delta_v_m_s)+",\"miss_m\":"+n(p.miss_m)+
         ",\"relative_speed_m_s\":"+n(p.relative_speed_m_s)+",\"altitude_m\":"+n(p.altitude_m)+
         ",\"encounters\":"+encounters+",\"candidates\":"+n(p.candidates)+
-        ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+",\"tracks\":"+tracks(c,p.samples,true,p.kind=="fit")+"}";
+        ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+","+trajectory_fields(c,p.samples,true,p.kind=="fit")+"}";
 }
 
 string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
@@ -338,6 +370,14 @@ class Game final:public Application {
         const auto& ship=current.ships.at(id);
         Craft c{host.handle(id),current.primaries.at(id),ship.dry_kg,ship.isp_s,ship.thrust_n};
         require(c.body.generation==args.at("generation").numeric());
+        if (args.object.count("watch")) {
+            const auto& watched=args.at("watch");
+            require(watched.kind=='a' && watched.array.size()<=16);
+            for (const auto& item:watched.array) {
+                const auto& other=item.string();
+                if (current.ships.count(other)) c.watched.push_back(other);
+            }
+        }
         if (verb=="status") {
             const auto s=planner->status(host,c);
             return {"{\"plan_id\":"+q(s.plan_id)+",\"revision\":"+n(s.revision)+",\"active\":"+
@@ -345,7 +385,7 @@ class Game final:public Application {
                 ",\"consumed_kg\":"+n(s.consumed_kg)+",\"nodes\":"+nodes_json(s.nodes,0.)+"}",{}};
         }
         if (verb=="forecast") {
-            return {"{\"tracks\":"+tracks(c,forecast(host,c,args.at("horizon_s").numeric()),false)+"}",{}};
+            return {"{"+trajectory_fields(c,forecast(host,c,args.at("horizon_s").numeric()),false)+"}",{}};
         }
         require(verb=="preview");
         planner->invalidate();
@@ -381,7 +421,10 @@ public:
     Presentation describe(const string& id) const override {
         const auto name=current.names.count(id)?current.names.at(id):id;
         const auto it=current.ships.find(id);
-        if (it==current.ships.end()) return {name,"{\"dynamic\":false}"};
+        if (it==current.ships.end()) {
+            const auto p=current.primaries.find(id);
+            return {name,"{\"dynamic\":false,\"primary\":"+q(p==current.primaries.end()?"":p->second)+"}"};
+        }
         return {name,"{\"dynamic\":true,\"primary\":"+q(current.primaries.at(id))+
             ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.id)+","+params(it->second)+"}"};
     }

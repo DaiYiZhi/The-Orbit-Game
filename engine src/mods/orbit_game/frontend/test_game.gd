@@ -16,7 +16,7 @@ func run(api) -> void:
 	host.event_received.connect(_event)
 	deadline = Time.get_ticks_msec()+85000
 	var ok: bool = await _suite()
-	host.finish_test(ok,"Game catalog, design, flight, drafts, prediction and execution passed" if ok else reason)
+	host.finish_test(ok,"Game catalog, classic cockpit, flight, drafts, prediction and execution passed" if ok else reason)
 
 
 func _reply(packet: Dictionary) -> void:
@@ -82,10 +82,15 @@ func _fleet() -> bool:
 		return false
 	if not _check(game.fleet_button.is_visible_in_tree() and not game.fleet_button.disabled,"Fleet panel missing"):
 		return false
+	game.ui.action("track","SC-02")
 	game.fleet_button.pressed.emit()
 	if not await _settle("fleet preview"):
 		return false
 	var expected := 1000.*12000.*300./(1200.*9.80665)
+	if not _check(game.ui.model.review.draft.has("SC-02") and
+			game.ui.model.review.draft["SC-02"].a!=game.ui.feed.tracks["SC-02"].a,
+			"Watched fleet member incorrectly reused a coasting trajectory"):
+		return false
 	if not _check(absf(float(game.preview.total_fuel_kg)-expected)<1.e-5 and game.fleet_consumed==0. and
 			host.time_s==0. and game.fleet_confirm.is_visible_in_tree(),"Invalid fleet preview"):
 		return false
@@ -207,6 +212,172 @@ func _tour() -> bool:
 	return await _request(game.return_menu(),"tour exit")
 
 
+func _desktop() -> bool:
+	var ui=game.ui
+	var m=ui.model
+	var console=ui.console
+	ui.toggle_list()
+	ui.action("select","SC-02")
+	ui.action("target","SC-02")
+	if not _check(ui.roster.visible and m.selected=="SC-02" and m.partner=="SC-02" and
+			game.pilot=="SC-01" and host.selected==game.pilot,"Selection changed the pilot"):
+		return false
+	ui.toggle_list()
+	ui.action("select",m.pilot)
+	ui.set_layer("performance",true)
+	if not _check(ui.feed.frame.pilot_performance.mass_kg==_mass() and
+			ui.feed.frame.pilot_performance.inertia_kg_m2==120000. and
+			ui.feed.frame.pilot_performance.remaining_delta_v_m_s>0.,"Ship performance unavailable"):
+		return false
+	ui.action("pilot","SC-02")
+	if not _check(game.pilot=="SC-02" and ui.feed.frame.pilot_performance.inertia_kg_m2==192000.
+			and ui.feed.frame.pilot_performance.tank_mass_kg.size()==2,"Twin tank performance or takeover failed"):
+		return false
+	ui.action("pilot","SC-01")
+	ui.clear_layers()
+	ui.toggle_controls()
+	if not _check(ui._layers.visible,"Controller cards not mounted"):
+		return false
+	ui.toggle_controls()
+	game.overview()
+	ui.action("reference",m.partner)
+	ui.set_layer("axes",true)
+	ui.toggle_rotation()
+	if not _check(m.plot.valid and m.plot.rotating and m.plot.anchor=="SC-02" and
+			m.primary(m.pilot)=="earth" and m.plot.axes.determinant()>.99,"Invalid co-rotating axes"):
+		return false
+	game.editor.horizon.text="600"
+	if not await _request(game.forecast(),"simultaneous state samples"):
+		return false
+	if not _check(m.feed.tracks.has(m.partner) and m.feed.tracks.has("earth") and
+			not m.review.groups.is_empty(),"Missing watched or primary samples"):
+		return false
+	ui.pin(120.)
+	ui.toggle_pro()
+	if not _check(console.snapshot.get("source")=="preview" and console.snapshot.origin_id==m.partner and
+			console.snapshot.bodies[0].has("rtn") and console.snapshot.bodies[0].attitude.is_empty() and
+			host.time_s==0.,"Predicted RTN observation mixed live and sampled rows"):
+		return false
+	ui.toggle_pro()
+	ui.current()
+	if not await _capture("frame"):
+		return false
+	ui.toggle_rotation()
+	ui.clear_layers()
+	ui.action("reference","earth")
+	ui.toggle_pro()
+	var data:Dictionary=console.snapshot
+	if not _check(data.get("source")=="live" and data.primary_id=="earth" and
+			data.bodies[0].elements.get("period_s",0.)>5000. and data.bodies[0].energy.specific_orbital_j_kg<0.
+			and data.bodies[0].attitude.has("q_xyzw"),"Orbital elements, energy or pose missing"):
+		return false
+	console._freeze()
+	ui.action("reference","SC-02")
+	console._request_readout()
+	if not _check(console.locked.data.origin_id=="earth" and console.snapshot.origin_id=="SC-02",
+			"Fixed frame mutated when changing display origin"):
+		return false
+	console._freeze()
+	ui.action("reference","earth")
+	console._request_readout()
+	if not await _capture("pro"):
+		return false
+	ui.toggle_pro()
+	ui.toggle_terminal()
+	console._submit("observe SC-01 --origin SC-02 --primary earth")
+	if not _check(console.display.text.contains("orbit_game.observation.v1"),"Console observation failed"):
+		return false
+	ui.toggle_terminal()
+	ui.set_layer("sky",true)
+	ui.toggle_axes()
+	ui.toggle_grid()
+	ui.toggle_grid()
+	if not await _settle("celestial sphere"):
+		return false
+	var pixel:Vector2=ui.field.size*Vector2(.37,.41)
+	var direction:Vector3=ui.sky.sky_ray(pixel)
+	if not _check(m.inertial and ui.sky.visible and ui.sky.sky_point(direction).distance_to(pixel)<.01,
+			"Sky ray and projection disagree"):
+		return false
+	if not await _capture("sky"):
+		return false
+	if not _check(not m.can_aim(),"A variable-inertia ship accepted a fixed-inertia controller"):
+		return false
+	if host.commands.has("attitude.hold"):
+		if not await _request(game.load_level("tutorial"),"fixed inertia training"):
+			return false
+		ui.clear_layers()
+		ui.set_layer("sky",true)
+		if not await _settle("sky control ready"):
+			return false
+		m=ui.model
+		direction=ui.sky.sky_ray(pixel)
+		ui.sky.point(pixel,false)
+		if not await _settle("hold") or not _check(m.targets.has(m.pilot) and
+				(-m.basis_for(m.pilot,"goal").z).dot(direction)>.999,"Direction was not accepted"):
+			return false
+		if not await _request(game.step_seconds(.2),"attitude response"):
+			return false
+		if not _check(m.vec(m.attitude(m.pilot).omega).length()>.000001,"No angular response"):
+			return false
+		if not await _capture("attitude"):
+			return false
+		m.stop_hold()
+		if not await _settle("release hold") or not _check(not m.targets.has(m.pilot),"Hold not released"):
+			return false
+	ui.clear_layers()
+	print("ORBIT_CLASSIC sky, RTN, FP64 observations, fixed frame, controls and time cursor")
+	return await _request(game.load_level("ferry"),"reset after controls")
+
+
+func _ports() -> bool:
+	var ui=game.ui
+	var m=ui.model
+	var p:Dictionary=m.feed.frame.proximity
+	if not _check(ui.docking.visible and p.get("compatible",false) and p.gap_m>0.
+			and absf(p.closing_m_s-.01)<.0001 and absf(p.roll_deg)>1.,"Lunar port telemetry"):
+		return false
+	ui.switch_port()
+	if not _check(m.port_view and ui.field.camera.is_equal_approx(m.body()),"Port camera not attached"):
+		return false
+	if not await _capture("port"):
+		return false
+	ui.switch_port()
+	var before:=_mass()
+	ui.suggest()
+	ui.translation()
+	if not await _settle("translation") or not _check(game.preview.has("token") and
+			host.time_s==0. and _mass()==before,"Translation must be preview-only"):
+		return false
+	game.invalidate()
+	game.show_editor()
+	return true
+
+
+func _personal(id:String) -> bool:
+	var menu=game.menu
+	for i in menu.scenes.size():
+		if menu.scenes[i].id=="ferry":
+			menu.choose(i)
+	for i in menu.ship_picker.item_count:
+		if menu.ship_picker.get_item_metadata(i)=="personal:"+id:
+			menu.ship_picker.select(i)
+	if not _check(menu.ship_picker.selected>0,"Exported ship missing from picker"):
+		return false
+	menu.start.pressed.emit()
+	if not await _settle("shipyard import"):
+		return false
+	if not _check(host.body(game.pilot).tags.ship_type=="personal:"+id and
+			not game.ui.model.hull_for(game.pilot).is_empty(),"Shipyard model or mass profile missing"):
+		return false
+	game.close_view()
+	if not await _capture("personal"):
+		return false
+	print("ORBIT_PERSONAL "+id+" mass_kg=",_mass())
+	menu.ship_picker.select(0)
+	return await _request(game.return_menu(),"personal ship exit")
+
+
 func _suite() -> bool:
 	if not await _settle("catalog"):
 		return false
@@ -215,29 +386,15 @@ func _suite() -> bool:
 		return false
 	if not await _capture("menu"):
 		return false
-	var designer = game.menu.designer
-	designer.open()
-	designer.picker.select(1)
-	designer._choose(1)
-	designer.fields[1].text = "4000"
-	designer._changed("")
-	if not _check(designer.visible and is_instance_valid(designer.model_root),"Ship model missing from designer"):
-		return false
-	if not await _capture("designer"):
-		return false
-	designer.apply_design()
-	if not _check(not designer.visible and game.menu.custom.button_pressed,"Ship design was not staged"):
-		return false
 	var menu = game.menu
-	for i in menu.missions.item_count:
-		if menu.missions.get_item_metadata(i) == "ferry":
-			menu.missions.select(i)
-			menu._mission(i)
+	for i in menu.scenes.size():
+		if menu.scenes[i].id=="ferry":
+			menu.options[i].pressed.emit()
 			break
-	if not _check(menu.missions.get_item_metadata(menu.missions.selected)=="ferry" and
-			not menu.launch.disabled,"Ferry mission is unavailable"):
+	if not _check(menu.scenes[menu.index].id=="ferry" and not menu.start.disabled,
+			"Ferry mission is unavailable"):
 		return false
-	menu.launch.pressed.emit()
+	menu.start.pressed.emit()
 	if not await _settle("launch"):
 		return false
 	if not _check(not menu.visible and game.level.get("level")=="ferry" and
@@ -245,15 +402,15 @@ func _suite() -> bool:
 			"Ferry roster or pilot mismatch"):
 		return false
 	var original := _mass()
-	if not _check(absf(original-8000.)<1.e-7,"Custom design was not used by the backend"):
+	if not _check(absf(original-12000.)<1.e-7,"Unexpected ferry mass"):
 		return false
 	game.close_view()
 	if not await _settle("close camera"):
 		return false
-	if not _check(host.viewport_3d.anchor==game.pilot and host.viewport_3d.screen_position(game.pilot).is_finite(),
+	if not _check(game.ui.field.focus==game.pilot and game.ui.field.near.visible,
 			"Camera failed to center on current ship"):
 		return false
-	if not await _capture("flight") or not _draft():
+	if not await _capture("flight") or not await _desktop() or not _draft():
 		return false
 	game.overview()
 	if not await _request(game.preview_plan("manual"),"isolated proposal"):
@@ -262,6 +419,14 @@ func _suite() -> bool:
 			game.tracks.size()>=2 and game.preview.nodes[0].id==game.draft[0].id and
 			_mass()==original and host.time_s==0. and not impulse,"Preview altered the committed flight"):
 		return false
+	game.ui.branch.select(game.ui.branch.item_count-1)
+	game.ui.pin(game.ui.model.times[-1])
+	game.ui.console._request_readout()
+	if not _check(game.ui.model.review.branch=="draft" and
+			game.ui.console.snapshot.bodies[0].mass.fuel_kg!=null and not game.ui.model.can_aim(),
+			"Draft cursor did not isolate fuel and attitude"):
+		return false
+	game.ui.current()
 	var expected := float(game.preview.mass_after_kg)
 	if not _check(expected < original and game.editor.confirm.visible and
 			not game.editor.confirm.disabled,"Confirmation UI was not armed"):
@@ -286,11 +451,16 @@ func _suite() -> bool:
 		return false
 	if not _check(menu.visible and host.bodies.is_empty(),"Old roster survived return to menu"):
 		return false
+	var personal:=OS.get_environment("ORBIT_GAME_TEST_SHIP")
+	if personal!="" and not await _personal(personal):
+		return false
 	if not await _docking() or not await _fleet():
 		return false
 	if OS.get_environment("ORBIT_GAME_TEST_TOUR")=="1" and not await _tour():
 		return false
 	if not await _request(game.load_level("tutorial"),"lunar tutorial"):
+		return false
+	if not await _ports():
 		return false
 	game.show_editor()
 	game.editor.mode.select(2)
@@ -303,7 +473,7 @@ func _suite() -> bool:
 		return false
 	if not await _request(game.load_level("ferry"),"restart"):
 		return false
-	if not _check(not menu.visible and host.paused and host.time_s==0. and _mass()>original,"Restart retained the custom mass"):
+	if not _check(not menu.visible and host.paused and host.time_s==0. and _mass()==original,"Restart did not reset mass"):
 		return false
 	game.show_editor()
 	game.editor.mode.select(1)

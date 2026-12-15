@@ -1,0 +1,275 @@
+[gd_scene format=3]
+
+[node name="Layout" type="MarginContainer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 50
+theme_override_constants/margin_right = 50
+theme_override_constants/margin_top = 34
+theme_override_constants/margin_bottom = 34
+
+[node name="Home" type="BoxContainer" parent="."]
+vertical = true
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Header" type="BoxContainer" parent="Home"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Logo" type="Control" parent="Home/Header"]
+custom_minimum_size = Vector2(56, 44)
+layout_mode = 2
+mouse_filter = 2
+metadata/art = "logo"
+
+[node name="Brand" type="Label" parent="Home/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 31
+text = "The Orbit Game"
+
+[node name="Subtitle" type="Label" parent="Home/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+text = "轨道模拟器"
+clip_text = true
+metadata/ink = "muted"
+
+[node name="Live" type="Button" parent="Home/Header"]
+layout_mode = 2
+text = "帮助"
+metadata/action = "help"
+
+[node name="Customize" type="Button" parent="Home/Header"]
+layout_mode = 2
+text = "菜单布局"
+tooltip_text = "编辑主菜单   F6"
+metadata/action = "customize"
+metadata/variant = "flat"
+
+[node name="Settings" type="Button" parent="Home/Header"]
+layout_mode = 2
+text = "设置"
+metadata/action = "settings"
+metadata/variant = "flat"
+
+[node name="Quit" type="Button" parent="Home/Header"]
+layout_mode = 2
+text = "退出"
+metadata/action = "quit"
+metadata/variant = "flat"
+
+[node name="TopRule" type="ColorRect" parent="Home"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+color = Color(0.741, 0.808, 0.871, 0.22)
+mouse_filter = 2
+metadata/ink = "edge"
+
+[node name="Body" type="BoxContainer" parent="Home"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 54
+
+[node name="Browser" type="BoxContainer" parent="Home/Body"]
+vertical = true
+custom_minimum_size = Vector2(358, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Kicker" type="Label" parent="Home/Body/Browser"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "SCENARIOS"
+metadata/ink = "muted"
+
+[node name="Heading" type="Label" parent="Home/Body/Browser"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 32
+text = "选择场景"
+
+[node name="SceneScroll" type="ScrollContainer" parent="Home/Body/Browser"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="SceneList" type="BoxContainer" parent="Home/Body/Browser/SceneScroll"]
+vertical = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="SceneItem" type="Button" parent="Home/Body/Browser/SceneScroll/SceneList"]
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "{number}     {title}"
+tooltip_text = "{title}"
+alignment = 0
+clip_text = true
+metadata/action = "choose"
+
+[node name="Hint" type="Label" parent="Home/Body/Browser"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "↑ ↓   选择场景        Enter   开始模拟"
+metadata/ink = "muted"
+
+[node name="Warning" type="Label" parent="Home/Body/Browser"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "{errors}"
+clip_text = true
+text_overrun_behavior = 3
+metadata/ink = "accent"
+metadata/when = "errors"
+
+[node name="Card" type="PanelContainer" parent="Home/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="DetailScroll" type="ScrollContainer" parent="Home/Body/Card"]
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Detail" type="BoxContainer" parent="Home/Body/Card/DetailScroll"]
+vertical = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="Headline" type="BoxContainer" parent="Home/Body/Card/DetailScroll/Detail"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Deployment" type="BoxContainer" parent="Home/Body/Card/DetailScroll/Detail/Headline"]
+vertical = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Count" type="Label" parent="Home/Body/Card/DetailScroll/Detail/Headline/Deployment"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "初始部署     /     {count} 艘"
+autowrap_mode = 3
+
+[node name="Epoch" type="Label" parent="Home/Body/Card/DetailScroll/Detail/Headline/Deployment"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "{epoch}    /    {reference}"
+autowrap_mode = 3
+metadata/ink = "muted"
+
+[node name="Summary" type="Label" parent="Home/Body/Card/DetailScroll/Detail/Headline/Deployment"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "{summary}"
+autowrap_mode = 3
+
+[node name="Globe" type="Control" parent="Home/Body/Card/DetailScroll/Detail/Headline"]
+custom_minimum_size = Vector2(190, 123)
+layout_mode = 2
+mouse_filter = 2
+metadata/art = "globe"
+metadata/ink = "muted"
+
+[node name="Regions" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "{regions}"
+metadata/when = "regions"
+metadata/ink = "primary"
+
+[node name="HistogramTitle" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "轨道高度分布     /     每格一艘"
+metadata/when = "histogram"
+metadata/ink = "muted"
+
+[node name="Histogram" type="Control" parent="Home/Body/Card/DetailScroll/Detail"]
+custom_minimum_size = Vector2(0, 140)
+layout_mode = 2
+mouse_filter = 2
+metadata/art = "histogram"
+metadata/when = "histogram"
+
+[node name="Route" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "{stop_s} 秒  /  {route}"
+autowrap_mode = 3
+metadata/when = "benchmark"
+metadata/ink = "accent"
+
+[node name="TrialHint" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "预览并确认后可核对 {metric}，支持逐步推进。"
+autowrap_mode = 3
+metadata/when = "benchmark"
+metadata/ink = "muted"
+
+[node name="DetailRule" type="ColorRect" parent="Home/Body/Card/DetailScroll/Detail"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+color = Color(0.741, 0.808, 0.871, 0.22)
+mouse_filter = 2
+metadata/ink = "edge"
+
+[node name="GoalHeading" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 21
+text = "场景目标"
+
+[node name="Goals" type="Label" parent="Home/Body/Card/DetailScroll/Detail"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "{goals}"
+autowrap_mode = 3
+metadata/ink = "muted"
+
+[node name="BottomRule" type="ColorRect" parent="Home"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+color = Color(0.741, 0.808, 0.871, 0.22)
+mouse_filter = 2
+metadata/ink = "edge"
+
+[node name="Footer" type="BoxContainer" parent="Home"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Result" type="Label" parent="Home/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+metadata/ink = "accent"
+
+[node name="Trial" type="Button" parent="Home/Footer"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "    预览交会基准    "
+metadata/fleet_text = "    预览全队点火    "
+metadata/variant = "accent"
+metadata/when = "benchmark"
+metadata/action = "trial"
+
+[node name="Start" type="Button" parent="Home/Footer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "       开始模拟       ↵    "
+metadata/benchmark_text = "    自由驾驶    ↵    "
+metadata/action = "start"
+metadata/variant = "primary"

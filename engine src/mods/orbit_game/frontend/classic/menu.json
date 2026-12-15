@@ -1,0 +1,40 @@
+{
+  "schema": "the_orbit_game.flight-menu.v1",
+  "palette": {
+    "text": "#f4f6f8", "muted": "#b6c3cf", "primary": "#8ad6ff", "accent": "#ff995b",
+    "edge": "#bdcede38", "panel": "#0c1219", "border": "#3b4957",
+    "button": "#ffffff0e", "button_edge": "#ffffff1f", "hover": "#ffffff22",
+    "sky": "#06090e", "planet": "#0d131b", "rim": "#c9e5ff70",
+    "stars": "#c7dbf2", "orbit": "#bdd6f0", "dot": "#d6ebffbd"
+  },
+  "style": {
+    "fonts": ["Noto Sans CJK SC", "Microsoft YaHei", "DejaVu Sans"],
+    "font_scale": 1.0, "button_size": 15, "button_padding": 5, "button_radius": 7,
+    "selection_padding": 14, "selection_width": 3, "selection_alpha": 0.055,
+    "panel_padding": 26, "panel_radius": 14, "blur": 3.2, "glass": true
+  },
+  "background": {
+    "image": "", "image_alpha": 1.0,
+    "planet": true, "center": [1.06, 1.75], "radius": 1.43,
+    "stars": true, "seed": 421, "area_per_star": 7100, "star_fade": [0.22, 0.42],
+    "star_radius": [0.45, 1.15], "star_alpha": [0.18, 0.48],
+    "orbits": 3, "line_width": 1.0, "orbit_alpha": 0.24, "orbit_fade": 0.045,
+    "orbit_center": [0.90, 1.08], "orbit_size": [0.63, 0.30],
+    "orbit_step": [0.07, 0.15], "tilt_deg": -16.62, "markers": true,
+    "marker_phase": 0.276, "marker_spacing": 0.146, "marker_speed": 0.0
+  },
+  "art": {
+    "logo_radius": 13, "globe_radius": 39, "globe_divisions": 6,
+    "ticks": 48, "globe_tilt_deg": -18.33, "ring_tilt_deg": -21.77, "ring_size": [2.0, 0.45],
+    "marker_phase": 0.425, "marker_speed": 0.0, "line_width": 1.25,
+    "bins": 6, "altitude_step": 100, "chart_font_size": 13, "bar_width": 2
+  },
+  "text": {
+    "no_scenes": "未找到可用场景，请从 Operator 启动。",
+    "no_goals": "自由模拟，无强制目标", "goal": "·  {goal}", "region": "{label}    /    {count} 艘",
+    "route_separator": " → ", "burn": "全队耗油", "rendezvous": "锁定结果", "range": "{low}–{high} km"
+  },
+  "keys": {"Up": "previous", "Down": "next", "Enter": "start", "KP_ENTER": "start"},
+  "scenes": {"first": "", "order": [], "hidden": [], "titles": {}, "summaries": {}},
+  "nodes": {}
+}

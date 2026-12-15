@@ -1,0 +1,28 @@
+{
+  "schema": "the_orbit_game.flight-menu.v1",
+  "palette": {
+    "accent": "#95f2d4",
+    "primary": "#a7dbff",
+    "sky": "#060e14"
+  },
+  "background": {
+    "orbits": 5,
+    "marker_speed": 0.012,
+    "center": [0.05, 1.7],
+    "orbit_center": [0.1, 1.15],
+    "tilt_deg": 15
+  },
+  "nodes": {
+    "Body": {"children": ["Card", "Browser"], "gap": 32},
+    "Heading": {"text": "飞行任务"},
+    "Subtitle": {"text": "   /   航行控制"},
+    "Guide": {
+      "parent": "Header",
+      "type": "button",
+      "text": "操作说明",
+      "action": "help",
+      "variant": "flat"
+    },
+    "Count": {"text": "{title}   ·   {count} 艘"}
+  }
+}

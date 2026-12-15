@@ -130,6 +130,12 @@ SceneInfo describe(const Path& directory,const Json& doc) {
     scene.count=integer(doc.at("count"),10000);
     require(scene.count>0,"Empty flight level");
     scene.summary=doc.at("summary").string();
+    if (has(doc,"goals")) for (const auto& goal:doc.at("goals").array)
+        scene.goals.push_back(goal.string());
+    if (has(doc,"regions")) for (const auto& region:doc.at("regions").array) {
+        const auto name=region.at("primary").string();
+        scene.regions.push_back({name,text(region,"label",name),integer(region.at("count"))});
+    }
     if (scene.id=="tutorial") scene.summary="月轨双船，练习手动机动、近距交会与相对速度匹配。";
     if (scene.id=="expedition") {
         scene.title="深空远航 · 行星转移";
@@ -293,20 +299,53 @@ void compile_profile(const Json& doc,Template& t) {
         }
         const auto [x,y,z]=arm;
         const Tensor shift{y*y+z*z,x*x+z*z,x*x+y*y,-x*y,-x*z,-y*z};
+        ship.tanks.push_back({it->string(),base,base+load,inertia[0],specific[0],shift[0]});
         for (int j=0;j<6;++j) inertia[j]+=base*ratio*shift[j]+(j<3?load*specific[j]:0.);
         ship.fuel_kg+=load;
     }
 }
 
+// Only a verified local directory name can select a shipyard export. The
+// game uses the same v2 mass profile reader for personal and built-in ships.
+bool personal_id(const std::string& id) {
+    return id.size()>0 && id.size()<=64 && id.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
+}
+Path personal_dir(const Path& assets) {
+#ifdef _WIN32
+    const auto value=::_wgetenv(L"ORBIT_SHIP_DIR");
+#else
+    const auto value=std::getenv("ORBIT_SHIP_DIR");
+#endif
+    if (value && *value) {
+        Path dir(value);
+        if (dir.is_absolute()) return dir;
+    }
+    return assets.parent_path().parent_path().parent_path()/"ships";
+}
+
 Template ship_template(const Path& assets,const std::string& id) {
-    require(contains(templates,id),"Unknown ship template");
-    require(!std::filesystem::is_symlink(assets/"ships") && !std::filesystem::is_symlink(assets/"ships"/id),
+    const bool external=id.rfind("personal:",0)==0;
+    const auto key=external?id.substr(9):id;
+    require(external?personal_id(key):contains(templates,id),"Unknown ship template");
+    const auto dir=external?personal_dir(assets):assets/"ships";
+    require(!std::filesystem::is_symlink(dir) && !std::filesystem::is_symlink(dir/key),
             "Ship resources cannot use symlinks");
-    auto doc=read_object(assets/"ships"/id/"ship.json");
+    auto doc=read_object(dir/key/"ship.json");
+    if (external) {
+        const auto mesh=dir/key/"model.glb";
+        require(doc.at("visual").at("model_path").string()=="model.glb" &&
+                present(mesh) && std::filesystem::file_size(mesh)<=16*1024*1024,
+                "Expected the bundled shipyard mesh");
+        std::ifstream file(mesh,std::ios::binary);
+        char magic[4]{};
+        require(file.read(magic,4) && std::string(magic,4)=="glTF","Invalid GLB header");
+    }
     Template t;
     auto& ship=t.info;
     ship.id=id;
     ship.name=text(doc,"name","标准航天器");
+    require(!ship.name.empty() && ship.name.size()<=256,"Invalid ship name");
     if (id=="flight") {
         ship.dry_kg=doc.at("dry_mass_kg").numeric();
         ship.fuel_kg=doc.at("fuel_mass_kg").numeric();
@@ -323,10 +362,11 @@ Template ship_template(const Path& assets,const std::string& id) {
         // This template specifies a sphere and no inertia tensor. The scalar
         // mass law leaves the corresponding initial spherical inertia fixed.
         const double inertia=.4*(ship.dry_kg+ship.fuel_kg)*ship.radius_m*ship.radius_m;
+        ship.fixed_pitch_inertia=inertia;
         t.body.inertia_kg_m2=Tensor{inertia,inertia,inertia,0.,0.,0.};
     } else {
         require(doc.at("schema").string()=="the_orbit_game.ship-type.v2" &&
-                doc.at("id").string()==id,"Ship template identity mismatch");
+                doc.at("id").string()==key,"Ship template identity mismatch");
         compile_profile(doc,t);
     }
     require(ship.dry_kg>0 && ship.fuel_kg>=0 && ship.isp_s>0 && ship.thrust_n>0 &&
@@ -527,7 +567,25 @@ std::vector<SceneInfo> Scenes::list() const {
         if (!contains(levels,id)) continue;
         require(seen.insert(id).second,"Duplicate scenario in catalog");
         try {
-            result.push_back(describe(directory,level_doc(directory,id)));
+            auto doc=level_doc(directory,id);
+            auto info=describe(directory,doc);
+            // Match the seeded altitude draws used by orbits() without
+            // opening any large ephemeris just to display the menu.
+            if (id!="tutorial" && info.regions.empty()) {
+                Random random(static_cast<std::uint32_t>(integer(doc.at("seed"),2147483647)));
+                const auto range=vector_of<2>(doc.at("altitude_range_km"));
+                for (int i=0;i<info.count;++i) {
+                    if (i<2 && has(doc,"pair")) {
+                        info.altitudes_km.push_back(doc.at("pair").at("altitude_km").numeric());
+                    } else {
+                        info.altitudes_km.push_back(random.draw(range));
+                        random.unit();
+                        random.unit();
+                        random.unit();
+                    }
+                }
+            }
+            result.push_back(std::move(info));
         } catch (const std::exception& error) {
             SceneInfo missing;
             missing.id=missing.title=id;
@@ -541,11 +599,24 @@ std::vector<SceneInfo> Scenes::list() const {
 std::vector<Ship> Scenes::ships() const {
     std::vector<Ship> result;
     for (const auto& id:templates) result.push_back(ship_template(assets_,id).info);
+    std::error_code ec;
+    const auto dir=personal_dir(assets_);
+    if (std::filesystem::is_symlink(dir,ec)) return result;
+    std::set<std::string> keys;
+    for (std::filesystem::directory_iterator it(dir,ec),end; !ec && it!=end && keys.size()<128; it.increment(ec)) {
+        const auto name=it->path().filename().u8string();
+        if (personal_id(name) && it->is_directory(ec)) keys.insert("personal:"+name);
+    }
+    for (const auto& id:keys) {
+        try { result.push_back(ship_template(assets_,id).info); }
+        catch (const std::exception&) { /* A malformed optional ship must not block other scenes. */ }
+    }
     return result;
 }
 
 Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship) const {
-    require(pilot_ship.empty() || contains(templates,pilot_ship),"Unknown pilot ship");
+    const bool external=pilot_ship.rfind("personal:",0)==0;
+    require(pilot_ship.empty() || contains(templates,pilot_ship) || (external && level=="ferry"),"Unknown pilot ship");
     const auto directory=assets_/"levels";
     const auto doc=level_doc(directory,level);
     Deployment d;
@@ -553,6 +624,7 @@ Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship
     require(d.scene.available,d.scene.reason);
     std::map<std::string,Template> ships;
     for (const auto& id:templates) ships.emplace(id,ship_template(assets_,id));
+    if (external) ships.emplace(pilot_ship,ship_template(assets_,pilot_ship));
     if (level=="tutorial") {
         practice(d,doc,ships.at(pilot_ship.empty()?"flight":pilot_ship),ships.at("flight"));
         return d;

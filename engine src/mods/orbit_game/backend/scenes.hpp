@@ -14,6 +14,10 @@ struct SceneInfo {
     double coverage_s{};
     bool available{};
     std::string reason;
+    std::vector<double> altitudes_km{};
+    std::vector<std::string> goals{};
+    struct Region { std::string primary,label; int count; };
+    std::vector<Region> regions{};
 };
 
 struct Ship {
@@ -23,6 +27,12 @@ struct Ship {
     std::string port_id;
     orbit::Vec3 port_position_m{};
     double port_radius_m{};
+    double fixed_pitch_inertia{};
+    struct Tank {
+        std::string id;
+        double empty_kg, full_kg, pitch_inertia, specific_pitch, lever_squared;
+    };
+    std::vector<Tank> tanks{};
 };
 
 struct Deployment {

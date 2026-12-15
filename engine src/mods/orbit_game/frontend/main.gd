@@ -1,16 +1,14 @@
 extends Node
-## The game layer owns the catalog, menus, ship selection and proposed plans.
-## Only a correlated backend reply can supply a confirmable plan.
+## Session and plan commands share the Viewer's connection with all other Mods.
 const Ui = preload("res://styles/widgets.gd")
-const Hangar = preload("res://mods/orbit_game/frontend/hangar.gd")
 const Editor = preload("res://mods/orbit_game/frontend/editor.gd")
-const Overlay = preload("res://mods/orbit_game/frontend/hud.gd")
-const Surfaces = preload("res://mods/orbit_game/frontend/surfaces.gd")
-const PREVIEW := "orbit_game.comparison"
-const GUIDE := "orbit_game.guide"
-
 var api
-var menu = Hangar.new()
+var ui = preload("res://mods/orbit_game/frontend/classic/flight.gd").new()
+var menu = ui.menu
+var last_ship := ""
+var _viewport_mode: ProcessMode
+var _viewport_visible: bool
+var _title: String
 var editor = Editor.new()
 var dock = preload("res://mods/orbit_game/frontend/docking.gd").new()
 var arrival_time := 0.
@@ -19,7 +17,6 @@ var _arrival: Button
 var _next_station: Button
 var _route: Array=[]
 var _cruise_until:=0.
-var hud = Overlay.new()
 var levels: Array = []
 var ships: Array = []
 var level := {}
@@ -38,25 +35,9 @@ var _awaiting_roster := false
 var _edit_version := 0
 var _sent_version := 0
 var _basis := {}
-var _guide_epoch := -INF
 var _practice_complete := false
-var _guides := true
 var _counter := 0
 var _preview_expiry := 0
-var _column: VBoxContainer
-var _notice: Label
-var _readout: Label
-var _picker: OptionButton
-var _origin: OptionButton
-var _edit: Button
-var _predict: Button
-var _timer: Button
-var _forward: Button
-var _seconds: LineEdit
-var _home: Button
-var _events: Label
-var _reveal: VBoxContainer
-var _exit: ConfirmationDialog
 var _journal: AcceptDialog
 var _history: RichTextLabel
 var _history_pilot := ""
@@ -77,117 +58,26 @@ var _fleet_estimate := 0.
 
 
 func mount(host) -> void:
-	api = host
-	Surfaces.bind(api.viewport_3d)
-	var plane := CanvasLayer.new()
-	plane.layer = 9
-	add_child(plane)
-	plane.add_child(menu)
-	menu.setup(self)
-	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	api.viewport_3d.add_child(hud)
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.setup(self)
-	hud.hide()
-	_build()
-	api.snapshot.connect(_sync)
-	api.selection_changed.connect(_select)
-	api.timing_changed.connect(_timing)
-	api.event_received.connect(_event)
-	api.reply.connect(_reply)
-	api.step_failed.connect(_failed)
-	for kind in ["flight","ferry","ferry-twin"]:
-		var path := "res://mods/orbit_game/frontend/ships/%s/model.glb"%kind
-		if FileAccess.file_exists(path):
-			api.viewport_3d.bind_model(kind,path)
-			if kind == "flight":
-				api.viewport_3d.bind_model("custom",path)
+	api=host
+	_viewport_mode=api.viewport_3d.process_mode
+	_viewport_visible=api.viewport_3d.visible
+	_title=get_window().title
+	api.viewport_3d.hide()
+	api.viewport_3d.process_mode=Node.PROCESS_MODE_DISABLED
 	api.set_panels_visible(false)
-	catalog()
-
-
-func unmount() -> void:
-	Surfaces.unbind(api.viewport_3d)
-	for kind in ["flight","ferry","ferry-twin","custom"]:
-		api.viewport_3d.bind_model(kind,"")
-	api.viewport_3d.set_paths(PREVIEW,[])
-	api.viewport_3d.set_paths(GUIDE,[])
-	hud.queue_free()
-	var card := _column.get_parent()
-	api.panels.remove_child(card)
-	card.queue_free()
-	api.set_panels_visible(true)
-
-
-func _option(parent: Control, changed: Callable) -> OptionButton:
-	var opt := OptionButton.new()
-	opt.fit_to_longest_item = false
-	opt.clip_text = true
-	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	opt.item_selected.connect(changed)
-	parent.add_child(opt)
-	return opt
-
-
-func _build() -> void:
-	_column = Ui.card(api.panels,"飞行控制",Ui.CYAN,"orbit_game")
-	api.panels.move_child(_column.get_parent(),0)
-	var top := Ui.row(_column)
-	_timer = Ui.button(top,"运行",_toggle,true)
-	_seconds = Ui.edit(top,"10","步进时长，单位秒")
-	_forward = Ui.button(top,"步进 s",_step)
-	var line := Ui.row(_column)
-	_picker = _option(line,_choose)
-	Ui.button(line,"近看",close_view).size_flags_horizontal = Control.SIZE_SHRINK_END
-	var origin := Ui.row(_column)
-	Ui.label(origin,"参考",Ui.MUTED,13)
-	_origin = _option(origin,_choose_origin)
-	Ui.button(origin,"轨道视角",overview).size_flags_horizontal = Control.SIZE_SHRINK_END
-	_readout = Ui.label(_column,"",Ui.INK,13)
-	_readout.clip_text = true
-	_column.add_child(dock)
-	dock.setup(self)
-	_arrival = Ui.button(_column,"推进至到达时刻",_toggle_cruise,true)
-	_arrival.hide()
-	_next_station=Ui.button(_column,"推进至下一站",_go_next)
-	_next_station.hide()
-	_build_fleet()
-	var actions := Ui.row(_column)
-	_edit = Ui.button(actions,"机动计划",show_editor,true)
-	_predict = Ui.button(actions,"预测轨迹",forecast)
-	_notice = Ui.note(_column)
-	_column.add_child(editor)
+	var plane:=CanvasLayer.new()
+	plane.layer=9
+	add_child(plane)
+	ui.game=self
+	plane.add_child(ui)
+	ui.plan.add_child(editor)
 	editor.setup(self)
 	editor.hide()
-	var lower := Ui.row(_column)
-	Ui.button(lower,"图层",_toggle_settings)
-	Ui.button(lower,"全景",func(): api.viewport_3d.fit_all())
-	_home = Ui.button(lower,"主菜单",_ask_leave)
-	_reveal = VBoxContainer.new()
-	_column.add_child(_reveal)
-	_reveal.hide()
-	var guide := CheckButton.new()
-	guide.text = "显示瞬时轨道参考线"
-	guide.button_pressed = true
-	guide.toggled.connect(_set_guide)
-	_reveal.add_child(guide)
-	Ui.label(_reveal,"面板开关只控制显示。",Ui.MUTED,12)
-	for id in api.frontend_choices():
-		if id == "orbit_game":
-			continue
-		var choice := CheckBox.new()
-		choice.text = id
-		choice.toggled.connect(_toggle_panel.bind(choice))
-		_reveal.add_child(choice)
-	_events = Ui.label(_reveal,"等待飞行事件",Ui.MUTED,12)
-	_events.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_exit = ConfirmationDialog.new()
-	_exit.title = "结束本次飞行"
-	_exit.ok_button_text = "返回主菜单"
-	_exit.cancel_button_text = "继续飞行"
-	_exit.dialog_text = "返回后将关闭当前世界。需要保留的机动草稿请先保存。"
-	_exit.confirmed.connect(return_menu)
-	add_child(_exit)
+	_arrival=ui.button(ui.nav.get_child(0),"推进至到达时刻",_toggle_cruise,true)
+	_arrival.hide()
+	_next_station=ui.button(ui.nav.get_child(0),"推进至下一站",_go_next)
+	_next_station.hide()
+	_build_fleet()
 	_journal = AcceptDialog.new()
 	_journal.title = "已确认的机动记录"
 	_journal.ok_button_text = "返回飞行"
@@ -197,6 +87,22 @@ func _build() -> void:
 	_journal.add_child(_history)
 	add_child(_journal)
 	_history_request = Ui.button(editor,"查看执行记录与耗油",read_history)
+	api.snapshot.connect(_sync)
+	api.timing_changed.connect(_timing)
+	api.event_received.connect(_event)
+	api.reply.connect(_reply)
+	api.step_failed.connect(_failed)
+	catalog()
+
+
+func unmount() -> void:
+	get_window().size_changed.disconnect(ui.resize_canvas)
+	ui.restore_panels()
+	get_window().title=_title
+	get_window().content_scale_size=ui._prior_size
+	api.viewport_3d.process_mode=_viewport_mode
+	api.viewport_3d.visible=_viewport_visible
+	api.set_panels_visible(true)
 
 
 func read_history() -> String:
@@ -226,10 +132,10 @@ func _show_history(data: Dictionary) -> void:
 func _build_fleet() -> void:
 	_fleet = VBoxContainer.new()
 	_fleet.add_theme_constant_override("separation",7)
-	_column.add_child(_fleet)
+	ui.tools.add_child(_fleet)
 	_fleet.hide()
-	_fleet.add_child(HSeparator.new())
-	Ui.label(_fleet,"千船计划   /   编队变轨",Ui.AMBER,16)
+	ui.section_title(_fleet,"编队变轨","fleet")
+
 	Ui.label(_fleet,"T + 2 至 302 秒   ·   顺轨 12 kN / 艘",Ui.MUTED,13)
 	_fleet_actual = Ui.label(_fleet,"",Ui.INK,14)
 	_fleet_progress = ProgressBar.new()
@@ -292,40 +198,12 @@ func _fleet_buttons(busy: bool) -> void:
 		_fleet_result.text = "请在初始暂停帧关闭其他控制器后预览。" if start else "请重新进入任务，在起始帧预览全队计划。"
 
 
-func _toggle_settings() -> void:
-	_reveal.visible = not _reveal.visible
-	for child in _reveal.get_children():
-		if child is CheckBox:
-			child.visible=not dock.visible
-			child.set_pressed_no_signal(api.frontend_ids().has(child.text))
-
-
-func _set_guide(enabled: bool) -> void:
-	_guides = enabled
-	_guide_epoch = -INF
-	_sync()
-
-
-func _toggle_panel(enabled: bool, choice: CheckBox) -> void:
-	var ok: bool = api.enable_frontend(choice.text) if enabled else api.disable_frontend(choice.text)
-	if not ok:
-		choice.set_pressed_no_signal(not enabled)
-		problem("无法切换面板，请检查模块是否可用。")
-
-
-func _ask_leave() -> void:
-	if not api.paused:
-		problem("请先暂停，再返回主菜单。")
-		return
-	_exit.popup_centered()
-
-
 func _event(event: Dictionary) -> void:
 	var kind := str(event.get("kind",""))
 	if menu.visible or kind in ["body.created","body.removed"]:
 		return
 	var ids: Array = event.get("bodies",[])
-	if _fleet.visible and event.get("channel",{}).get("source","") == "orbit_game":
+	if not _fleet_slots.is_empty() and event.get("channel",{}).get("source","") == "orbit_game":
 		for id in ids:
 			if kind == "force.begin":
 				fleet_active[id] = true
@@ -337,9 +215,9 @@ func _event(event: Dictionary) -> void:
 		"input.revoked":"载荷已撤销","torque.begin":"力矩开始","torque.end":"力矩结束"}
 	var item := "%.2f s   %s  ·  %s"%[float(event.time_s),str(titles.get(kind,kind))," / ".join(ids)]
 	recent.push_front(item)
-	if recent.size() > 5:
+	if recent.size() > 64:
 		recent.pop_back()
-	_events.text = "\n".join(recent)
+
 	if kind == "contact.begin":
 		inform(item)
 
@@ -347,16 +225,13 @@ func _event(event: Dictionary) -> void:
 func inform(text: String) -> void:
 	message = text
 	last_error = ""
-	_notice.text = text
-	_notice.visible = not text.is_empty()
-	_notice.add_theme_color_override("font_color",Ui.CYAN)
-	hud.queue_redraw()
+	ui.notify(text)
 
 
 func problem(text: String) -> String:
 	inform(text)
 	last_error = text
-	_notice.add_theme_color_override("font_color",Ui.ERROR)
+
 	if menu.visible:
 		menu.error(text,levels.is_empty())
 	return ""
@@ -388,13 +263,14 @@ func catalog() -> String:
 	return _send("catalog")
 
 
-func load_level(id: String, ship: String = "", custom: Dictionary = {}) -> String:
+func load_level(id: String, ship: String = "") -> String:
 	var args := {"level":id}
 	if not ship.is_empty():
 		args.pilot_ship = ship
-	if not custom.is_empty():
-		args.custom_ship = custom.duplicate(true)
-	return _send("load",args)
+	var key:=_send("load",args)
+	if not key.is_empty():
+		last_ship=ship
+	return key
 
 
 func return_menu() -> String:
@@ -402,6 +278,7 @@ func return_menu() -> String:
 
 
 func _reply(packet: Dictionary) -> void:
+	ui.model.reply(packet)
 	if _pending.is_empty() or _pending != str(packet.get("request_id","")):
 		return
 	_pending = ""
@@ -441,13 +318,9 @@ func _reply(packet: Dictionary) -> void:
 			pilot = ""
 			reference = ""
 			recent.clear()
-			_events.text = "等待飞行事件"
+			ui.close_session()
+			_fleet_slots.clear()
 			invalidate()
-			api.viewport_3d.set_paths(GUIDE,[])
-			menu.set_loading(false)
-			menu.show()
-			hud.hide()
-			api.set_panels_visible(false)
 		"preview","forecast":
 			if _sent_version != _edit_version or not api.paused:
 				problem("状态或草稿已变化，请重新计算。")
@@ -459,7 +332,9 @@ func _reply(packet: Dictionary) -> void:
 					inform("已复核草稿。确认后才会安排执行。")
 				else:
 					inform("已收到后端轨迹。")
-				_paths(result.get("tracks",[]))
+				tracks=result.get("tracks",[])
+				ui.model.bind_prediction(result)
+				ui.setup_prediction()
 				if _verb=="preview" and preview_mode=="journey":
 					_frame_route()
 		"commit":
@@ -484,60 +359,16 @@ func _reply(packet: Dictionary) -> void:
 
 
 func _arrive() -> void:
-	_awaiting_roster = false
+	_awaiting_roster=false
 	menu.set_loading(false)
-	menu.hide()
-	hud.show()
-	api.set_panels_visible(true)
-	_picker.clear()
-	_origin.clear()
-	_practice_complete = false
-	_reset_fleet()
-	dock.visible=level.has("dock")
-	_timer.visible=not dock.visible
-	_readout.visible=not dock.visible
-	_edit.visible=not dock.visible
-	_predict.visible=not dock.visible
-	_reveal.hide()
-	for child in api.panels.get_children():
-		if child != _column.get_parent():
-			child.visible=not dock.visible
-	for body in api.bodies:
-		var id := str(body.body_id)
-		var title := str(body.id) + ("  ·  "+id if id != body.id else "")
-		_picker.add_item(title)
-		_picker.set_item_metadata(_picker.item_count-1,id)
-		_origin.add_item(title)
-		_origin.set_item_metadata(_origin.item_count-1,id)
-	pilot = str(level.get("pilot",""))
-	if pilot.is_empty() or api.body(pilot).is_empty():
-		for body in api.bodies:
-			if body.tags.get("dynamic",false):
-				pilot = body.body_id
-				break
-	reference = str(level.get("primary",""))
-	if reference.is_empty() or api.body(reference).is_empty():
-		reference = str(api.bodies[0].body_id)
-	_editor_reset()
-	var selected := pilot if not pilot.is_empty() else reference
-	api.select(selected)
-	_select(selected)
-	overview()
+	recent.clear()
+	_practice_complete=false
+	ui.arrive()
+	_refresh()
 	if dock.visible:
-		dock.receive(level.dock,true)
-		close_view()
 		inform("步进观察双船接近，或直接推进到第 12 秒。")
-	elif level.get("level") == "tutorial":
-		var target := str(level.get("target",""))
-		if not api.body(target).is_empty():
-			_choose_origin(int(api.body(target).idx))
-			_origin.select(int(api.body(target).idx))
-			close_view()
-		inform("练习  ·  选择近距交会，保持正净距并将相对速率降至 1 mm/s 以内。")
-	elif editor.mode.selected==4:
-		inform("远航任务   /   打开机动计划，选择目标天体与到达方式。")
-	else:
-		inform("选择飞船后可预览机动或直接运行。" if not pilot.is_empty() else "此场景仅供观测。")
+	elif level.level=="tutorial":
+		inform("交会练习  ·  保持正净距，并将相对速率降至 1 mm/s 以内。")
 
 
 func _editor_reset() -> void:
@@ -545,34 +376,6 @@ func _editor_reset() -> void:
 	_new_draft()
 	editor.populate()
 	editor.hide()
-	_edit.text = "机动计划"
-
-
-func _choose(i: int) -> void:
-	api.select(_picker.get_item_metadata(i))
-
-
-func _choose_origin(i: int) -> void:
-	reference = str(_origin.get_item_metadata(i))
-	_guide_epoch = -INF
-	_sync()
-
-
-func _select(id: String) -> void:
-	if menu.visible or id.is_empty():
-		return
-	var selected: Dictionary = api.body(id)
-	if selected.is_empty():
-		return
-	_picker.select(int(selected.idx))
-	if selected.tags.get("dynamic",false) and pilot != id and not dock.visible:
-		pilot = id
-		reference = str(selected.tags.get("primary",reference))
-		_editor_reset()
-		inform("已接管 "+str(selected.id))
-	_origin.select(int(api.body(reference).get("idx",-1)))
-	_guide_epoch = -INF
-	_sync()
 
 
 func _toggle() -> void:
@@ -583,13 +386,6 @@ func _timing() -> void:
 	if not api.paused:
 		invalidate()
 	_refresh()
-
-
-func _step() -> void:
-	if not _seconds.text.is_valid_float():
-		problem("请输入步进时长。")
-		return
-	step_seconds(_seconds.text.to_float())
 
 
 func _toggle_cruise() -> void:
@@ -613,18 +409,10 @@ func _go_next() -> void:
 func _at_station() -> void:
 	for station in _route:
 		if absf(float(station.time_s)-float(api.time_s))<1.e-5:
-			reference=station.id
-			_origin.select(int(api.body(reference).idx))
-			var radius:=float(api.body(reference).r)
-			var altitude:=relative(pilot,reference).length()-radius
-			var v=api.viewport_3d
-			v.anchor=reference
-			v.distance=(radius+altitude)*4.6
-			v.goal=v.distance
-			v.pan=Vector3.ZERO
-			v.destination=Vector3.ZERO
-			v.dirty=true
-			inform("已到达 %s   /   高度 %.3f km"%[reference,altitude/1000.])
+			ui.action("reference",station.id)
+			var r:=relative(pilot,reference).length()
+			ui.field.fly(r*4.6,reference)
+			inform("已到达 %s   /   高度 %.3f km"%[reference,(r-float(api.body(reference).r))/1000.])
 			return
 
 
@@ -637,10 +425,7 @@ func _frame_route() -> void:
 			span=maxf(span,Vector3(p[0],p[1],p[2]).length())
 	if span>0. and is_finite(span):
 		overview()
-		var view=api.viewport_3d
-		view.distance=span*4.5
-		view.goal=view.distance
-		view.dirty=true
+		ui.field.fly(span*2.5,reference)
 
 
 func step_seconds(seconds: float) -> String:
@@ -662,10 +447,7 @@ func _new_draft() -> void:
 
 
 func show_editor() -> void:
-	editor.visible = not editor.visible
-	_edit.text = "收起计划" if editor.visible else "机动计划"
-	if editor.visible and not api.paused:
-		problem("暂停后可编辑并预览。")
+	ui.set_layer("plan",not editor.visible)
 	_refresh()
 
 
@@ -679,7 +461,9 @@ func invalidate() -> void:
 	_basis = {}
 	preview = {}
 	tracks = []
-	api.viewport_3d.set_paths(PREVIEW,[])
+	if ui.feed.ready and not ui.model.times.is_empty():
+		ui.model.clear_prediction()
+		ui.setup_prediction()
 	inform("")
 	_refresh()
 
@@ -710,7 +494,14 @@ func max_horizon() -> float:
 
 
 func _target() -> Dictionary:
-	return {"body_id":pilot,"generation":int(api.body(pilot).generation)}
+	var watch: Array=[]
+	var m=ui.model
+	for id in [m.partner,m.reference,m.selected]+m.review.watched.keys():
+		if id!=pilot and m.is_ship(id) and not watch.has(id):
+			watch.append(id)
+		if watch.size()==16:
+			break
+	return {"body_id":pilot,"generation":int(api.body(pilot).generation),"watch":watch}
 
 
 func preview_plan(mode: String = "manual", altitude_m: float = -1.) -> String:
@@ -801,27 +592,13 @@ func confirm_plan() -> String:
 
 
 func forecast() -> String:
-	if not _pending.is_empty() or api.body(pilot).is_empty():
+	if not api.paused or dock.visible or not _pending.is_empty() or api.body(pilot).is_empty():
 		return ""
 	invalidate()
 	var args := _target()
 	var horizon := float(editor.horizon.text.to_float())
 	args.horizon_s = minf(max_horizon(),horizon if is_finite(horizon) and horizon > 0. else 300.)
 	return _send("forecast",args)
-
-
-func _paths(rows: Array) -> void:
-	tracks = rows
-	var curves := []
-	for path in rows:
-		var points := PackedVector3Array()
-		for xyz in path.points_m:
-			points.append(Vector3(xyz[0],xyz[1],xyz[2]))
-		var color := Ui.AMBER if path.kind == "draft" else (Ui.BLUE if path.kind == "ideal" else Ui.CYAN)
-		curves.append({"origin":path.origin,"points_m":points,"color":color})
-	api.viewport_3d.set_paths(PREVIEW,curves)
-	hud.compare(rows)
-	hud.queue_redraw()
 
 
 func _draft_location(slot: int) -> String:
@@ -897,25 +674,17 @@ func _refresh() -> void:
 	if not is_instance_valid(_history_request):
 		return
 	var busy := not _pending.is_empty() or not bool(api.ready_state)
-	_timer.text = "运行" if api.paused else "暂停"
-	_timer.disabled = busy or dock.visible or _cruise
 	dock.refresh(busy)
 	_arrival.visible=_cruise or arrival_time>api.time_s
 	_arrival.disabled=not _cruise and (busy or not api.paused)
 	_arrival.text="停止连续步进" if _cruise else "推进至到达时刻"
 	_next_station.visible=not _cruise and _route.size()>1 and float(_route[-2].time_s)>api.time_s
 	_next_station.disabled=busy or not api.paused
-	_forward.disabled = busy or not api.paused or _cruise
-	_picker.disabled = busy
-	_origin.disabled = busy
-	_home.disabled = busy
-	_edit.disabled = busy or pilot.is_empty() or dock.visible
 	_history_request.disabled = busy or pilot.is_empty() or not api.paused
-	_predict.disabled = busy or not api.paused or pilot.is_empty()
 	if _fleet.visible:
 		_fleet_buttons(busy)
 	editor.refresh({} if preview_mode == "fleet" else preview,busy or _cruise)
-	hud.queue_redraw()
+	ui.update_values()
 
 
 func _sync() -> void:
@@ -926,15 +695,7 @@ func _sync() -> void:
 		return
 	if menu.visible or level.is_empty():
 		return
-	if dock.visible:
-		if api.selected.is_empty():
-			api.select(pilot)
-		if api.selected==pilot and api.viewport_3d.anchor==pilot:
-			var mid:=relative(str(level.target),pilot)*.5
-			api.viewport_3d.pan=mid
-			api.viewport_3d.destination=mid
-		_refresh()
-		return
+	ui.model.sync()
 	if not _basis.is_empty() and _stamp() != _basis:
 		var armed := not preview.is_empty()
 		invalidate()
@@ -942,21 +703,8 @@ func _sync() -> void:
 			problem("时间或物理输入已变化，请重新预览。")
 	var body: Dictionary = api.body(pilot)
 	var mass: Array = api.header.get("mass_kg",[])
-	if _fleet.visible and mass.size() == api.bodies.size():
+	if not _fleet_slots.is_empty() and mass.size() == api.bodies.size():
 		_fleet_metrics(mass)
-	if not body.is_empty() and int(body.idx) < mass.size():
-		var total := float(mass[body.idx])
-		var dry := float(body.tags.get("dry_kg",0.))
-		var fuel := maxf(0.,total-dry)
-		var dv := 0.
-		if dry > 0. and total > dry:
-			dv = float(body.tags.get("isp_s",0.))*9.80665*log(total/dry)
-		_readout.text = "驾驶  %s    /    %.1f kg 余量\n可用 Δv  %.2f m/s"%[pilot,fuel,dv]
-	else:
-		_readout.text = "尚未接管飞船"
-	if float(api.time_s)-_guide_epoch >= 2.:
-		_guide_epoch = api.time_s
-		hud.guides()
 	if not _practice_complete and level.get("level") == "tutorial" and api.time_s > 0.:
 		var key := str(level.get("target",""))
 		var other: Dictionary = api.body(key)
@@ -966,6 +714,7 @@ func _sync() -> void:
 				_practice_complete = true
 				inform("练习完成   /   相对速率低于 1 mm/s，净距 %.3f m。"%gap)
 	_refresh()
+	ui.field.refresh()
 
 
 func relative(a: String, b: String, velocity := false) -> Vector3:
@@ -983,78 +732,12 @@ func relative(a: String, b: String, velocity := false) -> Vector3:
 
 
 func overview() -> void:
-	if not api.ready_state or level.is_empty():
-		return
-	var origin: String = api.body(pilot).get("tags",{}).get("primary",level.get("primary",""))
-	if origin.is_empty() or api.body(origin).is_empty():
-		api.viewport_3d.fit_all()
-		return
-	var reach := maxf(float(api.body(origin).r),relative(pilot,origin).length())
-	if not is_finite(reach) or reach <= 0.:
-		api.viewport_3d.fit_all()
-		return
-	# A system-wide fit can span several AU. Scale to local orbital motion
-	# and look along the orbit normal so foreground bodies remain pickable.
-	var v = api.viewport_3d
-	v.anchor = origin
-	v.distance = reach*4.8
-	v.goal = v.distance
-	v.destination = Vector3.ZERO
-	v.pan = Vector3.ZERO
-	var normal := relative(pilot,origin).cross(relative(pilot,origin,true)).normalized()
-	if normal.is_finite() and normal.length_squared() > .8:
-		if normal.z < 0.:
-			normal *= -1.
-		v.pitch = clampf(asin(clampf(normal.z,-1.,1.)),-1.54,1.54)
-		v.yaw = atan2(normal.x,-normal.y)
-	v.dirty = true
+	ui.field.frame_orbit(pilot)
+	ui.field.span=ui.field.goal
+	ui.field.refresh()
 
 
 func close_view() -> void:
-	# Follow the current center of mass. Use a close, balanced two-object
-	# framing only when the nearby target is within an observable distance.
-	var selected := str(api.selected)
-	var b: Dictionary = api.body(selected)
-	if b.is_empty():
-		return
-	if not b.tags.get("dynamic",false):
-		api.viewport_3d.focus(selected)
-		return
-	var v = api.viewport_3d
-	v.anchor = selected
-	v.pan = Vector3.ZERO
-	var radius := maxf(.5,float(b.r))
-	var span := 7.*radius
-	var target := str(level.get("target",""))
-	if selected == pilot and target != selected and not api.body(target).is_empty():
-		var offset := relative(target,selected)
-		if offset.length() > 0. and offset.length() < 30.*radius:
-			v.pan = offset*.5
-			span = (offset.length()*.5 + maxf(radius,float(api.body(target).r)))*5.
-			v.yaw = atan2(offset.y,offset.x)
-			v.pitch = .39
-	v.destination = v.pan
-	v.distance = span
-	v.goal = span
-	v.dirty = true
-
-
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or menu.visible:
-		return
-	if get_viewport().gui_get_focus_owner() is LineEdit:
-		return
-	match event.keycode:
-		KEY_SPACE:
-			if not _timer.disabled:
-				_toggle()
-		KEY_F:
-			api.viewport_3d.focus(api.selected)
-		KEY_HOME:
-			overview()
-		KEY_M:
-			if not _edit.disabled:
-				show_editor()
-		_:
-			return
-	get_viewport().set_input_as_handled()
+	ui.field.focus_on(pilot)
+	ui.field.span=ui.field.goal
+	ui.field.refresh()

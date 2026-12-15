@@ -166,6 +166,7 @@ struct Trial {
     HostCheckpoint snapshot;
     double limit;
     double wall_limit_s=20.;
+    std::vector<std::size_t> context;
 
     Trial(const Host& h, const Craft& c)
         : host(h), craft(c), initial(h.state()), bodies(h.specification()),
@@ -175,6 +176,10 @@ struct Trial {
         require(bodies.size()==initial.rows.size() && bodies.at(pilot).id==c.body.id &&
                 (craft.primary.empty() || bodies.at(primary).id==craft.primary),"Invalid physical roster");
         limit = bodies.size()<=32 ? 43200. : bodies.size()<=512 ? 7200. : 120.;
+        for (size_t i=0;i<bodies.size();++i)
+            if (i!=pilot && (i==primary || bodies[i].gravity_mass_kg>0. ||
+                std::find(c.watched.begin(),c.watched.end(),initial.ids[i])!=c.watched.end()))
+                context.push_back(i);
     }
 
     double now() const { return initial.time_s; }
@@ -215,9 +220,12 @@ struct Trial {
     }
 
     Sample read(const State& state, const State& old) const {
-        return {state.time_s,state.mass_kg.at(pilot)-craft.dry_mass_kg,state.rows.at(pilot),
+        Sample result{state.time_s,state.mass_kg.at(pilot)-craft.dry_mass_kg,state.rows.at(pilot),
                 primary==pilot ? Row{} : state.rows.at(primary),old.rows.at(pilot),
                 primary==pilot ? Row{} : old.rows.at(primary)};
+        // Include only massive bodies and explicitly requested test particles.
+        for (auto i:context) result.context.emplace_back(old.ids.at(i),old.rows.at(i));
+        return result;
     }
 
     void no_contacts(const Host& reviewed) const {
@@ -559,6 +567,10 @@ Proposal Planner::fleet(Host& h, const Craft& pilot, const std::vector<Craft>& s
     for (const auto t : times) {
         const auto state=trial.advance(candidate,t);
         out.samples.push_back(trial.read(state,trial.advance(baseline,t)));
+        for (auto i:trial.context) {
+            if (trial.bodies[i].gravity_mass_kg==0.)
+                out.samples.back().fleet_context.emplace_back(state.ids.at(i),state.rows.at(i));
+        }
         const auto active=std::clamp(t-delay,0.,duration);
         long double consumed=0.;
         for (std::size_t j=0; j<ships.size(); ++j) {
