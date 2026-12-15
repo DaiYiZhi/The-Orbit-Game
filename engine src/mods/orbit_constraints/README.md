@@ -1,13 +1,13 @@
 # 双体近距接触与刚性连接
 
-`orbit_constraints` 是一个供 C++ 应用选用的静态库。它只使用 Orbit Engine 0.6 的公开头文件与 `orbit::engine`，不要求游戏、界面、Python 或私有 Jolt 头文件。每个 `Rig` 管理一对自由漂移的刚体。小规模对接实验可独立使用，正常轨道场景不启用此扩展。
+`orbit_constraints` 是一个供 C++ 应用选用的静态库。它只使用 Orbit Engine 0.7 的公开头文件与 `orbit::engine`，不要求游戏、界面、Python 或私有 Jolt 头文件。每个 `Rig` 管理一对自由漂移的刚体。小规模对接实验可独立使用，正常轨道场景不启用此扩展。
 
 ## 接入
 
 在已经找到 `orbit::engine` 的工程中把本目录加入构建。
 
 ```cmake
-find_package(orbit_engine 0.6 CONFIG REQUIRED COMPONENTS engine)
+find_package(orbit_engine 0.7 CONFIG REQUIRED COMPONENTS engine)
 add_subdirectory(orbit_constraints)
 target_link_libraries(my_application PRIVATE orbit_constraints)
 ```

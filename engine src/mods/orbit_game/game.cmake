@@ -40,6 +40,11 @@ foreach(target IN ITEMS game_logic orbit_game)
         CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 endforeach()
 set_target_properties(orbit_game PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${game_dest}")
+if(NOT WIN32)
+    # Keep compiler-injected build prefixes out of standalone Mod archives.
+    set_target_properties(orbit_game PROPERTIES INSTALL_RPATH "$ORIGIN/../../../../lib"
+        INSTALL_REMOVE_ENVIRONMENT_RPATH TRUE)
+endif()
 if(WIN32)
     set_target_properties(orbit_game PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${game_dest}")
 endif()

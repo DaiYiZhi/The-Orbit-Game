@@ -1,6 +1,6 @@
 # orbit_planner · 轨道转移库
 
-独立 C++17 库，仅依赖 `orbit::engine`。可用 `find_package(orbit_engine 0.6.0 CONFIG REQUIRED COMPONENTS engine)` 后添加本目录，或单独作为 CMake 工程构建。公开入口在 [mission.hpp](mission.hpp)。
+独立 C++17 库，仅依赖 `orbit::engine`。可用 `find_package(orbit_engine 0.7.0 CONFIG REQUIRED COMPONENTS engine)` 后添加本目录，或单独作为 CMake 工程构建。公开入口在 [mission.hpp](mission.hpp)。
 
 `solve(Request, budget)` 以已校验星历、当前飞船状态、质量、额定推力、有效喷气速度和目标时间为输入，返回动作与各次近飞的预定时刻。回调在时间预算耗尽时抛出异常。返回结果为草案，调用程序负责用原世界分支复核。官方游戏的接触、燃料和授权复核均在游戏 Mod 内。
 

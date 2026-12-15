@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [ValidateSet('OrbitEngine','OrbitViewer')][string]$Project='OrbitEngine',
     [switch]$WorkingTree,
     [string]$PublishVerifiedTree
 )
@@ -42,25 +43,42 @@ try {
     foreach($entry in $entries) {
         if ($entry -notmatch '^([0-9]+) blob ([0-9a-f]+)\t(.+)$') { throw "Unexpected tree entry $entry" }
         $mode,$hash,$name=$Matches[1],$Matches[2],$Matches[3]
-        if ($name -match '^engine src/distribution/(.+)$') {
+        if ($Project -eq 'OrbitViewer') {
+            if ($name -match '^engine src/viewer/(CMakeLists\.txt|README\.md|START-HERE\.txt|\.gitignore|(?:sandbox|viewer)\.json|(?:launcher|examples|frontend|tests)/.+)$') {
+                $dest=$Matches[1]
+            } elseif ($name -match '^engine src/(tools/(?:archive_support|viewer_bundle)\.py|platform/mingw-x86_64\.cmake)$') {
+                $dest=$Matches[1]
+            } elseif ($name -eq '.gitattributes') {
+                $dest=$name
+            } else { continue }
+        } elseif ($name -match '^engine src/distribution/(.+)$') {
             $dest=$Matches[1]
         } elseif ($name -match '^engine src/(.+)$') {
             $dest=$Matches[1]
-            if ($dest -notmatch '^(CMakeLists\.txt|sandbox\.json|(?:examples|extensions|frontend|host|include|launcher|native|platform|server|sdk|sdk_check|science)/.+|mods/(?:example\.hpp|(?:sunlight|attitude|propulsion|workbench)/.+)|docs/(?:host|sdk)\.md|tools/(?:desktop_bundle|sdk_bundle)\.py|benchmarks/(?:replay|mod_fleet)\.cpp|tests/(?:desktop\.cmake|(?:geometry|host|loader|nbody|platform|propulsion|protocol|rotation|world)\.cpp))$') { continue }
+            if ($dest -notmatch '^(CMakeLists\.txt|(?:examples|extensions|host|include|native|platform|server|sdk|sdk_check|science)/.+|mods/(?:example\.hpp|(?:sunlight|attitude|propulsion)/(?:mod\.json|mod\.cpp))|docs/(?:host|sdk)\.md|tools/(?:archive_support|sdk_bundle)\.py|benchmarks/(?:replay|mod_fleet)\.cpp|tests/(?:geometry|host|loader|nbody|platform|propulsion|protocol|rotation|world)\.cpp)$') { continue }
         } elseif ($name -match '^src/native/jolt_consumer/(JoltConsumer\.cpp|(?:rail_contact_sweep|encounter_sweep|rail_metadata|rail_interpolation)\.h|flight_core/(?:inertial_frame|rail|rail_gravity|trajectory)\.h)$') {
             $dest='native/support/'+$Matches[1]
         } elseif ($name -match '^(third_party/(?:rebound|jolt)/|\.gitattributes$)') {
             $dest=$name
         } else {continue}
+        if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)(frontend|viewer|launcher)/|\.(gd|gdshader|tscn|godot|pck)$') {
+            throw "Client file in native tree: $dest"
+        }
         if ($mode -notin @('100644','100755') -or $dest -match '[\x00-\x1f\\:]|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)' -or
             $dest -match '\.(dll|exe|so|zip|trk|bsp|pyc|o|obj)$|(^|/)(\.godot|CMakeFiles|node_modules|__pycache__)/' -or
             $paths.ContainsKey($dest)) { throw "Unsupported, unsafe or duplicate export entry: $dest" }
         $paths[$dest]="$mode $hash" + [char]9 + $dest
     }
-    foreach ($key in @('CMakeLists.txt','README.md','standalone.json','native/support/JoltConsumer.cpp',
+    $required=@('CMakeLists.txt','README.md','standalone.json','native/support/JoltConsumer.cpp',
             'native/support/rail_metadata.h','third_party/rebound/src/rebound.c','third_party/rebound/LICENSE',
             'third_party/jolt/Jolt/Jolt.cmake','third_party/jolt/LICENSE','science/nbody.cpp',
-            'sdk/sdk.cmake','sdk_check/CMakeLists.txt','docs/sdk.md')) {
+            'sdk/sdk.cmake','sdk_check/CMakeLists.txt','docs/sdk.md','tools/sdk_bundle.py')
+    if ($Project -eq 'OrbitViewer') {
+        $required=@('CMakeLists.txt','README.md','viewer.json','launcher/main.cpp','launcher/json.hpp',
+            'frontend/project.godot','frontend/host.gd','frontend/kinematics.gd','frontend/view/viewport.gd',
+            'examples/breeze/frontend/main.gd','tools/viewer_bundle.py','tests/codec.gd')
+    }
+    foreach ($key in $required) {
         if (!$paths.ContainsKey($key)) {throw "Incomplete export: $key"}
     }
     Invoke-EngineGit @('read-tree','--empty')
@@ -91,30 +109,37 @@ try {
     if (Test-Path -LiteralPath $index -PathType Leaf) { Remove-Item -LiteralPath $index }
 }
 if ($PublishVerifiedTree -and $tree -cne $PublishVerifiedTree) {throw 'Snapshot changed after verification'}
-$zip=Join-Path $out 'OrbitEngine-source.zip'
-Invoke-EngineGit @('archive','--format=zip','--prefix=OrbitEngine/','--output',$zip,$tree)
+$zip=Join-Path $out "$Project-source.zip"
+Invoke-EngineGit @('archive','--format=zip',"--prefix=$Project/",'--output',$zip,$tree)
 $record=[ordered]@{tree=$tree;files=$paths.Count;sha256=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()}
 if ($PublishVerifiedTree) {
     # Only the dedicated branch is advanced. Its history has no game parent.
     $ref='refs/heads/orbit-engine'
+    $marker='standalone.json'
+    $subject='Separate the native OrbitEngine and developer SDK from desktop rendering'
+    if ($Project -eq 'OrbitViewer') {
+        $ref='refs/heads/orbit-viewer'
+        $marker='viewer.json'
+        $subject='Build OrbitViewer as a standalone Godot client for orbit.sandbox.v1'
+    }
     if (@(Invoke-EngineGit @('worktree','list','--porcelain')) -contains "branch $ref") {
         throw 'Do not advance a checked-out export branch'
     }
     $old=& git.exe rev-parse --verify --quiet $ref
     $base=@()
     if ($old) {
-        & git.exe cat-file -e ($old+':standalone.json')
-        if ($LASTEXITCODE -ne 0) {throw 'Existing branch is not an OrbitEngine export'}
+        & git.exe cat-file -e ($old+':'+$marker)
+        if ($LASTEXITCODE -ne 0) {throw "Existing branch does not match $Project"}
         $base=@('-p',$old)
     }
     if ($old -and (Invoke-EngineGit @('rev-parse',($old+'^{tree}'))) -eq $tree) {
         $commit=$old
     } else {
-        $commit=Invoke-EngineGit (@('commit-tree',$tree)+$base+@('-m','Orbit Engine standalone SDK, native controllers and finite-mass experiments'))
+        $commit=Invoke-EngineGit (@('commit-tree',$tree)+$base+@('-m',$subject))
         if (!$old) { $old='0'*$tree.Length }
         Invoke-EngineGit @('update-ref',$ref,$commit,$old)
     }
-    $bundle=Join-Path $out 'OrbitEngine.bundle'
+    $bundle=Join-Path $out "$Project.bundle"
     Invoke-EngineGit @('bundle','create',$bundle,$ref)
     Invoke-EngineGit @('bundle','verify',$bundle)
     $record.commit=$commit

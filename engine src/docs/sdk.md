@@ -1,4 +1,4 @@
-# Orbit Engine 0.6.0 开发工具包
+# Orbit Engine 0.7.0 开发工具包
 
 从外部 C++17 工程加载一个控制器，验证持续施力、停止和存档分支。以下操作针对已经安装或解压的 SDK。模板的编译和无窗口验证只需要 CMake 3.20 以上、编译器、构建工具及 SDK 的动态库。无需原游戏源码、Python、Godot 或关卡。Linux 使用 x86-64 与兼容的 C++ 运行库，Windows 使用与 SDK 匹配的 MinGW-w64 x64 环境。模板依赖包含宿主的 SDK。
 
@@ -19,16 +19,16 @@ cmake --install build --prefix "$PWD/staged"
 
 进入模板的 `breeze_host` 测试后，程序先检查清单和二进制摘要，再加载插件。它对 2 kg 物体沿 X 轴施加 4 N 的力，半秒后从检查点创建分支。主世界停止施力，分支继续。到第 1 秒，主世界的位置为 0.75 m，分支为 1 m。测试还检查速度和分支控制器状态。直接运行 `breeze_smoke` 时只需传入 `mods/breeze` 包目录。
 
-如需只生成后端模块，配置时加 `-DBREEZE_FRONTEND=OFF` 并安装到新暂存目录。普通 CMake 安装不会移除旧目录中已有的文件。
+SDK 的模板只生成后端。配套界面示例位于 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer/tree/main/examples/breeze)。普通 CMake 安装不会移除旧目录中已有的文件。
 
 ## 在已有 CMake 工程接入
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(MyExperiment LANGUAGES CXX)
-find_package(orbit_engine 0.6 CONFIG REQUIRED COMPONENTS engine host sdk)
+find_package(orbit_engine 0.7 CONFIG REQUIRED COMPONENTS engine host sdk)
 
-orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp FRONTEND frontend)
+orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp)
 add_executable(my_experiment smoke.cpp)
 target_link_libraries(my_experiment PRIVATE orbit::host)
 add_dependencies(my_experiment breeze)
@@ -40,7 +40,7 @@ add_dependencies(my_experiment breeze)
 | `orbit::host` | 嵌入 `orbit::Host`，由宿主管理插件实例、控制周期、命令、事件和分支 |
 | `orbit::mod_api` | C ABI 头文件。插件按 `orbit/mod.h` 导出函数表，无需链接物理引擎或宿主 |
 
-`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 0.6.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
+`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 0.7.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
 
 ## 改成自己的 mod
 
@@ -53,7 +53,7 @@ add_dependencies(my_experiment breeze)
 
 ## 目录与桌面体验
 
-独立模板的暂存安装包含以下路径。一次构建只生成当前平台的动态库。
+独立模板只生成下方的 mods 目录。将 OrbitViewer 的 `examples/breeze/frontend` 复制到模板工程并为 `orbit_add_mod` 增加 `FRONTEND frontend` 后，暂存安装同时包含以下路径。一次构建只生成当前平台的动态库。
 
 ```text
 staged/
@@ -66,14 +66,14 @@ staged/
     main.gd
 ```
 
-要在桌面上试用，准备一个可写的独立试验安装，其中含同版本的 `orbit` 启动器、工作台前端和 Godot。把模板用 CMake 安装到这个新前缀，确认没有同名包后启动。
+要在桌面上试用，准备一个可写的独立 OrbitViewer 安装。把模板用 CMake 安装到这个新前缀，确认没有同名包后启动。
 
 ```sh
-./orbit --frontend workbench --backend breeze --frontend breeze
+./orbit --engine "$ORBIT_SDK" --frontend workbench --backend breeze --frontend breeze
 ```
 
 在实验台选择 `probe`，点“施加”再运行或步进。面板显示该对象所受的指定外力。接触需要单独安装 Jolt，纯显示和外力实验也可加 `--no-contacts`。没有图形环境时使用前面的无窗口测试即可。
 
 ## 验收范围
 
-引擎本身的 `sdk_external` CTest 会从完整安装中提取开发文件到另一个含空格和 Unicode 的路径，在外部目录配置模板、编译、安装并实际运行宿主。它还覆盖错误命令前缀、重复命令、未知权限、缺失权限、非法二进制路径、ABI 版本、时钟、版本格式、自依赖和非法前端入口，随后去掉前端再次生成和加载后端包。交叉编译时不自动执行目标平台测试。
+引擎本身的 `sdk_external` CTest 会从完整安装中提取开发文件到另一个含空格和 Unicode 的路径，在外部目录配置模板、编译、安装并实际运行宿主。它还覆盖错误命令前缀、重复命令、未知权限、缺失权限、非法二进制路径、ABI 版本、时钟、版本格式和自依赖。可选前端安装和错误入口拒绝由 OrbitViewer 的连接测试覆盖。交叉编译时不自动执行目标平台测试。

@@ -1,8 +1,8 @@
-# Orbit Engine 0.6
+# Orbit Engine 0.7
 
 C++17 太空多体引力与刚体运行库。支持有限质量全 N 体、指定星历引力、质量曲线、力矩和 Jolt 接触。可以直接链接共享库、加载原生控制器、运行无窗口科学实验或连接桌面视口。
 
-这个源码树包含构建所需的 REBOUND、Jolt 和数值头文件。它没有游戏关卡、飞船资产、外部星历、Python 服务或下载脚本。保留的三个可选控制器和实验台提供开发示例。
+这个源码树包含构建所需的 REBOUND、Jolt 和数值头文件。它没有游戏关卡、飞船资产、外部星历、Python 服务或下载脚本。保留三个原生示例控制器。视口、实验台、启动器及前端示例均在独立的 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 中。
 
 ## 从源码编译
 
@@ -20,7 +20,7 @@ cmake --install build --prefix "$PWD/install"
 
 使用 MinGW-w64 x86-64 POSIX 工具链为 Windows 构建时，在新构建目录配置 `-DCMAKE_TOOLCHAIN_FILE="$PWD/platform/mingw-x86_64.cmake"`。用对应平台的头文件、库和编译器编译客户端。Jolt、引擎和控制器均为本机二进制程序。Linux 安装使用系统 OpenSSL。生产发布前复核各依赖的许可与再分发要求。
 
-只构建物理库可关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_SCIENCE`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。接触功能需要匹配的 JoltConsumer。开启 `ORBIT_TEST_DESKTOP` 会要求实际安装 Linux Godot 4.6，额外检查实验台、零包和模块生命周期。
+只构建物理库可关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_SCIENCE`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。接触功能需要匹配的 JoltConsumer。若需桌面显示，可从 OrbitViewer 目录启动 `./orbit --engine /path/to/sdk --sandbox`。
 
 ## 开发与研究
 

@@ -23,6 +23,10 @@ else()
     unset(ENV{LD_LIBRARY_PATH})
 endif()
 file(COPY "${sdk}/share/orbit_engine/sdk/template/" DESTINATION "${src}")
+file(GLOB_RECURSE unwanted "${sdk}/*.gd" "${sdk}/*.gdshader" "${sdk}/*.tscn" "${sdk}/*.godot")
+if(unwanted)
+    message(FATAL_ERROR "Native SDK includes client resources: ${unwanted}")
+endif()
 file(RENAME "${root}/origin" "${root}/unused-install")
 set(configure "${CMAKE_COMMAND}" -S "${src}" -B "${bin}" -G "${generator}"
     "-Dorbit_engine_DIR=${pkg}" "-DCMAKE_CXX_COMPILER=${compiler}"
@@ -34,12 +38,9 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config "${config}"
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${bin}" --config "${config}"
     --prefix "${mods}" COMMAND_ERROR_IS_FATAL ANY)
-foreach(path IN ITEMS mods/breeze/mod.json frontend/mods/breeze/frontend/mod.json
-                      frontend/mods/breeze/frontend/main.gd)
-    if(NOT EXISTS "${mods}/${path}")
-        message(FATAL_ERROR "External install omitted ${path}")
-    endif()
-endforeach()
+if(NOT EXISTS "${mods}/mods/breeze/mod.json" OR EXISTS "${mods}/frontend")
+    message(FATAL_ERROR "Unexpected native package contents")
+endif()
 file(READ "${bin}/smoke-${config}.txt" smoke)
 execute_process(COMMAND "${smoke}" "${mods}/mods/breeze" WORKING_DIRECTORY "${root}"
     TIMEOUT 15 OUTPUT_VARIABLE output COMMAND_ERROR_IS_FATAL ANY)
@@ -71,16 +72,3 @@ reject(mod.json "host_api\": 1" "host_api\": 7" "invalid host_api")
 reject(mod.json "0.25" "-0.25" "invalid prediction")
 reject(mod.json "1.0.0" "01.0.0" "version must be")
 reject(mod.json "dependencies\": []" "dependencies\": [\"breeze\"]" "cannot depend on itself")
-reject(frontend/mod.json "main.gd" "../main.gd" "frontend must match")
-
-# A backend-only install must not implicitly bundle an existing frontend.
-execute_process(COMMAND ${configure} -DBREEZE_FRONTEND=OFF COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config "${config}"
-    COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${CMAKE_COMMAND}" --install "${bin}" --config "${config}"
-    --prefix "${root}/headless" COMMAND_ERROR_IS_FATAL ANY)
-if(EXISTS "${root}/headless/frontend")
-    message(FATAL_ERROR "Headless mod installation unexpectedly contains a frontend")
-endif()
-execute_process(COMMAND "${smoke}" "${root}/headless/mods/breeze" WORKING_DIRECTORY "${root}"
-    TIMEOUT 15 COMMAND_ERROR_IS_FATAL ANY)

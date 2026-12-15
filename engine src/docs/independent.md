@@ -4,7 +4,7 @@
 
 游戏仓库保留原有 `engine src/` 调试入口和游戏资源。独立仓库有自己的根提交、提交历史和 CMake 项目，从随仓库一起分发的文件直接编译。构建时不下载项目依赖，不要求存在原游戏仓库、安装、星历、Godot 或 Python 运行环境。C++17 工具链和系统库要求见 [独立版说明](../distribution/README.md)。
 
-[导出工具](../tools/export-engine.ps1)从 Git 对象组装独立目录，默认读取当前 HEAD。它在外部新目录创建临时索引，无须切换分支或复制工作区。引擎目录按文件及子目录选择，保留三个示例控制器、实验台、通用视口与开发工具。官方飞行应用、关卡、游戏素材、旧版对照脚本和相关专用测试留在游戏仓库。
+[导出工具](../tools/export-engine.ps1)从 Git 对象组装独立目录，默认读取当前 HEAD。它在外部新目录创建临时索引，无须切换分支或复制工作区。引擎目录按文件及子目录选择，引擎保留三个原生控制器与开发工具，独立 Viewer 接管显示与启动。官方飞行应用、关卡、游戏素材、旧版对照脚本和相关专用测试留在游戏仓库。
 
 | 原始输入 | 独立目录 |
 |---|---|
@@ -23,7 +23,7 @@ $preview = Join-Path $out 'candidate'
 $verified = (Get-Content -Raw -LiteralPath (Join-Path $preview 'export.json') | ConvertFrom-Json).tree
 ```
 
-将候选源码压缩包解到受管 WSL 临时构建目录，独立执行 [README](../README.md) 中的受管诊断。以全新源码根为 `-S`，不要传入旧游戏安装或源码参数。配置 Release 时加 `-DORBIT_TEST_DESKTOP=ON` 验证桌面。完成编译、CTest、安装和消费者验证后，使用同一个目录树哈希导出本地分支与可离线克隆的 Git bundle。
+将候选源码压缩包解到受管 WSL 临时构建目录，独立执行 [README](../README.md) 中的受管诊断。以全新源码根为 `-S`，不要传入旧游戏安装或源码参数。独立引擎不配置桌面测试。独立 Viewer 配置时加 `-DORBIT_TEST_DESKTOP=ON` 和 `-DORBIT_TEST_ENGINE=<已安装引擎目录>` 验证跨目录启动及连接。完成编译、CTest、安装和消费者验证后，使用同一个目录树哈希导出本地分支与可离线克隆的 Git bundle。
 
 ```powershell
 & '.\engine src\tools\export-engine.ps1' -OutputDirectory (Join-Path $out 'verified') -PublishVerifiedTree $verified
@@ -33,24 +33,33 @@ $verified = (Get-Content -Raw -LiteralPath (Join-Path $preview 'export.json') | 
 
 ## 从引擎安装编译官方应用
 
-在原仓库中使用受管 WSL 诊断，传入已经独立安装的引擎目录 `$sdk` 和全新的外部游戏构建目录。下面的 `$combined` 是测试用的 SDK 安装副本，禁止指向正式安装。脚本不覆盖默认启动清单。
+在原仓库中使用受管 WSL 诊断，传入已经独立安装的引擎目录 `$sdk` 和全新的外部游戏构建目录。下面的 `$combined` 是测试用的 Viewer 安装副本，禁止指向正式安装。脚本不覆盖默认启动清单。
 
 ```powershell
 Invoke-OrbitEngineDiagnostic @('cmake','-S','engine src/mods/orbit_game','-B',$gameBuild,'-G','Ninja',
     '-DCMAKE_BUILD_TYPE=Release',('-DCMAKE_PREFIX_PATH=' + $sdk))
 Invoke-OrbitEngineDiagnostic @('cmake','--build',$gameBuild,'--parallel','6')
 Invoke-OrbitEngineDiagnostic @('cmake','--install',$gameBuild,'--prefix',$combined)
-Invoke-OrbitEngineDiagnostic @(($combined + '/orbit'),'--godot',$godot,'--application','orbit_game','--headless','--self-test')
+Invoke-OrbitEngineDiagnostic @(($combined + '/orbit'),'--engine',$sdk,'--godot',$godot,'--application','orbit_game','--headless','--self-test')
 ```
 
-这条路径使用 `find_package(orbit_engine 0.6.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
+这条路径使用 `find_package(orbit_engine 0.7.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
 
 ## 生成 SDK 压缩包
 
-对干净的独立安装运行 `tools/desktop_bundle.py --sdk-only --target linux|windows --sdk <安装目录> --toolroot <工具链根> --output <新外部目录>`。使用与桌面打包相同的受管 Python 3.11 和工具链许可文件。Linux 打包需要 patchelf。SDK 含头文件、共享库、CMake 导入目标、检查器、模板、科学工具和桌面脚本，未内置 Godot。运行桌面自检可用 `--godot` 指定外部可执行文件。分别复核归档内的 SHA256SUMS、重定位构建和样例控制器。
+对干净的独立安装运行 `tools/sdk_bundle.py --target linux|windows --sdk <安装目录> --toolroot <工具链根> --output <新外部目录>`。使用与桌面打包相同的受管 Python 3.11 和工具链许可文件。Linux 打包需要 patchelf。SDK 含头文件、共享库、CMake 导入目标、检查器、原生模板和科学工具。分别复核归档内的 SHA256SUMS、重定位构建和样例控制器。
 
 ## 生成独立 OrbitGame 包
 
-先用前述受管入口执行 `cmake --build <游戏构建目录> --target orbit_game_source`。生成的 ZIP 位于构建目录的 packages 下。解到全新临时位置后，用独立 SDK 执行[游戏构建说明](../mods/orbit_game/README.md)中的配置和 `orbit_game_package` 目标。运行库不含游戏，游戏包不含运行库。游戏前后端一起发布，解压后核对 OrbitGame-SHA256SUMS。以未修改的 SDK 为底加载 `--application orbit_game`，另外验证不加载应用的 `--empty` 和 `--sandbox`。
+先用前述受管入口执行 `cmake --build <游戏构建目录> --target orbit_game_source`。生成的 ZIP 位于构建目录的 packages 下。解到全新临时位置后，用独立 SDK 执行[游戏构建说明](../mods/orbit_game/README.md)中的配置和 `orbit_game_package` 目标。运行库不含游戏，游戏包不含运行库。游戏前后端一起发布，解压后核对 OrbitGame-SHA256SUMS。在独立 Viewer 中执行 `--engine <SDK> --application orbit_game`，另外验证不加载应用的 `--empty` 和 `--sandbox`。
 
 开发者可以在验证专用进程中设置 `ORBIT_GAME_TEST_TOUR=1` 并提供 `ORBIT_RAIL_DIR`，再执行 `--headless --self-test`。额外检查木卫巡游设置读写、有限推力、选择途经站、确认和分段实况推进。此选项仅在自检中有效。日常无需外部星历即可运行默认测试。
+
+
+## OrbitViewer 分发
+
+同一导出脚本加 `-Project OrbitViewer`，分别使用全新的候选目录和验证目录，按上面的流程核对目录树，再传该项目自己的哈希给 `-PublishVerifiedTree`。Viewer 使用单独的 `orbit-viewer` 分支与 bundle，只有客户端、界面示例、测试及通用打包脚本。引擎使用 `orbit-engine` 分支，导出阶段拒绝所有界面资源。两边都无需切换源工作区。
+
+将客户端候选包解压，在受管 WSL 中使用独立 CMake 项目编译。安装后的客户端只需知道引擎根目录。使用 `tools/viewer_bundle.py --target linux|windows --viewer <独立客户端安装> --resources <已校验的 Godot 压缩包和许可目录> --output <外部目录>` 打包。完整桌面端可用游戏仓库的 `tools/desktop_bundle.py`，传组合安装目录，或分别传 `--sdk` 和 `--viewer`，提前装好同一个游戏包的两端。
+
+应用 API 0x00060001 和控制器 ABI v1 未变。新版本的官方游戏构建锁定 0.7.0 SDK。与 Viewer 协商的是 `orbit.sandbox.v1`，不会把游戏逻辑装入引擎。独立启动、已有服务接入、两平台解压验证和移除游戏后的回归均使用临时安装。

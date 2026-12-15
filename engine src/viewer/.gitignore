@@ -1,0 +1,9 @@
+/build/
+/install/
+/out/
+/CMakeUserPresets.json
+**/.godot/
+*.import
+*.uid
+*.pyc
+**/__pycache__/

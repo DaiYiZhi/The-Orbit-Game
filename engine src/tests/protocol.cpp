@@ -487,7 +487,7 @@ void subscriptions(const char* program, const std::string& root) {
           "Suppressing angular metadata must not suppress physics");
 }
 #ifdef ORBIT_TEST_APPLICATION
-#include "../mods/orbit_game/tests/protocol.inc"
+#include ORBIT_TEST_APPLICATION
 #endif
 } // namespace
 

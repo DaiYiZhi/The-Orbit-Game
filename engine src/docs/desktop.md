@@ -1,4 +1,4 @@
-# Orbit 0.6 · 原生桌面与 Godot 前端
+# Orbit 0.7 · 原生桌面与 Godot 前端
 
 ## 直接运行
 
@@ -8,8 +8,10 @@
 
 | 选项 | 行为 |
 |---|---|
-| 不加参数 | 读 [profile.json](../profile.json) 加载[轨道飞行](game.md)、光压和姿态。清单或应用的任一端缺席时打开空世界 |
-| `--sandbox` | 读取 [sandbox.json](../sandbox.json)，打开三体实验台与三个控制面板 |
+| 不加参数 | 整合包按 [profile.json](../profile.json) 加载[轨道飞行](game.md)、光压和姿态。应用的任一端缺席时打开空世界。独立 Viewer 没有游戏清单时使用实验台配置 |
+| `--engine ROOT` | 指定引擎根目录，包含 `bin/orbit_server`。未指定时优先同目录引擎，再用 `ORBIT_ENGINE_ROOT` |
+| `--connect` | 读取父程序通过私有标准输入传递的本机就绪行，只启动客户端，退出时保留外部服务。示例见 [连接测试](../viewer/tests/connection.sh) |
+| `--sandbox` | 读取 [sandbox.json](../viewer/sandbox.json)，打开三体实验台与三个控制面板 |
 | `--application orbit_game` | 只加载飞行应用及配套前端，也可显式追加控制器与面板 |
 | `--empty` | 跳过默认清单，仅挂载视口、相机、输入和连接。空目录的第一帧也是有效帧 |
 | `--frontend workbench` | 只加载实验台，自动创建三体演示。明确传包列表时不再追加默认清单 |
@@ -31,7 +33,7 @@
 
 源码中一份 mod 可以同时拥有 `mods/<id>/mod.json`、`mod.cpp` 与 `frontend/`。安装后后端使用 `mods/<id>/backend/<platform>/`，前端使用 Godot 资源根内的 `frontend/mods/<id>/frontend/`。对 GUI 和服务端分别选择目录。前端插件为可信 GDScript，后端插件为可信原生动态库。两种都没有安全沙箱。不要运行未经核验的插件。
 
-前端清单与入口示例见 [光压面板](../mods/sunlight/frontend/main.gd) 及[其清单](../mods/sunlight/frontend/mod.json)。清单 `id` 必须等于包名，`api` 为 1，`entry` 为 `main.gd`，`requires` 列出所需后端模块 ID。独立的实验台使用空依赖。宿主加载已选模块后调用 `mount(api)`，卸载时调用 `unmount()`。所有附加面板、视图图层与计时器应由该模块清理。
+前端清单与入口示例见 [光压面板](../viewer/frontend/mods/sunlight/frontend/main.gd) 及[其清单](../viewer/frontend/mods/sunlight/frontend/mod.json)。清单 `id` 必须等于包名，`api` 为 1，`entry` 为 `main.gd`，`requires` 列出所需后端模块 ID。独立的实验台使用空依赖。宿主加载已选模块后调用 `mount(api)`，卸载时调用 `unmount()`。所有附加面板、视图图层与计时器应由该模块清理。
 
 | 前端接口 | 内容 |
 |---|---|
@@ -44,7 +46,7 @@
 | `snapshot`、`catalog_changed`、`selection_changed`、`timing_changed`、`step_failed`、`event_received` | 表现层刷新和物理事件。时钟由 C++ 后端控制。实时推进错误时暂停并保留已提交前缀 |
 | `api.frontend_ids()`、`api.enable_frontend(id)`、`api.disable_frontend(id)` | 查询和切换本次启动已选的界面包，无法借此加载任意本机路径 |
 
-[连接层](../frontend/host.gd) 驱动 [KIN1 解码](../frontend/kinematics.gd)，按会话、目录和帧序验证数据。先确认合法帧，再处理下一条依赖状态的请求。视口把 FP64 的参考位置相减后才转成显示用 Vector3，在接收到的状态之间使用 Hermite 和四元数插值。最多绘制 192 个实体球体网格，远处小物体或超出预算的物体以点标示。服务器的命令回执与订阅上限见[协议](../server/README.md)，本版本不支持长时间多人在线会话。
+[连接层](../viewer/frontend/host.gd) 驱动 [KIN1 解码](../viewer/frontend/kinematics.gd)，按会话、目录和帧序验证数据。先确认合法帧，再处理下一条依赖状态的请求。视口把 FP64 的参考位置相减后才转成显示用 Vector3，在接收到的状态之间使用 Hermite 和四元数插值。最多绘制 192 个实体球体网格，远处小物体或超出预算的物体以点标示。服务器的命令回执与订阅上限见[协议](../server/README.md)，本版本不支持长时间多人在线会话。
 
 ## 构建与复验
 
@@ -61,7 +63,7 @@ Invoke-OrbitEngineDiagnostic @('cmake','--install',$win,'--prefix',$winSdk)
 
 Windows 端使用 [MinGW 工具链](../platform/mingw-x86_64.cmake)、系统 BCrypt、原生文件映射、Winsock 与带超时的子进程管道。只在构建目录中处理 vendored REBOUND 对 MinGW 所需的大小写与兼容声明。Windows 还原检查点时使用系统临时目录内的独占、关闭即删除的文件。Linux 使用 OpenSSL、mmap 和本地套接字。两端共用已有的 Jolt 二进制查询格式。Windows 默认从本仓库构建 Jolt，Linux 可以指定已验证的 Jolt 或加 `-DORBIT_BUILD_JOLT=ON`。
 
-- 开发 SDK 可通过 `-DORBIT_GODOT_EXECUTABLE=...` 安装指定平台的 Godot 到 bin。用 `-DORBIT_BUILD_GAME=OFF` 排除官方飞行应用和资源，默认打开实验台。只要数值核心时关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。
+- 开发 SDK 可通过 `-DORBIT_GODOT_EXECUTABLE=...` 安装指定平台的 Godot 到 bin。用 `-DORBIT_BUILD_GAME=OFF` 排除官方飞行应用和资源，默认打开实验台。再关闭 `ORBIT_BUILD_VIEWER` 可完全去掉桌面入口。只要数值核心时关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。
 - Linux 的 `ctest` 包含 [desktop 测试](../tests/desktop.cmake)，要有受管 Linux Godot 4.6。自动覆盖缺包、零包、三个面板分别加载、仅后端、实验台、完整组合、1 AU 附近间距 2 m 的投影拾取、真实命令和界面重载。
 - Windows 的 [test_platform.exe](../tests/platform.cpp) 需与已安装 DLL 位于同一目录，传入 mods 路径和 JoltConsumer.exe 路径。使用一次性测试安装。在 Wine 下先验证二体解析解、Unicode 路径 Rail、插件、回滚与 Jolt，再运行包内 `orbit.exe --headless --self-test`。Wine 不能代替真实 Windows 的驱动、桌面窗口和权限环境。
 - [本地便携打包工具](../tools/desktop_bundle.py) 接受 `--sdk`、`--target linux|windows`、`--resources`、`--toolroot`、`--output`。resources 放 Godot 官方 4.6.1 stable 对应 ZIP 及 LICENSE.txt、COPYRIGHT.txt。脚本校验 ZIP 的固定 SHA-512。toolroot 指向 Linux 编译环境前缀或 MinGW 的 usr 根。要求 Debian 的 Noto CJK 字体和许可证、patchelf 以及 Python 3.11。它使用独立临时副本，不改构建或现有安装。新目录解压复验后再交给本地用户。该工具不生成根项目的源码发行版，也不对外发布。

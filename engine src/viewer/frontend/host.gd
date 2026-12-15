@@ -53,6 +53,8 @@ var _test_script := "res://test_session.gd"
 
 
 func _ready() -> void:
+	# Preserve the historical Godot user:// location for saved drafts.
+	get_window().title = "OrbitViewer"
 	get_window().min_size = Vector2i(920,580)
 	add_child(viewport_3d)
 	viewport_3d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

@@ -1,14 +1,14 @@
-# OrbitGame 0.6 · 可选游戏包
+# OrbitGame 0.7 · 可选游戏包
 
-本包需要 Orbit Engine 0.6.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。开发包不含 Godot，可用 `--godot` 传入 Godot 4.6 的绝对路径。
+本包需要 Orbit Engine 0.7.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
 
 ## 安装二进制 Mod
 
-选择与系统相符的 Windows x64 或 Linux x86-64 版本。解压到全新、可写的匹配版引擎副本根目录，使 `mods/orbit_game/mod.json` 和 `frontend/mods/orbit_game/frontend/mod.json` 同时存在。包内的 `OrbitGame-SHA256SUMS` 用于核对文件内容。引擎自带的配置、动态库和已有扩展均不会被此包替换。卸载时移出这两个游戏目录即可。桌面整合包已经完成安装。
+选择与系统相符的 Windows x64 或 Linux x86-64 版本。解压到全新、可写的 Viewer 安装根目录，使 `mods/orbit_game/mod.json` 和 `frontend/mods/orbit_game/frontend/mod.json` 同时存在。包内的 `OrbitGame-SHA256SUMS` 用于核对文件内容。引擎自带的配置、动态库和已有扩展均不会被此包替换。卸载时移出这两个游戏目录即可。桌面整合包已经完成安装。
 
 ```sh
-./orbit --application orbit_game
-./orbit --application orbit_game --backend attitude --frontend attitude --backend sunlight --frontend sunlight
+./orbit --engine "$ORBIT_ENGINE_ROOT" --application orbit_game
+./orbit --engine "$ORBIT_ENGINE_ROOT" --application orbit_game --backend attitude --frontend attitude --backend sunlight --frontend sunlight
 ```
 
 Windows 使用 `orbit.exe`。自检可以追加 `--headless --self-test`。运行实验台使用 `--sandbox`，完全关闭 Mod 使用 `--empty`。独立游戏包不会更改引擎默认启动项。

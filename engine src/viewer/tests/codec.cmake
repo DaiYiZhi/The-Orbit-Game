@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+string(RANDOM LENGTH 12 nonce)
+set(staged "${build}/viewer-${nonce} 独立")
+execute_process(COMMAND "${CMAKE_COMMAND}" --install "${build}" --component Viewer --prefix "${staged}"
+    OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+if(EXISTS "${staged}/bin/orbit_server" OR EXISTS "${staged}/mods" OR EXISTS "${staged}/lib")
+    message(FATAL_ERROR "Unexpected backend files in viewer install")
+endif()
+file(COPY "${source}/tests/codec.gd" DESTINATION "${staged}/frontend")
+execute_process(COMMAND "${godot}" --headless --path "${staged}/frontend" --script res://codec.gd
+    TIMEOUT 30 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "VIEWER_CODEC_OK" OR err MATCHES "SCRIPT ERROR|ERROR:")
+    message(FATAL_ERROR "Standalone KIN1 test failed: ${out} ${err}")
+endif()
+message(STATUS "Standalone viewer decodes KIN1 with no server, SDK or game")

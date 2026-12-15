@@ -15,7 +15,7 @@ install(FILES
     "${CMAKE_CURRENT_LIST_DIR}/OrbitMod.cmake"
     DESTINATION "${_orbit_config_dir}")
 install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/template" DESTINATION "${_orbit_sdk_dir}"
-    PATTERN ".godot" EXCLUDE)
+    PATTERN "frontend" EXCLUDE)
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/../docs/sdk.md" DESTINATION "${_orbit_sdk_dir}")
 
 if(ORBIT_BUILD_DIAGNOSTICS AND ORBIT_BUILD_HOST AND NOT CMAKE_CROSSCOMPILING)

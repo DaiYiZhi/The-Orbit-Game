@@ -20,7 +20,7 @@ var form: VBoxContainer
 var identifier: LineEdit
 var parameters := []
 var popup: ConfirmationDialog
-var manager := VBoxContainer.new()
+var manager: VBoxContainer
 var removal := {}
 var waiting := {}
 var demo_target := ""
@@ -56,6 +56,7 @@ func mount(host) -> void:
 	Ui.button(edit,"参考线",_guides)
 	if api.frontend_choices().size()>1:
 		Ui.button(edit,"面板",_manage)
+		manager=VBoxContainer.new()
 		manager.visible=false
 		column.add_child(manager)
 		Ui.label(manager,"仅切换界面，已启用的物理控制会继续运行。",Ui.MUTED,12).autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -93,8 +94,6 @@ func mount(host) -> void:
 
 
 func unmount() -> void:
-	if not manager.is_inside_tree():
-		manager.free()
 	if is_instance_valid(hud):
 		hud.queue_free()
 	if is_instance_valid(api.viewport_3d):

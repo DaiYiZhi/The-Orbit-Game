@@ -7,7 +7,7 @@ function(run_case name)
     execute_process(COMMAND "${sdk}/orbit" --godot "${godot}" --headless --self-test ${ARGN}
         TIMEOUT 55 OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
     if(NOT result EQUAL 0 OR NOT out MATCHES "ORBIT_TEST [^\n]*\"ok\":true" OR
-       err MATCHES "SCRIPT ERROR|ERROR:|Leaked instance")
+       err MATCHES "SCRIPT ERROR|ERROR:|Leaked instance|instances leaked|RID .*leaked")
         message(FATAL_ERROR "${name} failed: ${result}\n${out}\n${err}")
     endif()
     message(STATUS "${name} passed")

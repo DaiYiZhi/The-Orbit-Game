@@ -1,8 +1,8 @@
 {
   "schema": "orbit.standalone.v1",
-  "engine": "0.6.0",
+  "engine": "0.7.0",
   "controller_abi": 1,
   "application_api": 393217,
   "components": ["engine","host","sdk","science"],
-  "default_profile": "sandbox.json"
+  "protocol": "orbit.sandbox.v1"
 }

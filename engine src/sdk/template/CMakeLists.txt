@@ -1,13 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(orbit_mod_example VERSION 1.0.0 LANGUAGES CXX)
-find_package(orbit_engine 0.6 CONFIG REQUIRED COMPONENTS engine host sdk)
+find_package(orbit_engine 0.7 CONFIG REQUIRED COMPONENTS engine host sdk)
 
-option(BREEZE_FRONTEND "Install the optional Godot controls" ON)
-set(ui "")
-if(BREEZE_FRONTEND)
-    set(ui FRONTEND frontend)
-endif()
-orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp ${ui})
+orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp)
 
 # A separate consumer proves that a controller can run in an embedded Host.
 add_executable(breeze_smoke smoke.cpp)

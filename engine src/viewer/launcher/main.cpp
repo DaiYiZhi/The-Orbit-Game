@@ -1,13 +1,15 @@
 // Installed, relocatable desktop entry point. The sandbox key travels only
 // through an anonymous pipe and the environment of the Godot child.
-#include "rail_metadata.h"
+#include "json.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -21,8 +23,8 @@
 #else
 #include <cerrno>
 #include <csignal>
-#include <cstdlib>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -42,9 +44,9 @@ void require(bool valid, const char* message) {
 struct Options {
     bool headless = false, self_test = false, contacts = true;
     bool use_profile = false;
-    bool sandbox = false;
+    bool sandbox = false, connect = false;
     Strings applications;
-    Path godot, screenshot;
+    Path engine, godot, screenshot;
     Strings backends, frontends;
 };
 
@@ -58,23 +60,32 @@ void add_package(Strings& list, const std::string& id) {
     list.push_back(id);
 }
 
-the_orbit_game_rail::Json read_json(const Path& path) {
+viewer::Json read_json(const Path& path) {
     std::ifstream input(path,std::ios::binary|std::ios::ate);
     auto n=input.tellg();
     require(n>0 && n<=65536,"Missing or invalid package selection");
     std::string bytes(static_cast<std::size_t>(n),'\0');
     require(bool(input.seekg(0).read(bytes.data(),n)),"Truncated package selection");
-    return the_orbit_game_rail::JsonParser(bytes).parse();
+    return viewer::JsonParser(bytes).parse();
 }
 
-void select_profile(Options& options,const Path& root) {
-    const auto profile=root/(options.sandbox?"sandbox.json":"profile.json");
+// A separate installation can keep native controllers in the engine SDK,
+// while application packages and their paired UI live next to the viewer.
+Path backend_dir(const Path& root, const Path& engine, const std::string& id) {
+    auto local=root/"mods"/id;
+    if (root==engine || std::filesystem::exists(local)) return local;
+    return engine/"mods"/id;
+}
+
+void select_profile(Options& options,const Path& root,const Path& engine) {
+    const auto profile=root/((options.sandbox || !std::filesystem::exists(root/"profile.json"))?
+                              "sandbox.json":"profile.json");
     if (!std::filesystem::exists(profile)) return;
     const auto config=read_json(profile);
     if (config.object.count("application")) {
         const auto& id=config.at("application").string();
         add_package(options.applications,id);
-        if (!std::filesystem::is_regular_file(root/"mods"/id/"mod.json") ||
+        if (!std::filesystem::is_regular_file(backend_dir(root,engine,id)/"mod.json") ||
             !std::filesystem::is_regular_file(root/"frontend"/"mods"/id/"frontend"/"mod.json")) {
             options.applications.clear();
             return;
@@ -85,7 +96,7 @@ void select_profile(Options& options,const Path& root) {
     require(back.kind=='a' && front.kind=='a',"Invalid profile.json");
     for (const auto& item:back.array) {
         add_package(options.backends,item.string());
-        if (!std::filesystem::is_regular_file(root/"mods"/item.string()/"mod.json"))
+        if (!std::filesystem::is_regular_file(backend_dir(root,engine,item.string())/"mod.json"))
             options.backends.pop_back();
     }
     for (const auto& item:front.array) {
@@ -107,6 +118,12 @@ Options parse(int argc, Path::value_type** argv) {
     for (int i=1; i<argc; ++i) {
         const auto name = Path(argv[i]).u8string();
         if (name == "--empty") empty = true;
+        else if (name=="--connect" && !options.connect) options.connect=true;
+        else if (name=="--engine" && i+1<argc && options.engine.empty()) {
+            const Path path(argv[++i]);
+            require(!path.empty(),"Empty engine directory");
+            options.engine=std::filesystem::absolute(path);
+        }
         else if (name=="--sandbox") options.sandbox=true;
         else if (name=="--application" && i+1<argc && options.applications.empty())
             add_package(options.applications,Path(argv[++i]).u8string());
@@ -125,10 +142,14 @@ Options parse(int argc, Path::value_type** argv) {
             const auto id = Path(argv[++i]).u8string();
             add_package(list,id);
         } else throw std::invalid_argument(
-            "Usage: orbit [--empty | --sandbox | --application ID --backend ID ... --frontend ID ...] [--no-contacts] "
+            "Usage: orbit [--engine ROOT | --connect] [--empty | --sandbox | --application ID --backend ID ... --frontend ID ...] [--no-contacts] "
             "[--headless] [--self-test] [--screenshot ABSOLUTE_PATH] [--godot EXE]");
     }
-    if (options.backends.empty() && options.frontends.empty() && options.applications.empty()) {
+    if (options.connect) {
+        require(options.engine.empty() && options.contacts && !options.sandbox &&
+                options.applications.empty() && options.backends.empty() &&
+                (!empty || options.frontends.empty()),"--connect accepts only frontend options");
+    } else if (options.backends.empty() && options.frontends.empty() && options.applications.empty()) {
         require(!empty || !options.sandbox,"--empty cannot select a profile");
         options.use_profile=!empty;
     } else require(!empty && !options.sandbox, "Explicit selection cannot use --empty or --sandbox");
@@ -382,21 +403,56 @@ struct Child {
 };
 #endif
 
-Connection readiness(Child& server, const Strings& frontends) {
+bool read_private_pipe(char& c) {
+#ifdef _WIN32
+    const auto input=::GetStdHandle(STD_INPUT_HANDLE);
+    require(input && ::GetFileType(input)==FILE_TYPE_PIPE,"--connect expects a private input pipe");
+    DWORD n=0;
+    if (::PeekNamedPipe(input,nullptr,0,nullptr,&n,nullptr)) {
+        if (!n) return false;
+    } else {
+        // A POSIX pipe inherited through Wine supports ReadFile but not
+        // PeekNamedPipe. Respect the same readiness deadline in this case.
+        require(::GetLastError()==ERROR_NOT_SUPPORTED,"Readiness pipe closed");
+        const auto state=::WaitForSingleObject(input,0);
+        if (state==WAIT_TIMEOUT) return false;
+        require(state==WAIT_OBJECT_0,"Readiness pipe unavailable");
+    }
+    require(::ReadFile(input,&c,1,&n,nullptr) && n==1,"Missing server readiness line");
+#else
+    require(!::isatty(STDIN_FILENO),"--connect expects a private input pipe");
+    pollfd input{STDIN_FILENO,POLLIN,0};
+    const int result=::poll(&input,1,0);
+    if (!result || (result<0 && errno==EINTR)) return false;
+    require(result>0 && ::read(STDIN_FILENO,&c,1)==1,"Missing server readiness line");
+#endif
+    return true;
+}
+
+Connection readiness(Child* server, const Strings& frontends) {
     const auto timeout = Clock::now()+12s;
     std::string line;
     while (!stopping() && Clock::now() < timeout && line.size() < 1024) {
-        require(server.status() < 0,"Sandbox exited during startup");
         char c;
-        if (!server.read(c)) {
-            std::this_thread::sleep_for(10ms);
-            continue;
+        if (server) {
+            require(server->status() < 0,"Sandbox exited during startup");
+            if (!server->read(c)) {
+                std::this_thread::sleep_for(10ms);
+                continue;
+            }
+        } else {
+            // The parent provides a single private readiness line via stdin.
+            // Never put the key on the command line, in a file or in an error.
+            if (!read_private_pipe(c)) {
+                std::this_thread::sleep_for(10ms);
+                continue;
+            }
         }
         if (c != '\n') {
             line += c;
             continue;
         }
-        const auto data = the_orbit_game_rail::JsonParser(line).parse();
+        const auto data = viewer::JsonParser(line).parse();
         const auto& port = data.at("port");
         const auto& key = data.at("key").string();
         require(port.integer && port.numeric() > 0 && port.numeric() <= 65535 &&
@@ -413,37 +469,50 @@ Connection readiness(Child& server, const Strings& frontends) {
     throw std::runtime_error("Local server readiness timed out");
 }
 
+Path engine_root(const Options& options,const Path& root) {
+    if (options.connect) return {};
+    if (!options.engine.empty()) return options.engine;
+    if (std::filesystem::is_regular_file(root/"bin"/("orbit_server"+std::string(suffix)))) return root;
+#ifdef _WIN32
+    const auto value=::_wgetenv(L"ORBIT_ENGINE_ROOT");
+#else
+    const auto value=::getenv("ORBIT_ENGINE_ROOT");
+#endif
+    if (value && *value) return std::filesystem::absolute(Path(value));
+    throw std::runtime_error("OrbitViewer needs --engine ROOT, ORBIT_ENGINE_ROOT or --connect");
+}
+
 int run(Options options) {
-    const auto here=bin_dir();
-    const auto bin = std::filesystem::is_directory(here/"bin") ? here/"bin" : here;
-    const auto root = bin.parent_path();
-    if (options.use_profile) select_profile(options,root);
+    const auto root=bin_dir();
+    const auto engine=engine_root(options,root);
+    const auto bin=engine/"bin";
+    if (options.use_profile) select_profile(options,root,engine);
     const auto frontend = root/"frontend";
     Args server{bin/("orbit_server"+std::string(suffix)),"--allow-disable"};
     for (const auto& id:options.applications) {
-        const auto dir=root/"mods"/id;
+        const auto dir=backend_dir(root,engine,id);
         require(std::filesystem::is_regular_file(dir/"mod.json"),"Missing selected application");
         server.emplace_back("--application");
         server.push_back(dir);
         if (std::find(options.frontends.begin(),options.frontends.end(),id)==options.frontends.end())
             add_package(options.frontends,id);
     }
-    if (options.contacts) {
+    if (options.contacts && !options.connect) {
         const auto jolt = bin/("JoltConsumer"+std::string(suffix));
         require(std::filesystem::is_regular_file(jolt),"Missing JoltConsumer, use --no-contacts for a free world");
         server.emplace_back("--jolt");
         server.push_back(jolt);
     }
     for (const auto& id : options.backends) {
-        const auto dir = root/"mods"/id;
+        const auto dir=backend_dir(root,engine,id);
         require(std::filesystem::is_regular_file(dir/"mod.json"),"Missing selected backend package");
         server.emplace_back("--mod");
         server.push_back(dir);
     }
     for (const auto& id : options.frontends)
         require(std::filesystem::is_directory(frontend/"mods"/id/"frontend"),"Missing selected frontend package");
-    const auto godot = options.godot.empty() ? bin/("godot"+std::string(suffix)) : options.godot;
-    require(std::filesystem::is_regular_file(server.front()), "Missing orbit_server");
+    const auto godot = options.godot.empty() ? root/"bin"/("godot"+std::string(suffix)) : options.godot;
+    require(options.connect || std::filesystem::is_regular_file(server.front()), "Missing orbit_server in engine bin directory");
     require(std::filesystem::is_regular_file(frontend/"project.godot"),"Missing frontend/project.godot");
     require(std::filesystem::is_regular_file(godot), "Missing Godot executable, use --godot PATH");
     Args client{godot};
@@ -460,15 +529,19 @@ int run(Options options) {
         client.emplace_back(Path("--screenshot=").native()+options.screenshot.native());
 
     Owner owner;
-    Child backend(owner,server);
-    const auto connection = readiness(backend,options.frontends);
+    std::unique_ptr<Child> backend;
+    if (!options.connect) backend=std::make_unique<Child>(owner,server);
+    const auto connection = readiness(backend.get(),options.frontends);
     if (stopping()) return 0;
+#ifndef _WIN32
+    if (options.connect) ::fcntl(STDIN_FILENO,F_SETFD,FD_CLOEXEC);
+#endif
     Child viewer(owner,client,&connection);
     const auto deadline = Clock::now()+90s;
     while (!stopping()) {
         const int code = viewer.status();
         if (code >= 0) return code;
-        require(backend.status() < 0, "Sandbox stopped while the client was running");
+        require(!backend || backend->status() < 0, "Sandbox stopped while the client was running");
         if (options.self_test) require(Clock::now() < deadline,"Godot self-test timed out");
         std::this_thread::sleep_for(25ms);
     }

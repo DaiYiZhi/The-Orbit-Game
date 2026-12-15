@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(orbit_constraints LANGUAGES CXX)
-    find_package(orbit_engine 0.6 CONFIG REQUIRED COMPONENTS engine)
+    find_package(orbit_engine 0.7 CONFIG REQUIRED COMPONENTS engine)
     option(ORBIT_BUILD_DIAGNOSTICS "Exercise the installed Jolt contact worker" ON)
     set(ORBIT_JOLT_EXECUTABLE "" CACHE FILEPATH "Path to JoltConsumer")
 endif()
