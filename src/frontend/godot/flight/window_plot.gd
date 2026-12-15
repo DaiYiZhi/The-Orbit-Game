@@ -8,6 +8,7 @@ const WHITE := Color("#edf0ed")
 const BLUE := Color("#dbe4ed")
 const GRAY := Color("#aab6c0")
 var x_values := []
+var days := false
 var y_values := []
 var cells := []
 var chosen := {}
@@ -135,7 +136,7 @@ func _draw() -> void:
 	if x_values.is_empty() or y_values.is_empty():
 		return
 	var font := get_theme_default_font()
-	draw_string(font,Vector2(0,15),"到达 s ↑",HORIZONTAL_ALIGNMENT_LEFT,-1,13,GRAY)
+	draw_string(font,Vector2(0,15),"在途 天 ↑" if days else "到达 s ↑",HORIZONTAL_ALIGNMENT_LEFT,-1,13,GRAY)
 	var contour_step := (high-low)/5.
 	if is_finite(low):
 		draw_string(font,Vector2(78,15),"Δv  %.1f – %.1f  m/s    等值距 %.1f" % [low,high,contour_step],HORIZONTAL_ALIGNMENT_LEFT,-1,13,BLUE)
@@ -169,7 +170,7 @@ func _draw() -> void:
 			draw_arc(point,9.,0.,TAU,32,ORANGE,2.,true)
 		draw_polyline(diamond,Color("#081620"),5.,true)
 		draw_polyline(diamond,Color("#70ead1"),2.,true)
-	draw_string(font,Vector2(0,size.y-6),"出发 s →",HORIZONTAL_ALIGNMENT_LEFT,-1,13,GRAY)
+	draw_string(font,Vector2(0,size.y-6),"等待 天 →" if days else "出发 s →",HORIZONTAL_ALIGNMENT_LEFT,-1,13,GRAY)
 	for x in x_values.size():
 		if x == 0 or x == x_values.size()-1 or x == x_values.size()/2:
 			var at := _cell(x,0).get_center()

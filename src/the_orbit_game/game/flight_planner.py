@@ -11,7 +11,7 @@ import time
 from the_orbit_game.maneuvers.dynamics import PAIR_DELTA
 from the_orbit_game.maneuvers.future import prediction_pair, prediction_revisions
 from the_orbit_game.maneuvers.model import ManeuverError, identifier, number, parse_plan
-from the_orbit_game.maneuvers.preview import PredictionWorker, trajectory_lists
+from the_orbit_game.maneuvers.preview import PredictionJob, PredictionWorker, trajectory_lists
 from the_orbit_game.maneuvers.service import ManeuverService, resident_bytes
 from the_orbit_game.runtime.future_wire import index_trajectory_events
 from .flight_advisor import Preference
@@ -91,6 +91,11 @@ class FlightService(ManeuverService):
 def _requested_tracks(command):
     tracks = {key for key in (command["body_id"], command.get("target_body_id"), command.get("reference_body_id"),
                               command.get("view_reference_body_id"), *command.get("watch_ids", [])[:16]) if key}
+    if (command.get("constraint") or {}).get("encounters"):
+        tracks.add("sun")
+        tracks.update(e["id"] for e in command["constraint"]["encounters"])
+        if "titan" in tracks:
+            tracks.add("saturn")
     if command.get("burn_fit"):
         # The fitted plan stores inertial directions. Keep the original RTN
         # references for the handle even after the plan has been converted.
@@ -135,6 +140,8 @@ class FlightPlanner:
         self.review_high_water = 0
         self.worker = self.job = self.scan = self.cached = None
         self.answer = None
+        self.transfer = None
+        self.tour_draft = None
         self.fleet_preview = None
 
     def cancel_fleet_preview(self):
@@ -177,6 +184,9 @@ class FlightPlanner:
         self.ready.clear()
 
     def cancel_window(self):
+        if self.transfer is not None:
+            self.transfer[0].close()
+            self.transfer = None
         if self.job:
             self.job.close()
         self.job = self.scan = self.answer = None
@@ -185,6 +195,34 @@ class FlightPlanner:
         w = self.world
         return (w.session_id, self.service.context_revision, w.time_s, w.frame,
                 w.origin_revision, w.motion_revision, w.paused)
+
+    def _transfer(self, command):
+        from .flight_transfer import evaluate, request_for
+        if command.get("source") == "cli":
+            raise ValueError("远航仅供本机机动编辑器使用")
+        spec = request_for(self.world, command)
+        self.cancel_window()
+        job = PredictionJob(self.service.snapshot(), spec, timeout=180. if "route" in spec else 90., evaluate=evaluate)
+        self.transfer = (job, self._window_basis(), command)
+        return self.service._packet(command, queued=True)
+
+    def _poll_transfer(self):
+        job, stamp, command = self.transfer
+        if stamp != self._window_basis():
+            self.cancel_window()
+            return self.service._packet(command, ok=False, code="stale_preview", error="请基于当前暂停帧重新规划")
+        result = job.poll()
+        if result is None:
+            return None
+        self.transfer = None
+        if not result["ok"]:
+            return self.service._packet(command, ok=False, code=result.get("code", "prediction_failed"),
+                                        error=result.get("error", "远航求解未完成"))
+        proposal = result["preview"]
+        if proposal.get("constraint",{}).get("encounters"):
+            proposal["constraint"]["tour_source"] = command["request_id"]
+            self.tour_draft = (stamp, deepcopy(proposal))
+        return self.service._packet(command, complete=True, **proposal)
 
     def _window(self, command):
         spec, physical = window_spec(command, self.world)
@@ -284,6 +322,8 @@ class FlightPlanner:
             return self.service._packet(command, cancelled=True)
         if name == "flight.window":
             return self._window(command)
+        if name in ("flight.transfer", "flight.transfer_windows"):
+            return self._transfer(command)
         service = self.cli if command.get("source") == "cli" else self.service
         if name in ("maneuver.status", "maneuver.result", "maneuver.cancel_preview"):
             if name == "maneuver.cancel_preview" and command["request_id"] not in service.results:
@@ -324,6 +364,9 @@ class FlightPlanner:
                 raise ManeuverError("revision_conflict", "请核对当前机动后再确认中止")
             packet = service.handle(command, self.world.time_s)
             if packet["ok"]:
+                self.world.capture_plan = None
+                self.world.tour_schedule = None
+                self.world.tour_goal = None
                 pose = self.world._attitudes[body]
                 if pose.program is not None and pose.program.automatic:
                     initial = self.world.steering_initial(body, self.world.time_s)
@@ -332,13 +375,23 @@ class FlightPlanner:
                 self._changed(service)
             return packet
         if name == "maneuver.preview":
+            mission = isinstance(command.get("constraint"), dict) and "arrival_kind" in command["constraint"]
             if command.get("replace_active") and (
-                    command.get("port_mm_s") is not None or command.get("constraint")
+                    command.get("port_mm_s") is not None or (command.get("constraint") and not mission)
                     or number(command.get("effective_time_s"), "effective_time_s") <= self.world.time_s):
                 raise ManeuverError("invalid_request", "修订必须明确指定未来生效时刻")
             if command.get("purpose", "confirm") != "confirm" or command.get("progress_protocol"):
                 raise ValueError("本机需要完整确认预览")
             command = deepcopy(command)
+            if mission:
+                from .flight_transfer import validate_transfer
+                if command["constraint"].get("tour_source") and self.tour_draft:
+                    from .tour_review import restore_precision
+                    stamp, draft = self.tour_draft
+                    if stamp == self._window_basis():
+                        restore_precision(command,draft)
+                validate_transfer(self.world, command)
+                command["_frame"] = self.world.frame
             if "burn_fit" in command or command.get("replace_active"):
                 command["_frame"] = self.world.frame
             if "burn_fit" in command:
@@ -395,8 +448,15 @@ class FlightPlanner:
             raise ManeuverError("stale_preview", "预览已失效，请重新核对")
         owner = self.ready[token][0]
         steering = owner.previews[token].get("steering_pose")
+        goal = owner.previews[token]["command"].get("constraint") or {}
         packet = owner.handle(command, self.world.time_s)
         if packet["ok"]:
+            if self.world.expedition:
+                self.world.tour_goal = deepcopy(goal) if goal.get("encounters") else None
+                self.world.tour_schedule = ((self.world.time_s,[e["time_s"] for e in goal["encounters"]],
+                                             goal["review_end_s"]) if goal.get("encounters") else None)
+                self.world.capture_plan = ((body, goal["target_body_id"], preview["plan_id"], preview["revision"])
+                                           if goal.get("arrival_kind") == "capture" else None)
             if steering is not None:
                 self.world._attitudes[body] = steering
                 self.world.changed_poses.add(body)
@@ -446,7 +506,8 @@ class FlightPlanner:
             return failure
         body = command["body_id"]
         steering = None
-        automatic = "steering" in packet["preview"].get("burn_fit", {})
+        automatic = ("steering" in packet["preview"].get("burn_fit", {}) or
+                     "arrival_kind" in (command.get("constraint") or {}))
         current = self.world._attitudes[body].program
         if automatic or (command.get("replace_active") and current is not None and current.automatic):
             if command["_frame"] != self.world.frame or packet["time_s"] != self.world.time_s:
@@ -508,6 +569,10 @@ class FlightPlanner:
 
     def poll(self):
         output = []
+        if self.transfer is not None:
+            response = self._poll_transfer()
+            if response is not None:
+                output.append(response)
         if self.fleet_preview:
             packet = self.fleet_preview.poll(self.world)
             if packet is not None:

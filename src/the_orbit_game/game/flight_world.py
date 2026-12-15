@@ -62,11 +62,20 @@ class FlightWorld:
         self.locked = {}
         self.allowed = set()
         self.nose_plans = set()
+        self.capture_plan = None
+        self.tour_schedule = None
+        self.tour_goal = None
         self._touching = set()
         self.jolt = None
         self._prediction_jolt = None
         self._prediction_lock = Lock()
-        self.table = RailTable(level_file(scene["rail"]), verify_all=True)
+        from .flight_ephemeris import RECIPES, journey_rail
+        self.expedition = scene["id"] in RECIPES
+        if self.expedition:
+            path = journey_rail(scene)
+        else:
+            path = level_file(scene["rail"])
+        self.table = RailTable(path, verify_all=True)
         self.service = FlightService(lambda: self.flight, end_time=self.end_s, snapshot=self._snapshot)
         self.session_id = self.service.instance_id
         try:
@@ -179,6 +188,8 @@ class FlightWorld:
             # Deployment metadata is immutable. Everything a step may change,
             # including a port lock or a rebase, belongs to the private world.
             preview.events = []
+            if self.expedition:
+                preview.bodies = {k: dict(body) for k, body in self.bodies.items()}
             preview.event_sink = preview.window_timings = None
             preview._attitudes = deepcopy(self._attitudes)
             preview.changed_poses = set()
@@ -200,6 +211,10 @@ class FlightWorld:
         snapshot = self._checkpoint()
         snapshot.update(origin_revision=self.origin_revision, context_revision=self.service.context_revision,
                         motion_revision=self.motion_revision)
+        if self.expedition:
+            snapshot["journey"] = True
+            if self.tour_schedule and self.time_s<self.tour_schedule[2]:
+                snapshot["tour_schedule"] = self.tour_schedule
         if self.scene.get("fleet"):
             snapshot["fleet"] = True
         snapshot["contact_extents_m"] = {k: v["extent"] for k, v in self.bodies.items()}
@@ -763,6 +778,11 @@ class FlightWorld:
                 elif pose.remaining:
                     max_dt = min(max_dt, PORT_SWEEP_RAD/pose.rate)
                     times.add(min(start + pose.remaining/pose.rate, stop))
+            if (self.tour_schedule and stop-start>120. and not mounts and not self._touching
+                    and not tick_edges and self.paused and not self._shapes[-1]):
+                from .tour_clock import cruise_is_clear
+                if cruise_is_clear(self.reader,self.bodies,start,stop,dt):
+                    max_dt = stop-start
             count = math.ceil((stop-start)/max_dt)
             times.update(start+(stop-start)*i/count for i in range(1, count))
             grid = sorted(times)
@@ -847,6 +867,18 @@ class FlightWorld:
             self.changed_centers.update(tracks)
         if boundary is not None and not capture:
             self.motion_revision += 1
+        if self.capture_plan:
+            body, target, plan_id, revision = self.capture_plan
+            active = flight.executions.get(body)
+            if (active and active.plan.id == plan_id and active.plan.revision == revision
+                    and active.status == "completed"):
+                self.capture_plan = None
+                position, velocity = flight._orbital_state(body, target, stop)
+                # Switching the osculating reference is presentation metadata.
+                # All gravitational bodies stay in the same IAS15 world.
+                if .5*math.hypot(*velocity)**2*math.hypot(*position) < self.bodies[target]["mu"]:
+                    self.bodies[body]["primary"] = target
+                    self.motion_revision += 1
         for hit in begins:
             fields = dict(bodies=hit["bodies"], shapes=hit["shapes"], source="Jolt",
                           time_s=hit["time_s"], attitudes=hit["attitudes"])
@@ -894,6 +926,24 @@ class FlightWorld:
 
     def step_towards(self, until):
         """Advance at most one native coast batch or one ordinary transaction."""
+        if self.tour_schedule and self.paused and self.time_s < until <= self.end_s:
+            from .tour_clock import next_stop
+            epoch,dates,end = self.tour_schedule
+            if self.time_s<end:
+                # Preserve the preview's inertial frame through the encounter
+                # chain. A coordinate change here would alter later flybys.
+                self._window(next_stop(epoch,self.time_s,min(end,until),dates),batch_after_s=1.)
+                self.frame += 1
+                return
+            self.tour_schedule = None
+        if self.expedition and self.paused and self.time_s < until <= self.end_s:
+            # The single, spherical explorer has no docking ports. Keep the
+            # ordinary IAS15 event, Rail knot and <=1 s Jolt sweep boundaries
+            # but amortize Python transactions over longer paused advances.
+            self._window(min(until, self.time_s+10800.), batch_after_s=1.)
+            self._maybe_rebase()
+            self.frame += 1
+            return
         f, geometry = self.flight, self._shapes[1]
         session = f._session
         limit = self._window_limit()

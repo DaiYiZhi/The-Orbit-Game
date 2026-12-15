@@ -102,6 +102,9 @@ var handles
 var auto_preview := false
 var next_scan := 0
 var horizon := 7200.
+signal step_requested(days: float)
+var journey = preload("res://flight/transfer_panel.gd").new()
+var tour = preload("res://flight/tour_panel.gd").new()
 
 
 func _row(parent: Control) -> HBoxContainer:
@@ -187,6 +190,10 @@ func setup(stream, chosen_pilot := Callable()) -> void:
 	ships.chosen.connect(_choose_ship)
 	ships.canceled.connect(_hide_picker)
 	inside.add_child(plate)
+	inside.add_child(journey)
+	journey.setup(self)
+	inside.add_child(tour)
+	tour.setup(self)
 	inside.add_child(draft)
 	_build_window()
 	contents.add_child(status)
@@ -313,6 +320,8 @@ func _pick_ship(choose_target: bool) -> void:
 
 
 func _hide_picker() -> void:
+	journey.hide()
+	tour.hide()
 	ships.hide()
 	plate.visible = quick
 	quick_actions.visible = quick
@@ -497,6 +506,11 @@ func _invalidate(clear_display := true) -> void:
 
 
 func reset() -> void:
+	tour.group = ""
+	tour.active_events = []
+	journey.last_target = ""
+	journey.remaining_at = 0.
+	journey.correction_at = 0.
 	library.reset()
 	_cancel_window()
 	_invalidate()
@@ -621,6 +635,13 @@ func open(body_id: String, target_id: String, primary_id: String, view: String, 
 	lock_dep.set_pressed_no_signal(is_finite(pinned))
 	lock_arr.set_pressed_no_signal(false)
 	_set_pair(body_id,target_id)
+	if "transfer" in feed.info.get("scene",{}).get("capabilities",[]):
+		_set_pair("SC-01","")
+		if feed.scene=="journey" and tour.active_events.is_empty():
+			journey.show_panel()
+		else:
+			tour.display()
+		return
 	if pilot.is_empty():
 		_pick_ship(false)
 	elif target.is_empty():
@@ -653,6 +674,12 @@ func _clear_recommendation() -> void:
 
 
 func _conditions_changed() -> void:
+	if tour.visible:
+		tour.changed()
+		return
+	if journey.visible:
+		journey.changed()
+		return
 	_cancel_window()
 	_clear_recommendation()
 	selected_cell = {}
@@ -1009,7 +1036,24 @@ func _show_draft() -> void:
 		var options := _row(draft)
 		_fill(_button(options,"返回选窗",_reopen_window))
 		_fill(_button(options,"取消候选，恢复原草稿",_restore))
-	if not constraint.is_empty():
+	if constraint.has("arrival_kind"):
+		var desc := _write(draft,"远航    %s    高度 %.3f km    Δv 上限 %.1f m/s    保留 %.1f kg"%[
+				target,constraint.altitude_m*.001,constraint.budget_m_s,constraint.reserve_kg],BLUE)
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if constraint.arrival_kind=="capture":
+			desc.text += "\n比能 %.6f km²/s²    黄道倾角 %.3f°    路径角 %.3f°"%[
+					constraint.energy_m2_s2*1.e-6,constraint.inclination_deg,constraint.path_angle_deg]
+		elif constraint.arrival_kind=="return":
+			desc.text += "\n自由返回    地球近地点 %.3f km"%(constraint.earth_altitude_m*.001)
+		else:
+			desc.text += "\n末站飞掠"
+		for e in constraint.get("encounters",[]):
+			var stage := _row(draft)
+			var label: String = "%s   T+%.5f 天   %.1f km"%[tour.LABEL[e.id],e.time_s/86400.,e.altitude_m*.001]
+			if e.has("boost_m_s"):
+				label += "   点火 +%.1f m/s"%e.boost_m_s
+			_encounter_button(stage,label,e.time_s)
+	elif not constraint.is_empty():
 		var summary := _write(draft,"%s    %s    净距 %.6f m    Δv 上限 %.1f m/s" % [
 				preset_name.text,target,constraint.clearance_m,constraint.budget_m_s],BLUE)
 		if constraint.has("reserve_kg"):
@@ -1117,6 +1161,10 @@ func _show_draft() -> void:
 	_note(preview_details() if not details.is_empty() else "调整节点后请完整预览 · 所有节点一次提交")
 
 
+func _encounter_button(stage: Control, label: String, at: float) -> void:
+	_fill(_button(stage,label,func(): scrub.emit(at,"right")))
+
+
 func jump_edge(active: Dictionary, cutoff: bool) -> void:
 	if fitted() and burn_fit.is_empty():
 		_note("请先预览以计算实际点火和关机时刻")
@@ -1169,6 +1217,19 @@ func _offer_alternative() -> void:
 
 
 func _reopen_window() -> void:
+	if constraint.has("arrival_kind"):
+		var multi := constraint.has("encounters")
+		_invalidate()
+		library.reset()
+		quick = true
+		nodes = []
+		constraint = {}
+		target = ""
+		if multi:
+			tour.display()
+		else:
+			journey.show_panel()
+		return
 	# Retire only the unedited transfer at the thrust used for this grid.
 	# A manual edit must not disqualify the original Lambert candidate.
 	var changed_engine := burn_mode!="auto" or (engine_thrust>0. and engine_thrust!=default_thrust())
@@ -1388,7 +1449,11 @@ func _message(packet: Dictionary) -> void:
 	if id == library.request_id:
 		library.receive(packet)
 	elif id == window_id:
-		if (not quick or not feed.ready or not feed.timing.get("paused",false)
+		if tour.visible:
+			tour.receive(packet)
+		elif journey.visible:
+			journey.receive(packet)
+		elif (not quick or not feed.ready or not feed.timing.get("paused",false)
 				or window_epoch!=feed.clock or window_basis!=feed.request_basis()):
 			window_id = ""
 			_conditions_changed()
@@ -1438,7 +1503,22 @@ func _message(packet: Dictionary) -> void:
 			if report.has("reserve_kg"):
 				details += "\n预览剩余 %.4f kg    要求保留 %s kg"%[report.remaining_kg,String.num(report.reserve_kg)]
 			if burn_fit.is_empty() and report.get("delta_v_m_s",0.)>0.:
-				details += "   脉冲 Δv %.4f m/s"%report.delta_v_m_s
+				details += "   累计 Δv %.4f m/s"%report.delta_v_m_s
+		if report.has("arrival"):
+			var a: Dictionary = report.arrival
+			details += "\n到达 %.3f km    比能 %.6f km²/s²    倾角 %.4f°    路径角 %.4f°"%[
+					a.altitude_m*.001,a.energy_m2_s2*1.e-6,a.inclination_deg,a.path_angle_deg]
+			if a.has("energy_m2_s2_error"):
+				details += "\n偏差    比能 %+.6f km²/s²    倾角 %+.4f°    路径角 %+.4f°"%[
+						a.energy_m2_s2_error*1.e-6,a.inclination_deg_error,a.path_angle_deg_error]
+				if a.apoapsis_m!=null:
+					details += "\n近远点 %.3f × %.3f km"%[a.periapsis_m*.001,a.apoapsis_m*.001]
+			else:
+				details += "\n最近高度 %.3f km"%(report.encounter_altitude_m*.001)
+			if report.has("earth_altitude_m"):
+				details += "    返回地球 %.3f km    T+%.4f 天"%[report.earth_altitude_m*.001,report.return_s/86400.]
+			if report.has("encounters"):
+				details += "\n%d 站已复核 · 核对窗口可查看各站 B 平面与偏转"%report.encounters.size()
 		if not burn_fit.is_empty():
 			details += "\n目标 Δv %.4f m/s    推力累计 %.4f m/s"%[burn_fit.target_delta_v_m_s,burn_fit.delivered_delta_v_m_s]
 			if burn_fit.has("curve_iterations"):
@@ -1463,6 +1543,9 @@ func _message(packet: Dictionary) -> void:
 	elif id == commit_id:
 		commit_id = ""
 		if packet.get("ok",false):
+			if constraint.has("arrival_kind") and packet.get("command")!="maneuver.abort":
+				journey.remember_commit(constraint,nodes,epoch+library.delay)
+			tour.active_events = [] if packet.get("command")=="maneuver.abort" else constraint.get("encounters",[]).duplicate(true)
 			_note("已中止剩余机动" if packet.get("command")=="maneuver.abort" else "已接受计划    "+"  ".join(packet.get("accepted_nodes",[])))
 		else:
 			_note(str(packet.get("error","提交失败")))
@@ -1484,6 +1567,17 @@ func ask_confirm() -> void:
 		return
 	expected = token
 	var lines := PackedStringArray([details])
+	for e in last_review.get("encounters",[]):
+		lines.append("%s   T+%.6f 天    %s %.3f km"%[tour.LABEL[e.id],e.closest_s/86400.,
+				"入轨高度" if e.get("capture",false) else "最近高度",e.altitude_m*.001])
+		if e.has("turn_deg"):
+			lines.append("B·T %.2f km    B·R %.2f km    方位 %.3f°   余速 %.3f km/s   自然偏转 %.3f°"%[
+					e.b_t_m*.001,e.b_r_m*.001,e.b_angle_deg,e.v_inf_m_s*.001,e.turn_deg])
+		if e.has("energy_change_m2_s2"):
+			lines.append("相对 %s  比能变化 %+.5f km²/s²    离开倾角 %.3f°"%[
+					e.reference,e.energy_change_m2_s2*1.e-6,e.departure_inclination_deg])
+		if e.has("ship_turns"):
+			lines.append("共振 %d∶%d    飞船实际绕行 %.4f 圈"%[e.resonance[0],e.resonance[1],e.ship_turns])
 	if not burn_fit.is_empty():
 		lines.append("自动拟合 · 按以下推力计划执行" if burn_fit.mode=="auto" else "手动点火 · 按实际船头推进，转向会改变航迹")
 		for segment in burn_fit.plan.segments:
@@ -1514,7 +1608,7 @@ func ask_confirm() -> void:
 				lines.append(describe(node,epoch+library.delay)+"  "+str(node.direction.vector))
 	confirmation.text = "\n".join(lines)
 	confirmation.scroll_vertical = 0
-	dialog.popup_centered_clamped(Vector2i(700,530 if library.advanced() or not burn_fit.is_empty() else 280))
+	dialog.popup_centered_clamped(Vector2i(700,530 if library.advanced() or not burn_fit.is_empty() or constraint.has("arrival_kind") else 280))
 
 
 func confirm() -> void:

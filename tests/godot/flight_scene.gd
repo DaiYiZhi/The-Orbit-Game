@@ -76,6 +76,9 @@ func check_personal_model():
 	win.enter("ferry")
 	if not await until(func(): return m.feed.ready and m.hull_models["SC-01"].mesh is ArrayMesh and m.hull_models["SC-02"].mesh is ArrayMesh,"personal model loading"):
 		return false
+	# Mesh loading can finish before the server acknowledges the pilot role.
+	if not await until(func(): return m.feed.frame.get("pilot")=="SC-01" and m.feed.frame.has("pilot_performance"),"personal pilot performance frame"):
+		return false
 	var pilot := "SC-01"
 	var first = m.hull_models[pilot].mesh
 	var twin = m.hull_models["SC-02"].mesh

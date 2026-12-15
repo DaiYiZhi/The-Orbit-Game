@@ -39,7 +39,9 @@ def test_personal_timeline_and_practice_validation(tmp_path):
 
 def test_stress_levels_have_four_fixed_regions():
     scenes = scene_index()
-    assert [scene["id"] for scene in scenes] == ["solar", "tutorial", "jupiter", "neptune", "ferry", "laser", "stress", "stress-burn"]
+    assert [scene["id"] for scene in scenes] == [
+        "solar", "tutorial", "jupiter", "neptune", "ferry", "journey",
+        "expedition", "jovian", "laser", "stress", "stress-burn"]
     scene, burn = scenes[-2:]
     assert burn["count"] == 1000 and burn["fleet"] and "pair" not in burn
     assert [r["count"] for r in burn["regions"]] == [250]*4
@@ -147,7 +149,7 @@ def test_personal_levels_append_in_declared_order_and_copy_bases(tmp_path, monke
                              "goals": ["返回轨道"]})
     monkeypatch.setenv("THE_ORBIT_GAME_DATA_ROOT", str(data))
     builtin = scene_index()
-    assert len(builtin) == 8
+    assert len(builtin) == len(json.loads(level_file("index.json").read_text(encoding="utf-8"))["scenes"])
     errors = []
     scenes = scene_index(data_root=data, on_error=errors.append)
     assert not errors and scenes[:len(builtin)] == builtin

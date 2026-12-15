@@ -166,7 +166,7 @@ func command(name: String, fields := {}) -> String:
 			"request_id":id, "stream_instance_id":info.get("stream_instance_id", "")}
 	if info.has("sim_core_protocol"):
 		request.command_id = id
-	if name in ["maneuver.preview","maneuver.abort","flight.window"]:
+	if name in ["maneuver.preview","maneuver.abort","flight.window","flight.transfer","flight.transfer_windows"]:
 		request.merge(request_basis())
 	request.merge(fields)
 	return id if send(request) else ""
@@ -350,6 +350,8 @@ func accept(p: Dictionary, values: PackedFloat64Array, kin := false, received_us
 		return
 	if local_kin and ready and int(p.get("origin_revision",-1)) < int(frame.get("origin_revision",-1)):
 		return
+	if local_kin and p.has("journey_primary") and bodies.has("SC-01") and bodies.has(p.journey_primary):
+		bodies["SC-01"].tags.primary = p.journey_primary
 	if local_kin and p.get("metadata_delta",false):
 		if not ready or not frame.has("attitudes") or not frame.has("fuel"):
 			return

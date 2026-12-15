@@ -7,12 +7,22 @@ var feed = preload("res://flight/stream.gd").new()
 var source := Source.MENU
 var scene_id := ""
 var deadline := 0
+var preparing_s := -1
 var discovering := false
 var generation := 0
 
 
 func _init() -> void:
 	feed.lost.connect(_on_loss)
+	feed.message.connect(_preparation)
+
+
+func _preparation(packet: Dictionary) -> void:
+	if (source==Source.LOCAL and deadline and not feed.ready and packet.get("type")=="flight.preparing"
+			and packet.get("scene")==scene_id):
+		preparing_s = int(packet.get("elapsed_s",0))
+		# Renew only while our authenticated local server is still reporting work.
+		deadline = Time.get_ticks_msec()+TIMEOUT_MS
 
 
 func streaming() -> bool:
@@ -28,6 +38,7 @@ func close() -> void:
 	generation += 1
 	source = Source.MENU
 	scene_id = ""
+	preparing_s = -1
 	deadline = 0
 	feed.url = ""
 	feed.close()
@@ -63,6 +74,7 @@ func first_snapshot() -> bool:
 	if not deadline or not feed.ready:
 		return false
 	deadline = 0
+	preparing_s = -1
 	return true
 
 

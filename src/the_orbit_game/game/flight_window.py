@@ -151,7 +151,7 @@ def lambert(start, end, normal, seconds, mu):
             lo = mid
         else:
             hi = mid
-    if not y or abs(t-seconds) > 1e-5:
+    if not y or abs(t-seconds) > max(1e-5, 5e-12*seconds):
         raise ArithmeticError("Lambert iteration failed")
     g = a*math.sqrt(y/mu)
     return (end-(1-y/r1)*start)/g, ((1-y/r2)*end-start)/g

@@ -16,7 +16,7 @@ import math
 import re
 import struct
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -219,7 +219,30 @@ def source_metadata(args: argparse.Namespace) -> dict[str, Any]:
     }
     if hasattr(args, "bsp_load_paths"):
         metadata["bsp_load_order"] = [portable_path(path) for path in args.bsp_load_paths]
+    if getattr(args, "planet_centers", None):
+        metadata["planet_centers"] = args.planet_centers
     return metadata
+
+
+def planet_centers(bodies, names):
+    """Replace each system proxy, preserving the planet's own game mass just once."""
+    renamed = {key+"_barycenter": key for key in names}
+    targets = {"jupiter": "599", "saturn": "699"}
+    if set(renamed)-{b.body_id for b in bodies}:
+        raise ValueError("Missing planet proxy for requested centre")
+    result = []
+    for b in bodies:
+        if b.body_id in renamed:
+            key = renamed[b.body_id]
+            b = replace(b, body_id=key, display_name=key.title(), spice_target=targets[key],
+                        raw=dict(b.raw, body_id=key, display_name=key.title(), spice_target=targets[key],
+                                 naif_id=int(targets[key]), barycenter=False))
+        elif b.raw.get("parent_body_id") in renamed:
+            b = replace(b, raw=dict(b.raw, parent_body_id=renamed[b.raw["parent_body_id"]]))
+        result.append(b)
+    if len({b.spice_target for b in result}) != len(result):
+        raise ValueError("Duplicate solid planet")
+    return result
 
 
 def validate_bsp_kernel(spice: Any, path: Path) -> None:
@@ -493,6 +516,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--observer", default="SSB", help="SPICE observer, usually SSB or SOLAR SYSTEM BARYCENTER.")
     parser.add_argument("--abcorr", default="NONE", help="SPICE aberration correction.")
     parser.add_argument("--strict-bodies", action="store_true", help="Fail instead of skipping bodies missing from the loaded BSP kernels.")
+    parser.add_argument("--planet-centers", nargs="+", choices=("jupiter","saturn"),
+                        help="Use physical planet centres instead of the selected barycentre proxies.")
     parser.add_argument("--snapshot-json", default=str(DEFAULT_SNAPSHOT_JSON), help="Output snapshot JSON path. Use empty string to skip.")
     parser.add_argument("--rebound-output", default=str(DEFAULT_REBOUND_OUTPUT), help="Output REBOUND .bin path. Use empty string to skip.")
     parser.add_argument("--integrator", default="ias15", help="Integrator stored in the REBOUND input.")
@@ -519,6 +544,8 @@ def main() -> None:
         raise SystemExit(f"Missing TLS kernel: {tls}. Run tools/ephemeris/download_spice_kernels.py first.")
 
     bodies = load_body_defs(Path(args.body_config), args.bodies)
+    if args.planet_centers:
+        bodies = planet_centers(bodies, args.planet_centers)
     spice = load_spice_module()
     for bsp in args.bsp_paths:
         validate_bsp_kernel(spice, bsp)

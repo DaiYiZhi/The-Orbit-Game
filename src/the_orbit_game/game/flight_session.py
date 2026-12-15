@@ -90,6 +90,11 @@ class FlightStep:
         if type(duration) not in (int, float) or not 0 < duration <= remaining:
             raise ValueError("步进时长必须为正，且不能超过剩余星历")
         self.end = world.end_s if duration == remaining else min(self.start+duration, world.end_s)
+        if getattr(world,"tour_schedule",None):
+            for at in world.tour_schedule[1]:
+                if self.start<at and abs(at-self.end)<.0001:
+                    self.end = at
+                    break
         if self.end <= self.start:
             raise ValueError("步进时长小于当前时钟精度")
         # Bound the client's accumulated FP64 state rows. Very short steps
@@ -126,7 +131,10 @@ class FlightStep:
         goal = (self.end if self.index == self.count else
                 self.start+(self.end-self.start)*self.index/self.count)
         sequence = world.events[-1]["sequence"] if world.events else 0
-        world.step_towards(goal)
+        # Observe multi-year tours at accepted boundaries. Replay frame
+        # cadence must not insert extra integration stops between flybys.
+        tour = getattr(world,"tour_schedule",None)
+        world.step_towards(self.end if tour else goal)
         if (world.events and world.events[-1]["sequence"] > sequence
                 and world.events[-1]["kind"] == "locked"):
             self.reason = "contact"
@@ -134,8 +142,11 @@ class FlightStep:
             self.reason = "coverage_end"
         elif world.time_s == self.end:
             self.reason = "completed"
-        elif world.time_s == goal:
+        elif world.time_s >= goal:
             self.index += 1
+            if tour:
+                self.index = min(self.count, max(self.index,
+                    1+int((world.time_s-self.start)*self.count/(self.end-self.start))))
         else:
             return False
         return True
@@ -253,6 +264,8 @@ class FlightSession:
         if self.pilot:
             # Self-contained even on a delta frame after a change of pilot.
             header["pilot_performance"] = self._performance(self.pilot)
+        if w.expedition:
+            header["journey_primary"] = w.bodies["SC-01"]["primary"]
         if step_id is not None:
             header["step_id"] = step_id
         elif self.stepping is not None:
@@ -387,6 +400,8 @@ class FlightSession:
 
         if not w.paused or not self._matches_frame(packet):
             return None
+        if packet["command"] in ("flight.transfer", "flight.transfer_windows"):
+            return packet
         if packet["command"] == "flight.window":
             packet = packet.copy()
             for name in ("departures_s", "arrivals_s"):
@@ -395,15 +410,18 @@ class FlightSession:
             return packet
         if packet["command"] == "maneuver.abort":
             return packet
-        if packet.get("replace_active") is True:
+        transfer = isinstance(packet.get("constraint"), dict) and "arrival_kind" in packet["constraint"]
+        if packet.get("replace_active") is True and not transfer:
             boundary = packet.get("effective_time_s")
             if (type(boundary) not in (float, int) or not math.isfinite(boundary)
                     or not w.time_s < boundary <= w.end_s or "constraint" in packet or "port_mm_s" in packet):
                 return None
             return packet
-        if not current(packet.get("effective_time_s")):
+        effective = w.time_s+(30. if transfer and packet.get("replace_active") else 0.)
+        if (type(packet.get("effective_time_s")) not in (int,float) or
+                not abs(packet["effective_time_s"]-effective) <= 8*math.ulp(effective)):
             return None
-        packet = dict(packet, effective_time_s=w.time_s)
+        packet = dict(packet, effective_time_s=effective)
         if "constraint" in packet:
             spec = packet["constraint"]
             if not self._matches_frame(spec) or not current(spec.get("epoch_s")):
@@ -448,7 +466,7 @@ class FlightSession:
         if name in ("flight.step", "flight.step_preview"):
             self._start_step(packet)
             return ack
-        if name in ("flight.window", "maneuver.preview", "maneuver.abort"):
+        if name in ("flight.window", "flight.transfer_windows", "flight.transfer", "maneuver.preview", "maneuver.abort"):
             bound = self._bound_request(packet)
             if bound is None:
                 return w.service._packet(packet, ok=False, code="stale_preview",
@@ -469,7 +487,8 @@ class FlightSession:
             self.clock.set_speed(speed)
         elif name == "future_settings":
             value = float(packet["future_horizon"])
-            if not 1 <= value <= 86400:
+            maximum = w.end_s-w.time_s if w.expedition else 86400
+            if not 1 <= value <= maximum:
                 raise ValueError("预测时长超出范围")
             self.horizon = value
             self.future.invalidate()
@@ -531,7 +550,7 @@ class FlightSession:
                 if not self.target or packet.get("target_id") != self.target or type(packet.get("allowed")) is not bool:
                     raise ValueError("请重新选择接口")
                 w.arm_lock(self.pilot, self.target, packet["allowed"])
-            elif name.startswith("maneuver."):
+            elif name.startswith("maneuver.") or name in ("flight.transfer", "flight.transfer_windows"):
                 if "port_mm_s" in packet and packet.get("target_body_id") != self.target:
                     raise ValueError("接口目标已变化")
                 return self.planner.handle(packet)
@@ -606,6 +625,8 @@ class FlightSession:
             # Keep long multi-orbit arcs adequately sampled. Preserve the
             # ordinary two-hour grid and leave room for every required body.
             samples = max(361, min(1441, int(self.horizon / 30.) + 1))
+            if w.expedition and self.horizon > 86400:
+                samples = 4096
             args = SimpleNamespace(future_samples=samples, future_max_points=262144,
                                    future_horizon=min(self.horizon, w.end_s-w.time_s),
                                    mode="tcp", position_scale=1.)
@@ -809,6 +830,26 @@ class LocalFlight:
                         raise ValueError("个人试飞船型无效")
                     trial = next(s for s in scenes if s["id"] == scene)
                     scenes = [dict(trial, ship_type=kind)]
+                from .flight_ephemeris import RECIPES, journey_rail
+                if scene in RECIPES:
+                    level = next(s for s in scenes if s["id"] == scene)
+                    # Keep servicing the authenticated socket during the first
+                    # SPICE conversion (including heartbeat pings).
+                    bake = asyncio.create_task(asyncio.to_thread(journey_rail, level))
+                    began = time.monotonic()
+                    try:
+                        while not bake.done():
+                            await ws.send_json(dict(type="flight.preparing",scene=scene,
+                                                    elapsed_s=int(time.monotonic()-began)))
+                            try:
+                                message = await ws.receive(timeout=1.)
+                            except asyncio.TimeoutError:
+                                continue
+                            if message.type != WSMsgType.TEXT:
+                                return ws
+                            raise ValueError("星历准备中，请等待开局")
+                    finally:
+                        await bake
                 world = FlightWorld(scene, scenes=scenes, data_root=self.data_root)
                 try:
                     if self.data_root is not None:

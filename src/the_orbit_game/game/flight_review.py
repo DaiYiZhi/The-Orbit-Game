@@ -213,6 +213,13 @@ def review(world, preview, command):
             report.update(reserve_kg=reserve, remaining_kg=final["fuel_mass_kg"])
             if final["fuel_mass_kg"] < reserve:
                 failures.append("实际点火后余油低于保留量")
+        if "arrival_kind" in constraint:
+            from .flight_transfer import review_arrival
+            review_arrival(world, preview, command, grid, report)
+            if hit:
+                failures.append("沿途提前接触")
+                _trim(preview, hit["time_s"])
+            return report
         if "mode" in constraint:
             if primary_path is None:
                 raise ValueError("缺少主星相对轨迹，无法核对近心点")

@@ -328,6 +328,11 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
     plan_value = plan.to_dict() if plan else None
     start = float(request.get("effective_time_s", initial_t))
     horizon = float(request.get("horizon_s", 3600))
+    journey = (snapshot.get("journey") and request.get("command") == "maneuver.preview" and
+               "arrival_kind" in (request.get("constraint") or {}))
+    if journey:
+        from the_orbit_game.game.flight_transfer import review_times
+        future_times = review_times(initial_t, initial_t+horizon, request["constraint"], plan, start)
     local_start = initial_t
     prefix_key = None
     cached = None
@@ -354,7 +359,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
     from .reuse import physical_key, BranchBuilder
     branch_key = None
     builder = None
-    if (cache is not None and cache.reuse_trajectories and native_backend and not reference
+    if (not journey and cache is not None and cache.reuse_trajectories and native_backend and not reference
             and request.get("command") == "maneuver.preview" and sampling_policy == SAMPLING_POLICY
             and snapshot.get("rail_grouping", "single-v1") == "single-v1" and not snapshot.get("group_states")
             and not snapshot.get("rigid_offsets_m")):
@@ -409,7 +414,7 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
         if table is not None:
             table.require_coverage(initial_t, end)
         samples = max(2, min(64 if interactive else 8192, int(request.get("samples", 256))))
-        if future_times is not None:
+        if future_times is not None and not journey:
             samples = len(future_times)
         required = list(dict.fromkeys(request.get("required_body_ids", [])))
         if interactive and plan and plan.body_id not in required:
@@ -600,11 +605,16 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
             i = 0
             while i < len(output_times) and output_times[i] <= float(flight.sim.t):
                 sample(output_times[i]); i += 1
-            window = 30.0 if interactive else 300.0
+            encounters = [e["time_s"] for e in request["constraint"].get("encounters",())] if journey else []
+            origin = initial_t
+            if not plan and snapshot.get("tour_schedule"):
+                origin, encounters, _ = snapshot["tour_schedule"]
+            long_window = snapshot.get("journey") and horizon>86400. and not interactive
+            window = 30.0 if interactive else 21600.0 if long_window else 300.0
             window_end = min(end, float(flight.sim.t)+window)
             # Keep one-window ownership for retained trajectories and detailed
             # diagnostics. Exact reference queries never reach this branch.
-            batch_coasts = (not interactive and not diagnostic and builder is None and refinement is None
+            batch_coasts = (not journey and not encounters and not interactive and not diagnostic and builder is None and refinement is None
                             and flight.native.groups is None and bool(body_ids) and end > window_end)
             # Only an unbroken chain of exact physical events matches
             # FlightDynamics.advance(). Never fork after an extra preview
@@ -619,6 +629,9 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                     check_active()
                 integration = time.perf_counter()
                 before = float(flight.sim.t)
+                if encounters:
+                    from the_orbit_game.game.tour_clock import next_stop
+                    window_end = next_stop(origin,before,end,encounters)
                 if batch_coasts and not flight.session.watched and window_end < end:
                     on_fit_cutoff = None
                     stops = [window_end]
@@ -645,6 +658,16 @@ def calculate(snapshot: dict[str, Any], request: dict[str, Any], *, cache: Predi
                     timings["integration"] += (time.perf_counter()-integration)*1000
                     retain_event(event)
                     reached = float(flight.sim.t)
+                    if journey:
+                        from the_orbit_game.game.flight_transfer import encounter_knots
+                        extra = encounter_knots(sampler, plan.body_id, before, reached,
+                                                table.sample_dt, snapshot["contact_extents_m"])
+                        if len(extra):
+                            stop = bisect_right(output_times, reached, lo=i)
+                            nearby = {float(t) for t in extra if t > before}
+                            output_times[i:stop] = sorted(nearby.union(output_times[i:stop]))
+                            if len(output_times) > samples:
+                                raise ManeuverError("preview_too_large", "近飞复核点数超限，请缩短航程或调整航线")
                     if on_fit_cutoff is not None:
                         if event is None:
                             on_fit_cutoff = None

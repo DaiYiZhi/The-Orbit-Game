@@ -294,6 +294,9 @@ def _validate_rail(level, rails, templates, data_root):
     if level["pilot"] and level["pilot"] == level["target"]:
         raise ValueError("pilot and target must differ")
     if rails is not None:
+        from .flight_ephemeris import RECIPES
+        if any(name == recipe[0] for recipe in RECIPES.values()):
+            raise ValueError("远航缓存仅供内置远航关卡使用")
         # Personal levels may use only the verified assets of the installation.
         # Check references against their metadata here; deploy() always verifies
         # the complete table, digest, units and coverage again before simulation.

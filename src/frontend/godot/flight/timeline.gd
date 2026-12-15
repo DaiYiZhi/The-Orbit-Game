@@ -129,6 +129,13 @@ func forecast() -> void:
 	mode.set_item_disabled(1,not valid)
 	var value = ui.spin(box,"forecast_s",model.horizon,1,maxf(1.,horizon_limit()),1,func(_x): pass)
 	value.suffix = "s"
+	if "transfer" in feed.info.get("scene",{}).get("capabilities",[]):
+		var days = ui.row(box)
+		for n in [5,30,180,365,730]:
+			ui.expand(ui.button(days,str(n)+" 天",func():
+				value.value = minf(n*86400.,horizon_limit())
+				mode.select(0)
+				mode.item_selected.emit(0)))
 	var cycles = ui.spin(box,"forecast_turns",maxi(window.turns,1),1,20,1,func(_x): pass)
 	cycles.suffix = "圈"
 	var shortcuts = ui.row(box)
@@ -180,6 +187,8 @@ func dismiss_forecast() -> void:
 func horizon_limit() -> float:
 	var maximum := 604800. if feed.info.has("sim_core_protocol") else 86400.
 	if model.local():
+		if "transfer" in feed.info.get("scene",{}).get("capabilities",[]):
+			return float(feed.info.scene.coverage_s)-feed.clock
 		maximum = minf(maximum,float(feed.info.get("scene",{}).get("coverage_s",INF))-feed.clock)
 	return maximum
 

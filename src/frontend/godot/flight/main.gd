@@ -252,6 +252,12 @@ func _ready() -> void:
 				ids.append(id)
 		return ids
 	planner.take_control.connect(func(id): action("pilot",id))
+	planner.step_requested.connect(func(days):
+		steps.open()
+		steps.remaining = false
+		steps.units.select(2)
+		steps.amount.text = String.num(days,10)
+		steps.validate())
 	planner.handles_changed.connect(node_edited)
 	planner.locate_node.connect(field.locate_node)
 	planner.visibility_changed.connect(layout_rail)
@@ -1039,6 +1045,8 @@ func update_values() -> void:
 		if feed.timing.get("throttled",false):
 			rate = "目标 %s  当前约 %.1f×"%[rate,feed.timing.effective_time_scale]
 		status.text = ("T+%.2f s  %s"%[feed.clock,"暂停" if model.paused() else rate]) if feed.ready else "等待数据…"
+		if not feed.ready and session.preparing_s>=0:
+			status.text = "正在准备星历 · %d 秒"%session.preparing_s
 		timeline.update()
 		if performance_box.visible:
 			performance_box.update()
