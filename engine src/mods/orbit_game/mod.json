@@ -1,0 +1,10 @@
+{
+  "id": "orbit_game",
+  "version": "0.4.0",
+  "kind": "application",
+  "application_api": 262145,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/liborbit_game.so",
+    "windows-x86_64": "backend/windows-x86_64/orbit_game.dll"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "application": "orbit_game",
+  "backend": ["sunlight", "attitude"],
+  "frontend": ["orbit_game", "sunlight", "attitude"]
+}

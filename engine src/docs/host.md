@@ -1,0 +1,68 @@
+# C++ 后端扩展 · API v1
+
+[物理库](../include/orbit/engine.hpp)仅处理物理输入。[宿主](../include/orbit/host.hpp)是可独立链接的 `orbit::host`，在每个世界上创建独立的插件实例，管理时钟、来源、代际、分支和回滚。[本机协议](../server/README.md)提供可选的 WebSocket 接口。Windows 和 Linux 都可以无窗口运行。Windows 后端使用 `<id>/backend/windows-x86_64/<id>.dll`，定义 `ORBIT_BUILD_MOD` 导出入口。前端挂载见[桌面文档](desktop.md)。
+
+## 使用
+
+```cpp
+#include <orbit/host.hpp>
+#include <filesystem>
+
+int main(int argc, char** argv) {
+    if (argc != 2) return 1;
+    const std::filesystem::path root = argv[1];
+    orbit::Host host;
+    host.load({root/"sunlight", root/"propulsion", root/"attitude"});
+    orbit::BodySpec b;
+    b.id = "probe";
+    b.inertial_mass_kg = 1000.;
+    b.inertia_kg_m2 = orbit::Tensor{1., 1., 1., 0., 0., 0.};
+    auto h = host.spawn_many({b}).front();
+    host.command("sunlight", "force", h, {0., 100., 0.});
+    host.command("attitude", "hold", h, {0., 0., 0., 1., 2., 1.});
+    const auto budget = host.command("propulsion", "preview", h,
+                                     {1000., 0., 0., 300., 900., 5.});
+    // A caller can present budget[1] as the predicted final mass.
+    // This example leaves the proposal unarmed.
+    auto trial = orbit::Host::fork(host.checkpoint());
+    trial.step_ticks(20);
+    return budget[1] < 1000. && host.time_s() == 0. ? 0 : 1;
+}
+```
+
+只有用户明确确认时才调用 `host.command("propulsion", "confirm", h, {budget[0], 1.})`。示例插件的预览是质量预算，原游戏的正式机动预览和授权流程仍由原有程序负责。母世界的预览不能在检查点分支上确认。分支拥有独立实例和对象句柄，保留已确认的物理输入与控制器状态。每次建世界选择要加载的目录集合，允许为空。停用后若要重新启用，在新世界重新加载。
+
+## 示例命令
+
+| 包 | 更新周期 | 命令和 SI 数值参数 |
+|---|---|---|
+| [sunlight](../mods/sunlight/mod.cpp) | 1 仿真秒 | `enable [area_m2, pressure_at_1au]` 需要名为 sun 的参考体。按日距平方反比取值，假设固定投影面积、无遮挡。也支持 `force [fx, fy, fz]` 固定惯性系向量和 `disable []` |
+| [propulsion](../mods/propulsion/mod.cpp) | 1 仿真秒 | `preview [fx, fy, fz, isp_s, dry_kg, duration_s]` 返回一次性令牌和预计结束质量。明确确认后用 `confirm [token, 1]`，提前停止用 `stop []`。首个确认固定本代物体的干质量 |
+| [attitude](../mods/attitude/mod.cpp) | 0.05 仿真秒 | `hold [x, y, z, w, kp, kd]` 使用单位目标四元数、姿态误差增益与角速度阻尼，输出体轴力矩。`stop []` 解除控制，保留角动量 |
+
+三个包的 `status []` 都返回当前目标的启用标志、该实例累计控制批次数和收据次数。应用在处理周期之间改变配置时，下一次物理推进会从当前时刻重新计算该包全部通道。`host.disable(id)` 在当前提交边界立即移除整个实例及其未来输入，依赖方仍在使用时会拒绝。一次插件控制只读取一份宿主共享的只读物理状态，按自己的控制周期生效，禁止在积分子步回调脚本。
+
+## 开发约定
+
+- 参考 [清单示例](../mods/sunlight/mod.json)、[C ABI](../include/orbit/mod.h) 及 [示例实现](../mods/example.hpp)。构建 Linux x86-64 共享对象放到 `<id>/backend/linux-x86_64/lib<id>.so`，清单放到 `<id>/mod.json`。插件不得跨 ABI 传 STL 对象、异常或由对方释放的内存。宿主提供的指针和回调仅本次调用有效。
+- 由宿主显式选择可信目录。创建时解析完整依赖图，按依赖顺序及字典序加载，检查结构大小、ABI、状态版本和声明的能力。插件代码和清单摘要随内存检查点固定，分支保持原库映射。原生动态库具有进程权限，能力检查不构成安全沙箱。
+- 每个实例从 `create` 获得状态。只读的 `status` 不得改变可保存状态。`preview` 可保存提案但不得安排实况输入。其他命令成功会更新宿主修订并重启该模块的控制周期。插件用 `save/restore` 保存全部可变状态和随机数进度，最多 1 MiB。宿主在提交前核对是否可保存，恢复失败时拒绝继续运行。
+- `on_control` 为本次区间完整声明该来源的通道，每个物体和通道限一条输入，实际身份由宿主注入。惯性系力和体轴力矩允许叠加。一次控制区间只能有一方提供惯性质量，质量必须连续、有限、正值。不得向 Rail 背景写入。宿主在调度边界回收已结束的控制段，按实际物理时间继续结算。
+- `after_commit` 接收通过物理和 Jolt 校验的批次。为实现原子回滚，在所有实例确认收据和状态可保存前，仍处于本次事务中。回调只能更新实例内部状态，文件与网络等不可回滚输出应由宿主在成功返回后处理。插件收据序号延续自检查点，分支对外事件日志从 1 开始。
+- `events(after)` 可按序号读取已提交事件。长期运行的消费者应在处理完成后调用 `discard_events_through(sequence)`。宿主还会等待模块收取相应事件，已清理区间的旧游标会被拒绝。
+
+## 力矩和偏心力
+
+物体显式设置关于固定质心的正定物理惯量张量 `inertia_kg_m2` 后，初始姿态与体轴角速度取物体创建时的值。用 `Torque` 指定惯性系或体轴系力矩与变化率。用 `Force.application_point_m` 指定相对质心的体轴作用点，力必须以惯性系牛顿给出。引擎计算旋转后的力臂叉乘外力，避免重复提交同一力矩。
+
+平动仍由 REBOUND IAS15 负责。转动单独对惯性系角动量和四元数做 RK4 积分，按角行程上限 0.1° 细分，偏置球的 Jolt 扫掠共用这一姿态轨迹。纯力矩不产生附加平动。未经显式配置的物体保留恒体轴角速度。动态转动与分阶段载荷不能同用。允许质量在质心处变化且恒定惯量不变，不推导物质流携带的角动量。该模型不包含摩擦、反弹或通用关节。
+
+直接链接 `World` 的用户可设置 `Channel{source,name}`，按句柄调用 `replace_channel_at` 或 `cancel_channel_at`。旧的 `replace_at/cancel_at` 只处理未具名的默认通道。所有这些修订接口均要求严格未来边界。
+
+验收步骤见 [三种 mod 的验证流程](mod-validation.md)。
+
+## 可选应用
+
+[应用接口](../include/orbit/application.hpp) 供可信、同构建版本的 C++ 应用接管会话。示例见[轨道飞行](game.md)。`Host::schedule_many` 对整批输入标注同一通道后一次校验，`replace_channel_at` 可按物体句柄修订后缀。应用不能占用加载中的控制器来源。`specification()` 提供布局与初始参数，实时状态请用 `state()`。
+
+控制器可导出可选的 `orbit_mod_passive_v1` 布尔查询。返回真表示当前没有持续或未来输出，遗漏调度不会自发改变物理行为。宿主仍检查上一批控制输入的有效期。仅当所有控制器都满足条件时，`fork_forecast` 才能省去实例，`coast_to` 才能直接推进物理。外部控制器缺少查询时按完整图调度。需精确保留控制调用计数及收据时使用 `fork` 与 `advance_to`。

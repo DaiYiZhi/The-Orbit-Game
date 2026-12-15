@@ -1,0 +1,50 @@
+#pragma once
+
+#include "orbit/engine.hpp"
+#include <cstddef>
+
+class Rail;
+
+namespace orbit::detail {
+
+// Private to the numeric adapter. Only the read-only mapped data are shared
+// with the file reader. Interpolation caches belong to the individual kernel.
+struct RailData {
+    std::shared_ptr<::Rail> source;
+    std::vector<BodySpec> bodies;
+    std::string digest;
+    double start{}, end{}, dt{};
+};
+RailData load_rail(const WorldSpec&);
+
+class Kernel final {
+public:
+    Kernel(const WorldSpec&, const std::vector<BodySpec>& dynamic, double time_s,
+           const std::vector<char>& saved = {});
+    ~Kernel();
+    Kernel(Kernel&&) noexcept;
+    Kernel& operator=(Kernel&&) noexcept;
+    double time_s() const;
+    const std::vector<BodySpec>& rail_bodies() const;
+    double rail_end() const;
+    double rail_dt() const;
+    double rail_start() const;
+    std::string rail_digest() const;
+    // One row per active input: target, reference (-2-j for Rail j), frame,
+    // mode, epoch, duration, vector[3], rate[3], mass[3], reserved zero.
+    void configure(const std::vector<std::array<double,16>>& rows, bool reset);
+    void kick(std::size_t dynamic_index, Vec3 dv);
+    // Before commit, sample() exposes the pending window for contact review.
+    // Rollback restores both the saved solver and the previous accepted window.
+    std::vector<double> advance(double target);
+    void commit() noexcept;
+    void rollback(const std::vector<char>& saved, const std::vector<std::array<double,16>>& rows);
+    std::vector<Row> state() const;
+    std::vector<Row> sample(const std::vector<double>& times) const;
+    std::vector<char> save() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace orbit::detail

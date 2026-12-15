@@ -1,0 +1,16 @@
+{
+  "id": "propulsion",
+  "version": "1.0.0",
+  "host_api": 1,
+  "state_version": 1,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/libpropulsion.so",
+    "windows-x86_64": "backend/windows-x86_64/propulsion.dll"
+  },
+  "dependencies": [],
+  "requires": ["force.schedule.v1", "mass.schedule.v1"],
+  "requests": ["world.read", "force.add", "mass.write"],
+  "commands": ["propulsion.preview", "propulsion.confirm", "propulsion.stop", "propulsion.status"],
+  "clock": {"period_s": 1.0},
+  "prediction": "simulate"
+}

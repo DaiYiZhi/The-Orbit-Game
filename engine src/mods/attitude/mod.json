@@ -1,0 +1,16 @@
+{
+  "id": "attitude",
+  "version": "1.0.0",
+  "host_api": 1,
+  "state_version": 1,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/libattitude.so",
+    "windows-x86_64": "backend/windows-x86_64/attitude.dll"
+  },
+  "dependencies": [],
+  "requires": ["state.attitude.v1", "torque.schedule.v1"],
+  "requests": ["world.read", "torque.add"],
+  "commands": ["attitude.hold", "attitude.stop", "attitude.status"],
+  "clock": {"period_s": 0.05},
+  "prediction": "simulate"
+}

@@ -1,0 +1,16 @@
+{
+  "id": "sunlight",
+  "version": "1.0.0",
+  "host_api": 1,
+  "state_version": 1,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/libsunlight.so",
+    "windows-x86_64": "backend/windows-x86_64/sunlight.dll"
+  },
+  "dependencies": [],
+  "requires": ["state.relative.v1", "force.schedule.v1"],
+  "requests": ["world.read", "force.add"],
+  "commands": ["sunlight.enable", "sunlight.force", "sunlight.disable", "sunlight.status"],
+  "clock": {"period_s": 1.0},
+  "prediction": "simulate"
+}

@@ -1,0 +1,58 @@
+#pragma once
+
+#include <orbit/engine.hpp>
+
+namespace orbit {
+
+class HostCheckpoint {
+    struct Data;
+    std::shared_ptr<const Data> data_;
+    friend class Host;
+};
+
+// Single-writer, one independent instance of each trusted native mod per world.
+// Always load by explicit package directory, never a path sent by a client.
+class Host {
+public:
+    explicit Host(WorldSpec spec = {}, std::vector<BodySpec> bodies = {});
+    ~Host();
+    Host(Host&&) noexcept;
+    Host& operator=(Host&&) noexcept;
+    Host(const Host&) = delete;
+    Host& operator=(const Host&) = delete;
+
+    void load(const std::vector<std::filesystem::path>& directories);
+    std::vector<std::string> mods() const;
+    std::vector<std::string> commands() const;
+    void disable(const std::string& id);
+    std::vector<double> command(const std::string& mod_id, const std::string& verb,
+                                const Handle& body, const std::vector<double>& args = {});
+    Handle handle(const std::string& id) const;
+    std::vector<Handle> spawn_many(const std::vector<BodySpec>& bodies);
+    void remove_many(const std::vector<Handle>& bodies);
+    Progress advance_to(double target_s);
+    Progress step_ticks(std::uint64_t count = 1);
+    double time_s() const;
+    std::uint64_t revision() const;
+    State state() const;
+    std::vector<Event> events(std::uint64_t after=0, const std::string& kind={}) const;
+    // Keep records until both the external reader and mods have consumed them.
+    void discard_events_through(std::uint64_t sequence);
+    HostCheckpoint checkpoint() const;
+    static Host fork(const HostCheckpoint&);
+    // A host with any active or unknown controller retains the entire plugin
+    // graph on its prediction branch. Only proven passive graphs may be omitted.
+    static Host fork_forecast(const HostCheckpoint&);
+    bool passive() const;
+    bool contacts_enabled() const;
+    std::vector<BodySpec> specification() const;
+    void schedule_many(const Channel& channel, std::vector<Input> inputs);
+    void replace_channel_at(const Handle&, const Channel&, double at, std::vector<Input> inputs);
+    Progress coast_to(double target_s);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    explicit Host(std::unique_ptr<Impl>);
+};
+
+} // namespace orbit

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(orbit_consumer LANGUAGES CXX)
+find_package(orbit_engine CONFIG REQUIRED)
+add_executable(free_flight free_flight.cpp)
+target_link_libraries(free_flight PRIVATE orbit::engine)

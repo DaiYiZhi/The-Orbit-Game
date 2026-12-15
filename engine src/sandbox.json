@@ -1,0 +1,4 @@
+{
+  "backend": ["sunlight", "propulsion", "attitude"],
+  "frontend": ["workbench", "sunlight", "propulsion", "attitude"]
+}

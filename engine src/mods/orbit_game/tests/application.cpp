@@ -1,0 +1,166 @@
+// Exercise the installed application package through its public boundary.
+// The test deliberately does not link the game's scenes or planner sources.
+#include <orbit/application.hpp>
+#include "rail_metadata.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace orbit;
+using the_orbit_game_rail::Json;
+using the_orbit_game_rail::JsonParser;
+using Path = std::filesystem::path;
+
+#define CHECK(x) do { if (!(x)) throw std::runtime_error(#x); } while (false)
+
+struct Session {
+    Host host;
+    std::shared_ptr<Application> app;
+    Session(const Path& root, WorldSpec defaults) : host(defaults) {
+        const std::vector<Path> controllers{root/"sunlight", root/"attitude"};
+        host.load(controllers);
+        app=load_application(root/"orbit_game", defaults, controllers);
+        CHECK(app);
+    }
+
+    AppResult invoke(const std::string& verb, const std::string& args, bool paused=true) {
+        return app->request(host,verb,"{\"args\":"+args+"}",paused);
+    }
+
+    Json run(const std::string& verb, const std::string& args="{}") {
+        const auto result=invoke(verb,args);
+        if (!result.error.empty()) throw std::runtime_error(verb+" failed: "+result.error);
+        CHECK(result.replaced==(verb=="load" || verb=="menu"));
+        return JsonParser(result.json).parse();
+    }
+
+    void rejected(const std::string& verb, const std::string& args, bool paused=true) {
+        const auto before=host.state();
+        const auto result=invoke(verb,args,paused);
+        CHECK(!result.error.empty() && !result.replaced);
+        const auto after=host.state();
+        CHECK(after.ids==before.ids && after.rows==before.rows && after.mass_kg==before.mass_kg);
+        CHECK(after.revision==before.revision && after.time_s==before.time_s);
+    }
+
+    double mass(const std::string& id) const {
+        const auto state=host.state();
+        const auto it=std::find(state.ids.begin(),state.ids.end(),id);
+        CHECK(it!=state.ids.end());
+        return state.mass_kg.at(it-state.ids.begin());
+    }
+};
+
+const std::string ferry=R"({"level":"ferry"})";
+const std::string impulse=R"({"body_id":"SC-01","generation":1,"mode":"manual",)"
+    R"("effective_s":1,"horizon_s":3,"nodes":[{"kind":"impulse","id":"M0001",)"
+    R"("frame":"inertial","at_s":0,"duration_s":0,"vector":[0.1,0,0]}]})";
+
+std::string confirmation(const Json& preview) {
+    const auto& token=preview.at("token").string();
+    CHECK(!token.empty() && token.find_first_not_of("0123456789abcdef")==std::string::npos);
+    return "{\"confirmed\":true,\"token\":\""+token+"\"}";
+}
+
+void no_jolt(const Path& root) {
+    Session s(root,WorldSpec{});
+    s.run("load",ferry);
+    CHECK(!s.host.contacts_enabled());
+    s.rejected("preview",impulse);
+    CHECK(s.host.events(0,"impulse").empty());
+}
+
+void application(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    const auto catalog=s.run("catalog");
+    CHECK(!catalog.at("levels").array.empty() && !catalog.at("ships").array.empty());
+    CHECK(s.host.state().ids.empty());
+    const auto loaded=s.run("load",ferry);
+    CHECK(loaded.at("pilot").string()=="SC-01" && s.host.contacts_enabled());
+    CHECK(s.host.mods().size()==2 && s.mass("SC-01")==12000. && s.mass("SC-02")==12000.);
+    CHECK(!s.app->permits("body.remove","","","SC-01"));
+    CHECK(!s.app->permits("mod.command","propulsion","confirm","SC-01"));
+    CHECK(s.app->permits("mod.command","attitude","hold","SC-01"));
+    const auto old_handle=s.host.handle("SC-01");
+    s.rejected("load",R"({"level":"ferry","pilot_ship":"flight","custom_ship":)"
+                      R"({"dry_kg":-1,"fuel_kg":1500,"isp_s":400,"thrust_n":30000,"radius_m":3}})");
+    CHECK(s.host.handle("SC-01").world==old_handle.world);
+    s.rejected("preview",impulse,false);
+    const auto forecast=s.run("forecast",R"({"body_id":"SC-01","generation":1,"horizon_s":3})");
+    CHECK(!forecast.at("tracks").array.empty());
+    const auto preview=s.run("preview",impulse);
+    CHECK(preview.at("nodes").array.at(0).at("id").string()=="M0001");
+    CHECK(preview.at("mass_after_kg").numeric()<12000. && !preview.at("tracks").array.empty());
+    CHECK(s.host.time_s()==0. && s.mass("SC-01")==12000. && s.host.events(0,"impulse").empty());
+    const auto old_commit=confirmation(preview);
+    // The same level, body ID, generation, time and controller list receive
+    // a fresh world identity. A credential cannot survive that transition.
+    s.run("load",ferry);
+    CHECK(s.host.handle("SC-01").world!=old_handle.world);
+    s.rejected("commit",old_commit);
+    const auto fresh=s.run("preview",impulse);
+    const auto commit=confirmation(fresh);
+    s.rejected("commit","{\"confirmed\":false,\"token\":\""+fresh.at("token").string()+"\"}");
+    const auto accepted=s.run("commit",commit);
+    CHECK(accepted.at("revision").numeric()==1 && s.mass("SC-01")==12000.);
+    s.rejected("commit",commit);
+    s.run("step",R"({"duration_s":2})");
+    CHECK(s.host.time_s()==2. && s.host.events(0,"impulse").size()==1);
+    CHECK(std::abs(s.mass("SC-01")-fresh.at("mass_after_kg").numeric())<1.e-8);
+    const auto status=s.run("status",R"({"body_id":"SC-01","generation":1})");
+    CHECK(status.at("active").kind=='f' && status.at("consumed_kg").numeric()>0.);
+    CHECK(status.at("nodes").array.at(0).at("id").string()=="M0001");
+
+    s.run("load",R"({"level":"ferry","pilot_ship":"flight","custom_ship":)"
+                 R"({"dry_kg":3000,"fuel_kg":1500,"isp_s":400,"thrust_n":30000,"radius_m":3}})");
+    CHECK(s.mass("SC-01")==4500. && s.mass("SC-02")==12000.);
+    CHECK(s.host.time_s()==0. && s.host.events(0,"impulse").empty());
+    auto fit=impulse;
+    fit.replace(fit.find("manual"),6,"fit");
+    const auto powered=s.run("preview",fit);
+    CHECK(powered.at("tracks").array.size()==3 && powered.at("nodes").array.at(0).at("kind").string()=="burn");
+    CHECK(powered.at("nodes").array.at(0).at("duration_s").numeric()>0.);
+    s.run("commit",confirmation(powered));
+    s.run("step",R"({"duration_s":2})");
+    CHECK(s.host.events(0,"impulse").empty() && s.host.events(0,"force.end").size()==1);
+    CHECK(std::abs(s.mass("SC-01")-powered.at("mass_after_kg").numeric())<1.e-8);
+
+    // The solar deployment has a 30 m pair with two 14.5 m sphere hulls.
+    // Ask for half a metre of surface clearance and zero relative velocity.
+    s.run("load",R"({"level":"solar"})");
+    const auto arrival=s.run("preview",R"({"body_id":"SC-01","generation":1,"mode":"rendezvous",)"
+                             R"("effective_s":0.05,"target_id":"SC-02","clearance_m":0.5,"flight_s":20})");
+    CHECK(arrival.at("nodes").array.size()==2);
+    CHECK(s.host.time_s()==0. && s.host.events().empty());
+    s.run("commit",confirmation(arrival));
+    s.run("step",R"({"duration_s":20.05})");
+    const auto state=s.host.state();
+    const auto row=[&](const std::string& id) {
+        return state.rows.at(std::find(state.ids.begin(),state.ids.end(),id)-state.ids.begin());
+    };
+    const auto a=row("SC-01"), b=row("SC-02");
+    CHECK(std::abs(std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])-29.5)<.05);
+    CHECK(std::hypot(a[3]-b[3],a[4]-b[4],a[5]-b[5])<.001);
+    CHECK(s.host.events(0,"impulse").size()==2 && s.host.events(0,"contact.begin").empty());
+    s.run("menu");
+    CHECK(s.host.state().ids.empty() && s.host.time_s()==0.);
+}
+} // namespace
+
+int main(int argc,char** argv) {
+    try {
+        CHECK(argc==2);
+        const auto root=std::filesystem::u8path(argv[1]);
+        no_jolt(root);
+        application(root);
+    } catch (const std::exception& error) {
+        std::cerr<<"Orbit application test failed: "<<error.what()<<'\n';
+        return 1;
+    }
+}
