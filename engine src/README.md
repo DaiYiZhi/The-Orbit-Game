@@ -1,6 +1,8 @@
 # Orbit Engine · C++17
 
-0.4 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。桌面端包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
+0.5 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
+
+P11–P13 新增[独立源码树与双向构建](docs/independent.md)、[外部 SDK 与模板](docs/sdk.md)、[控制器检查器](sdk_check/README.md)和[有限质量全 N 体实验](science/README.md)。独立版本默认提供实验台，完全排除官方游戏和关卡资源。SDK 的 C++ 共享库 SONAME 更新到 2，应用接口为 0x00050001。请重编以前的 C++ 调用方和官方游戏包。控制器 C ABI v1 保持不变。
 
 本目录取代[早期设计](../docs/physics-engine-extraction.md)中关于 Python SDK 的选型。P0–P9 提供物理、宿主、协议和桌面环境。P10 将飞行玩法作为可选的 [orbit_game](mods/orbit_game/mod.json) 应用加载。Python 仅用于旧版对照与维护打包。原游戏继续使用原运行路径，根目录的游戏构建和测试不包含本工程。
 

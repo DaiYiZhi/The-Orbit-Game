@@ -62,8 +62,7 @@ struct Server {
     pid_t pid;
     int port = 0;
     std::string key;
-    Server(const char* program, const std::string& root, bool all = false,bool app = false) {
-        const auto game = root+"/orbit_game";
+    Server(const char* program, const std::string& root, bool all = false,const std::string& game = {}) {
         const auto sunlight = root+"/sunlight";
         const auto attitude = root+"/attitude";
         const auto propulsion = root+"/propulsion";
@@ -75,7 +74,7 @@ struct Server {
         if (!pid) {
             if (::dup2(output.fd, STDOUT_FILENO) < 0) _exit(126);
             if (root.empty()) ::execl(program, program, static_cast<char*>(nullptr));
-            else if (app) ::execl(program,program,"--application",game.c_str(),"--mod",sunlight.c_str(),
+            else if (!game.empty()) ::execl(program,program,"--application",game.c_str(),"--mod",sunlight.c_str(),
                                   "--mod",propulsion.c_str(),"--allow-disable",static_cast<char*>(nullptr));
             else if (all) ::execl(program, program, "--mod", sunlight.c_str(), "--mod", propulsion.c_str(),
                                   "--mod", attitude.c_str(), "--allow-disable", static_cast<char*>(nullptr));
@@ -487,36 +486,19 @@ void subscriptions(const char* program, const std::string& root) {
           c.header.at("angular_velocity_rad_s").array.at(0).array.at(2).numeric() > 0.,
           "Suppressing angular metadata must not suppress physics");
 }
-void application(const char* program, const std::string& root) {
-    Server server(program,root,false,true);
-    Client c(server);
-    check(c.authenticate(server).at("application").string()=="orbit_game","Missing application capability");
-    const std::string load=R"(,"verb":"load","args":{"level":"ferry"})";
-    c.ack(c.command("missing","app.command",load),false);
-    const auto raw=c.command("first","app.command",R"(,"metadata_revision":1)"+load);
-    c.ack(raw);
-    c.init(12);
-    c.state(12);
-    c.ack(raw); // exact retry must never replace the world again
-    const auto old=c.command("old","app.command",R"(,"metadata_revision":2,"verb":"step","args":{"duration_s":1})");
-    c.ack(c.command("second","app.command",R"(,"metadata_revision":2)"+load));
-    c.init(12);
-    c.state(12);
-    c.ack(old,false);
-    const std::string epoch=R"(,"metadata_revision":3)";
-    c.ack(c.command("remove","body.remove",epoch+R"(,"body":{"id":"SC-01","generation":1})"),false);
-    c.ack(c.command("disable","mod.disable",epoch+R"(,"mod_id":"sunlight")"),false);
-    c.ack(c.command("foreign","mod.command",epoch+R"(,"body":{"id":"SC-01","generation":1},"mod_id":"propulsion","verb":"preview","args":[1,0,0,1200,4000,1])"),false);
-    c.ack(c.command("current","app.command",epoch+R"(,"verb":"step","args":{"duration_s":1})"));
-    c.state(12);
-    check(c.header.at("t").numeric()==1.,"Stale request modified new world");
-}
+#ifdef ORBIT_TEST_APPLICATION
+#include "../mods/orbit_game/tests/protocol.inc"
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         check(argc==3 || argc==4,"Expected server executable and package directory");
+#ifdef ORBIT_TEST_APPLICATION
         if (argc==4) application(argv[1],argv[2]);
+#else
+        check(argc==3,"Unexpected application selector");
+#endif
         private_world(argv[1]);
         with_mod(argv[1],argv[2]);
         recover(argv[1],argv[2]);

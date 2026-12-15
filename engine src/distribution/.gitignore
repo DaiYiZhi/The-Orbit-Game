@@ -1,0 +1,10 @@
+/build/
+/out/
+/install/
+/CMakeUserPresets.json
+**/.godot/
+**/__pycache__/
+*.pyc
+*.user
+.vscode/
+.idea/

@@ -2,7 +2,7 @@
 # build options local to this worker, including its floating-point settings.
 function(orbit_build_contact_worker)
     set(PHYSICS_REPO_ROOT "${ORBIT_ENGINE_SOURCE_ROOT}/third_party/jolt")
-    set(consumer "${ORBIT_ENGINE_SOURCE_ROOT}/src/native/jolt_consumer")
+    set(consumer "${jolt_headers}")
     find_package(Threads REQUIRED)
     set(JPH_BUILD_SHARED_LIBS OFF)
     set(DOUBLE_PRECISION ON)

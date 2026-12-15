@@ -214,7 +214,7 @@ struct Package {
 #endif
 };
 
-Package inspect(const std::filesystem::path& path, bool application=false) {
+Package inspect(const std::filesystem::path& path, bool application=false, bool manifest_only=false) {
     const auto dir = path.lexically_normal();
     const auto selected = dir.has_filename() ? dir : dir.parent_path();
     const auto name = selected.filename().u8string();
@@ -234,19 +234,25 @@ Package inspect(const std::filesystem::path& path, bool application=false) {
         require(manifest.at("kind").string()=="application" &&
                 manifest.at("application_api").numeric()==application_api,"Wrong application interface");
     } else {
+        require(!manifest.object.count("kind") || manifest.at("kind").string()!="application",
+                "Application packages are not ABI v1 controllers");
         const auto& api = manifest.at("host_api");
         const auto& state = manifest.at("state_version");
-        require(api.integer && api.number == ORBIT_MOD_ABI_VERSION && state.integer &&
-                state.number >= 1 && state.number <= UINT32_MAX, "Invalid host API or mod state version");
+        require(api.integer && api.number == ORBIT_MOD_ABI_VERSION,
+                "Expected host_api " + std::to_string(ORBIT_MOD_ABI_VERSION));
+        require(state.integer && state.number >= 1 && state.number <= UINT32_MAX,
+                "Expected a positive uint32 state_version");
+        p.host_api = ORBIT_MOD_ABI_VERSION;
         p.state_version = static_cast<std::uint32_t>(state.number);
         p.period_s = manifest.at("clock").at("period_s").numeric();
-        require(std::isfinite(p.period_s) && p.period_s > 0., "Invalid mod control period");
-        require(manifest.at("prediction").string() == "simulate", "Unsupported mod prediction policy");
+        require(p.period_s>=1e-5 && p.period_s<=1e9,"clock.period_s outside [1e-5, 1e9]");
+        p.prediction = manifest.at("prediction").string();
+        require(p.prediction == "simulate", "Expected prediction policy simulate");
         p.commands = names(manifest, "commands");
         for (const auto& command : p.commands) {
             const auto prefix = p.id + ".";
             require(command.compare(0, prefix.size(), prefix) == 0 &&
-                    identifier(command.substr(prefix.size())), "Commands must use the mod namespace");
+                    identifier(command.substr(prefix.size())), "Expected command prefix " + prefix + " for " + command);
         }
         p.dependencies = names(manifest, "dependencies");
         p.capabilities = names(manifest, "requests");
@@ -254,13 +260,14 @@ Package inspect(const std::filesystem::path& path, bool application=false) {
         const std::set<std::string> services{"state.relative.v1", "state.attitude.v1", "force.schedule.v1",
                                              "torque.schedule.v1", "impulse.schedule.v1", "mass.schedule.v1"};
         for (const auto& cap : p.capabilities) require(grants.count(cap), "Unknown mod capability: " + cap);
-        for (const auto& need : names(manifest, "requires")) {
+        p.services = names(manifest, "requires");
+        for (const auto& need : p.services) {
             require(services.count(need), "Unavailable mod dependency: " + need);
             const auto kind = need.substr(0, need.find('.'));
             const std::string capability = kind == "state" ? "world.read" :
                                            kind == "mass" ? "mass.write" : kind + ".add";
             require(std::find(p.capabilities.begin(), p.capabilities.end(), capability) != p.capabilities.end(),
-                    "Missing capability for service: " + need);
+                    "Service " + need + " requires capability " + capability);
         }
     }
 #ifdef _WIN32
@@ -270,8 +277,13 @@ Package inspect(const std::filesystem::path& path, bool application=false) {
     const std::string target = "linux-x86_64";
     const auto library = "lib" + p.id + ".so";
 #endif
-    const auto& entry = manifest.at("backend").at(target).string();
-    require(entry == "backend/" + target + "/" + library, "Invalid native mod entry path");
+    p.platform = target;
+    const auto& backend_map = manifest.at("backend");
+    require(backend_map.object.count(target), "Missing backend declaration for " + target);
+    p.entry = backend_map.at(target).string();
+    const auto expected = "backend/" + target + "/" + library;
+    require(p.entry == expected, "Expected backend entry " + expected);
+    if (manifest_only) return result;
     auto backend = std::make_shared<File>(*root, "backend", true);
     auto platform = std::make_shared<File>(*backend, target, true);
     result.file = std::make_shared<File>(*platform, library);
@@ -374,11 +386,24 @@ std::shared_ptr<Application> open_app(const std::filesystem::path& dir, const Wo
     return {app,[library](Application* a){a->destroy();}};
 }
 
-std::vector<Plugin> load_packages(const std::vector<std::filesystem::path>& dirs) {
+namespace {
+// Inspection and trusted loading share validation, ordering and file pinning.
+// Dynamic loading remains exclusively in load_packages, after every package
+// and the complete graph have passed the static checks.
+std::vector<Package> resolve(const std::vector<std::filesystem::path>& dirs, bool manifest_only) {
+    require(dirs.size()<=64,"Select at most 64 controller packages");
     std::map<std::string, Package> packages;
     std::set<std::string> commands;
     for (const auto& dir : dirs) {
-        auto package = inspect(dir);
+        Package package;
+        try {
+            package = inspect(dir,false,manifest_only);
+        } catch (const std::exception& e) {
+            std::string message = e.what();
+            const auto pos = message.find("Rail");
+            if (pos != message.npos) message.replace(pos,4,"controller");
+            throw std::invalid_argument(dir.u8string()+": "+message);
+        }
         const auto id = package.plugin.id;
         require(!packages.count(id), "Duplicate mod ID: " + id);
         for (const auto& command : package.plugin.commands)
@@ -407,11 +432,41 @@ std::vector<Plugin> load_packages(const std::vector<std::filesystem::path>& dirs
         for (const auto& next : dependents[id])
             if (--pending[next] == 0) ready.insert(next);
     }
-    require(order.size() == packages.size(), "Cycle in mod dependencies");
-    std::vector<Plugin> result;
+    if (order.size() != packages.size()) {
+        // Every blocked node has at least one unresolved dependency. Follow
+        // one path to the first repetition, omitting nodes upstream of the cycle.
+        Strings path;
+        auto id = std::find_if(pending.begin(),pending.end(),[](const auto& p){ return p.second!=0; })->first;
+        for (;;) {
+            const auto seen = std::find(path.begin(),path.end(),id);
+            if (seen != path.end()) {
+                std::string message = "Cycle in mod dependencies: ";
+                for (auto it=seen; it!=path.end(); ++it) message += *it+" -> ";
+                throw std::invalid_argument(message+id);
+            }
+            path.push_back(id);
+            const auto& deps = packages.at(id).plugin.dependencies;
+            id = *std::find_if(deps.begin(),deps.end(),[&](const auto& d){return pending.at(d)!=0;});
+        }
+    }
+    std::vector<Package> result;
     result.reserve(order.size());
-    for (const auto& id : order) {
-        auto& package = packages.at(id);
+    for (const auto& id : order) result.push_back(std::move(packages.at(id)));
+    return result;
+}
+} // namespace
+
+std::vector<ControllerInfo> inspect_packages(const std::vector<std::filesystem::path>& dirs, bool manifest_only) {
+    std::vector<ControllerInfo> result;
+    for (auto& package : resolve(dirs,manifest_only)) result.emplace_back(std::move(package.plugin));
+    return result;
+}
+
+std::vector<Plugin> load_packages(const std::vector<std::filesystem::path>& dirs) {
+    auto packages = resolve(dirs,false);
+    std::vector<Plugin> result;
+    result.reserve(packages.size());
+    for (auto& package : packages) {
         package.plugin.table_ = bind(package);
         const auto library=share_library(package);
 #ifdef _WIN32
@@ -430,6 +485,11 @@ std::vector<Plugin> load_packages(const std::vector<std::filesystem::path>& dirs
 } // namespace orbit::host_detail
 
 namespace orbit {
+std::vector<ControllerInfo> Host::inspect_controllers(
+        const std::vector<std::filesystem::path>& dirs, bool manifest_only) {
+    return host_detail::inspect_packages(dirs,manifest_only);
+}
+
 std::shared_ptr<Application> load_application(const std::filesystem::path& dir,
         const WorldSpec& spec, const std::vector<std::filesystem::path>& mods) {
     return host_detail::open_app(dir,spec,mods);

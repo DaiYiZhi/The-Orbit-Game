@@ -1,0 +1,30 @@
+@PACKAGE_INIT@
+
+set(orbit_engine_VERSION "@PROJECT_VERSION@")
+set(orbit_engine_PLATFORM "@orbit_platform@")
+set_and_check(orbit_engine_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/include")
+set_and_check(orbit_engine_TEMPLATE_DIR "${PACKAGE_PREFIX_DIR}/share/orbit_engine/sdk/template")
+include("${CMAKE_CURRENT_LIST_DIR}/OrbitTargets.cmake")
+set(orbit_engine_engine_FOUND TRUE)
+set(orbit_engine_host_FOUND FALSE)
+if(TARGET orbit::host)
+    set(orbit_engine_host_FOUND TRUE)
+endif()
+if(NOT TARGET orbit::mod_api)
+    add_library(orbit::mod_api INTERFACE IMPORTED)
+    set_target_properties(orbit::mod_api PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${orbit_engine_INCLUDE_DIR}")
+endif()
+set(orbit_engine_sdk_FOUND TRUE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The SDK ships its own vendored REBOUND library next to liborbit_engine.
+    # rpath-link affects the consumer link only. Runtime resolution remains
+    # relative to the engine library's own $ORIGIN.
+    set_and_check(orbit_engine_REBOUND_LIBRARY "${PACKAGE_PREFIX_DIR}/lib/liborbit_rebound.so")
+    set_property(TARGET orbit::engine PROPERTY INTERFACE_LINK_OPTIONS
+        "LINKER:-rpath-link,${PACKAGE_PREFIX_DIR}/lib")
+elseif(WIN32)
+    set_and_check(orbit_engine_RUNTIME_DIR "${PACKAGE_PREFIX_DIR}/bin")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/OrbitMod.cmake")
+check_required_components(orbit_engine)

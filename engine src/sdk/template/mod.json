@@ -1,0 +1,16 @@
+{
+  "id": "breeze",
+  "version": "1.0.0",
+  "host_api": 1,
+  "state_version": 1,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/libbreeze.so",
+    "windows-x86_64": "backend/windows-x86_64/breeze.dll"
+  },
+  "dependencies": [],
+  "requires": ["state.relative.v1", "force.schedule.v1"],
+  "requests": ["world.read", "force.add"],
+  "commands": ["breeze.set", "breeze.stop", "breeze.status"],
+  "clock": {"period_s": 0.25},
+  "prediction": "simulate"
+}

@@ -28,7 +28,7 @@ struct AppContext {
     std::vector<std::filesystem::path> controllers;
 };
 using AppFactory=Application*(*)(unsigned,const AppContext&) noexcept;
-inline constexpr unsigned application_api=0x00040001;
+inline constexpr unsigned application_api=0x00050001;
 std::shared_ptr<Application> load_application(const std::filesystem::path& dir,
                                              const WorldSpec& defaults,
                                              const std::vector<std::filesystem::path>& controllers);

@@ -4,6 +4,18 @@
 
 namespace orbit {
 
+// An owned copy of public manifest data. No plugin pointers, private state
+// or paths supplied by the machine that performed the inspection.
+struct ControllerInfo {
+    std::string id, version, platform, entry, prediction;
+    std::uint32_t host_api{}, state_version{};
+    double period_s{};
+    std::vector<std::string> dependencies, commands, capabilities, services;
+    // SHA-256 of the manifest, a NUL separator and the selected binary.
+    // Empty only for a manifest-only check.
+    std::string digest;
+};
+
 class HostCheckpoint {
     struct Data;
     std::shared_ptr<const Data> data_;
@@ -22,6 +34,11 @@ public:
     Host& operator=(const Host&) = delete;
 
     void load(const std::vector<std::filesystem::path>& directories);
+    // Both functions return dependency order. inspect_controllers never opens
+    // a dynamic library for execution or calls any plugin entry point.
+    static std::vector<ControllerInfo> inspect_controllers(
+        const std::vector<std::filesystem::path>& directories, bool manifest_only = false);
+    std::vector<ControllerInfo> controllers() const;
     std::vector<std::string> mods() const;
     std::vector<std::string> commands() const;
     void disable(const std::string& id);

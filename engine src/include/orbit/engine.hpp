@@ -19,6 +19,7 @@ using Quaternion = std::array<double,4>; // x y z w
 using Polynomial = std::array<double,3>; // a + b*t + c*t*t (local seconds)
 enum class Frame { Inertial, RTN, VNB };
 enum class Mode { NBody, Rail };
+enum class Ias15Step { Default, Global };
 
 struct Origin {
     double epoch_s{};
@@ -32,6 +33,9 @@ struct WorldSpec {
     std::optional<Origin> origin;
     bool contacts = false;
     std::filesystem::path jolt_executable;
+    // Select the global acceleration scale for symmetric N-body systems.
+    // Rail and ordinary worlds retain their existing method by default.
+    Ias15Step ias15_step = Ias15Step::Default;
 };
 
 struct MassStage {

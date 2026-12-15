@@ -276,7 +276,7 @@ public:
         const auto it=current.ships.find(id);
         if (it==current.ships.end()) return {name,"{\"dynamic\":false}"};
         return {name,"{\"dynamic\":true,\"primary\":"+q(current.primaries.at(id))+
-            ",\"ship_type\":"+q(it->second.id)+","+params(it->second)+"}"};
+            ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.id)+","+params(it->second)+"}"};
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
         if (current.scene.id.empty()) return false;

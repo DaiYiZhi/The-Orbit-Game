@@ -32,6 +32,6 @@
 
 ## 给开发者
 
-应用包的后端清单声明 `kind=application` 和 `application_api=262145`。使用同版 C++17 编译器、标准库、SDK 头文件和运行库。动态库导出 `orbit_create_application`，接收版本号以及只由启动者构造的 AppContext。前端在自己的清单中声明 `application`。宿主每个连接创建一个实例，程序结束时先调用 `destroy()` 再释放库。应用能替换整个场景，权限高于仅处理力和力矩的 C ABI 控制器。无须为其他游戏改写核心协议。
+应用包的后端清单声明 `kind=application` 和 `application_api=327681`。使用同版 C++17 编译器、标准库、SDK 头文件和运行库。动态库导出 `orbit_create_application`，接收版本号以及只由启动者构造的 AppContext。前端在自己的清单中声明 `application`。宿主每个连接创建一个实例，程序结束时先调用 `destroy()` 再释放库。应用能替换整个场景，权限高于仅处理力和力矩的 C ABI 控制器。无须为其他游戏改写核心协议。
 
 应用通过 `app.command` 的 `verb` 和 `args` 收发结构化消息。可先发送 `catalog`，再 `load`。物体命令使用 `body_id` 和 `generation`。用 `forecast` 取隔离预测，用 `preview` 生成草案，`commit` 只接收令牌和显式 `confirmed=true`。用 `status` 获取绝对时刻的执行记录，`step` 按秒推进，`menu` 释放场景。位移在后端以双精度相对主星计算。官方应用独占机动质量通道，允许光压与姿态叠加。实验台保留独立的推进插件。

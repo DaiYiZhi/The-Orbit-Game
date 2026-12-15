@@ -1,7 +1,5 @@
-get_filename_component(default_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(ORBIT_ENGINE_SOURCE_ROOT "${default_root}" CACHE PATH "Source tree with vendored REBOUND and shared numeric headers")
 set(reb "${ORBIT_ENGINE_SOURCE_ROOT}/third_party/rebound/src")
-set(numerics "${ORBIT_ENGINE_SOURCE_ROOT}/src/native/jolt_consumer/flight_core")
+set(numerics "${jolt_headers}/flight_core")
 file(STRINGS "${reb}/rebound.c" version_line REGEX "^const char\\* reb_version_str =")
 string(REGEX MATCH "\"([^\"]+)\"" version_match "${version_line}")
 if(NOT version_match)

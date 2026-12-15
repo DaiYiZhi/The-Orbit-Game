@@ -1,4 +1,4 @@
-# Orbit 0.4 · 原生桌面与 Godot 前端
+# Orbit 0.5 · 原生桌面与 Godot 前端
 
 ## 直接运行
 
@@ -36,7 +36,7 @@
 | 前端接口 | 内容 |
 |---|---|
 | `api.has_app(id)`、`api.set_panels_visible(enabled)` | 判断配套后端是否存在，切换侧栏和视口边距 |
-| `api.viewport_3d.bind_model(kind,path)`、`bind_surface(id,material,color,source_id)` | 在前端包内绑定自包含 GLB，按目录的 `tags.ship_type` 选择。天体材质可按指定光源更新光照。卸载时用空路径或空材质解除 |
+| `api.viewport_3d.bind_model(kind,path)`、`bind_surface(id,material,color,source_id)` | 在前端包内绑定自包含 GLB，按目录的 `tags.model` 选择。天体材质可按指定光源更新光照。卸载时用空路径或空材质解除 |
 | `api.panels`、`api.viewport_3d` | 右侧面板容器及基础视口。视口提供 `focus`、`fit_all`、`pick`、`screen_position`、`set_paths` |
 | `api.body(id)`、`api.rows`、`api.header` | 最新已接收状态。按当前目录的 `idx` 取 FP64 位置速度行，不能把索引当作长期身份。保持数据只读 |
 | `api.select(id)`、`api.status(mod_id)` | 选中对象及其后端状态订阅。订阅只读首选对象的已声明状态命令 |

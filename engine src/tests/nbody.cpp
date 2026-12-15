@@ -130,6 +130,16 @@ void finite_mass() {
     compare_rebound({a,b,tiny});
     compare_rebound({a,b,tiny,tracer});
     compare_rebound({a,tracer,b,tiny});
+    WorldSpec spec;
+    spec.ias15_step=Ias15Step::Global;
+    World global(spec,{a,b,tiny});
+    global.advance_to(.5);
+    auto copy=World::fork(global.checkpoint());
+    global.advance_to(12.);
+    copy.advance_to(12.);
+    check(copy.state().rows==global.state().rows,"Global IAS15 checkpoint changed the orbit");
+    spec.ias15_step=static_cast<Ias15Step>(99);
+    rejects([&]{World bad(spec,{a,b});},"Accepted undefined IAS15 mode");
 }
 
 // Hermite knots at 0, 2 and 3 s, with a shortened final interval.
@@ -173,6 +183,9 @@ void rail() {
     spec.rail_path = si.path;
     spec.rail_sha256 = "4e8bc7c704a607371be3e9a6189e0f5f6a0ac99d4ac8259e2e977a413a51d6bb";
     World pure(spec);
+    auto bad_mode=spec;
+    bad_mode.ias15_step=Ias15Step::Global;
+    rejects([&]{World bad(bad_mode);},"Unexpected Rail step policy");
     auto local = spec;
     local.origin = Origin{0., {100.,20.,0.}, {6.,-2.,0.}};
     World translated(local);

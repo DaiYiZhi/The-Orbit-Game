@@ -441,7 +441,7 @@ func _asset(body: Dictionary) -> Dictionary:
 	var tags = body.get("tags",{})
 	if not tags is Dictionary:
 		return {}
-	var key := str(tags.get("model",tags.get("ship_type","")))
+	var key := str(tags.get("model",""))
 	if not _model_paths.has(key):
 		return {}
 	var path: String=_model_paths[key]

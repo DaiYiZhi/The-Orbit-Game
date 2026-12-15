@@ -296,6 +296,9 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     if (dynamic.size()>(Trajectory::MAX_BYTES-3*sizeof(TrajectoryStep))/sizeof(std::array<double,42>))
         throw std::invalid_argument("One IAS15 step exceeds the accepted trajectory buffer");
     const bool rail=spec.mode==Mode::Rail;
+    const bool global=spec.ias15_step==Ias15Step::Global;
+    if ((rail || !global) && spec.ias15_step!=Ias15Step::Default)
+        throw std::invalid_argument("Explicit IAS15 global mode requires an N-body world");
     if (rail) {
         impl_->rail=load_rail(spec);
         if (!impl_->rail.source->sample(time_s)) throw std::invalid_argument("Epoch outside Rail coverage");
@@ -311,7 +314,8 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
         restore_simulation(s,saved);
         if (s.N!=dynamic.size() || s.t!=time_s || s.G!=gravity ||
             s.integrator!=Sim::REB_INTEGRATOR_IAS15 || s.collision!=Sim::REB_COLLISION_NONE ||
-            (rail && s.gravity!=Sim::REB_GRAVITY_NONE))
+            (rail && s.gravity!=Sim::REB_GRAVITY_NONE) ||
+            (global && s.ri_ias15.adaptive_mode!=reb_integrator_ias15::REB_IAS15_GLOBAL))
             throw std::invalid_argument("Checkpoint and world disagree");
         for (size_t i=0;i<dynamic.size();++i)
             if (dynamic[i].gravity_mass_kg!=s.particles[i].m)
@@ -346,6 +350,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     } else if (prefix && sources<s.N) {
         s.N_active=static_cast<int>(sources);
     }
+    if (global) s.ri_ias15.adaptive_mode=reb_integrator_ias15::REB_IAS15_GLOBAL;
 }
 
 Kernel::~Kernel()=default;
@@ -381,8 +386,10 @@ void Kernel::configure(const std::vector<std::array<double,16>>& rows, bool rese
     }
     if (reset) {
         const auto gravity=s.gravity;
+        const auto adaptive=s.ri_ias15.adaptive_mode;
         reb_simulation_reset_integrator(&s);
         s.gravity=gravity;
+        s.ri_ias15.adaptive_mode=adaptive;
         s.dt=std::min(std::abs(s.dt),1.);
     }
     impl_->inputs.swap(inputs);

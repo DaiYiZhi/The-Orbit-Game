@@ -37,15 +37,16 @@ def put(source: Path, target: Path):
 
 def linux_deps(stage, sdk, compiler_root):
     runtime = stage/"lib"
-    for name in ("liborbit_engine.so.1", "liborbit_host.so.1", "liborbit_rebound.so"):
-        put(sdk/"lib"/name, runtime/name)
+    if not runtime.exists():
+        for name in ("liborbit_engine.so.2", "liborbit_host.so.2", "liborbit_rebound.so"):
+            put(sdk/"lib"/name, runtime/name)
     for name in ("libstdc++.so.6", "libgcc_s.so.1", "libcrypto.so.3"):
         put(compiler_root/"lib"/name, runtime/name)
     # Remove build-time Conda prefixes from the loader search path. Patch
     # only the staging copies, never the source installation or toolchain.
-    for f in [stage/"orbit", *(stage/"bin").iterdir(), *runtime.iterdir(),
+    for f in [stage/"orbit", *(stage/"bin").iterdir(), *runtime.glob("*.so*"),
               *(stage/"mods").rglob("*.so")]:
-        if not f.is_file() or f.name == "godot":
+        if not f.is_file() or f.is_symlink() or f.name == "godot":
             continue
         runpath = "$ORIGIN/"+os.path.relpath(runtime, f.parent)
         subprocess.run(["patchelf", "--set-rpath", runpath, f], check=True)
@@ -63,10 +64,30 @@ def prepare(stage, args):
     sdk=args.sdk.resolve(strict=True)
     windows=args.target=="windows"
     suffix=".exe" if windows else ""
-    godot, sha512=GODOT[args.target]
-    archive=args.resources/(godot+".zip")
-    if digest(archive, "sha512")!=sha512:
-        raise RuntimeError("Godot archive SHA512 mismatch")
+    if args.sdk_only:
+        if (sdk/"mods/orbit_game").exists():
+            raise RuntimeError("Build a clean SDK without the official game first")
+        for tree in ("include","lib","manual"):
+            source=sdk/tree
+            for item in source.rglob("*"):
+                if item.is_symlink() and (item.readlink().is_absolute() or
+                        not item.resolve(strict=True).is_relative_to(source)):
+                    raise RuntimeError(f"Non-relocatable SDK link: {item}")
+            shutil.copytree(source,stage/tree,symlinks=True)
+        for name in ("orbit_nbody","orbit_mod_check"):
+            put(sdk/"bin"/(name+suffix),stage/"bin"/(name+suffix))
+        put(ENGINE/"docs/sdk.md",stage/"SDK.md")
+        put(ENGINE/"platform/mingw-x86_64.cmake",stage/"platform/mingw-x86_64.cmake")
+    else:
+        godot, sha512=GODOT[args.target]
+        archive=args.resources/(godot+".zip")
+        if digest(archive, "sha512")!=sha512:
+            raise RuntimeError("Godot archive SHA512 mismatch")
+        for name in ("LICENSE.txt","COPYRIGHT.txt"):
+            put(args.resources/name,stage/"licenses/godot"/name)
+        put(Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+            stage/"frontend/styles/NotoSansCJK-Regular.ttc")
+        put(Path("/usr/share/doc/fonts-noto-cjk/copyright"),stage/"licenses/noto/copyright.txt")
     for name in ("orbit", "bin/orbit_server", "bin/JoltConsumer"):
         put(sdk/(name+suffix), stage/(name+suffix))
     for tree in ("frontend","mods","share"):
@@ -77,12 +98,7 @@ def prepare(stage, args):
                 put(file, stage/file.relative_to(sdk))
     put(sdk/"profile.json",stage/"profile.json")
     put(sdk/"sandbox.json",stage/"sandbox.json")
-    for name in ("LICENSE.txt","COPYRIGHT.txt"):
-        put(args.resources/name,stage/"licenses/godot"/name)
     put(Path("/usr/share/common-licenses/GPL-3"),stage/"licenses/gcc/GPL-3.txt")
-    put(Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
-        stage/"frontend/styles/NotoSansCJK-Regular.ttc")
-    put(Path("/usr/share/doc/fonts-noto-cjk/copyright"),stage/"licenses/noto/copyright.txt")
     if windows:
         for name in ("liborbit_engine.dll","liborbit_host.dll","liborbit_rebound.dll",
                      "libstdc++-6.dll","libwinpthread-1.dll","libgcc_s_seh-1.dll"):
@@ -91,13 +107,17 @@ def prepare(stage, args):
             put(args.toolroot/"share/doc"/pkg/"copyright", stage/"licenses"/pkg/"copyright.txt")
     else:
         linux_deps(stage,sdk,args.toolroot)
-    with zipfile.ZipFile(archive) as z, z.open(godot) as src:
-        dest=stage/"bin"/("godot"+suffix)
-        with dest.open("xb") as stream:
-            shutil.copyfileobj(src,stream)
-        dest.chmod(0o755)
-    put(ENGINE/"docs/quickstart.txt",stage/"START-HERE.txt")
-    for doc in ("server/README.md","docs/host.md","docs/mod-validation.md","docs/game.md"):
+    if not args.sdk_only:
+        with zipfile.ZipFile(archive) as z, z.open(godot) as src:
+            dest=stage/"bin"/("godot"+suffix)
+            with dest.open("xb") as stream:
+                shutil.copyfileobj(src,stream)
+            dest.chmod(0o755)
+        put(ENGINE/"docs/quickstart.txt",stage/"START-HERE.txt")
+    docs = ["server/README.md","docs/host.md","docs/mod-validation.md"]
+    if (sdk/"mods/orbit_game/mod.json").is_file():
+        docs.append("docs/game.md")
+    for doc in docs:
         put(ENGINE/doc,stage/"manual"/Path(doc).name)
     # Leave discovery and dependencies in the same layout on both targets.
     entries=sorted(f for f in stage.rglob("*") if f.is_file())
@@ -109,14 +129,19 @@ def prepare(stage, args):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=GODOT, required=True)
-    for key in ("sdk","resources","toolroot","output"):
+    parser.add_argument("--sdk-only",action="store_true",help="Include headers, CMake package and experiments, omit Godot")
+    parser.add_argument("--resources",type=Path)
+    for key in ("sdk","toolroot","output"):
         parser.add_argument("--"+key,type=Path,required=True)
     args=parser.parse_args()
     out=args.output.resolve()
-    if any(out.is_relative_to(p) for p in (ENGINE.parent,args.sdk.resolve(),args.toolroot.resolve())):
+    if not args.sdk_only and not args.resources:
+        parser.error("Provide --resources for a desktop package")
+    root=ENGINE if (ENGINE/"standalone.json").exists() else ENGINE.parent
+    if any(out.is_relative_to(p) for p in (root,args.sdk.resolve(),args.toolroot.resolve())):
         parser.error("Use a fresh path outside the source, SDK and toolchain")
     out.mkdir(parents=True,exist_ok=True)
-    name="Orbit-0.4.0-"+args.target+"-x86_64"
+    name=("OrbitEngine-SDK-" if args.sdk_only else "Orbit-")+"0.5.0-"+args.target+"-x86_64"
     dest=out/(name+(".zip" if args.target=="windows" else ".tar.gz"))
     if dest.exists():
         parser.error(f"File already exists: {dest}")

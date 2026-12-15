@@ -1,5 +1,6 @@
 #pragma once
 
+#include <orbit/host.hpp>
 #include <orbit/mod.h>
 #include <cstdint>
 #include <filesystem>
@@ -11,11 +12,7 @@ namespace orbit::host_detail {
 
 // Keep a Plugin alive until all instances created from its table are destroyed.
 // Copies share the library handle but never an instance.
-struct Plugin {
-    std::string id, version, digest;
-    std::vector<std::string> dependencies, commands, capabilities;
-    double period_s{};
-    std::uint32_t state_version{};
+struct Plugin : ControllerInfo {
     bool (*passive)(const void*) = nullptr;
 
     const OrbitModApi& api() const { return *table_; }

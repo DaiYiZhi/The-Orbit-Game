@@ -295,13 +295,19 @@ void Host::load(const std::vector<std::filesystem::path>& paths) {
     auto packages=host_detail::load_packages(paths);
     std::vector<std::unique_ptr<Instance>> staged;
     for (const auto& p:packages) {
-        require(p.period_s>=1e-5 && p.period_s<=1e9,"Mod period outside scheduling range");
         staged.push_back(std::make_unique<Instance>(p,time_s()));
         staged.back()->accepted=staged.back()->save();
     }
     impl_->instances=std::move(staged);
     impl_->loaded=true;
     if (!paths.empty()) ++impl_->revision;
+}
+
+std::vector<ControllerInfo> Host::controllers() const {
+    std::vector<ControllerInfo> result;
+    result.reserve(impl_->instances.size());
+    for (const auto& m:impl_->instances) result.push_back(m->package);
+    return result;
 }
 
 std::vector<std::string> Host::mods() const {
