@@ -41,7 +41,9 @@
     group = key;
     future.length = 0;
     edit();
+    const note=ship.combat && Shipyard.combat.prune(ship,Shipyard.designParts(ship.design));
     refresh(!key,key !== $("id") && key !== $("name"));
+    if (note) notify(note);
   }
   function restore(stack, other) {
     if (!stack.length) return;
@@ -147,8 +149,13 @@
     }
   }
 
-  function addPart(item) {
+  function addPart(item,source) {
     change(() => {
+      if (source && ship.combat) {
+        for (let i=0;i<(source.engines ?? 1);i++)
+          Shipyard.combat.copyPart(ship.combat,Shipyard.engineKey(source,i),Shipyard.engineKey(item,i));
+        source.mounts?.forEach((m,i)=>Shipyard.combat.copyPart(ship.combat,m.key,item.mounts[i].key));
+      }
       if (item.type === "turret" || item.type === "rcs") {
         const faces = ship.design.sides || 12;
         const mounts = section().mounts;
@@ -166,7 +173,7 @@
   for (const button of all("[data-add]")) button.onclick = () => addPart(part(button.dataset.add));
   $("forward").onclick = () => move(index-1);
   $("backward").onclick = () => move(index+1);
-  $("copy").onclick = () => addPart(Shipyard.duplicate(selected()));
+  $("copy").onclick = () => addPart(Shipyard.duplicate(selected()),selected());
   $("remove").onclick = () => change(() => {
     if (mount >= 0) {
       section().mounts.splice(mount,1);
@@ -238,11 +245,48 @@
     p.textContent = text;
     parent.appendChild(p);
   }
+  function editAxes(item,limitsOnly=false) {
+    view.rest();
+    const J=Shipyard.joints;
+    const rows=[];
+    for (const [part,matrix] of mesh.frames) {
+      const batches=mesh.batches.filter(b=>b.part===part);
+      if (!batches.length) continue;
+      let joint=part.joint;
+      if (part.type==="turret") {
+        joint={axis:[0,1,0],pivot:[0,0,0],parent:"",...joint,sweep:part.sweep,period:part.period};
+      }
+      rows.push({part,matrix,joint,batches,bounds:Shipyard.exchange.bounds(batches),
+        obj:{definition:part.type},name:labels[part.type]+(part.face===undefined ? "" : " · "+serial(part.face)+" 面")});
+    }
+    const peers=section().mounts.filter(m=>m!==item && m.type===item.type);
+    const targets=[item,...peers].map(p=>rows.find(r=>r.part===p));
+    Shipyard.sectionEditor.open({rows,targets,limitsOnly,defaultMode:"one",origin:[-mesh.center[0],-mesh.center[1],0],
+      model:()=>({...mesh,external:true}),apply:changes=>{
+        change(()=>{for (const row of targets) if (changes.has(row.part.key)) row.part.joint=changes.get(row.part.key);});
+        notify("已设置 "+changes.size+" 件的旋转轴与范围。");
+        return true;
+      }});
+  }
   function inspector() {
     const item = selected(), type = item.type;
     const panel = $("inspector");
     $("serial").textContent = "№ "+serial(index)+(mount < 0 ? "" : "."+(mount+1));
     panel.innerHTML = '<div class="part-title">'+icon(type)+labels[type]+'</div>';
+    if (["turret","rcs","engine"].includes(type)) {
+      const edit=document.createElement("button");
+      edit.id="axis-entry";
+      edit.textContent="剖面设轴与限位";
+      edit.onclick=()=>editAxes(item);
+      const row=document.createElement("div"), limits=document.createElement("button");
+      row.className="ax-entry-row";
+      limits.id="travel-entry";
+      limits.textContent="旋转约束";
+      limits.onclick=()=>editAxes(item,true);
+      row.append(edit,limits);
+      panel.append(row);
+      if (item.joint) note(panel,Shipyard.joints.describe(item.joint));
+    }
     if (type === "turret" || type === "rcs") {
       if (type === "rcs") {
         const relocate = document.createElement("button");
@@ -265,6 +309,9 @@
         field(panel,item,"diameter","炮塔直径",5);
         field(panel,item,"barrelDiameter","炮管直径",1);
         field(panel,item,"barrelLength","炮管长度",10);
+        field(panel,item,"sweep","接头半幅",180,"°",0,180);
+        field(panel,item,"period","往返周期",30,"s",.25,600);
+        note(panel,"默认沿安装面法线旋转。自定义转轴和限位可在剖面中设置。");
       }
       field(panel,item,"position","段内位置",100,"%",0,100);
       const label = document.createElement("label");
@@ -344,6 +391,7 @@
 
   function refresh(full = true, geometry = true) {
     if (geometry) mesh = Shipyard.build(ship.design);
+    $("specSummary").textContent=Shipyard.performance.summary(ship.hardware);
     view.update(mesh,selected());
     const segment = mesh.assembly[index];
     const sizes = [];
@@ -394,6 +442,8 @@
     try {
       Shipyard.checkID(ship.id);
       Shipyard.checkName(ship.name);
+      Shipyard.hardware.normalize(ship.hardware,mesh.dimensions);
+      if (ship.combat) Shipyard.combat.compile(ship.combat,Shipyard.combat.catalog(ship.hardware,Shipyard.designParts(ship.design)));
       return true;
     } catch (e) {
       notify(e.message,true);
@@ -418,8 +468,23 @@
     replaceProject(project);
   };
   $("open").onclick = () => $("file").click();
+  $("performanceBtn").onclick=()=>{
+    view.rest();
+    const tankCenters=ship.design.sections.flatMap((s,i)=>s.type==="tank" ?
+      [{id:s.key,center:[-mesh.center[0],-mesh.center[1],mesh.stations[i]+s.height/2]}] : []);
+    const item=selected();
+    const focus=Array.from({length:item.engines ?? 1},(_,i)=>Shipyard.engineKey(item,i));
+    Shipyard.performance.open({owner:ship,models:Shipyard.designParts(ship.design),focus,dims:mesh.dimensions,download,tankCenters,
+      apply:(data,combat)=>change(()=>{ship.hardware=data; ship.combat=combat;})});
+  };
+  const studio=Shipyard.studio(()=>ship,download);
+  $("assemblyBtn").onclick=()=>{view.rest();studio.show();};
   async function loadFile(file) {
     if (!file) return;
+    if (studio.active() || /\.(glb|step|stp|shipdesign|togcad)$/i.test(file.name)) {
+      studio.show(file);
+      return;
+    }
     try {
       if (file.size > 1024*1024) throw new Error("文件超过 1 MiB，请选择设计器保存的 ship.json。");
       const project = Shipyard.read(JSON.parse(await file.text()));
@@ -440,7 +505,7 @@
   document.addEventListener("drop", e => {
     if (!e.dataTransfer.files.length) return;
     e.preventDefault();
-    if (!dialog.open) loadFile(e.dataTransfer.files[0]);
+    if (!dialog.open && !$("performance").open && !Shipyard.sectionEditor.active()) loadFile(e.dataTransfer.files[0]);
   });
   $("saveBtn").onclick = () => {
     if (!validate()) return;
@@ -453,7 +518,8 @@
   let files;
   $("exportBtn").onclick = () => {
     if (!validate()) return;
-    files = Shipyard.filesFor(ship,mesh);
+    try { files = Shipyard.filesFor(ship,mesh); }
+    catch (e) { notify(e.message,true); return; }
     $("folderName").textContent = ship.id+"/";
     $("message").textContent = "";
     dialog.showModal();
@@ -491,7 +557,7 @@
       if (doc?.id !== id || !doc?.extensions?.["orbit.shipyard"] || doc.visual?.model_path !== "model.glb") {
         throw new Error("已有其他来源的同名船型，请更换型号 ID。");
       }
-      if (!confirm("覆盖 ships/"+id+"/ 中的 model.glb 和 ship.json？手工修改的硬件字段将恢复为试飞参数。")) return false;
+      if (!confirm("覆盖 ships/"+id+"/ 中的 model.glb 和 ship.json？将写入当前设计中的飞船性能。")) return false;
     }
     // Publish the model first so a newly discovered catalogue entry is loadable.
     for (const name of ["model.glb","ship.json"]) {
@@ -520,7 +586,7 @@
     }
   };
   document.addEventListener("keydown", e => {
-    if (dialog.open || e.isComposing) return;
+    if (dialog.open || $("performance").open || Shipyard.sectionEditor.active() || studio.active() || e.isComposing) return;
     const key = e.key.toLowerCase();
     if (key === "escape" && placing) { place(false); return; }
     if ((e.ctrlKey || e.metaKey) && key === "s") {
@@ -538,7 +604,7 @@
     else if (key === "f") view.fit();
   });
   window.addEventListener("beforeunload", e => {
-    if (JSON.stringify(ship) !== saved) {
+    if (JSON.stringify(ship) !== saved || studio.dirty()) {
       e.preventDefault();
       e.returnValue = true;
     }

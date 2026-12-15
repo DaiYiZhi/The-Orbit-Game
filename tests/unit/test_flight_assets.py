@@ -98,6 +98,30 @@ def test_live_cache_recovers_reuses_and_retires_blobs(package, tmp_path):
     assert live._index["assets"]["body/earth"]["mode"] == "globe"
 
 
+def test_rotation_limits_refresh_by_id_without_replacing_mesh(package, tmp_path):
+    live = FlightAssets(package.parents[1])
+    live.directory = tmp_path/"cache"
+    live.directory.mkdir()
+    key = "ship/personal:club"
+    live.active = {"personal:club"}
+    live.scan()
+    digest = live._index["assets"][key]["file"]
+    file = package/"ship.json"
+    doc = json.loads(file.read_text())
+    stop = dict(min_deg=None, max_deg=40, rest_deg=15, enabled=True)
+    doc["extensions"] = {"orbit.rotation_constraints": dict(version=1, frame="body", joints={"panel": stop})}
+    file.write_text(json.dumps(doc))
+    live.scan()
+    prior = live._index["assets"][key]
+    assert prior["file"] == digest
+    assert prior["rotation_limits"]["panel"] == dict(minDeg=None, maxDeg=40, restDeg=15, enabled=True)
+    for invalid in (dict(rest_deg=60), dict(enabled=1), dict(min_deg=-340), dict(max_deg=True)):
+        doc["extensions"]["orbit.rotation_constraints"]["joints"]["panel"] = {**stop, **invalid}
+        file.write_text(json.dumps(doc))
+        live.scan()
+        assert key in live._index["errors"] and live._index["assets"][key] == prior
+
+
 def test_glb_rejects_external_resources_and_invalid_structure(package):
     raw = (package/"model.glb").read_bytes()
     validate_glb(raw)

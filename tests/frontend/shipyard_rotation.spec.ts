@@ -1,0 +1,92 @@
+import { readFile } from "node:fs/promises";
+import { expect,test,type Page } from "../../src/frontend/test-support/playwright";
+
+const url="/static/assets/shipyard/index.html";
+async function download(page:Page,button:string) {
+  const pending=page.waitForEvent("download");
+  await page.click(button);
+  return readFile(await (await pending).path());
+}
+
+test("shipyard dial and rest stops persist independently from playback",async({page})=>{
+  const errors:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.goto(url);
+  await page.locator("#tree .part").last().click();
+  await page.click("#travel-entry");
+  const circle=page.locator("#ax-dial");
+  await expect(circle).toBeVisible();
+  const rect=(await circle.boundingBox())!;
+  const point=(deg:number,r:number)=>{
+    const a=deg*Math.PI/180;
+    return [rect.x+(130-r*Math.sin(a))*rect.width/260,rect.y+(130-r*Math.cos(a))*rect.height/260] as const;
+  };
+  await page.mouse.move(...point(-45,87));
+  await page.mouse.down();
+  await page.mouse.move(...point(-65,87),{steps:8});
+  await page.mouse.up();
+  const min=await page.locator("#ax-low").inputValue();
+  expect(Math.abs(Number(min)+65)).toBeLessThan(2);
+  await page.fill("#ax-drive","25");
+  await page.click('[data-capture="rest"]');
+  await expect(page.locator("#ax-rest")).toHaveValue("25");
+  await page.fill("#ax-low","10");
+  await page.fill("#ax-high","100");
+  await page.click("#ax-maximum");
+  await expect(page.locator("#ax-deg")).toHaveText("100°");
+  await page.click("#ax-zero");
+  await expect(page.locator("#ax-deg")).toHaveText("25°");
+  await expect(page.locator("#ax-span")).toContainText("90°");
+  await page.uncheck("#ax-high-on");
+  await expect(page.locator("#ax-high")).toBeDisabled();
+  await page.click("#ax-save");
+  const raw=await download(page,"#saveBtn");
+  const doc=JSON.parse(raw.toString());
+  const engine=doc.extensions["orbit.shipyard"].sections.at(-1);
+  const entry=doc.extensions["orbit.rotation_constraints"].joints[engine.key];
+  expect(entry).toMatchObject({min_deg:10,max_deg:null,rest_deg:25,enabled:true});
+  expect(entry).not.toHaveProperty("period");
+  expect(engine.joint.sweep).toBe(0);
+  await page.setInputFiles("#file",{name:"ship.json",mimeType:"application/json",buffer:raw});
+  await page.locator("#tree .part").last().click();
+  await page.click("#travel-entry");
+  await expect(page.locator("#ax-high-on")).not.toBeChecked();
+  await expect(page.locator("#ax-deg")).toHaveText("25°");
+  await page.click('[data-travel="free"]');
+  await expect(page.locator("#ax-span")).toHaveText("自由旋转");
+  await page.click("#ax-cancel");
+  expect((await download(page,"#saveBtn")).equals(raw)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("shipyard copies stops across existing joints without moving their pivots",async({page})=>{
+  await page.goto(url);
+  await page.click("#assemblyBtn");
+  await page.click("#cad-add");
+  await page.getByText("＋ 旋转接头",{exact:true}).click();
+  await page.getByText("复制",{exact:true}).click();
+  await page.getByLabel("接头转轴",{exact:true}).selectOption("z");
+  await page.locator("#cad-tree .cad-part").first().click({modifiers:["Shift"]});
+  await page.click(".travel-entry");
+  await expect(page.locator("#ax-mode")).toHaveValue("limits");
+  await page.fill("#ax-low","-20");
+  await page.fill("#ax-high","60");
+  await page.fill("#ax-rest","15");
+  await page.click("#ax-save");
+  const pack=await download(page,"#cad-export");
+  const len=pack.readUInt32LE(18);
+  const start=30+pack.readUInt16LE(26)+pack.readUInt16LE(28);
+  const doc=JSON.parse(pack.subarray(start,start+len).toString());
+  const joints=doc.extensions["orbit.rotation_constraints"].joints;
+  const keys=Object.keys(joints);
+  expect(keys).toHaveLength(2);
+  expect(joints[keys[0]].axis).toEqual([0,1,0]);
+  expect(joints[keys[1]].axis).toEqual([0,0,1]);
+  for (const key of keys) expect(joints[key]).toMatchObject({min_deg:-20,max_deg:60,rest_deg:15});
+  expect(joints[keys[0]].pivot_m).not.toEqual(joints[keys[1]].pivot_m);
+  const raw=await download(page,"#cad-save");
+  await page.click("#cad-new");
+  await page.setInputFiles("#cad-file",{name:"two.shipdesign",mimeType:"application/zip",buffer:raw});
+  await expect(page.locator("#cad-status")).toContainText("已载入工程");
+  expect((await download(page,"#cad-export")).equals(pack)).toBe(true);
+});

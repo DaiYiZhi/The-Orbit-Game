@@ -22,6 +22,28 @@ from .flight_ship import asset_parts, ship_visual
 _ERRORS = (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, ArithmeticError, RecursionError, struct.error)
 
 
+def _rotation_limits(doc):
+    """Publish visual stops by stable instance ID, never as physics data."""
+    catalog = doc.get("extensions", {}).get("orbit.rotation_constraints")
+    if catalog is None:
+        return {}
+    if (not isinstance(catalog, dict) or type(catalog.get("version")) is not int
+            or catalog["version"] != 1 or catalog.get("frame") != "body"
+            or not isinstance(catalog.get("joints"), dict) or len(catalog["joints"]) > 64):
+        raise ValueError("无效旋转约束目录")
+    result = {}
+    for key, entry in catalog["joints"].items():
+        lo, hi, rest = entry["min_deg"], entry["max_deg"], entry["rest_deg"]
+        angles = [rest] + [v for v in (lo, hi) if v is not None]
+        if (not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", key) or type(entry["enabled"]) is not bool
+                or any(type(v) not in (int, float) or not -360 <= v <= 360 for v in angles)
+                or lo is not None and lo > rest or hi is not None and rest > hi
+                or lo is not None and hi is not None and hi-lo > 360):
+            raise ValueError("无效旋转限位或静止角")
+        result[key] = dict(minDeg=lo, maxDeg=hi, restDeg=rest, enabled=entry["enabled"])
+    return result
+
+
 def _file(directory, name, limit):
     path = directory
     for part in asset_parts(name):
@@ -122,6 +144,9 @@ class FlightAssets:
                         raise ValueError("个人船型需要相对 GLB 路径")
                     return None
                 spec = dict(ship_visual(visual), mode="mesh")
+                stops = _rotation_limits(doc)
+                if stops:
+                    spec["rotation_limits"] = stops
             elif doc["mode"] == "globe":
                 spec = dict(mode="globe", model_path=doc["albedo"])
             elif doc["mode"] == "mesh":

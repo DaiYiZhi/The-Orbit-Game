@@ -605,8 +605,7 @@ func place_model(key: String, at: Vector3, ratio := 1.) -> bool:
 	var node := typed_pool[typed_count]
 	typed_count += 1
 	var spec: Dictionary = model.hull_models[key]
-	if node.mesh!=spec.mesh:
-		node.mesh = spec.mesh
+	bind_hull(node,spec)
 	var origin := Vector3(com[0],com[1],com[2])
 	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
 		origin = model.feed.motion.com(key,origin)

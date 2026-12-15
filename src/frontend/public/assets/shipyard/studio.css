@@ -1,0 +1,121 @@
+#assemblyBtn { color: var(--amber); border-color: #76523c; margin-right: 8px }
+#studio { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--bg) }
+#studio[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto }
+.cad-head, .cad-foot, .cad-tools, .cad-filter, .cad-controls, .cad-cut, #studio label { display: flex; align-items: center; gap: 6px }
+.cad-head, .cad-foot { background: var(--panel); padding: 12px 18px; gap: 12px; border-bottom: 1px solid var(--edge); flex-wrap: wrap }
+.cad-head strong { font-size: 16px; white-space: nowrap; margin-right: 12px }
+.cad-head input { width: 132px; font-weight: 600 }
+#cad-id { color: var(--muted); width: 110px; font: 12px var(--mono) }
+.cad-tools { margin-left: auto; flex-wrap: wrap }
+#cad-import { color: var(--amber); border-color: #795339 }
+.cad-body { min-height: 0; display: grid; grid-template-columns: clamp(256px,21vw,350px) minmax(0,1fr) clamp(282px,23vw,360px) }
+.cad-list { display: flex; flex-direction: column; border-right: 1px solid var(--edge) }
+.cad-inspector { border-left: 1px solid var(--edge) }
+#studio .heading span { font: 12px var(--mono); color: var(--muted) }
+#cad-rotate { padding: 10px 12px; border-bottom: 1px solid var(--edge) }
+#studio #cad-rotate label { color: var(--amber); margin-bottom: 7px }
+#cad-angle { width: 70px; padding: 4px 6px; text-align: right; font: 12px var(--mono) }
+#cad-turns { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 4px }
+#cad-turns button { padding: 6px 0; font-family: var(--mono) }
+@media (max-width: 540px) { #cad-turns { grid-template-columns: repeat(2,1fr) } }
+.cad-filter { padding: 10px 12px }
+.cad-filter input { flex: 1 }
+#studio button[aria-pressed=true] { color: var(--amber); background: #422f24 }
+#cad-tree { flex: 1; min-height: 110px; overflow: auto; padding: 0 9px 10px }
+#cad-tree button { display: flex; justify-content: start; width: 100%; gap: 8px; padding: 7px 8px; font-size: 12px; text-align: left }
+#cad-tree .group { color: var(--muted); font-weight: 600; padding-top: 10px }
+#cad-tree .source { color: #b3cae0; border-bottom: 1px solid var(--edge); border-radius: 0 }
+#cad-tree span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#cad-tree small { flex: none; margin-left: auto; color: var(--muted); font-size: 11px }
+#cad-tree .dot { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0 }
+#cad-tree .hidden-part { opacity: .5 }
+#cad-tree .hidden-part .dot { background: transparent !important; border: 1px dashed currentColor }
+.cad-inspector > .cad-controls { flex-wrap: wrap }
+.cad-inspector > .cad-controls button { padding-inline: 4px }
+#studio .cad-insert, .cad-inspector section { padding: 14px 16px; border-top: 1px solid var(--edge) }
+#studio label { justify-content: space-between; margin: 0 0 10px; color: #c2ceda; font-size: 12px }
+#studio label > input, #studio label > select { width: 61%; color: var(--text) }
+#studio option { color: var(--text); background: var(--field) }
+.cad-controls select { flex: 1; width: 100px }
+.cad-controls button, #cad-properties button, #cad-attach, #cad-missing button { flex: 1; border-color: #354151; background: #1e2935; padding: 7px; font-size: 12px }
+#cad-attach { width: 100%; margin-bottom: 9px; color: var(--amber) }
+#cad-properties h2, #cad-missing h2 { margin: 4px 0 14px }
+#studio .cad-vector { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; margin-bottom: 10px }
+#studio .cad-vector label { padding-left: 5px; color: var(--muted); background: var(--field); border: 1px solid var(--edge); border-radius: 6px; gap: 2px; margin: 0 }
+#studio .cad-vector input { flex: 1; width: 100%; border: 0; padding: 7px 2px; font: 12px var(--mono); appearance: textfield }
+#studio .cad-vector input::-webkit-inner-spin-button { appearance: none }
+#studio input:invalid { border-color: #f0957c }
+#cad-properties .cad-controls { margin: 9px 0 }
+#cad-properties .primary { color: var(--amber); border-color: #956647 }
+#cad-properties p, #cad-missing p { color: var(--muted); font-size: 12px; line-height: 1.65; margin: 8px 0; overflow-wrap: anywhere }
+#cad-properties hr { border: 0; border-top: 1px solid var(--edge); margin: 18px 0 }
+#cad-missing button { display: block; max-width: 100%; overflow-wrap: anywhere; white-space: normal; margin: 5px 0 }
+.cad-foot { padding-block: 8px; color: var(--muted); font-size: 12px; justify-content: space-between; border-top: 1px solid var(--edge) }
+#cad-status { overflow-wrap: anywhere; color: #92d8c0 }
+#cad-status.error { color: #ffa88c }
+#cad-portable { color: var(--amber); margin-left: auto; text-decoration: none }
+#cad-portable:hover { text-decoration: underline }
+#cad-properties details { padding: 10px 0; border-bottom: 1px solid var(--edge); margin-bottom:12px }
+#cad-properties summary { color:var(--amber); cursor:pointer; font-size:12px }
+#cad-properties details[open] > summary { margin-bottom:12px }
+#cad-properties input[type="range"] { flex:1; --amount:50%; margin:0 }
+#cad-mating { position:absolute; top:22%; left:50%; transform:translateX(-50%); background:#31281e; color:var(--amber); border-color:#9f6a3e }
+#cad-view.placing { cursor:crosshair }
+#motion[aria-pressed="true"],#cad-motion[aria-pressed="true"] { color:#9be0ce }
+#motion:disabled,#cad-motion:disabled { display:none }
+@media(max-width:1150px) {
+  .bar { flex-wrap:wrap }
+  .stage .layers button { padding-inline:6px }
+}
+#cad-empty { position: absolute; top: 48%; left: 50%; width: 92%; transform: translate(-50%,-50%); text-align: center }
+#cad-empty > svg { width: 56px; height: 56px; color: #9cb7d3; stroke-width: 1 }
+#cad-empty p { color: #a6b6cc }
+#cad-empty h1 { margin-top: 14px }
+#cad-empty .primary { padding: 10px 18px; margin: 10px auto }
+#studio .bar { flex-wrap: wrap }
+.cad-cut { position: absolute; bottom: 18px; width: min(230px,50%); left: 50%; transform: translateX(-50%) }
+.cad-cut input { flex: 1; --amount: 50% }
+.cad-cut input:disabled { opacity: .45 }
+.cad-cut select { padding: 5px }
+#cad-dims { color: var(--muted); justify-content: center; gap: 8px; font: 13px var(--mono); text-align: center; flex-wrap: wrap }
+#studio.busy .cad-body, #studio.busy .cad-head { opacity: .65; pointer-events: none }
+#studio.busy { cursor: progress }
+@media(max-width:1050px) {
+  .cad-head { gap: 5px; padding: 7px 11px }
+  .cad-tools { gap: 1px }
+  .cad-head button { padding: 6px 7px }
+  .cad-head input { width: 100px }
+  .cad-body { grid-template-columns: 228px minmax(0,1fr) 256px }
+  #studio .bar { top: 10px; left: 8px; right: 8px }
+  #studio .bar button { padding: 6px }
+}
+@media(max-width:900px) {
+  .cad-body { grid-template-columns: minmax(0,.95fr) minmax(0,1.05fr); grid-template-rows: minmax(260px,42vh) minmax(340px,1fr); overflow-y: auto }
+  .cad-body .workspace { grid-row: 1; grid-column: 1/-1 }
+  .cad-tools { margin: 0 }
+  .cad-list, .cad-inspector { min-width: 0 }
+  .cad-foot span:last-child { display: none }
+  .cad-controls { flex-wrap: wrap }
+  #studio .cad-insert, .cad-inspector section { padding: 10px }
+  #studio .heading { min-height: 42px }
+  .cad-cut { bottom: 8px }
+  #cad-dims { padding: 8px }
+  .cad-filter { flex-wrap: wrap }
+  #studio .cad-vector { grid-template-columns: 1fr }
+}
+@media(max-width:600px) {
+  #studio .cad-head strong, #studio .cad-head svg { display: none }
+  #cad-undo::after { content: "撤销" }
+  #cad-redo::after { content: "重做" }
+  #studio .cad-head { font-size: 12px }
+  #studio .cad-head input { flex: 1 }
+  .cad-controls select { width: auto }
+  #studio .cad-controls { gap: 3px }
+  #studio .cad-controls button { padding: 6px 3px }
+  #studio .cad-cut input { width: 40px }
+  #studio .bar button { padding-inline: 4px }
+  #studio .cad-list, #studio .cad-inspector { font-size: 11px }
+  #assemblyBtn { padding: 6px 5px; margin-right: 2px; font-size: 11px }
+  #assemblyBtn svg { display: none }
+  .tools { flex-wrap: wrap; justify-content: end }
+}

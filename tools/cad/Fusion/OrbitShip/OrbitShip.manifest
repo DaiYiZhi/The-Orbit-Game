@@ -1,0 +1,12 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "script",
+  "id": "21ee9234-2553-4581-abe6-0261469f613e",
+  "author": "The Orbit Game",
+  "description": {
+    "": "Export visible solids as a local .togcad assembly for the ship designer."
+  },
+  "version": "1.0.0",
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

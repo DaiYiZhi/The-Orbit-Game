@@ -1,0 +1,95 @@
+#axis-editor {
+  width:min(1230px,97vw); max-width:97vw; height:min(820px,94dvh); max-height:94dvh;
+  padding:0; overflow:hidden; background:var(--panel); border-color:#465562;
+}
+#axis-editor[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.ax-heading,.ax-footer,.ax-row,.ax-tabs,#ax-tools,#ax-slice,#ax-drive-panel,#axis-editor label:has(input[type=checkbox]),#ax-slice label {
+  display:flex; align-items:center; gap:7px;
+}
+.ax-heading,.ax-footer { padding:13px 18px; background:#18212b; border-bottom:1px solid var(--edge) }
+.ax-heading h1 { white-space:nowrap; font-size:17px }
+#ax-part { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); margin-left:7px }
+#axis-editor button { font-size:12px; padding:7px 10px }
+#axis-editor button:not(.primary) { background:#202b37; border-color:#334151 }
+#axis-editor button:not(.primary):hover:enabled { border-color:#a57958; color:#ffc79d }
+#axis-editor button[aria-pressed=true] { color:var(--amber); background:#422d21; border-color:#9e643b }
+#axis-editor .ax-tabs { gap:3px }
+#axis-editor .ax-tabs button { padding-inline:13px }
+#axis-editor #ax-close { padding:7px; margin-left:6px; background:transparent; border-color:transparent }
+.ax-layout { display:grid; grid-template-columns:minmax(0,1fr) 305px; min-height:0 }
+.ax-left { display:grid; grid-template-rows:auto minmax(0,1fr) auto; background:#101822; min-height:0 }
+#ax-tools,#ax-slice,#ax-drive-panel { padding:12px 15px; flex-wrap:wrap }
+#ax-tools { border-bottom:1px solid var(--edge) }
+#ax-tools label { margin-right:auto; padding:0 6px }
+#axis-editor input[type=checkbox] { accent-color:var(--orange); width:16px; height:16px; margin:0 }
+#ax-slice,#ax-drive-panel { border-top:1px solid var(--edge) }
+#axis-editor input[type=range] { flex:1; --amount:50%; margin:0; min-width:60px }
+#ax-offset { width:90px; text-align:right }
+#ax-deg { font:14px var(--mono); min-width:58px; color:var(--amber) }
+.ax-board { min-height:0; position:relative; overflow:hidden; grid-row:2; background:radial-gradient(ellipse at center,#1a2a39,#0e161f) }
+#ax-canvas { cursor:crosshair }
+#ax-hint,#ax-location { position:absolute; left:15px; max-width:calc(100% - 30px); padding:6px 10px; color:#bed1df; background:#0e151ed9; border-radius:5px; pointer-events:none; font-size:12px }
+#ax-hint { top:12px }
+#ax-location { bottom:12px; color:#88daca; font:12px var(--mono) }
+.ax-right { border-left:1px solid var(--edge) }
+.ax-right section { padding:14px 17px; border-bottom:1px solid var(--edge) }
+.ax-right .ax-row { justify-content:space-between }
+#axis-editor .ax-right button { padding:5px 9px }
+.ax-right strong { color:#e3eff6; font-size:13px }
+.ax-right label { color:#adbdcd; font-size:12px; display:grid; gap:6px; min-width:0 }
+.ax-right input,.ax-right select,#ax-offset { min-width:0; width:100%; color:var(--text); padding:7px; font-size:13px }
+.ax-right input[type=number] { font:13px var(--mono); appearance:textfield }
+.ax-right input::-webkit-inner-spin-button { appearance:none }
+.ax-right input:invalid { border-color:#ff8567 }
+.ax-right option { background:var(--field) }
+.ax-xyz { display:grid; gap:7px; grid-template-columns:repeat(3,minmax(0,1fr)); margin:8px 0 12px }
+.ax-stops > div { display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:7px; align-items:center; margin:9px 0 }
+.ax-stops > div:last-child label { padding-left:23px; color:#84e2cb }
+.ax-stops > div:first-child label { color:#80bfff }
+.ax-stops > div:nth-child(2) label { color:#ffb16f }
+#axis-editor .ax-stops > div:first-child input[type=checkbox] { accent-color:#80bfff }
+.ax-stops input:disabled { opacity:.45 }
+.ax-board { --dial-size:min(245px,32%,37vh) }
+#axis-editor #ax-dial-box { position:absolute; left:14px; top:50%; transform:translateY(-50%); width:var(--dial-size); padding:4px 4px 10px; border:1px solid #415568; border-radius:12px; background:#101923eb; box-shadow:0 6px 18px #0004 }
+.ax-board:has(#ax-dial-box:not([hidden])) #axis-preview { left:calc(var(--dial-size) + 22px); width:calc(100% - var(--dial-size) - 22px) }
+#axis-editor #ax-dial { position:static; width:100%; height:auto; aspect-ratio:1; cursor:crosshair; touch-action:none }
+#ax-span { font:12px var(--mono); text-align:center; color:#a5e3d5; overflow-wrap:anywhere }
+#ax-drive-panel { grid-row:3 }
+#ax-drive-panel input { min-width:80px }
+#axis-editor button:disabled { cursor:not-allowed }
+#cad-properties .travel-entry,#travel-entry { background:#202f40; border-color:#435976; color:#b4dafa; font-size:12px; padding:9px }
+#cad-properties .ax-entry-row, .ax-entry-row { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap }
+#cad-properties .ax-entry-row .axis-entry, .ax-entry-row #axis-entry { width:auto; margin:0; flex:1 }
+#cad-properties .ax-entry-row button { padding-inline:5px }
+.ax-entry-row button { flex:1 }
+.ax-presets button { flex:1 }
+#axis-editor p { font-size:12px; margin:8px 0 0; line-height:1.6; color:var(--muted) }
+#ax-batch label + label { margin-top:11px }
+#ax-guides .ax-row { margin-top:7px; gap:4px; flex-wrap:wrap }
+#axis-editor #ax-guides button { padding:5px 6px }
+#ax-guides .ax-row span { margin-right:auto; font:12px var(--mono); color:#efb77f }
+.ax-footer { border:0; border-top:1px solid var(--edge); flex-wrap:wrap }
+#ax-message { flex:1; color:#94dac9; font-size:12px; min-width:100px }
+#ax-message.error { color:#ffa285 }
+#cad-properties .axis-entry, #axis-entry { color:#95e4cf; background:#173437; border-color:#376665; width:100%; margin-top:10px; padding:9px }
+@media(max-width:850px) {
+  .ax-layout { grid-template-columns:1fr; grid-template-rows:minmax(385px,54dvh) auto; overflow:auto }
+  .ax-right { overflow:visible }
+  .ax-heading,.ax-footer,#ax-tools,#ax-slice { padding:8px; gap:4px }
+  #ax-part { display:none }
+  .ax-heading h1 { margin-right:auto; font-size:14px }
+  #axis-editor button,#axis-editor .ax-tabs button { padding:6px }
+  #ax-hint { top:4px }
+  #ax-location { bottom:4px }
+  .ax-board { --dial-size:min(188px,36%,27vh) }
+  #axis-editor #ax-dial-box { left:7px }
+  #ax-span { font-size:10px }
+  #ax-drive-panel { gap:3px; padding:8px }
+  #axis-editor #ax-drive-panel button { padding-inline:5px }
+  .ax-heading h1 { font-size:12px }
+}
+@media(max-width:570px) {
+  .ax-layout:has(#ax-dial-box:not([hidden])) { grid-template-rows:515px auto }
+  #axis-editor #ax-dial-box { width:165px; top:auto; bottom:4px; left:50%; transform:translateX(-50%) }
+  .ax-board:has(#ax-dial-box:not([hidden])) #axis-preview { top:24px; height:calc(100% - 219px); left:0; width:100% }
+}

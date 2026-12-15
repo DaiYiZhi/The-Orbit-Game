@@ -292,7 +292,7 @@ func hull_for(key: String) -> Dictionary:
 		var kind: String = feed.bodies[key].get("tags",{}).get("ship_type","")
 		var art: Dictionary = appearance.current.get("ship/"+kind,{})
 		if art.has("mesh") and hull_radii.get(key,0.)>0.:
-			return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":ARM/hull_radii[key]}
+			return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":ARM/hull_radii[key],"rig":art.get("rig",{})}
 	return {}
 
 
@@ -304,7 +304,7 @@ func ship_mesh(spec: Dictionary, kind := "") -> Dictionary:
 	aft_scale = minf(aft_scale,44./float(d.length))
 	var art: Dictionary = appearance.current.get("ship/"+kind,{})
 	if art.has("mesh"):
-		return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":aft_scale}
+		return {"mesh":art.mesh,"basis":art.basis,"offset":art.offset,"aft_scale":aft_scale,"rig":art.get("rig",{})}
 	var visual = spec.get("visual")
 	if visual is Dictionary:
 		var path: String = visual.model_path

@@ -12,6 +12,52 @@ const DARK := Color("#13191f")
 const CYAN := Color("#edf0ed")
 const AMBER := Color("#8ad6ff")
 const ARM := 5.5
+const AssemblyVisual = preload("res://flight/appearance.gd")
+var moving_hulls := {}
+var visual_seconds := 0.
+
+
+func bind_hull(node: MeshInstance3D, spec: Dictionary) -> void:
+	var rig: Dictionary = spec.get("rig",{})
+	var fixed: Mesh = rig.fixed if not rig.is_empty() else spec.get("mesh")
+	if node.mesh==fixed:
+		return
+	if moving_hulls.has(node):
+		for part in moving_hulls[node]:
+			part.hide()
+			part.queue_free()
+		moving_hulls.erase(node)
+	node.mesh = fixed
+	if rig.is_empty():
+		return
+	var nodes: Array[MeshInstance3D] = []
+	for joint in rig.parts:
+		var part := MeshInstance3D.new()
+		if joint.mesh.get_surface_count()>0:
+			part.mesh = joint.mesh
+		var parent: MeshInstance3D = node if joint.parent<0 else nodes[joint.parent]
+		parent.add_child(part)
+		part.set_meta("revolute",joint)
+		part.transform = AssemblyVisual.joint_pose(joint,visual_seconds)
+		nodes.append(part)
+	moving_hulls[node] = nodes
+
+
+func _process(dt: float) -> void:
+	if moving_hulls.is_empty() or not is_visible_in_tree():
+		return
+	visual_seconds += dt
+	for hull in moving_hulls:
+		if not hull.visible or not hull.is_visible_in_tree():
+			continue
+		var changed := false
+		for part in moving_hulls[hull]:
+			var joint: Dictionary = part.get_meta("revolute")
+			if joint.sweep>0.:
+				part.transform = AssemblyVisual.joint_pose(joint,visual_seconds)
+				changed = true
+		if changed:
+			viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _ready() -> void:
@@ -160,9 +206,9 @@ func fit_legacy(ship: Node3D, art: Dictionary) -> void:
 		for child in ship.get_children():
 			child.visible = (child==visual) != art.is_empty()
 	if art.is_empty():
-		visual.mesh = null
+		bind_hull(visual,{})
 	else:
-		visual.mesh = art.mesh
+		bind_hull(visual,art)
 		visual.transform = Transform3D(art.basis,art.offset).scaled(Vector3.ONE*art.aft_scale)
 
 
@@ -182,7 +228,7 @@ func show_attitude(attitude: Basis, view: Basis, spec: Dictionary = {}) -> void:
 			aft_mesh = MeshInstance3D.new()
 			viewport.add_child(aft_mesh)
 		aft_mesh.show()
-		aft_mesh.mesh = spec.mesh
+		bind_hull(aft_mesh,spec)
 		# Fit the hull's transverse envelope in this body-fixed view. A
 		# shifting COM moves the hull and camera together, not the outline.
 		var base := attitude.scaled(Vector3.ONE*float(spec.aft_scale))

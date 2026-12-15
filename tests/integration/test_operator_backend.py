@@ -690,6 +690,8 @@ def test_operator_serves_versioned_frontend_from_static_root_environment(
             "globalThis.THE_ORBIT_GAME_STATIC_TEST = true;",
             encoding="utf-8",
         )
+        (assets / "shipyard").mkdir()
+        (assets / "shipyard/step-worker.js").write_text("// isolated worker", encoding="utf-8")
         monkeypatch.setenv("THE_ORBIT_GAME_STATIC_ROOT", str(artifact))
         token = "static-artifact-token"
         app = create_operator_app(
@@ -710,6 +712,11 @@ def test_operator_serves_versioned_frontend_from_static_root_environment(
             asset = await client.get("/static/assets/operator-test.js")
             assert asset.status == 200
             assert "THE_ORBIT_GAME_STATIC_TEST" in await asset.text()
+            assert "unsafe-eval" not in asset.headers["Content-Security-Policy"]
+            worker = await client.get("/static/assets/shipyard/step-worker.js")
+            assert worker.status == 200
+            assert "script-src 'unsafe-eval'" in worker.headers["Content-Security-Policy"]
+            assert "default-src 'none'" in worker.headers["Content-Security-Policy"]
         finally:
             await client.close()
 

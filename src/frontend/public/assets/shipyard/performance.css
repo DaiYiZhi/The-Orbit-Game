@@ -1,0 +1,110 @@
+#performanceBtn, #cad-performance { background: #21303b; color: #94ded5; border: 1px solid #39565e }
+#performance { padding: 0; width: min(980px,96vw); max-width: 96vw; max-height: 94dvh; overflow: hidden }
+#performance[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.perf-top, .perf-bottom, .perf-line, .perf-actions, #perf-pages, #calc-modes { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.perf-top,.perf-bottom,.perf-line { justify-content:space-between }
+.perf-top, .perf-bottom { padding: 16px 22px; background: #171f29 }
+.perf-top { border-bottom: 1px solid var(--edge) }
+.perf-top small { font: 10px var(--mono); color: var(--amber); letter-spacing:.11em }
+#perf-name { margin-left:9px; font-size:14px; color: var(--muted); overflow-wrap:anywhere }
+#performance h1 { margin-top:4px }
+.perf-work { display:grid; grid-template-columns: minmax(0,1.52fr) minmax(0,1fr); height:min(600px,71dvh); overflow:auto }
+.perf-editor,.perf-live { padding: 0 22px 20px; min-width:0; overflow:auto }
+.perf-live { border-left: 1px solid var(--edge); background:#101923; padding-top:21px }
+.perf-live h2 { justify-content:space-between }
+#perf-percent { color: #8adbc8; font:12px var(--mono) }
+#perf-fuel { margin-block:13px; --amount:100% }
+#perf-pages { padding: 12px 0; border-bottom:1px solid var(--edge); position:sticky; top:0; background:var(--panel); z-index:2; margin-bottom:18px }
+#performance button:not(.primary) { border-color: var(--edge); background:#1d2834; font-size:12px }
+#performance button:not(.primary):hover:enabled { border-color:#bb885f; color:var(--amber) }
+#performance button[aria-pressed=true] { color: var(--amber); background:#3a2a21; border-color:#9b6440 }
+#performance label { display:grid; gap:6px; min-width:0; font-size:12px; color:#bbc9d8 }
+#performance label > span { display:flex; align-items:center; border-radius:6px; border:1px solid #334251; background:var(--field) }
+#performance label > span:focus-within { border-color: var(--amber) }
+#performance label input:not([type=checkbox]):focus-visible { outline:none }
+#performance label > span small { padding-right:10px; white-space:nowrap; color:var(--muted); font:12px var(--mono) }
+#performance label input:not([type=checkbox]) { min-width:0; width:100%; color:white; border:0; font:14px var(--mono); padding:9px; appearance:textfield }
+#performance input::-webkit-inner-spin-button { appearance:none }
+#performance .perf-switch, #performance #calc-expansion { display:flex; align-items:center; gap:8px; color:var(--text); margin:18px 0 12px; font-size:13px }
+#performance input[type=checkbox] { accent-color:var(--orange); height:16px; width:16px }
+#performance p { color:var(--muted); font-size:12px; line-height:1.65; margin:12px 0 7px }
+#performance details { margin:12px 0 0; font-size:12px; color:var(--muted) }
+#performance summary { cursor:pointer; color:#9dc3df }
+#performance summary:hover { color:white }
+.tank-entry { padding:13px; border:1px solid #31404e; background:#1a2430; border-radius:8px; margin:10px 0 }
+#perf-mass > .perf-line { margin-top:24px }
+#performance .tank-entry button { padding:4px 8px }
+.perf-fields, .tank-fields, .perf-vector,#calc-fields { display:grid; gap:10px; grid-template-columns:repeat(3,minmax(0,1fr)); margin:10px 0 }
+.perf-fields { grid-template-columns:1fr 1fr }
+#perf-results > div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; column-gap:12px; padding:9px 0; border-bottom:1px solid #243240; font-size:12px; color:#a9bdcf }
+#perf-results strong, #calc-answer strong { color:#ecf5fa; font:15px var(--mono); overflow-wrap:anywhere }
+#perf-results strong small,#calc-answer small { color:var(--muted); font-size:12px }
+#perf-results .hero, #calc-answer { background:#162f34; border:1px solid #2c5256; padding:14px; border-radius:8px; margin:12px 0; display:grid; gap:6px; color:#afd6d5 }
+#perf-results .hero strong, #calc-answer strong { font:bold 25px var(--mono); color:#92edce }
+#calc-fields { margin-block:22px 16px }
+#performance #calc-answer p { margin:0; color:#a5c7ca }
+#calc-modes { gap:6px }
+#performance #calc-modes button { padding:6px 9px }
+.perf-bottom { border-top:1px solid var(--edge) }
+#perf-status { flex:1; min-width:min(190px,100%); color:var(--muted); overflow-wrap:anywhere; font-size:12px }
+#perf-status.error { color:#ff967e }
+#combat-summary { display:grid; grid-template-columns:1fr auto; gap:6px; font:12px var(--mono); margin-bottom:18px; padding:14px; color:#acd4dd; border:1px solid #315562; border-radius:8px; background:#172b34 }
+#combat-summary strong { color:#9be8cf; font-size:15px }
+#combat-summary span:last-child { grid-column:1/-1 }
+#performance .combat-header .perf-switch { margin:0; font-weight:600 }
+.combat-header > label:last-child:not(.perf-switch) { width:148px }
+.legacy-laser .perf-line { margin-top:8px; align-items:end }
+.combat-tools { display:flex; gap:7px; margin:15px 0 10px }
+.combat-tools > input { flex:1 }
+.combat-tools select { max-width:38% }
+.combat-notice { border-left:2px solid var(--amber); padding:0 12px; margin:12px 0 }
+#performance .combat-notice p { color:#ffc496 }
+.combat-transfer { display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap }
+.combat-transfer select { flex:1 1 125px; text-overflow:ellipsis }
+.combat-list { display:grid; gap:8px }
+.combat-part { display:grid; grid-template-columns:minmax(0,1fr) minmax(245px,1.62fr); gap:7px 12px; align-items:center; padding:10px 12px; border:1px solid #303e4d; border-radius:8px; background:#19232e }
+.combat-part:focus-within { border-color:#4b697c }
+.combat-identity { display:grid; gap:3px; min-width:0; grid-row:1/span 2 }
+.combat-identity strong { overflow-wrap:anywhere; font-weight:550; font-size:13px }
+.combat-part small { font:11px var(--mono); color:var(--muted); overflow-wrap:anywhere; user-select:text }
+.combat-values { display:grid; grid-template-columns:58px 1fr 1fr; gap:8px; align-items:center; min-width:0 }
+#performance .combat-badge { color:var(--amber); font-family:inherit }
+#performance .combat-values .perf-switch { margin:0; gap:5px; font-size:12px }
+#performance .combat-values .perf-switch input { margin:0 }
+#performance .combat-values label { gap:3px; font-size:11px }
+#performance .combat-values label input:not([type=checkbox]) { padding:6px }
+#performance .combat-values label > span small { padding-right:5px; font-size:11px }
+.combat-values.laser-values { border-top:1px solid var(--edge); padding-top:8px }
+#performance .laser-values .perf-switch { color:#8adbc8 }
+.laser-values button { grid-column:1/-1 }
+.laser-values > :nth-child(2) { grid-column:span 2 }
+.turn-preview { width:100%; border-collapse:collapse; margin:10px 0 3px; text-align:right; font:12px var(--mono); color:#b8eedd }
+.turn-preview th,.turn-preview td { padding:5px 3px; border-bottom:1px solid #273644; overflow-wrap:anywhere }
+.turn-preview th,.turn-preview td:first-child { font:11px var(--tog-font-sans,sans-serif); color:#a9bdcf }
+.turn-preview th:first-child,.turn-preview td:first-child { text-align:left; white-space:nowrap }
+@media(max-width:1080px) {
+  .tools button { padding-inline:6px }
+  .tools #performanceBtn svg,.tools #assemblyBtn svg { display:none }
+  header { gap:10px }
+}
+@media(max-width:750px) {
+  .perf-work { grid-template-columns:1fr; height:auto }
+  .perf-editor,.perf-live { overflow:visible; padding-inline:13px }
+  .perf-live { border:0 }
+  .perf-top,.perf-bottom { padding:10px 12px }
+  .perf-top small { display:none }
+  .tank-fields,#calc-fields { grid-template-columns:1fr 1fr }
+  .tank-fields > label:first-child { grid-column:1/-1 }
+  #perf-pages { gap:4px }
+  #performance button { padding:6px }
+  #perf-name { display:none }
+}
+@media(max-width:530px), (min-width:751px) and (max-width:810px) {
+  .combat-part { grid-template-columns:minmax(0,1fr) }
+  .combat-identity { grid-row:auto }
+  .combat-tools { flex-wrap:wrap }
+  .combat-tools > input { flex-basis:100% }
+  .combat-tools select { max-width:55% }
+  #perf-pages { row-gap:3px }
+  #performance #perf-pages button { padding:6px 4px }
+}

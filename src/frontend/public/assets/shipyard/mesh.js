@@ -285,8 +285,8 @@
       [0,barrel,"steel"],[0,0]], 20);
   }
 
-  function build(design) {
-    const batches = [], stations = [];
+  function build(design,{splitEngines}={}) {
+    const batches = [], stations = [], frames=new Map();
     const { sections, sides, accent } = design;
     const assembly = layout(design);
     let z = 0;
@@ -294,6 +294,7 @@
       stations.push(z);
       const r = s.width/2, h = s.height, g = builder(batches,s,index);
       const item = assembly[index];
+      frames.set(s,[...X,0,...Y,0,...Z,0,0,0,z+h/2,1]);
       let profile;
       if (s.type === "tank") profile = tank(g,z,r,h);
       if (s.type === "engine") {
@@ -302,7 +303,13 @@
           g.lathe([0,0,z], [[0,0,"dark"],[0,cap,"steel"],[.055*h,cap,"paint"],
             [.068*h,cap,"dark"],[.068*h,0]],48);
         }
-        for (const center of item.centers) profile = engine(g,add(center,Z,z),r,h);
+        item.centers.forEach((center,i)=>{
+          // CAD needs separate objects for independently addressable engines.
+          const body=i && splitEngines?.has(s.key) ? builder(batches,{
+            type:"engine",key:Shipyard.engineKey(s,i),base:s.key,
+          },index) : g;
+          profile=engine(body,add(center,Z,z),r,h);
+        });
       }
       if (item.profile) shell(builder(batches,s,index,true),z,item,sides,s.type === "gap");
       for (const m of s.mounts) {
@@ -313,9 +320,12 @@
         const center = item.profile ? [0,0,0] : item.centers.reduce((a,b) => dot(b)>dot(a) ? b : a);
         const { radius: surface, slope } = outerSurface(item.profile ?? profile,at);
         const origin = add(add(center,Z,z+at),n,surface);
+        frames.set(m,[...t,0,...n,0,...Z,0,...origin,1]);
         const mount = builder(batches,m,index);
         if (m.type === "rcs") rcs(mount,m,origin,n,t,slope);
-        else turret(mount,m,origin,n,t,Math.min(.04*surface,.35*m.diameter/2));
+        else {
+          turret(mount,m,origin,n,t,Math.min(.04*surface,.35*m.diameter/2));
+        }
       }
       z += h;
     });
@@ -330,6 +340,17 @@
     }
     const center = low.map((x,i) => (x+high[i])/2);
     const [width,height,length] = high.map((x,i) => x-low[i]);
+    // Keep pivots in the section or attachment frame as dimensions change.
+    const joints=[];
+    for (const [part,matrix] of frames) {
+      for (let k=0;k<3;k++) matrix[12+k]-=center[k];
+      const joint=part.joint ?? (part.type==="turret" ? {pivot:[0,0,0],axis:Y} : null);
+      if (!joint) continue;
+      const J=Shipyard.joints;
+      joints.push({id:part.key,parent:"",pivot:J.add(matrix.slice(12,15),J.direction(matrix,joint.pivot)),
+        axis:J.unit(J.direction(matrix,joint.axis)),...J.settings(part.type==="turret" ?
+          {...joint,sweep:part.sweep,period:part.period} : joint)});
+    }
     let extent = 0;
     for (const batch of batches) {
       const data = new Float32Array(batch.vertices.length);
@@ -347,7 +368,32 @@
       light: "#66f3fa", bronze: "#9b6b52", paint: accent,
     };
     return { batches, materials, dimensions: { length, width, height }, radius: Math.sqrt(extent),
-      stations: stations.map(s => s-center[2]), center, span: z, assembly };
+      stations: stations.map(s => s-center[2]), center, span: z, assembly,
+      joints,frames };
   }
-  Object.assign(Shipyard, { build, cross, layout });
+  function solid(kind,size) {
+    const batches = [], g = builder(batches,null,0);
+    const [w,h,l] = size, r = w/2;
+    if (kind === "tank") tank(g,-l/2,r,l);
+    else if (kind === "engine") engine(g,[0,0,-l/2],r,l);
+    else if (kind === "rcs") rcs(g,{diameter:w,height:l,direction:"outward"},[0,0,-l/2],Z,X,0);
+    else if (kind === "turret") turret(g,{diameter:w,barrelDiameter:w*.105,barrelLength:l},[0,0,0],Y,X,.02*w);
+    else if (kind === "box") g.box("hull",[0,0,0],X,Y,Z,w,h,l);
+    else {
+      const cap = kind === "sphere" ? r : kind === "capsule" ? Math.min(r,l/2) : 0;
+      const half = kind === "sphere" ? r : l/2;
+      const rings = [];
+      if (cap) {
+        for (let k=0;k<=24;k++) {
+          const angle = k*Math.PI/24;
+          const axial = k<=12 ? cap-half : half-cap;
+          rings.push([axial-cap*Math.cos(angle),k===0 || k===24 ? 0 : r*Math.sin(angle),"hull"]);
+          if (k===12 && half>cap) rings.push([half-cap,r,"hull"]);
+        }
+      } else rings.push([-half,0,"hull"],[-half,r,"hull"],[half,r,"hull"],[half,0]);
+      g.lathe([0,0,0],rings);
+    }
+    return batches;
+  }
+  Object.assign(Shipyard, { build, cross, layout, solid });
 })();

@@ -117,6 +117,10 @@ async def _security_middleware(request: web.Request, handler: Callable[[web.Requ
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.path in ("/static/assets/shipyard/step-worker.js", "/assets/shipyard/step-worker.js"):
+        # Emscripten Embind builds its native call wrappers with Function().
+        # This self-contained worker cannot fetch scripts or connect to anything.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-eval'; frame-ancestors 'none'"
     response.headers.setdefault("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'")
     return response
 

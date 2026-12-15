@@ -22,7 +22,7 @@ test("offline shipyard edits, selects a face and round-trips the v2 drawing", as
   await page.goto(standalone.href);
   await button(page,"新建设计").click();
   await page.getByLabel("型号 ID").fill("probe-7");
-  await page.getByLabel("船名").fill("测绘船 甲");
+  await page.getByLabel("船名",{exact:true}).fill("测绘船 甲");
   await value(page,"宽度").fill("5.25");
   await value(page,"高度").fill("8");
   await button(page,"Gap 间隔").click();
@@ -136,7 +136,7 @@ test("shipyard assembly, undos, and invalid imports preserve an editable hull", 
   expect(await save(page,"保存 JSON","ship.json")).toEqual(prior);
   await page.getByLabel("型号 ID").fill("../bad");
   await button(page,"导出船型").click();
-  await expect(page.locator("dialog")).not.toBeVisible();
+  await expect(page.locator("#package")).not.toBeVisible();
   await expect(page.locator("#status")).toContainText("小写字母");
 });
 

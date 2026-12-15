@@ -6,10 +6,24 @@
   <meta name="color-scheme" content="dark">
   <title>飞船设计器 · The Orbit Game</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="performance.css">
+  <link rel="stylesheet" href="section.css">
   <script defer src="design.js"></script>
+  <script defer src="hardware.js"></script>
+  <script defer src="combat.js"></script>
+  <script defer src="joints.js"></script>
+  <script defer src="performance.js"></script>
   <script defer src="mesh.js"></script>
   <script defer src="export.js"></script>
   <script defer src="view.js"></script>
+  <script defer src="exchange.js"></script>
+  <script defer src="assembly.js"></script>
+  <script defer src="project.js"></script>
+  <script defer src="section-geometry.js"></script>
+  <script defer src="rotation-dial.js"></script>
+  <script defer src="section.js"></script>
+  <script defer src="studio.js"></script>
   <script defer src="editor.js"></script>
 </head>
 <body>
@@ -48,12 +62,14 @@
       <input id="id" aria-label="型号 ID" maxlength="63" autocomplete="off" spellcheck="false" title="型号 ID 同时用作个人船型的目录名">
     </div>
     <div class="tools">
+      <button id="performanceBtn" title="编辑飞船性能与计算 Δv"><svg><use href="#settings"/></svg>飞船性能</button>
+      <button id="assemblyBtn" title="装配工作区 · 导入 STEP 或 GLB"><svg><use href="#hull"/></svg>导入模型</button>
       <button id="undoBtn" class="icon" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg><use href="#undo"/></svg></button>
       <button id="redoBtn" class="icon" title="重做 (Ctrl+Y)" aria-label="重做"><svg><use href="#redo"/></svg></button>
       <i></i>
       <button id="new" title="从单个燃料罐开始，可撤销" aria-label="新建设计"><svg><use href="#plus"/></svg><span>新建</span></button>
       <button id="open" title="打开设计器保存的 ship.json" aria-label="打开 JSON"><svg><use href="#folder"/></svg><span>打开</span></button>
-      <input type="file" id="file" accept=".json,application/json" hidden>
+      <input type="file" id="file" accept=".json,.glb,.step,.stp,.togcad,.shipdesign" hidden>
       <button id="saveBtn" title="保存可编辑的 ship.json (Ctrl+S)" aria-label="保存 JSON"><svg><use href="#save"/></svg><span>保存 JSON</span></button>
       <button id="exportBtn" class="primary"><svg><use href="#export"/></svg>导出船型</button>
     </div>
@@ -80,7 +96,7 @@
           <button data-add="tank"><svg><use href="#tank"/></svg>燃料罐</button>
           <button data-add="engine"><svg><use href="#engine"/></svg>发动机</button>
           <button data-add="gap"><svg><use href="#gap"/></svg>Gap 间隔</button>
-          <button data-add="turret" title="将装饰炮塔装在所选舱段外侧"><svg><use href="#turret"/></svg>炮塔</button>
+          <button data-add="turret" title="添加炮塔，可在飞船性能中配置激光"><svg><use href="#turret"/></svg>炮塔</button>
           <button data-add="rcs" title="添加到燃料罐或发动机上，可在模型中点选位置"><svg><use href="#rcs"/></svg>RCS 姿控发动机</button>
         </div>
       </div>
@@ -98,6 +114,7 @@
             <button data-view="rear">尾视</button>
           </div>
           <div class="layers">
+            <button id="motion" aria-pressed="false" title="播放装配接头动画">▶ 动画</button>
             <button id="hide" aria-pressed="false" title="临时隐藏包壳，导出时保留" aria-label="隐藏包壳"><svg><use href="#eye"/></svg><span>隐藏包壳</span></button>
             <button id="explode" aria-pressed="false" title="临时拉开各段，导出时合拢" aria-label="展开装配"><svg><use href="#expand"/></svg><span>展开</span></button>
           </div>
@@ -130,7 +147,7 @@
       </section>
     </aside>
   </main>
-  <footer><div id="status" role="status"></div><span>仅设计外观 · 试飞使用固定硬件</span></footer>
+  <footer><div id="status" role="status"></div><span id="specSummary"></span></footer>
 
   <dialog id="package">
     <button class="icon close" aria-label="关闭" autofocus><svg><use href="#close"/></svg></button>
@@ -141,12 +158,228 @@
       <div><code>ship.json</code><span>可重新编辑的船型</span><button data-file="ship.json">单独下载</button></div>
       <div><code>model.glb</code><span>游戏外观模型</span><button data-file="model.glb">单独下载</button></div>
     </div>
-    <p>外廓和包围球取自装配后的模型。发动机组、RCS 和炮塔只影响外观。质量、推进剂、主机和姿控使用固定试飞参数。</p>
+    <p>外廓和包围球取自合拢模型。质量、推进剂、整船推力和姿控采用「飞船性能」中的配置，外观件数量不改变性能。</p>
     <div class="dialog-actions">
       <button id="write" hidden>写入 ships 目录</button>
       <button class="primary" id="download"><svg><use href="#export"/></svg>下载 ZIP</button>
     </div>
     <p id="message" role="status"></p>
+  </dialog>
+  <dialog id="studio" aria-label="CAD 与 GLB 装配工作区">
+    <div class="cad-head">
+      <button id="cad-return" title="返回参数化设计，保留当前装配">‹ 参数化</button>
+      <strong>装配与标注</strong>
+      <input id="cad-name" aria-label="工程船名" maxlength="64">
+      <input id="cad-id" aria-label="工程型号" maxlength="63" spellcheck="false">
+      <div class="cad-tools">
+        <button id="cad-performance"><svg><use href="#settings"/></svg>飞船性能</button>
+        <button id="cad-undo" title="撤销" aria-label="撤销装配"><svg><use href="#undo"/></svg></button>
+        <button id="cad-redo" title="重做" aria-label="重做装配"><svg><use href="#redo"/></svg></button>
+        <button id="cad-new">新建</button>
+        <button id="cad-import"><svg><use href="#plus"/></svg>导入 / 打开</button>
+        <button id="cad-save"><svg><use href="#save"/></svg>保存工程</button>
+        <button id="cad-export" class="primary"><svg><use href="#export"/></svg>导出船型 ZIP</button>
+      </div>
+      <input hidden type="file" id="cad-file" accept=".glb,.step,.stp,.togcad,.shipdesign,.json">
+    </div>
+    <div class="cad-body">
+      <aside class="cad-list">
+        <div class="heading"><h2>装配体树</h2><span id="cad-count"></span></div>
+        <section id="cad-rotate" hidden>
+          <label>整船旋转 <span><input id="cad-angle" type="number" step="any" min="0" max="360" value="90" required aria-label="整船旋转角度"> °</span></label>
+          <div class="cad-controls" id="cad-turns"></div>
+        </section>
+        <div class="cad-filter"><input id="cad-search" placeholder="查找零件或类型" aria-label="查找零件"><button id="cad-unknown" aria-pressed="false">未分类</button></div>
+        <div id="cad-tree"></div>
+        <section class="cad-insert">
+          <label>拆分方式<select id="cad-split"><option value="object">按对象</option><option value="material">按面组</option><option value="island">按连通区域</option></select></label>
+          <button id="cad-attach">＋ 加入当前参数化设计</button>
+          <div class="cad-controls"><select id="cad-shape" aria-label="零件形状"></select><button id="cad-add">＋ 添加零件</button></div>
+        </section>
+      </aside>
+      <section class="workspace">
+        <div class="stage">
+          <canvas id="cad-view" aria-label="装配预览"></canvas>
+          <button id="cad-mating" hidden></button>
+          <div class="bar">
+            <div class="views">
+              <button data-pose="iso" aria-pressed="true">轴测</button><button data-pose="side">侧视</button>
+              <button data-pose="top">俯视</button><button data-pose="rear">尾视</button>
+            </div>
+            <div class="layers">
+              <button id="cad-motion" aria-pressed="false" title="播放装配接头动画">▶ 动画</button>
+              <button id="cad-color" aria-pressed="false">分色</button><button id="cad-ghost" aria-pressed="false">透视</button>
+              <button id="cad-explode" aria-pressed="false">展开</button>
+            </div>
+          </div>
+          <div id="cad-empty">
+            <svg><use href="#hull"/></svg>
+            <h1>从装配体开始</h1>
+            <p>拖入 STEP、GLB 或 .shipdesign 工程</p>
+            <button class="primary" id="cad-start">选择模型或工程</button>
+            <p id="cad-advice">Fusion / SOLIDWORKS 请导出含装配结构的 STEP</p>
+          </div>
+          <div class="zoom">
+            <button id="cad-fit" title="重新取景"><svg><use href="#fit"/></svg></button>
+            <button id="cad-in" title="放大"><svg><use href="#plus"/></svg></button>
+            <button id="cad-out" title="缩小"><svg><use href="#minus"/></svg></button>
+          </div>
+          <div class="cad-cut">
+            <select id="cad-axis" aria-label="剖切轴"><option value="">不剖切</option><option value="0">横向 X</option><option value="1">纵向 Y</option><option value="2">轴向 Z</option></select>
+            <input type="range" id="cad-plane" min="0" max="100" value="50" aria-label="剖切位置" disabled>
+          </div>
+        </div>
+        <div class="dimensions" id="cad-dims"></div>
+      </section>
+      <aside class="cad-inspector">
+        <div class="heading"><h2>部件管理</h2><span id="cad-selection"></span></div>
+        <section class="cad-controls">
+          <button id="cad-hide">隐藏</button><button id="cad-isolate">隔离</button><button id="cad-hide-all">全部隐藏</button><button id="cad-all">全部显示</button>
+        </section>
+        <section id="cad-properties"></section>
+        <section id="cad-missing" hidden></section>
+      </aside>
+    </div>
+    <div class="cad-foot"><span id="cad-status" role="status"></span><a id="cad-portable" href="offline.html" download="飞船设计器.html">下载离线完整版</a><span>Shift 多选 · 旋转 / 右拖平移 · 单位 m</span></div>
+  </dialog>
+  <dialog id="performance" aria-label="飞船性能编辑器">
+    <div class="perf-top">
+      <div><small>THE ORBIT GAME　 /　SHIP SYSTEMS</small><h1>飞船性能 <span id="perf-name"></span></h1></div>
+      <div class="perf-actions">
+        <button id="perf-import">读取船型参数</button>
+        <input type="file" id="perf-file" accept=".json,application/json" hidden>
+        <button id="perf-close" aria-label="取消编辑"><svg><use href="#close"/></svg></button>
+      </div>
+    </div>
+    <div class="perf-work">
+      <div class="perf-editor">
+        <nav id="perf-pages">
+          <button data-page="mass">质量与油箱</button>
+          <button data-page="power">推进与姿控</button>
+          <button data-page="combat">血量与激光</button>
+          <button data-page="calculator">计算器</button>
+        </nav>
+        <section id="perf-mass"></section>
+        <section id="perf-power"></section>
+        <section id="perf-combat" hidden></section>
+        <section id="perf-calculator">
+          <div id="calc-modes"></div>
+          <div id="calc-fields"></div>
+          <div id="calc-answer"></div>
+          <label id="calc-expansion"><input type="checkbox" id="calc-expand">超出容量时按各舱容量比例同步扩容</label>
+          <div class="perf-actions">
+            <button id="calc-reset">从当前草稿取值</button>
+            <button class="primary" id="calc-use">填入性能草稿</button>
+          </div>
+          <p id="calc-hint"></p>
+        </section>
+      </div>
+      <section class="perf-live">
+        <div id="combat-summary" aria-live="polite" hidden></div>
+        <h2>性能预览 <span id="perf-percent">初装 100%</span></h2>
+        <input id="perf-fuel" type="range" min="0" max="100" value="100" aria-label="剩余推进剂百分比">
+        <div id="perf-results"></div>
+        <p>按供油顺序模拟余量，仅供预览。Δv 按真空恒比冲计算，转向时间包含加速、制动和姿控延迟。</p>
+      </section>
+    </div>
+    <div class="perf-bottom">
+      <div id="perf-status" role="status"></div>
+      <div class="perf-actions">
+        <button id="perf-copy" hidden>另存原船型副本</button>
+        <button id="perf-cancel">取消</button>
+        <button class="primary" id="perf-apply">应用到飞船</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="axis-editor" aria-label="剖面与旋转轴">
+    <div class="ax-heading">
+      <h1>装配 · 旋转约束</h1><span id="ax-part"></span>
+      <div class="ax-tabs"><button id="ax-edit">剖面定位</button><button id="ax-test">手动试转</button></div>
+      <button id="ax-close" aria-label="关闭剖面"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="ax-layout">
+      <section class="ax-left">
+        <div id="ax-tools">
+          <button data-ax-tool="point">设轴心</button><button data-ax-tool="guide">画参考线</button>
+          <button data-ax-tool="axis">两点定轴</button>
+          <label><input type="checkbox" id="ax-snap" checked>吸附</label>
+          <button id="ax-back">撤一条</button><button id="ax-clear">清空线</button>
+          <button id="ax-fit" title="重新取景" aria-label="剖面取景"><svg><use href="#fit"/></svg></button>
+        </div>
+        <div class="ax-board">
+          <canvas id="ax-canvas" aria-label="实体剖面绘图区"></canvas>
+          <canvas id="axis-preview" aria-label="装配试转" hidden></canvas>
+          <div id="ax-dial-box" hidden>
+            <canvas id="ax-dial" width="520" height="520" aria-label="旋转范围圆盘，拖动最小角、最大角或静止角"></canvas>
+            <div id="ax-span"></div>
+          </div>
+          <div id="ax-hint"></div><div id="ax-location"></div>
+        </div>
+        <div id="ax-slice">
+          <div class="ax-tabs"><button data-ax-plane="0">X</button><button data-ax-plane="1">Y</button><button data-ax-plane="2">Z</button></div>
+          <input type="range" min="0" max="1000" value="500" id="ax-depth" aria-label="剖面深度">
+          <label><input type="number" id="ax-offset" step="any" aria-label="剖面位置"> m</label>
+          <button id="ax-mid">居中</button>
+        </div>
+        <div id="ax-drive-panel" hidden>
+          <button id="ax-minimum">最小</button><button id="ax-zero">回静止角</button><button id="ax-maximum">最大</button>
+          <input type="range" id="ax-drive" step="any" aria-label="试转角度"><span id="ax-deg">0°</span>
+        </div>
+      </section>
+      <aside class="ax-right">
+        <section>
+          <label class="ax-row"><strong>启用旋转</strong><input id="ax-on" type="checkbox"></label>
+          <div class="ax-stops">
+            <div>
+              <label><input type="checkbox" id="ax-low-on" aria-label="启用最小角" checked>最小角</label>
+              <input type="number" id="ax-low" min="-360" max="360" step="any" aria-label="最小角" required>
+              <button data-capture="low" title="把当前试转角设为最小角">取当前</button>
+            </div>
+            <div>
+              <label><input type="checkbox" id="ax-high-on" aria-label="启用最大角" checked>最大角</label>
+              <input type="number" id="ax-high" min="-360" max="360" step="any" aria-label="最大角" required>
+              <button data-capture="high" title="把当前试转角设为最大角">取当前</button>
+            </div>
+            <div>
+              <label for="ax-rest">静止角</label>
+              <input type="number" id="ax-rest" min="-360" max="360" step="any" aria-label="静止角" value="0" required>
+              <button data-capture="rest" title="把当前试转角设为静止角">取当前</button>
+            </div>
+          </div>
+          <div class="ax-row ax-presets"><button data-travel="45">±45°</button><button data-travel="90">±90°</button>
+            <button data-travel="180">±180°</button><button data-travel="free">自由</button></div>
+          <p>单位 ° · 以原始装配为零点。取消勾选可解除单侧限位，关闭旋转可锁定在静止角。</p>
+        </section>
+        <section id="ax-axis-data">
+          <div class="ax-row"><strong>轴心 · 装配坐标 (m)</strong><button id="ax-center">零件中心</button></div>
+          <div class="ax-xyz" id="ax-pivot"></div>
+          <div class="ax-row"><strong>轴向</strong><button id="ax-flip">反向</button></div>
+          <div class="ax-xyz" id="ax-vector"></div>
+          <div class="ax-row ax-presets">
+            <button data-ax-normal="0">X</button><button data-ax-normal="1">Y</button><button data-ax-normal="2">Z</button>
+            <button id="ax-normal">剖面法线</button>
+          </div>
+        </section>
+        <section id="ax-batch">
+          <label>基准零件<select id="ax-reference"></select></label>
+          <label>应用到选中件<select id="ax-mode">
+            <option value="auto">智能对称</option><option value="local">按实例局部坐标</option>
+            <option value="limits">只复制限位 · 保留各自轴心</option>
+            <option value="mirror0">镜像 X · 左右</option><option value="mirror1">镜像 Y · 上下</option>
+            <option value="mirror2">镜像 Z · 前后</option>
+            <option value="ring2">绕 Z 轴环形分布</option><option value="ring0">绕 X 轴环形分布</option>
+            <option value="ring1">绕 Y 轴环形分布</option><option value="parallel">同向平移</option>
+            <option value="shared">共用同一根轴</option><option value="one">仅基准件</option>
+          </select></label>
+          <p id="ax-mapping"></p>
+        </section>
+        <section id="ax-guides"></section>
+      </aside>
+    </div>
+    <div class="ax-footer">
+      <span id="ax-message" role="status"></span>
+      <button id="ax-cancel">取消</button><button class="primary" id="ax-save">应用</button>
+    </div>
   </dialog>
 </body>
 </html>

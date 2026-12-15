@@ -59,6 +59,19 @@
               }
             }
           }
+        },
+        "orbit.rotation_constraints": {
+          "type": "object",
+          "required": ["version", "frame", "joints"],
+          "properties": {
+            "version": { "const": 1 },
+            "frame": { "const": "body" },
+            "joints": {
+              "type": "object", "maxProperties": 64,
+              "propertyNames": { "$ref": "#/$defs/id" },
+              "additionalProperties": { "$ref": "#/$defs/rotationConstraint" }
+            }
+          }
         }
       },
       "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$" },
@@ -66,6 +79,22 @@
     }
   },
   "$defs": {
+    "angle": { "type": "number", "minimum": -360, "maximum": 360 },
+    "rotationConstraint": {
+      "description": "静止角在已启用的最小角、最大角之间。null 表示该端不设限。双端有界的行程至多 360°。",
+      "type": "object",
+      "required": ["enabled", "min_deg", "max_deg", "rest_deg"],
+      "properties": {
+        "component_id": { "$ref": "#/$defs/id" },
+        "base_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "pivot_m": { "$ref": "#/$defs/vec3" },
+        "axis": { "$ref": "#/$defs/vec3" },
+        "enabled": { "type": "boolean" },
+        "min_deg": { "anyOf": [{ "$ref": "#/$defs/angle" }, { "type": "null" }] },
+        "max_deg": { "anyOf": [{ "$ref": "#/$defs/angle" }, { "type": "null" }] },
+        "rest_deg": { "$ref": "#/$defs/angle" }
+      }
+    },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
     "positive": { "type": "number", "exclusiveMinimum": 0 },
     "nonnegative": { "type": "number", "minimum": 0 },

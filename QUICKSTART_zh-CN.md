@@ -183,7 +183,9 @@ HTML/JSON 与原始记录默认位于 `<TempRoot>/reports/orbital-validation-*`�
 
 ### 试玩 Godot 轨道模拟器
 
-**设计自己的飞船**　直接用浏览器打开[独立飞船设计器](src/frontend/public/assets/shipyard/index.html)，也可在启动页点击「飞船设计器」。从示例船或单罐新船开始，选择零件并输入米制尺寸。点「保存 JSON」留存可编辑的设计，点「导出船型」将完整型号文件夹放入 `<DataRoot>/ships/`。在「渡舟 · 船型试飞」为 SC-01 选择个人型号。当前仅设计外形，试飞使用固定硬件。详见[装配与导出](resources/ships/README.md#独立飞船设计器)。
+**从 CAD 或 GLB 导入**　在「飞船设计器」点「导入模型」，选择包含所有零件的 STEP 或静态 GLB。用「保存工程」保留可编辑装配与原文件，用「导出船型 ZIP」生成游戏所需目录。从工作区底部下载离线完整版可脱机导入 STEP。详见 [CAD 与 GLB 导入指南](tools/cad/README.md)。
+
+**设计自己的飞船**　直接用浏览器打开[独立飞船设计器](src/frontend/public/assets/shipyard/index.html)，也可在启动页点击「飞船设计器」。用「飞船性能」编辑空船、分舱、推进和姿控，计算器可按目标 Δv 反算推进剂。「血量与激光」可设置[逐部件血量、损伤阈值和逐炮塔激光](resources/ships/README.md#在设计器里编辑血量与激光)。点「动画」查看装配接头。点「保存 JSON」留存参数化设计，点「导出船型」将完整型号文件夹放入 `<DataRoot>/ships/`。在「渡舟 · 船型试飞」为 SC-01 选择个人型号。详见[装配与导出](resources/ships/README.md#独立飞船设计器)。
 
 **实时换模**　把 [ferry](resources/ships/ferry/) 整个目录复制到 `<DataRoot>/ships/ferry/`，选择「渡舟 · 船型试飞」和「个人 · ferry」。飞行中可直接覆盖同目录的 `model.glb` 或修改 `ship.json` 的 `visual`。暂停时也会自动刷新，F5 可手动复查。硬件参数在重新部署时生效。参见[船型目录](resources/ships/README.md)与[天体外观及贴图许可](resources/bodies/README.md)。
 
