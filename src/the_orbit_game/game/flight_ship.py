@@ -7,6 +7,7 @@ import math
 import re
 
 from the_orbit_game.runtime.paths import runtime_paths
+from .flight_combat import CombatProfile, TURRET_LASERS
 from .ship_native import Mass
 
 
@@ -250,14 +251,15 @@ def _profile(data, engine, half):
 def compile_ship(name, doc):
     """Translate the authoring schema to the local Rail hardware interface."""
     _object(doc, "ship", ("schema", "id", "name", "hull", "mass", "systems"),
-            ("tags", "extensions", "visual", "components"))
+            ("tags", "extensions", "visual", "components", "combat"))
     if doc["schema"] not in (SCHEMA, "cde2.ship-type.v2") or _id(doc["id"]) != name:
         raise ValueError(f"Unknown schema or mismatched ship ID {name}")
     tags = doc.get("tags", [])
     if (not isinstance(tags, list) or not all(isinstance(s, str) and s.strip()
             for s in [doc["name"], *tags]) or len(set(tags)) != len(tags)):
         raise ValueError("Invalid ship name or tags")
-    for key, value in _object(doc.get("extensions", {}), "extensions").items():
+    extensions = _object(doc.get("extensions", {}), "extensions")
+    for key, value in extensions.items():
         if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+", key) or not isinstance(value, dict):
             raise ValueError("Invalid ship extension")
     hull = _object(doc["hull"], "hull", ("dimensions_m", "collision"), ("ports",))
@@ -309,4 +311,6 @@ def compile_ship(name, doc):
         arm = (tip[0], tip[1], tip[2]+port["radius_m"])
         specs["port_extent"] = max(extent, port["radius_m"] + max(math.dist(arm, c) for c in profile.centers))
         specs["display_radius_m"] = max(specs["display_radius_m"], specs["port_extent"])
+    if "combat" in doc or TURRET_LASERS in extensions:
+        specs["combat"] = CombatProfile.compile(doc.get("combat"), specs, extensions.get(TURRET_LASERS))
     return specs

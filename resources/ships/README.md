@@ -44,11 +44,72 @@
 
 天体模型和球面贴图见[天体外观](../bodies/README.md)。
 
-## 详细船型 v2
+## 激光玩法需要的船型数据
 
-[部件目录与状态回传](../../docs/godot-flight/ships/feedback.md)沿用船型的系统、油箱与已装接口 ID。
-可在船型 JSON 顶层增加 `"components": {"left_panel": {"name": "左侧散热板"}}`，
-对应的部件 ID 为 `part.left_panel`。这项声明只提供静态目录信息，实际状态由单船的反馈模块报告。
+**参战船型在 v2 的 `ship.json` 中用 `combat.parts` 声明部件血量，用[逐炮塔扩展](#逐炮塔激光输入)绑定激光。** 关卡选用船型并指定默认攻击目标。当前 HP 在会话内按船号、部件 ID 独立保存，重新部署时恢复满血。普通飞行可省略这两项。
+
+可直接参考[隼的完整文件](laser-falcon/ship.json)和[靶船的完整文件](laser-target/ship.json)。两船分别使用三棱柱和长方体。只让船体受损时，合并以下片段即可。
+
+```json
+{
+  "combat": {
+    "parts": {"hull": {"max_hp": 60, "threshold": 6}}
+  }
+}
+```
+
+| 船型字段 | 范围与含义 |
+|---|---|
+| `combat.parts` | 至少一个部件，以目录中的完整 ID 为键。出现在这里且已安装的部件才有血条。 |
+| `combat.parts[ID].max_hp` | 正数，部件的满血值。 |
+| `combat.parts[ID].threshold` | 非负数，密度超过它的部分才会扣血。 |
+| `extensions["orbit.turret_lasers"].turrets[ID]` | `enabled` 为布尔值，`strength` 为该炮塔的非负游戏强度。 |
+| `extensions["orbit.turret_lasers"].half_distance_m` | 正数，所有炮塔共用的半衰距离，单位为米。 |
+
+所有数值必须有限。导出时保留 `combat` 和稳定部件键。不要写入当前 HP、默认目标或船号。可按 [v2 JSON Schema](../../docs/godot-flight/ships/ship-type.schema.json)校验结构，加载器还会检查部件是否存在。
+
+### 部件 ID 对照
+
+| `ship.json` 中的来源 | 关卡和反馈共用的 `part_id` | 何时可用 |
+|---|---|---|
+| 船体 | `hull` | 所有船型自动提供 |
+| `systems.drive` | `system.drive` | v2 声明了该系统 |
+| `mass.tanks.aft` | `tank.aft` | v2 声明了该油箱 |
+| `hull.ports.bow` | `port.bow` | 本次部署装有该接口。旧版接口用 `port.main` |
+| `components.left_panel` | `part.left_panel` | v2 声明了该自定义部件 |
+
+### 给飞船设计器开发者
+
+系统、油箱和接口沿用原键。自定义部件写在 v2 船型顶层的 `components`，设计器已经导出的部件可直接复用。以下船型片段给船体和左侧散热板各分配一条血条，右侧散热板仅列入目录。
+
+```json
+{
+  "components": {
+    "left_panel": { "name": "左侧散热板" },
+    "right_panel": { "name": "右侧散热板" }
+  },
+  "combat": {
+    "parts": {
+      "hull": { "max_hp": 120, "threshold": 2 },
+      "part.left_panel": { "max_hp": 20, "threshold": 1 }
+    }
+  }
+}
+```
+
+- 键匹配 `^[a-z][a-z0-9_-]*$`，由运行时添加 `part.` 前缀。重命名、重排、重新导出时保留原键。需要两条独立血条的零件应有两个不同的键。
+- 每项只接受 `name`，须为非空白、可打印的字符串，最多 128 个字符。显示名可以是中文。直接把 HP、阈值等字段加进 `components` 会使 v2 船型校验失败。
+- 本版按已确认的部件 ID 结算。无需额外提供模型坐标、面组索引、旋转接头或发射位置。已有模型和装配扩展可原样保留。无需给 `systems` 新增激光类型。
+
+### 逐炮塔激光输入
+
+- **运行时**　只有整船合计的旧船可照常飞行，但没有可用的激光。带血条的炮塔在 HP 归零后停用。未配血条的炮塔可独立启用。每次命中按一座可用炮塔结算，其他炮塔的强度不会影响本次阈值判定。
+
+### 关卡如何引用
+
+若 `SC-02` 使用上面带散热板的船型，可在[关卡文件](../../examples/levels/laser.json)中把另一艘船的 `default_target` 设为 `{"body_id": "SC-02", "part_id": "part.left_panel"}`。界面使用[部件反馈](../../docs/godot-flight/ships/feedback.md)中的 `integrity` 画血条。详见[关卡配置与计算示例](../../examples/levels/README.md#双船靶场与激光结算)。
+
+## 详细船型 v2
 
 在本机菜单选择[渡舟 · 船型试飞](../../examples/levels/ferry.json)，点击主图右侧「本船性能」。
 初始接管的 SC-01 使用[单舱船型](ferry/ship.json)。按 Tab 接管 SC-02 可查看[双舱船型](ferry-twin/ship.json)。
@@ -66,6 +127,7 @@ ID 用小写英文字母开头，可含数字、下划线和连字符，显示�
 | `visual` | 可省略，缺省按实际尺寸绘制长方体。GLB 网格依次应用统一缩放、XYZW 旋转、米制偏移。 |
 | `mass` | `endpoints.v1` 由干船与初装质心反推单舱位置。`tanks.v1` 按舱指定位置。干船与每千克燃料的自身惯量按船体 X、Y、Z 轴排列。 |
 | `systems` | 至多一台等效 `main_engine.v1` 和一套 `torque.v1`。主机必须按 `feed_order` 恰好列出所有油箱。姿控力矩独立于主机燃料。没有主机或姿控时，对应能力不可用。 |
+| `combat` | 可选的部件血量上限和损伤阈值。激光按[逐炮塔扩展](#逐炮塔激光输入)读取。 |
 | `extensions` | 可选的命名空间对象，仅用于非物理元数据。未知物理模型会在加载时报告错误。 |
 
 本版固定供油顺序，不支持抽回、补给或交叉供油。因此每艘船的总余量和该型号的供油顺序能唯一确定各舱余量。

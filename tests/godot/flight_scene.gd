@@ -895,6 +895,26 @@ func test():
 	check(delta_frame.centers["SC-02"][2]==2. and f.frame.attitudes["SC-02"].com_body_m[2]==1.,"sparse COM sample changed history")
 	win.return_menu()
 	await process_frame
+	win.enter("laser")
+	if not await until(func(): return f.ready and f.frame.get("pilot")=="SC-01" and m.hull_models.size()==2,"laser range"):
+		return
+	var aim: Dictionary = f.info.scene.combat.ships["SC-01"].default_target
+	check(aim.body_id=="SC-02" and aim.part_id=="hull" and m.partner=="","attack and flight targets mixed")
+	check(m.hull_models["SC-01"].mesh is PrismMesh and m.hull_models["SC-02"].mesh is BoxMesh,"laser range models")
+	var target_type: String = f.bodies[aim.body_id].tags.ship_type
+	var stats: Dictionary = f.info.ship_types[target_type].combat
+	var emitter: Dictionary = f.info.ship_types[target_type].extensions["orbit.turret_lasers"]
+	check(stats.parts[aim.part_id].max_hp==120 and not stats.has("laser"),"missing ship combat stats")
+	check(emitter.version==1 and emitter.half_distance_m==1000 and emitter.turrets["part.turret"].enabled
+			and emitter.turrets["part.turret"].strength==16,"missing turret binding")
+	replies.clear()
+	reader.request(aim.body_id)
+	if not await until(func(): return replies.size()==1,"initial range health"):
+		return
+	check(replies[0][0].parts[aim.part_id].integrity==1.,"target did not start at full HP")
+	check(replies[0][0].parts["part.turret"].integrity==1.,"turret did not start at full HP")
+	win.return_menu()
+	await process_frame
 	if not await check_personal_model():
 		return
 	if not await check_fleet_models():

@@ -186,6 +186,18 @@ Send the previous `catalog_revision` and integer `after` together for ordered ch
 The reply is a separate `command_ack.feedback`. Its sequence belongs to the ship in the
 current session. Physical frame sequencing and KIN1 credit are independent.
 
+In a [laser range](../examples/levels/README.md#双船靶场与激光结算), the optional
+`init.scene.combat.ships[body_id].default_target` holds the initial `body_id` and
+`part_id` for that participant. It is independent of `flight.roles`. Resolve
+`init.bodies[].tags.ship_type` to `init.ship_types[ship_type]`. Read health limits
+from `combat.parts` and [per-turret settings](../resources/ships/README.md#逐炮塔激光输入)
+from `extensions["orbit.turret_lasers"]`. This optional v1 object contains a
+shared `half_distance_m` and a `turrets` map keyed by full component ID.
+Only enabled entries can contribute. An absent extension gives an empty set.
+The file's legacy `combat.laser` total is omitted from the session catalogue.
+Current integrity and offline status come from `flight.feedback`. The session owner applies damage
+only for confirmed intervals. The client has no command to set HP or report hits.
+
 The local v2 owner compiles the ordered tank layout once per type. The
 [flight_core ship API](../src/native/jolt_consumer/flight_core/flight_core.h)
 borrows the numeric stage table and immutable plan handles for one call.

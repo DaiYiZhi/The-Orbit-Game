@@ -40,10 +40,49 @@ Jolt 并创建独立会话。月轨教学由客户端提供。连接 Operator �
 ```
 
 - 每个关卡都要声明唯一的 `id`。可用字母、数字、下划线、点号和连字符，长度 1 到 128 个字符，保留 `live`、`.`、`..`。个人文件名和 ID 均不得覆盖内置关卡。
-- `extends` 填内置或个人索引中明确列出的 JSON 文件名。支持多级继承和引用排在后面的文件。每个顶层字段整体替换，改 `pair` 或 `capture` 时需给出该对象的全部字段。把继承的 `pair`、`regions` 或 `benchmark` 设为 `null` 可移除对应配置。移除 `regions` 后需提供全局 `altitude_range_km`。
+- `extends` 填内置或个人索引中明确列出的 JSON 文件名。支持多级继承和引用排在后面的文件。每个顶层字段整体替换，改 `pair` 或 `capture` 时需给出该对象的全部字段。把继承的 `pair`、`regions`、`combat` 或 `benchmark` 设为 `null` 可移除对应配置。移除 `regions` 后需提供全局 `altitude_range_km`。
 - 禁止循环继承、目录路径和符号链接。个人关卡只使用安装随附的星历。
 - `count` 允许 1 至 10000 艘。初始接管和比较对象分别由 `pilot`、`target` 指定，填名册中的不同船号或空字符串。多天区关卡的 `regions` 各组数量之和须等于 `count`。可参照[压力场景](stress.json)。
 - 个人配置有误时，菜单左侧会提示出错文件，悬停可查看详情。修正后重新打开窗口。内置关卡仍可使用。
+
+### 双船靶场与激光结算
+
+[激光试验](laser.json)是本机 Rail 关卡，提供初始配置和计算接口。开局接管 `SC-01`，两艘船互以对方的船体为默认攻击目标。进入场景不会自动开火。开火时机、是否命中、靶船反击、胜负和界面交互由后续玩法决定。
+
+| 船号 | 船体 HP 上限 | 损伤阈值 | 激光强度 | 相距 1000 m 时每秒损失的 HP |
+|---|---:|---:|---:|---:|
+| SC-01 隼 | 60 | 6 | 24 | 2 |
+| SC-02 靶船 | 120 | 2 | 16 | 10 |
+
+关卡使用 `ship_type` 和 `ship_types` 指定[隼](../../resources/ships/laser-falcon/ship.json)和[靶船](../../resources/ships/laser-target/ship.json)。船型的 `combat.parts` 提供血量上限和阈值，[逐炮塔扩展](../../resources/ships/README.md#逐炮塔激光输入)提供激光强度和衰减距离。两船都装有 `part.turret`，分别有 20 和 40 HP。在关卡中重复填写这些参数会被拒绝。
+
+只有声明 `combat` 的 Rail 关卡才创建战斗状态。`combat.ships` 以参战船号为键，每项可填 `{}` 或一个 `default_target`。其中 `body_id` 必须指向另一艘参战船，`part_id` 必须指向该船已装且有血条的部件。省略默认目标时由调用方显式传入。飞行比较对象 `scene.target` 和对接选择不影响它。
+
+界面读取顺序如下。
+
+1. 从 `init.scene.combat.ships[船号].default_target` 读取初选值。没有 `combat` 或没有默认目标时保持未选。
+2. 在 `init.bodies` 中按 `body_id` 找到目标船，以 `tags.ship_type` 查 `init.ship_types[型号].combat`。同一型号只发一次静态参数。
+3. 将船型的 `combat.parts` 键与[本次部署的部件](../../docs/godot-flight/ships/feedback.md)取交集。血条读 `flight.feedback` 的 `integrity`，当前 HP 为该比例乘以对应的 `max_hp`。没有读数的部件保留未知状态。
+4. 从本船的 `init.ship_types[型号].extensions["orbit.turret_lasers"].turrets` 取已启用的炮塔 ID。没有扩展时本船无激光。炮塔的血条可选，已报告 `offline` 的炮塔不可用。
+
+[纯计算](../../src/the_orbit_game/combat/laser.py)使用游戏点数。距离每增加一个 `half_distance_m`，密度减半。一次调用覆盖距离近似不变的一段持续命中，时间取仿真秒。密度等于阈值时不扣血。距离变化时按各段实际距离分段结算。
+
+```text
+density = strength × 2 ^ (−distance_m / half_distance_m)
+damage  = min(hp, max(0, density − threshold) × duration_s)
+```
+
+[会话适配器](../../src/the_orbit_game/game/flight_combat.py)只接受会话所有者提交的命中区间。`available_turrets(船号)` 返回可用炮塔 ID。每次按一座炮塔的强度单独判定阈值，仅有一座可用时允许省略 `turret_id`。显式传入的目标只在本次调用生效，不改关卡配置。以下为 Python 端示例，客户端没有直接扣血或指定结算距离、时长的命令。
+
+```python
+from the_orbit_game.game.flight_combat import AttackTarget
+
+# 两段各一秒的命中，第一段使用关卡默认目标，第二段显式指定部件。
+first = session.combat.hit("SC-01", turret_id="part.turret", distance_m=1000, duration_s=1)
+second = session.combat.hit("SC-01", turret_id="part.turret",
+                            target=AttackTarget("SC-02", "part.turret"), distance_m=1000, duration_s=1)
+assert first.after.hp == 110 and second.after.hp == 30
+```
 
 ### 配置交会基准
 

@@ -13,6 +13,7 @@
     "hull": { "$ref": "#/$defs/hull" },
     "visual": { "$ref": "#/$defs/visual" },
     "mass": { "$ref": "#/$defs/mass" },
+    "combat": { "$ref": "#/$defs/combat" },
     "components": {
       "description": "可选的附加部件目录。键为稳定本地 ID，运行时以 part. 为前缀。没有物理或初始损伤参数。",
       "type": "object",
@@ -35,6 +36,31 @@
     "extensions": {
       "description": "按命名空间保留的非物理元数据，例如 studio.lore。",
       "type": "object",
+      "properties": {
+        "orbit.turret_lasers": {
+          "description": "按 components 的完整部件 ID 绑定激光。所有炮塔共用半衰距离。未列出或关闭的炮塔不参与结算。",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "half_distance_m", "turrets"],
+          "properties": {
+            "version": { "const": 1 },
+            "half_distance_m": { "$ref": "#/$defs/positive" },
+            "turrets": {
+              "type": "object",
+              "propertyNames": { "pattern": "^part\\.[a-z][a-z0-9_-]*$" },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["enabled", "strength"],
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "strength": { "$ref": "#/$defs/nonnegative" }
+                }
+              }
+            }
+          }
+        }
+      },
       "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$" },
       "additionalProperties": { "type": "object" }
     }
@@ -43,6 +69,38 @@
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
     "positive": { "type": "number", "exclusiveMinimum": 0 },
     "nonnegative": { "type": "number", "minimum": 0 },
+    "combat": {
+      "description": "船型的静态玩法数值。部件 ID 须存在于本船目录。关卡指定默认攻击目标，会话持有当前 HP。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parts"],
+      "properties": {
+        "parts": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^(hull|(system|tank|port|part)\\.[a-z][a-z0-9_-]*)$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["max_hp", "threshold"],
+            "properties": {
+              "max_hp": { "$ref": "#/$defs/positive" },
+              "threshold": { "$ref": "#/$defs/nonnegative" }
+            }
+          }
+        },
+        "laser": {
+          "description": "供旧版读取的强度合计。当前飞行会话只使用 orbit.turret_lasers 的逐炮塔绑定。",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strength", "half_distance_m"],
+          "properties": {
+            "strength": { "$ref": "#/$defs/nonnegative" },
+            "half_distance_m": { "$ref": "#/$defs/positive" }
+          }
+        }
+      }
+    },
     "vec3": {
       "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" }
     },

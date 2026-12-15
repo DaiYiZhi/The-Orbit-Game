@@ -282,8 +282,11 @@ def _validate_rail(level, rails, templates, data_root):
     if "pair" in level and not isinstance(level["pair"], dict):
         raise ValueError("Invalid deployment pair")
     orbits = list(_orbits(level))
-    _ship_templates(level, orbits, templates, data_root)
+    templates = _ship_templates(level, orbits, templates, data_root)
     roster = {row[0] for row in orbits}
+    if "combat" in level:
+        from .flight_combat import validate_combat
+        validate_combat(level, orbits, templates)
     for role in ("pilot", "target"):
         ship = level.setdefault(role, "")
         if ship != "" and ship not in roster:
@@ -347,7 +350,7 @@ def _validate_level(level, rails, templates, data_root=None):
             if isinstance(level.get("ship_types"), dict):
                 level["ship_types"] = {k: qualify(v) if _text(v) else v for k, v in level["ship_types"].items()}
         _validate_rail(level, rails, templates, data_root)
-    elif level["source"] == "tutorial" and "benchmark" not in level and "regions" not in level:
+    elif level["source"] == "tutorial" and not {"benchmark", "regions", "combat"}.intersection(level):
         from .flight_practice import validate_practice
         validate_practice(level)
         level["altitudes_km"] = []
@@ -416,7 +419,7 @@ def _catalog(directory, *, builtin=None, on_error=None):
                 base = {**base, **document}
                 base.pop("extends", None)
                 if "extends" in document:
-                    for optional in ("pair", "regions", "benchmark"):
+                    for optional in ("pair", "regions", "benchmark", "combat"):
                         if base.get(optional) is None:
                             base.pop(optional, None)
                 resolved[key] = base

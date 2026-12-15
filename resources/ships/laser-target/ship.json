@@ -1,0 +1,45 @@
+{
+  "schema": "the_orbit_game.ship-type.v2",
+  "id": "laser-target",
+  "name": "靶船",
+  "hull": {
+    "dimensions_m": {"length": 15.5, "width": 9, "height": 7.5},
+    "collision": {"kind": "sphere.v1", "center_m": [0, 0, 0], "radius_m": 10},
+    "ports": {
+      "bow": {"standard": "A1", "position_m": [0, 0, -10.5], "normal": [0, 0, -1], "up": [0, 1, 0], "radius_m": 0.15}
+    }
+  },
+  "visual": {
+    "model_path": "res://art/ships/utility.tres",
+    "scale": 10,
+    "rotation_xyzw": [0, 0.7071067811865476, 0, 0.7071067811865476]
+  },
+  "mass": {
+    "model": "tanks.v1",
+    "dry_mass_kg": 4000,
+    "dry_com_m": [0, 0, 0],
+    "dry_inertia_kg_m2": [98833, 107083, 45750],
+    "tanks": {
+      "main": {"capacity_kg": 8000, "initial_kg": 8000, "center_m": [0, 0, 0], "inertia_per_kg_m2": [2, 2, 1]}
+    }
+  },
+  "systems": {
+    "drive": {"kind": "main_engine.v1", "thrust_n": 120000, "isp_s": 1200, "feed_order": ["main"]},
+    "control": {"kind": "torque.v1", "max_torque_nm": [20000, 20000, 8000], "max_rate_deg_s": [30, 30, 45]}
+  },
+  "components": {"turret": {"name": "炮塔"}},
+  "combat": {
+    "parts": {
+      "hull": {"max_hp": 120, "threshold": 2},
+      "part.turret": {"max_hp": 40, "threshold": 2}
+    },
+    "laser": {"strength": 16, "half_distance_m": 1000}
+  },
+  "extensions": {
+    "orbit.turret_lasers": {
+      "version": 1,
+      "half_distance_m": 1000,
+      "turrets": {"part.turret": {"enabled": true, "strength": 16}}
+    }
+  }
+}

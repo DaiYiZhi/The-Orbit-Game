@@ -1,6 +1,6 @@
 # 船型部件目录与状态回传 v1
 
-本机 Rail 会话提供按船查询的部件状态。当前实现覆盖目录、模块输入与结果、短期变更记录和读取端。没有安装损伤计算器，正常游戏中的未报告项显示语义为「未知」。示例变化由测试注入，不会改变推力、质量、碰撞、接管权限或机动计划。
+本机 Rail 会话提供按船查询的部件状态。[双船靶场与激光结算](../../../examples/levels/README.md#双船靶场与激光结算)通过该接口报告配置部件的初始血量和受损结果。未报告的部件保留「未知」状态。反馈不会改变推力、质量、碰撞、接管权限或机动计划。
 
 ## 哪些数据可以提前准备
 
@@ -48,7 +48,7 @@ FeedbackStore → 只读 flight.feedback → Godot 或其他本机会话读者
 
 [数据类型与端口](../../../src/the_orbit_game/ship_feedback/model.py)和[状态存储](../../../src/the_orbit_game/ship_feedback/store.py)只依赖 Python 标准库。[本机会话适配器](../../../src/the_orbit_game/game/flight_feedback.py)负责映射已部署船型、读取仿真帧、校验结果和编码回复。轨道积分器、Jolt、外观加载器、UI 都无需实现反馈接口。
 
-以下是模块测试中的调用方式。正式生产者由会话所有者接入，客户端没有对应的写命令。
+以下是模块测试中的调用方式。[激光结算适配器](../../../src/the_orbit_game/game/flight_combat.py)由会话所有者按关卡配置接入，客户端没有对应的写命令。
 
 ```python
 from the_orbit_game.ship_feedback import Condition, FeedbackPort

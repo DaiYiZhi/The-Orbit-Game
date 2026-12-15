@@ -19,6 +19,7 @@ from the_orbit_game.runtime.state_frame import encode
 from .flight_benchmark import RendezvousRun, preview_command
 from .flight_assets import FlightAssets
 from .flight_fleet_burn import FleetBurnPreview, FleetBurnRun
+from .flight_combat import FlightCombat, TURRET_LASERS
 from .flight_commands import FlightCommands
 from .flight_feedback import COMMAND as FEEDBACK_COMMAND, FlightFeedback
 from .flight_performance import performance
@@ -148,6 +149,8 @@ class FlightSession:
         self.planner = FlightPlanner(world)
         self.commands = FlightCommands(world, self.planner, directory)
         self.feedback = FlightFeedback(world)
+        self.combat = (FlightCombat(world.scene["combat"], world.bodies, self.feedback)
+                       if "combat" in world.scene else None)
         self.pilot = self.target = ""
         self.generation = (world.service.context_revision, world.motion_revision)
         self.future = ManeuverFuture()
@@ -203,6 +206,11 @@ class FlightSession:
                         ship_types[kind].update({k: hw[k] for k in (
                             "schema", "name", "tags", "dimensions_m", "visual", "max_rate_deg_s",
                             "max_torque_nm", "display_radius_m")})
+                        if "combat" in hw:
+                            ship_types[kind]["combat"] = hw["combat"].to_dict()
+                            turrets = hw["combat"].turret_lasers
+                            if turrets is not None:
+                                ship_types[kind]["extensions"] = {TURRET_LASERS: turrets.to_dict()}
                     else:
                         # The legacy mesh ends at the nose. Use the type's
                         # dimensions even on deployments without a fitted port.

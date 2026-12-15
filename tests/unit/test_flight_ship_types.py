@@ -24,12 +24,12 @@ def ships(tmp_path, monkeypatch):
     app = tmp_path / "试飞 实例"
     directory = app / "resources/ships"
     shutil.copytree(original, directory)
-    mesh = "art/ships/utility.tres"
     source = paths.app_root / "godot"
     if not source.is_dir():
         source = paths.app_root / "src/frontend/godot"
     (app/"godot/art/ships").mkdir(parents=True)
-    (app/"godot"/mesh).write_bytes((source/mesh).read_bytes())
+    for mesh in ("art/ships/utility.tres", "art/ships/courier.tres"):
+        (app/"godot"/mesh).write_bytes((source/mesh).read_bytes())
     monkeypatch.setenv("THE_ORBIT_GAME_APP_ROOT", str(app))
     monkeypatch.setenv("THE_ORBIT_GAME_EXAMPLES_ROOT", str(paths.examples_root))
     return directory
@@ -218,3 +218,42 @@ def test_feedback_component_names_are_declarative_only(ships):
         _write(path, dict(record, components=invalid))
         with pytest.raises(ValueError):
             _ship_hardware("ferry-twin")
+
+
+def test_combat_profile_uses_real_part_ids_and_has_no_effect_on_flight(ships):
+    path = ships / "ferry-twin/ship.json"
+    doc = json.loads(path.read_text())
+    before = _ship_hardware("ferry-twin")
+    doc["components"] = {"left_panel": {"name": "左侧散热板"}}
+    stats = dict(max_hp=50, threshold=2)
+    doc["combat"] = {"parts": {key: stats for key in ("hull", "part.left_panel", "tank.aft", "system.drive")}}
+    _write(path, doc)
+    after = _ship_hardware("ferry-twin")
+    assert after["combat"].to_dict() == doc["combat"] and after["combat"].turret_lasers is None
+    assert performance(before, 4000., 3000.) == performance(after, 4000., 3000.)
+    for bad in (None, {}, dict(parts={}), dict(parts={"part.missing": stats}),
+                dict(parts={"hull": dict(stats, hp=2)}), dict(parts={"hull": dict(stats, max_hp=0)}),
+                dict(parts={"hull": dict(stats, threshold=-1)}), dict(parts={"hull": stats}, default_target={}),
+                dict(parts={"hull": stats}, laser=dict(strength=True, half_distance_m=10)),
+                dict(parts={"hull": stats}, laser=dict(strength=2, half_distance_m=0))):
+        _write(path, dict(doc, combat=bad))
+        with pytest.raises(ValueError, match="combat"):
+            _ship_hardware("ferry-twin")
+
+
+def test_turret_extension_validates_full_component_ids_and_values(ships):
+    path = ships / "laser-falcon/ship.json"
+    doc = json.loads(path.read_text())
+    ext = doc["extensions"]["orbit.turret_lasers"]
+    assert _ship_hardware("laser-falcon")["combat"].turret_lasers.to_dict() == ext
+    row = ext["turrets"]["part.turret"]
+    errors = [dict(version=v) for v in (True, 2, 1.5)]
+    errors += [dict(half_distance_m=v) for v in (0, -1, True, None)]
+    errors += [dict(turrets={key: row}) for key in ("turret", "part.unknown", "hull", "system.drive")]
+    errors += [dict(turrets={"part.turret": bad}) for bad in (
+        {}, dict(row, enabled=1), dict(row, strength=-1), dict(row, strength=False),
+        dict(row, half_distance_m=1), {"strength": 4}, {"enabled": True})]
+    for change in errors:
+        _write(path, dict(doc, extensions={"orbit.turret_lasers": {**ext, **change}}))
+        with pytest.raises(ValueError, match="combat"):
+            _ship_hardware("laser-falcon")

@@ -12,6 +12,16 @@ _REQUEST_FIELDS = {"type", "target", "stream_instance_id", "request_id", "comman
                    "body_id", "after", "catalog_revision"}
 
 
+def part_catalog(hardware: dict, has_port: bool) -> Catalog:
+    """Use the same deployed IDs for level validation and session feedback."""
+    parts = [Part("hull", "船体")]
+    if "profile" in hardware:
+        parts.extend(Part(*item) for item in hardware["part_names"])
+    if has_port:
+        parts.append(Part("port."+hardware.get("port_key", "main"), "对接口"))
+    return Catalog(tuple(parts))
+
+
 class FlightFeedback:
     """One owner per live session. A preview has no reference to this adapter."""
 
@@ -38,13 +48,7 @@ class FlightFeedback:
         kind = body["ship_type"]
         key = kind, bool(body["port"])
         if key not in self._catalogs:
-            hw = body["hardware"]
-            parts = [Part("hull", "船体")]
-            if "profile" in hw:
-                parts.extend(Part(*item) for item in hw["part_names"])
-            if body["port"]:
-                parts.append(Part("port."+hw.get("port_key", "main"), "对接口"))
-            self._catalogs[key] = Catalog(tuple(parts))
+            self._catalogs[key] = part_catalog(body["hardware"], bool(body["port"]))
         frame = Frame(w.session_id, w.frame, w.time_s, w.origin_revision,
                       w.motion_revision, w.service.context_revision)
         return self._store.capture(frame, body_id, kind, self._catalogs[key])

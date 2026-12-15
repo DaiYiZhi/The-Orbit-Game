@@ -1,4 +1,4 @@
 {
   "schema": "the_orbit_game.flight-levels.v1",
-  "scenes": ["solar.json", "tutorial.json", "jupiter.json", "neptune.json", "ferry.json", "stress.json", "stress-burn.json"]
+  "scenes": ["solar.json", "tutorial.json", "jupiter.json", "neptune.json", "ferry.json", "laser.json", "stress.json", "stress-burn.json"]
 }

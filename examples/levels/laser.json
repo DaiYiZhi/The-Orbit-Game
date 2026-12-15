@@ -1,0 +1,19 @@
+{
+  "id": "laser",
+  "extends": "solar.json",
+  "title": "激光试验 · 双船靶场",
+  "summary": "两船相距约 1 公里。隼的船体耐久较低，损伤阈值较高。靶船耐久较高，激光较弱。",
+  "count": 2,
+  "ship_type": "laser-falcon",
+  "ship_types": {"SC-02": "laser-target"},
+  "pilot": "SC-01",
+  "focus": "SC-01",
+  "pair": {"indices": [1, 2], "names": ["隼", "靶船"], "altitude_km": 420, "separation_m": 1000, "tilt_deg": 0},
+  "capabilities": ["clock", "forecast", "maneuver", "attitude", "observe"],
+  "combat": {
+    "ships": {
+      "SC-01": {"default_target": {"body_id": "SC-02", "part_id": "hull"}},
+      "SC-02": {"default_target": {"body_id": "SC-01", "part_id": "hull"}}
+    }
+  }
+}
