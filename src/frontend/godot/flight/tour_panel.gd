@@ -46,9 +46,8 @@ func setup(editor) -> void:
 	automatic.toggled.connect(func(_on): mode_changed())
 	ui._button(line,"重置",reset_route)
 	add_button = ui._button(line,"＋ 添加相遇",func():
-		if stages.size()<6:
-			append_leg(targets[0],1. if jovian() else 140.,100.)
-			changed())
+		append_leg(targets[0],1. if jovian() else 140.,100.)
+		changed())
 	ui._button(line,"手动节点",ui._manual)
 	add_child(stops)
 	route_help = ui._write(self,"",ui.GRAY,13)
@@ -229,7 +228,6 @@ func changed() -> void:
 			ui.fields.tour_energy.text = String.num(-float(dest.m)*float(ui.feed.info.G)/(2.*radius)*1.e-6,9)
 	var auto := automatic.button_pressed and not moon
 	add_button.visible = not automatic.button_pressed
-	add_button.disabled = stages.size()>=6
 	search_line.visible = auto
 	time_line.visible = auto
 	floor_line.visible = auto

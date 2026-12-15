@@ -73,8 +73,8 @@ def route_input(command, spec):
     target = spec["goal"]["target_body_id"]
     lunar = target=="moon" and primary=="earth"
     family = MOONS if primary=="jupiter" else ("moon",) if lunar else PLANETS
-    if target not in family or not isinstance(legs,list) or not 1 <= len(legs) <= 6:
-        raise ValueError("航线需要 1 至 6 次同一系统的相遇")
+    if target not in family or not isinstance(legs,list) or not legs:
+        raise ValueError("航线需要至少一次同一系统的相遇")
     result = []
     prev = None
     for leg in legs:

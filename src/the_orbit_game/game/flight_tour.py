@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from the_orbit_game.maneuvers.burn_fit import burn_timing
-from the_orbit_game.maneuvers.model import Direction, G0, ManeuverError, Plan, Segment, parse_plan
+from the_orbit_game.maneuvers.model import Direction, G0, MAX_SEGMENTS, ManeuverError, Plan, Segment, parse_plan
 from the_orbit_game.maneuvers.preview import restore
 from .flight_steering import Steering
 from .flight_transfer import Shooter, correct
@@ -63,20 +63,29 @@ def evaluate_tour(snapshot,spec,cache,flight):
 def automatic_satellites(snapshot,spec,cache,flight):
     """Build moon and resonance choices from the available satellites and periods."""
     from .route_search import score
-    from itertools import product
     target = spec["goal"]["target_body_id"]
     now = snapshot["time_s"]
     gm = spec["bodies"]["jupiter"]["mu"]
     periods = {key:period(flight,key,gm,now)/DAY for key in set(spec["pool"])|{target}}
     low, high = spec["low"],spec["high"]
-    # Enumerate distinct and returning paths, keeping both types in the
-    # shortlist. Allocate times from the local periods, independent of epoch.
+    # Allocate times from the local periods, independent of epoch.
     candidates = []
     r,v = rel(flight,spec["body_id"],"jupiter",now)
     speed = {k:(math.tau*gm/(duration*DAY))**(1/3) for k,duration in periods.items()}
     departure_cost = {}
-    for depth in range(spec["assist_min"],spec["assist_limit"]+1):
-        for prefix in product(spec["pool"], repeat=depth):
+    # Grow a bounded beam instead of materializing every satellite permutation.
+    # Each fitted leg needs at least one departure burn and one correction.
+    prefixes = [(0., ())]
+    for depth in range(min(spec["assist_limit"]+1, MAX_SEGMENTS//2)):
+        if depth:
+            expanded = [(cost + (abs(speed[path[-1]]-speed[key]) if path else 0.), (*path,key))
+                        for cost,path in prefixes for key in spec["pool"]]
+            prefixes = sorted(expanded)[:64] if len(expanded)>64 else expanded
+        if not prefixes:
+            break
+        if depth<spec["assist_min"]:
+            continue
+        for _,prefix in prefixes:
             keys = (*prefix,target)
             for ratio in ((1,1),(2,1),(3,2)) if any(a==b for a,b in zip(keys,keys[1:])) else (None,):
                 route = []
@@ -118,13 +127,16 @@ def automatic_satellites(snapshot,spec,cache,flight):
     for _,keys,route in candidates:
         by_path.setdefault(keys,[]).append(route)
     # Bound work by trial count and keep different numbers of encounters.
-    ordered = []
-    for rank in range(4):
-        for depth in range(spec["assist_min"],spec["assist_limit"]+1):
-            groups = [v for keys,v in by_path.items() if len(keys)==depth+1]
-            for group in groups[:3]:
-                if rank<len(group):
-                    ordered.append(group[rank])
+    # Share the 16 trial slots across depths before retrying the same depth.
+    # Otherwise short paths alone can fill the queue before a long tour is seen.
+    groups = {}
+    for keys,variants in by_path.items():
+        groups.setdefault(len(keys),[]).append(variants)
+    depths = sorted(groups)
+    if len(depths)>16:
+        depths = [depths[i] for i in np.linspace(0,len(depths)-1,16,dtype=int)]
+    ordered = [groups[size][i][rank] for rank in range(4) for i in range(3)
+               for size in depths if i<len(groups[size]) and rank<len(groups[size][i])]
     options = []
     tried = 0
     for route in ordered[:16]:

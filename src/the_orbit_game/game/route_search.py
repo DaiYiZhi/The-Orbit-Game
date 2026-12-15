@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from the_orbit_game.maneuvers.model import G0
+from the_orbit_game.maneuvers.model import G0, number
 from .gravity_assist import optimize
 from .transfer_geometry import DAY, bounded, length, rel
 
@@ -29,8 +29,8 @@ def constraints(raw, spec, epoch):
     hi = min(available, bounded(raw.get("max_days",min(7300.,available)), "最长航程", lo,7300.))
     if hi < lo:
         raise ValueError("可用星历不足以覆盖最短航程与到达复核")
-    minimum = bounded(raw.get("min_assists",0),"最少借力次数",0,5)
-    maximum = bounded(raw.get("max_assists",3),"最多借力次数",minimum,5)
+    minimum = number(raw.get("min_assists",0),"最少借力次数",minimum=0)
+    maximum = number(raw.get("max_assists",3),"最多借力次数",minimum=minimum)
     if not minimum.is_integer() or not maximum.is_integer():
         raise ValueError("借力次数必须是整数")
     if target==center and maximum<1:
@@ -219,8 +219,8 @@ def search_planets(flight, spec, start):
         shortlist.append((cost,path))
     # Give each depth a refinement budget even when direct flights are cheap.
     selected = []
-    for depth in range(spec["assist_min"],spec["assist_limit"]+1):
-        selected += [item for item in shortlist if len(item[1])==depth+1][:18]
+    for size in sorted({len(path) for _,path in shortlist}):
+        selected += [item for item in shortlist if len(item[1])==size][:18]
     options = []
     for _,path in selected:
         route = []

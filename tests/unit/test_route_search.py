@@ -71,12 +71,17 @@ def test_auto_search_needs_neither_an_itinerary_nor_familiar_body_ids():
 
 
 @pytest.mark.parametrize("options",[
-    dict(route=[dict(id="inner",days=33.)]),dict(max_assists=6),dict(min_assists=2,max_assists=1),
+    dict(route=[dict(id="inner",days=33.)]),dict(min_assists=-1),dict(min_assists=2,max_assists=1),
     dict(min_assists=1,allowed_bodies=[]),dict(allowed_bodies=["ghost"]),dict(min_days=2000.),
     dict(preference="bogus"),dict(min_altitude_m=-1.),dict(max_assists=.5)])
 def test_invalid_automatic_inputs(options):
     with pytest.raises(ValueError):
         spec_for(SyntheticSystem(),**options)
+
+
+def test_assist_range_above_five():
+    cfg = spec_for(SyntheticSystem(),min_assists=6,max_assists=12)
+    assert (cfg["assist_min"],cfg["assist_limit"])==(6,12)
 
 
 def test_no_fuel_means_no_candidate():

@@ -43,7 +43,9 @@ def test_route_validation_and_locked_safety():
     mars = dict(id="mars",days=140.)
     route_input(dict(route=[venus,mars]),spec)
     assert spec["route"][-1]["altitude_m"]==100000.
-    for cmd in (dict(route=[]),dict(route=[venus]),dict(route=[mars]*7),
+    route_input(dict(route=[mars,venus]*3+[mars]),spec)
+    assert len(spec["route"])==7
+    for cmd in (dict(route=[]),dict(route=[venus]),dict(route=[mars,mars]),
                 dict(route=[dict(venus,b_angle_deg=181.),mars]),
                 dict(route=[dict(venus,locked=True),mars],auto_route=True),
                 dict(route=[dict(venus,altitude_m=-1.),mars]),
