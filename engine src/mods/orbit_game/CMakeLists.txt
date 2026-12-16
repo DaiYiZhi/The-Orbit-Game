@@ -1,6 +1,6 @@
 # Build the official application independently against an installed SDK.
 cmake_minimum_required(VERSION 3.20)
-project(orbit_game_plugin VERSION 0.8.0 LANGUAGES CXX)
+project(orbit_game_plugin VERSION 1.0.0.0 LANGUAGES CXX)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sdk.lock.json" game_lock)
 string(JSON required_sdk GET "${game_lock}" engine)
 find_package(orbit_engine "${required_sdk}" EXACT CONFIG REQUIRED COMPONENTS engine host sdk)

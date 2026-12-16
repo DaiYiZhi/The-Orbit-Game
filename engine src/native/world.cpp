@@ -52,8 +52,8 @@ struct Layout {
     std::size_t rails;
     Slots slots;
     Geometry geometry;
-    Layout(const Kernel& kernel, const std::vector<BodySpec>& dynamic)
-        : bodies(kernel.rail_bodies()), rails(bodies.size()), geometry(assemble(dynamic), rails) {}
+    Layout(const Kernel& kernel, const std::vector<BodySpec>& dynamic,const ContactQuery* query)
+        : bodies(kernel.rail_bodies()), rails(bodies.size()), geometry(assemble(dynamic), rails,query) {}
 
     const std::vector<BodySpec>& assemble(const std::vector<BodySpec>& dynamic) {
         bodies.insert(bodies.end(),dynamic.begin(),dynamic.end());
@@ -75,9 +75,9 @@ struct Physical {
     detail::Rotation rotation;
 
     Physical(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, double time,
-             const std::vector<Input>& inputs, const std::vector<char>& saved)
+             const std::vector<Input>& inputs, const std::vector<char>& saved,const ContactQuery* query)
         : kernel(std::make_unique<Kernel>(spec,dynamic,time,saved)),
-          layout(*kernel,dynamic),
+          layout(*kernel,dynamic,query),
           schedule(layout.bodies,layout.rails,layout.slots,layout.geometry,inputs),
           interval(at(schedule,time)), rotation(layout.bodies,layout.rails,time) {
         for (std::size_t i=layout.rails;i<layout.bodies.size();++i) {
@@ -136,6 +136,7 @@ void apply_boundary(Physical& p, const Schedule& schedule, double t, std::size_t
 
 struct Checkpoint::Data {
     WorldSpec spec;
+    std::optional<ContactQuery> query;
     std::vector<BodySpec> dynamic;
     std::vector<Input> inputs;
     std::vector<char> simulation;
@@ -149,6 +150,7 @@ struct Checkpoint::Data {
 struct World::Impl {
     const std::uint64_t id = next_world.fetch_add(1);
     WorldSpec spec;
+    std::optional<ContactQuery> query;
     Generations generation;
     Touching touching;
     std::vector<Event> journal;
@@ -158,15 +160,25 @@ struct World::Impl {
     double tick_epoch{};
     std::uint64_t ticks{}, revision{};
 
-    explicit Impl(const Checkpoint::Data& d)
-        : spec(d.spec), generation(d.generation), touching(d.touching),
+    explicit Impl(const Checkpoint::Data& d,const ContactQuery* filter=nullptr)
+        : spec(d.spec), query(filter ? std::optional<ContactQuery>(*filter) : d.query),
+          generation(d.generation), touching(d.touching),
           tick_epoch(d.tick_epoch), ticks(d.ticks), revision(d.revision) {
         validate(spec,d.dynamic);
-        physics=std::make_unique<Physical>(spec,d.dynamic,d.time,d.inputs,d.simulation);
+        if (filter) {
+            // A fresh query starts its own overlap history.
+            touching.clear();
+            if (query->body.empty()) {
+                require(query->against.empty(),"Missing contact query body");
+                spec.contacts=false;
+                query.reset();
+            }
+        }
+        physics=std::make_unique<Physical>(spec,d.dynamic,d.time,d.inputs,d.simulation,query ? &*query : nullptr);
         if (!d.simulation.empty()) physics->rotation=d.rotation;
         if (spec.mode==Mode::Rail) spec.rail_sha256=physics->kernel->rail_digest();
         for (const auto& b:physics->layout.bodies) generation.try_emplace(b.id,1);
-        if (spec.contacts) jolt=std::make_unique<detail::JoltContacts>(spec.jolt_executable);
+        if (spec.contacts) jolt=std::make_unique<detail::JoltContacts>(spec.jolt_executable,query.has_value());
     }
 
     Physical& active() const {
@@ -254,7 +266,7 @@ struct World::Impl {
             else ++i;
         }
         validate(spec,dynamic);
-        auto candidate=std::make_unique<Physical>(spec,dynamic,now,inputs,std::vector<char>{});
+        auto candidate=std::make_unique<Physical>(spec,dynamic,now,inputs,std::vector<char>{},query ? &*query : nullptr);
         candidate->rotation=p.rotation;
         candidate->rotation.rebind(candidate->layout.bodies,candidate->layout.rails,now);
         publish(journal,staged,journal_base);
@@ -270,8 +282,8 @@ struct World::Impl {
         const auto& p=active();
         const auto width=p.layout.bodies.size();
         if (!jolt || width<2 || width==p.layout.rails) return;
-        if (p.layout.rails && stop-begin>10. && overlaps.empty() &&
-            p.kernel->rail_clearance(p.layout.bodies)) return;
+        if (p.layout.rails && (query || stop-begin>10.) && overlaps.empty() &&
+            p.kernel->rail_clearance(p.layout.bodies,p.layout.geometry.included())) return;
         grid.push_back(begin);
         p.layout.geometry.add_edges(begin,stop,grid,&angular);
         const auto from=std::upper_bound(p.schedule.edges.begin(),p.schedule.edges.end(),begin);
@@ -591,6 +603,7 @@ Checkpoint World::checkpoint() const {
     const auto& p=impl_->active();
     auto d=std::make_shared<Checkpoint::Data>();
     d->spec=impl_->spec;
+    d->query=impl_->query;
     d->dynamic=p.layout.dynamics();
     d->inputs=p.schedule.commands;
     d->simulation=p.kernel->save();
@@ -609,5 +622,9 @@ Checkpoint World::checkpoint() const {
 World World::fork(const Checkpoint& point) {
     require(bool(point.data_),"Empty checkpoint");
     return World(std::make_unique<Impl>(*point.data_));
+}
+World World::forecast(const Checkpoint& point,const ContactQuery& query) {
+    require(bool(point.data_),"Empty checkpoint");
+    return World(std::make_unique<Impl>(*point.data_,&query));
 }
 } // namespace orbit

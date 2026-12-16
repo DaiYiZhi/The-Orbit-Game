@@ -50,6 +50,7 @@ public:
     std::vector<double> command(const std::string& mod_id, const std::string& verb,
                                 const Handle& body, const std::vector<double>& args = {});
     Handle handle(const std::string& id) const;
+    bool fixed_mass(const std::string& id) const;
     std::vector<Handle> spawn_many(const std::vector<BodySpec>& bodies);
     void remove_many(const std::vector<Handle>& bodies);
     // Trusted hardware ratings for controller use. Never supplied by the client.
@@ -67,6 +68,8 @@ public:
     // A host with any active or unknown controller retains the entire plugin
     // graph on its prediction branch. Only proven passive graphs may be omitted.
     static Host fork_forecast(const HostCheckpoint&);
+    // The overload narrows collision queries for this forecast only.
+    static Host fork_forecast(const HostCheckpoint&,const ContactQuery&);
     bool passive() const;
     bool contacts_enabled() const;
     std::vector<BodySpec> specification() const;
@@ -74,6 +77,8 @@ public:
     void replace_channel_at(const Handle&, const Channel&, double at, std::vector<Input> inputs);
     Progress coast_to(double target_s);
 private:
+    static Host restore(const HostCheckpoint&,World);
+    static Host forecast(const HostCheckpoint&,World);
     struct Impl;
     std::unique_ptr<Impl> impl_;
     explicit Host(std::unique_ptr<Impl>);

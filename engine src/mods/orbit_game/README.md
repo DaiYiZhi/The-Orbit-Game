@@ -1,8 +1,10 @@
-# OrbitGame 0.8 · 可选游戏包
+# OrbitGame 1.0.0.0 · 可选游戏包
 
-本包需要 Orbit Engine 0.8.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
+本包需要 Orbit Engine 1.0.0.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
 
 ## 安装二进制 Mod
+
+发行号采用四段格式，写入 `mod.json` 的 `release` 字段和压缩包文件名。宿主按三段格式读取 `version` 字段。此版对应 `release=1.0.0.0` 和 `version=1.0.0`。
 
 完整游戏压缩包包含 OrbitEngine、OrbitViewer、游戏 Mod 和配套资源。单独的 OrbitGame 压缩包用于已有的 Viewer 与 SDK 安装。两个包中的 `orbit_planner` 和 `orbit_constraints` 都静态链接到游戏后端，运行时无需单独启用。可在 `mods/orbit_game/linked-extensions.json` 中查阅后端文件和链接组件，配套源代码位于 `mods/orbit_game/extensions/`。旧版 0.7.0 二进制包只提供编入后端的扩展，源码包中两个库位于游戏目录旁。
 
@@ -28,8 +30,14 @@ cmake --build build --target orbit_game_package --parallel 4
 
 ## 操作
 
+- 近距交会可点“交会牛排图”比较出发与到达时刻，或点“自动选窗”按最低 Δv、最早到达、最短在途或均衡目标求解。图中只显示初估。后台交会预览带 `window_only=true` 时，`search.poll` 返回按到达行、出发列排列的 `window.cells` 和四种 `best` 格点索引。`search.cell` 接收原图 `search_id` 和零起算的 `index`，从后端保留的暂停快照条件启动独立复核。原图可重复选点，其他搜索、时间或输入版本变化使它失效。
+- 普通远航开启自动选站后可设 `min_assists`、`max_assists`、`assist_bodies`、`beam_width` 和 `flyby_floor_m`。默认 1–2 站、宽度 4、中间站最低 100 km。选择 0–2 站可同时考虑直达。中间站实际高度由轨道求解，目的地高度单独指定。复核采用同一套燃料、接触与确认流程。
+
 - 暂停后点“星体轨迹”。可按公转周期或时间设置长度，按每圈段数或总段数设置密度，支持单个天体覆盖全局默认。后台 `sky.paths` 使用独立、只读的星历分页查询，保留飞船预测游标和机动预览。地图上的星体和参考星取自相同的采样时刻。
 - 在“快捷机动”选择轨道交会或远航，展开“搜索设置”控制最少和最多圈数、方向、多圈分支、近地点、采样密度、计算预算及返回数量。计算预算 0 表示不限时。手动停止后保留已复核的候选，切换方案后需重新确认。
+- “规划时避碰”默认“只避天体”。选择“全部避碰”可同时检查船间接触，选择“关闭”跳过规划接触检测。实飞仍检查全部接触。远航可设置同时计算的航线数，交会可设置并行试算数。0 为自动，1 为单线程。
+- 星历远航选择“只避天体”或“关闭”时，游戏后端用当前驾驶船的状态和已验证星历单独推算出发、途中修正、借力与到达。此时 `search.poll` 和预览中的 `omitted_ships` 是略过的飞船数，`reference_states` 仅包含天体。需要复核其他船的轨迹时选“全部避碰”。实飞始终推进全船队。
+- 此版后端需要带 `ContactQuery`、`Host::fixed_mass` 和过滤预测分支接口的配套 SDK。请将本次构建的引擎和应用一起使用。应用后端通过关卡响应中的 `planning` 提供模式、默认值和并行上限，前端在 `preview` 中提交 `contact_mode` 与 `workers`，并显示复核返回的范围。物体分类、避碰规则和执行授权由应用后端管理。
 - 后端使用 `preview` 加 `background=true` 启动独立搜索。通过 `app.query` 的 `search.poll` 查看进度，使用 `app.command` 的 `search.stop` 提前停止、`search.select` 选取零起算的候选索引。只有选定后才发放预览令牌，确认仍需 `commit` 和 `confirmed=true`。每个会话同时保留一次搜索，世界时间、输入版本、驾驶船代际和新预览都会影响令牌有效性。
 - 火炬远航和深空远航共用 `expedition-2026-05-22.trk`。在快捷机动里选择固定总航程与两段燃烧时长，或给定推力、目标加速度来求直达翻转时刻。手动机动也可以按天输入。火炬规划只处理惯性推力换向，姿态翻转耗时尚未计入。
 

@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
+#include <chrono>
 
 namespace {
 using namespace orbit;
@@ -84,6 +86,59 @@ void no_jolt(const Path& root) {
     CHECK(!disabled->at("reason").string().empty());
     s.rejected("load",docking);
     CHECK(s.mass("SC-01")==12000.);
+}
+
+void journey_scope(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    s.run("load",ferry);
+    // Fly the second ship after a previous maneuver. Leave a future burn
+    // on the first ship and request its track, even for the isolated preview.
+    auto prior=impulse;
+    prior.replace(prior.find("SC-01"),5,"SC-02");
+    const auto old=s.run("preview",prior);
+    s.run("commit",confirmation(old));
+    s.run("step",R"({"duration_s":2})");
+    auto other=impulse;
+    const std::string epoch="effective_s\":1";
+    other.replace(other.find(epoch),epoch.size(),"effective_s\":3");
+    const auto pending=s.run("preview",other);
+    s.run("commit",confirmation(pending));
+    const auto before=s.host.state();
+    const auto journey=[](const std::string& id,const std::string& mode) {
+        return "{\"body_id\":\""+id+R"(","generation":1,"mode":"journey","effective_s":4,)"
+               R"("target_id":"moon","via":[],"flight_s":65000,"altitude_m":100000,"optimize":true,)"
+               R"("watch":["SC-01"],"contact_mode":")"+mode+"\"}";
+    };
+    s.rejected("preview",journey("SC-01","surfaces"));
+    const auto all=s.run("preview",journey("SC-02","all"));
+    CHECK(all.at("omitted_ships").numeric()==0 && all.at("reference_states").object.count("SC-01"));
+    const auto off=s.run("preview",journey("SC-02","off"));
+    const auto solo=s.run("preview",journey("SC-02","surfaces"));
+    for (const auto* draft:{&off,&solo}) {
+        CHECK(draft->at("omitted_ships").numeric()==1);
+        const auto& tracks=draft->at("reference_states").object;
+        CHECK(!tracks.count("SC-01") && tracks.count("earth") && tracks.count("moon"));
+        CHECK(draft->at("plan_id").string()==old.at("plan_id").string() && draft->at("revision").numeric()==2);
+        CHECK(std::abs(draft->at("fuel_kg").numeric()+draft->at("mass_after_kg").numeric()-s.mass("SC-02"))<1.e-7);
+    }
+    CHECK(off.at("delta_v_m_s").numeric()==solo.at("delta_v_m_s").numeric());
+    CHECK(s.host.time_s()==before.time_s && s.host.revision()==before.revision &&
+          s.host.state().rows==before.rows && s.host.state().mass_kg==before.mass_kg);
+    s.rejected("commit",confirmation(off));
+    s.run("commit",confirmation(solo));
+    const double end=solo.at("end_s").numeric();
+    s.run("step","{\"duration_s\":"+std::to_string(end-before.time_s)+"}");
+    CHECK(std::abs(s.mass("SC-01")-pending.at("mass_after_kg").numeric())<1.e-7);
+    CHECK(std::abs(s.mass("SC-02")-solo.at("mass_after_kg").numeric())<1.e-7);
+    CHECK(s.host.events(0,"impulse").size()==2+solo.at("nodes").array.size());
+    const auto state=s.host.state();
+    CHECK(state.ids==before.ids && state.ids.back()=="SC-02");
+    const auto& final=solo.at("tracks").array.back().at("states").array.back().array;
+    double error=0.;
+    for (int i=0;i<3;++i) error=std::hypot(error,state.rows.back()[i]-final[i].numeric());
+    CHECK(error<500.);
 }
 
 void docking_exercise(const Path& root) {
@@ -286,10 +341,33 @@ void application(const Path& root) {
 
     // The solar deployment has a 30 m pair with two 14.5 m sphere hulls.
     // Ask for half a metre of surface clearance and zero relative velocity.
-    s.run("load",R"({"level":"solar"})");
+    const auto config=s.run("load",R"({"level":"solar"})").at("planning");
+    CHECK(config.at("contact_mode").string()=="surfaces" && config.at("contact_modes").array.size()==3);
+    CHECK(config.at("max_workers").numeric()>=config.at("auto_workers").numeric());
+    CHECK(config.at("objectives").array.size()==4);
+    const auto scan=s.run("preview",R"({"body_id":"SC-01","generation":1,"mode":"rendezvous",)"
+        R"("effective_s":0.05,"target_id":"SC-02","clearance_m":0.5,"flight_s":20,"min_flight_s":1,)"
+        R"("objective":"balanced","wait_s":4,"window_only":true,"background":true})");
+    const auto key=scan.at("search_id").string();
+    const auto args="{\"mode\":\"rendezvous\",\"search_id\":\""+key+"\"}";
+    Json progress;
+    for (int i=0;i<500;++i) {
+        progress=s.run("search.poll",args);
+        if (progress.at("done").kind=='t') break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto& grid=progress.at("window");
+    CHECK(progress.at("done").kind=='t' && grid.at("cells").array.size()==289);
+    CHECK(grid.at("best").at("shortest").numeric()>=0 && progress.at("choices").array.empty());
+    CHECK(s.host.time_s()==0. && s.host.events().empty());
+    s.rejected("search.cell","{\"search_id\":\""+key+"\",\"index\":16}");
+    s.rejected("search.select","{\"search_id\":\""+key+"\",\"index\":0}");
+    s.rejected("preview",R"({"body_id":"SC-01","generation":1,"mode":"rendezvous","contact_mode":"bad",)"
+                             R"("effective_s":0.05,"target_id":"SC-02","clearance_m":0.5,"flight_s":20})");
     const auto arrival=s.run("preview",R"({"body_id":"SC-01","generation":1,"mode":"rendezvous",)"
                              R"("effective_s":0.05,"target_id":"SC-02","clearance_m":0.5,"flight_s":20})");
     CHECK(arrival.at("nodes").array.size()==2);
+    CHECK(arrival.at("contact_mode").string()=="surfaces" && arrival.at("omitted_ships").numeric()==0);
     CHECK(s.host.time_s()==0. && s.host.events().empty());
     s.run("commit",confirmation(arrival));
     s.run("step",R"({"duration_s":20.05})");
@@ -311,6 +389,7 @@ int main(int argc,char** argv) {
         CHECK(argc==2);
         const auto root=std::filesystem::u8path(argv[1]);
         no_jolt(root);
+        journey_scope(root);
         docking_exercise(root);
         steering(root);
         application(root);

@@ -7,10 +7,12 @@ class Rail;
 
 namespace orbit::detail {
 class RotationWindow;
+struct VerifiedRail;
 
 // Private to the numeric adapter. Only the read-only mapped data are shared
 // with the file reader. Interpolation caches belong to the individual kernel.
 struct RailData {
+    std::shared_ptr<const VerifiedRail> backing;
     std::shared_ptr<::Rail> source;
     std::vector<BodySpec> bodies;
     std::string digest;
@@ -40,7 +42,7 @@ public:
     // Before commit, sample() exposes the pending window for contact review.
     // Rollback restores both the saved solver and the previous accepted window.
     std::vector<double> advance(double target, const RotationWindow* rotation = nullptr);
-    bool rail_clearance(const std::vector<BodySpec>& bodies) const;
+    bool rail_clearance(const std::vector<BodySpec>& bodies,const std::vector<bool>& included) const;
     void commit() noexcept;
     void rollback(const std::vector<char>& saved, const std::vector<std::array<double,16>>& rows);
     std::vector<Row> state() const;

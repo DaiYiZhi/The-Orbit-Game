@@ -207,6 +207,30 @@ void rail() {
     }
     rejects([&] { World invalid(spec, {body("source", 1.e-12, {200.,0.,0.}, {})}); },
             "Rail accepted a positive overlay gravity mass");
+    // Pinned worlds may share the file only. A second world must use its
+    // own origin, interpolation cache and gravitational softening.
+    const auto probe=body("test",0.,{110.,20.,0.},{6.,-2.,0.});
+    auto soft=spec;
+    soft.softening_m=100.;
+    World a(spec,{probe}), b(soft,{probe});
+    a.advance_to(.5);
+    b.advance_to(.5);
+    check(a.state().rows.back()[0]<b.state().rows.back()[0],"Lost per-world softening");
+    check(translated.state().rows.front()[0]==27.,"Shared Rail sample buffers");
+    RailFixture replacement("m"), different("m");
+    auto swapped=spec;
+    swapped.rail_path=replacement.path;
+    World original(swapped);
+    // Same size and header, different final state.
+    auto* file=std::fopen(different.path.c_str(),"r+b");
+    const double altered=1.;
+    check(file && !std::fseek(file,-long(sizeof(double)),SEEK_END) &&
+          std::fwrite(&altered,sizeof(double),1,file)==1 && !std::fclose(file),"Changing Rail fixture");
+    std::filesystem::rename(different.path,replacement.path);
+    rejects([&]{World changed(swapped);},"Reused a stale pin after replacement");
+    rejects([&]{World::fork(original.checkpoint());},"Fork missed a replaced Rail");
+    original.advance_to(3.);
+    check(original.state().rows.front().back()==0.,"Replacement changed a live mapping");
     spec.rail_sha256[0] = '0';
     rejects([&] { World invalid(spec); }, "Rail accepted an incorrect digest");
     spec.rail_path = km.path;

@@ -93,8 +93,15 @@ func _scenario(scenario:String) -> bool:
 	var level:="expedition"
 	if scenario.begins_with("torch"):
 		level="torch"
-	elif scenario=="meeting":
+	elif scenario in ["meeting","window"]:
 		level="solar"
+	elif scenario in ["assist30","assist_fleet"]:
+		if scenario=="assist_fleet":
+			level="stress"
+		var rail:=OS.get_environment("ORBIT_RAIL_DIR").path_join("solar-transfer-20260522/10-solar-30y.trk")
+		game.settings.options.levels[level]={"rail_path":rail,"sha256":FileAccess.get_sha256(rail)}
+		if scenario=="assist_fleet":
+			game.settings.options.levels[level].duration_s=10900.*86400.
 	elif scenario=="sky":
 		level="ferry"
 		var file:=OS.get_environment("ORBIT_RAIL_DIR").path_join("expedition-2026-05-22.trk")
@@ -155,11 +162,64 @@ func _scenario(scenario:String) -> bool:
 		ui.step_field.text="2"
 		ui.step_forward()
 		return await _settle("long step") and _check(host.time_s==172800. and host.paused,"Two-day step missed target")
+	if scenario=="window":
+		game.show_editor()
+		var editor=game.editor
+		editor.mode.select(2)
+		editor._mode(2)
+		editor.wait_time.text="10"
+		editor.earliest_time.text="1"
+		editor.flight_time.text="60"
+		var plot=game.window_plot
+		if not await _request(game.scan_meeting(),"window scan"):
+			return false
+		if not _check(plot.visible and plot.done and plot.data.cells.size()==289 and game.preview.is_empty()
+				and host.time_s==0.,"Missing read-only grid"):
+			return false
+		for key in ["min_dv","shortest","earliest","balanced"]:
+			plot.pick(key)
+			if not _check(plot.selected>=0 and plot.data.cells[plot.selected].status=="estimate","Invalid window pick"):
+				return false
+		if not await _capture("window"):
+			return false
+		var click:=InputEventMouseButton.new()
+		click.button_index=MOUSE_BUTTON_LEFT
+		click.pressed=true
+		var choice:=int(plot.data.best.min_dv)
+		click.position=plot.cell_rect(choice).get_center()
+		plot._point(click)
+		if not _check(plot.selected==choice and plot.goal=="","Manual cell missed"):
+			return false
+		if not await _request(game.review_window_cell(choice),"window review"):
+			return false
+		if not _check(absf(game.preview.end_s-plot.data.cells[choice].arrival_s)<1.e-6 and host.time_s==0.,"Wrong chosen epoch"):
+			return false
+		game.scan_meeting()
+		if not _check(plot.visible,"Window did not reopen"):
+			return false
+		plot.pick("earliest")
+		if not await _request(game.review_window_cell(plot.selected),"second window review"):
+			return false
+		if not _check(absf(game.preview.end_s-plot.data.cells[plot.selected].arrival_s)<1.e-6,"Reopened grid changed time"):
+			return false
+		editor.wait_time.text="9"
+		editor.wait_time.text_changed.emit("9")
+		if not _check(game.window_id=="" and game.preview.is_empty(),"Window survived parameter change"):
+			return false
+		editor.wait_time.text="10"
+		for i in 4:
+			editor.limits.objective.select(i)
+			if not await _request(game.auto_meeting(),"automatic meeting %d"%i):
+				return false
+			print("ORBIT_WINDOW ",i," end=",game.preview.end_s," dv=",game.preview.delta_v_m_s)
+		return _check(host.time_s==0. and not game.preview.is_empty(),"Planning advanced the live world")
 	if scenario=="meeting":
 		game.show_editor()
 		var ed=game.editor
 		ed.mode.select(2)
 		ed._mode(2)
+		if not _check(ed.search.arguments().get("contact_mode")=="surfaces","Unexpected meeting contact default"):
+			return false
 		ed.search.first.text="1"
 		ed.search.last.text="2"
 		ed.search.results.text="2"
@@ -169,7 +229,8 @@ func _scenario(scenario:String) -> bool:
 		ed.wait_time.text="0"
 		if not await _request(game.preview_plan("rendezvous"),"multi-rev rendezvous"):
 			return false
-		if not _check(game.choices.size()==2 and game.preview.branches[0].revolutions>=1,"Missing multi-rev choices"):
+		if not _check(game.choices.size()==2 and game.preview.branches[0].revolutions>=1 and
+				game.preview.contact_mode=="surfaces","Missing multi-rev choices or contact policy"):
 			return false
 		var prior:String=game.preview.token
 		ed.alternatives.select(1)
@@ -195,12 +256,20 @@ func _scenario(scenario:String) -> bool:
 	game.show_editor()
 	var route=game.editor.journey
 	route.search.results.text="1"
-	if scenario=="uranus":
+	if scenario=="uranus" or scenario.begins_with("assist"):
+		game.editor.mode.select(4)
+		game.editor._mode(4)
 		for i in route.destination.item_count:
 			if route.destination.get_item_metadata(i)=="uranus_barycenter":
 				route.destination.select(i)
 				route.destination.item_selected.emit(i)
-		route.maximum.text="7000"
+		if scenario=="assist_fleet":
+			route.max_assists.text="3"
+			route.beam_width.text="6"
+		elif scenario!="assist30":
+			route.maximum.text="7000"
+		if scenario.begins_with("assist"):
+			route.auto_via.button_pressed=true
 	elif scenario in ["torch-force","torch-accel"]:
 		var drive:=2 if scenario=="torch-force" else 3
 		route.propulsion.select(drive)
@@ -211,10 +280,21 @@ func _scenario(scenario:String) -> bool:
 	if not await _request(game.preview_plan("journey"),scenario+" proposal"):
 		return false
 	var plan:Dictionary=game.preview
+	if scenario.begins_with("assist"):
+		if not _check(plan.encounters.size()>=2 and plan.encounters[0].altitude_m>=100000.,"Missing intermediate assist"):
+			return false
+		print("ORBIT_ASSIST ",plan.encounters)
+		print("ORBIT_ASSIST_INPUT ",route.arguments())
 	if not _check(plan.encounters[-1].id=="uranus_barycenter" and plan.torch==scenario.begins_with("torch")
 			and host.time_s==0. and plan.remaining_kg>0.,scenario+" preview mismatch"):
 		return false
 	print("ORBIT_OUTER ",scenario," days=",plan.end_s/86400.," dv=",plan.delta_v_m_s," miss_m=",plan.miss_m)
+	if scenario=="assist_fleet":
+		print("ORBIT_FLEET ",game.search_text)
+		return _check(game.level.count==2000 and game.pilot=="SC-01" and plan.omitted_ships==1999 and
+			plan.contact_mode=="surfaces" and game.search_text.contains("1999") and
+			plan.reference_states.has("earth") and not plan.reference_states.has("SC-02") and
+			not host.body("SC-02").is_empty() and not impulse,"Incorrect fleet preview scope")
 	if not await _capture(scenario+"-plan") or not await _request(game.confirm_plan(),scenario+" commit"):
 		return false
 	game._arrival.pressed.emit()
@@ -425,18 +505,29 @@ func _tour() -> bool:
 	controls.days.text="3"
 	controls.auto_via.button_pressed=true
 	controls.finite.button_pressed=true
+	controls.search.workers.text="3"
+	controls.search.contacts.select(1)
+	controls.allowed.text="europa, io, callisto"
+	controls.beam_width.text="5"
 	if not _check(controls.save_route(),"Route save failed"):
 		return false
 	controls.days.text="1"
+	controls.search.workers.text="1"
+	controls.search.contacts.select(2)
+	controls.allowed.clear()
+	controls.beam_width.text="1"
 	controls.finite.button_pressed=false
 	var loaded: bool=controls.load_route()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(controls._path()))
 	if not _check(loaded and controls.days.text.to_float()==3. and controls.finite.button_pressed and
+			controls.search.workers.text=="3" and controls.arguments().workers==3 and
+			controls.arguments().contact_mode=="all" and
+			controls.arguments().beam_width==5 and controls.arguments().assist_bodies.size()==3 and
 			game.preview.is_empty(),"Route draft reload did not preserve parameters"):
 		return false
 	if not await _request(game.preview_plan("journey"),"finite gravity assist"):
 		return false
-	if not _check(game.preview.encounters.size()>=2 and game.preview.nodes[0].duration_s>0.
+	if not _check(game.preview.contact_mode=="all" and game.preview.encounters.size()>=2 and game.preview.nodes[0].duration_s>0.
 			and game.preview.encounters[-1].id=="ganymede" and host.time_s==0.,"Incomplete tour preview"):
 		return false
 	var arrival:=float(game.preview.end_s)

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <chrono>
@@ -175,26 +176,40 @@ struct Trial {
     Clock::time_point started = Clock::now();
     const Host& host;
     const Craft& craft;
+    const std::uint64_t session_revision;
     State initial;
     std::vector<BodySpec> bodies;
     std::size_t pilot, primary;
     HostCheckpoint snapshot;
+    Avoidance avoidance=Avoidance::All;
+    ContactQuery surfaces;
+    bool passive=false;
+    std::size_t workers=1;
     double limit=std::numeric_limits<double>::infinity();
     double wall_limit_s=20.;
     std::function<void()> poll;
     std::vector<std::size_t> context;
     std::set<double> other_stops;
 
-    Trial(const Host& h, const Craft& c)
-        : host(h), craft(c), initial(h.state()), bodies(h.specification()),
-          pilot(slot(initial,c.body.id)), primary(c.primary.empty() ? pilot : slot(initial,c.primary)),
-          snapshot(h.checkpoint()) {
+    Trial(const Host& h, const Craft& c) : host(h), craft(c), session_revision(h.revision()) {
         verify(host,c.body);
-        require(bodies.size()==initial.rows.size() && bodies.at(pilot).id==c.body.id &&
+        capture(h);
+    }
+
+    // Rebuild every index against the same roster as the propagation fork.
+    // The session still owns the original handle and authorization revision.
+    void capture(const Host& source) {
+        initial=source.state();
+        bodies=source.specification();
+        pilot=slot(initial,craft.body.id);
+        primary=craft.primary.empty() ? pilot : slot(initial,craft.primary);
+        snapshot=source.checkpoint();
+        require(bodies.size()==initial.rows.size() && bodies.at(pilot).id==craft.body.id &&
                 (craft.primary.empty() || bodies.at(primary).id==craft.primary),"Invalid physical roster");
-        const std::set<std::string> watched(c.watched.begin(),c.watched.end());
+        context.clear();
+        const std::set<std::string> watched(craft.watched.begin(),craft.watched.end());
         for (size_t i=0;i<bodies.size();++i)
-            if (i!=pilot && (c.watch_all || i==primary || bodies[i].gravity_mass_kg>0. || watched.count(initial.ids[i])))
+            if (i!=pilot && (craft.watch_all || i==primary || bodies[i].gravity_mass_kg>0. || watched.count(initial.ids[i])))
                 context.push_back(i);
     }
 
@@ -206,9 +221,14 @@ struct Trial {
         if (!(elapsed()<wall_limit_s)) throw std::runtime_error("Preview time budget exceeded");
     }
 
-    Host branch(double end) const {
+    Host branch(double end,bool probe=false) const {
         budget();
         require(std::isfinite(end) && end>now() && end<=now()+limit,"Preview horizon outside scene budget");
+        // Passive coast and Jacobian samples consume no contact events.
+        // Preserve the controller graph and its event stream on active forks.
+        if ((probe && passive) || avoidance==Avoidance::Off)
+            return Host::fork_forecast(snapshot,ContactQuery{});
+        if (avoidance==Avoidance::Surfaces) return Host::fork_forecast(snapshot,surfaces);
         return Host::fork_forecast(snapshot);
     }
 
@@ -246,9 +266,25 @@ struct Trial {
     }
 
     void no_contacts(const Host& reviewed) const {
+        if (avoidance==Avoidance::Off) return;
         for (const auto& hit : reviewed.events(0,"contact.begin"))
             require(std::find(hit.bodies.begin(),hit.bodies.end(),craft.body.id)==hit.bodies.end(),
                     "Jolt detected contact on the proposed path");
+    }
+
+    // Finite differences are independent forecasts from the same snapshot.
+    // Keep controllers on their owning thread. No column shares a Host.
+    template<class Column>
+    void columns(int count,const Column& column) const {
+        const int width=passive ? std::min(count,static_cast<int>(workers)) : 1;
+        for (int first=0;first<count;first+=width) {
+            budget();
+            std::vector<std::future<void>> tasks;
+            for (int k=first+1;k<std::min(first+width,count);++k)
+                tasks.emplace_back(std::async(std::launch::async,column,k));
+            column(first);
+            for (auto& task:tasks) task.get();
+        }
     }
 };
 
@@ -268,6 +304,33 @@ double next_coast_stop(double now,double end,double epoch) {
 }
 
 using Ledgers = std::map<Key,std::shared_ptr<Ledger>>;
+using orbit_planner::Objective;
+
+// Normalize against the two extremes of this particular window. Using the
+// entire propellant budget would erase millimetre-per-second differences.
+struct Tradeoff {
+    double cheapest=std::numeric_limits<double>::infinity(),cheap_end{};
+    double soonest=std::numeric_limits<double>::infinity(),early_cost{};
+    void add(double dv,double end) {
+        if (std::tie(dv,end)<std::tie(cheapest,cheap_end)) {cheapest=dv;cheap_end=end;}
+        if (std::tie(end,dv)<std::tie(soonest,early_cost)) {soonest=end;early_cost=dv;}
+    }
+};
+auto priority(Objective goal,double dv,double departure,double arrival,double epoch,
+              double allowance,double horizon,const Tradeoff& bounds) {
+    const double elapsed=arrival-epoch;
+    double score=dv;
+    if (goal==Objective::Earliest) score=elapsed;
+    if (goal==Objective::Shortest) score=arrival-departure;
+    if (goal==Objective::Balanced) {
+        if (std::isfinite(bounds.cheapest)) {
+            const auto cost=std::max(1.e-9,bounds.early_cost-bounds.cheapest);
+            const auto time=std::max(1.e-6,bounds.cheap_end-bounds.soonest);
+            score=(dv-bounds.cheapest)/cost+(arrival-bounds.soonest)/time;
+        } else score=dv/std::max(1.,allowance)+elapsed/std::max(1.,horizon-epoch);
+    }
+    return std::make_tuple(score,dv,arrival,departure);
+}
 
 struct Batch {
     Ledgers ledgers;
@@ -293,12 +356,24 @@ struct SearchJob {
     std::uint64_t revision{};
     double epoch{};
     std::atomic<bool> stop{false};
-    std::atomic<std::size_t> examined{},attempted{};
+    std::atomic<std::size_t> examined{},attempted{},workers{1};
     std::mutex mutex;
     SearchStatus status;
+    std::optional<RendezvousTask> window_task;
+    double horizon{};
+    Tradeoff tradeoff;
     struct Result { Proposal proposal; std::shared_ptr<Ledger> ledger; };
     std::vector<Result> results;
     std::thread worker;
+    void rejected(const std::string& reason) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (reason.find("budget")!=std::string::npos || reason.find("mass")!=std::string::npos ||
+            reason.find("propellant")!=std::string::npos) ++status.rejected_budget;
+        else if (reason.find("contact")!=std::string::npos) ++status.rejected_contact;
+        else if (reason.find("branch")!=std::string::npos || reason.find("winding")!=std::string::npos ||
+                 reason.find("periapsis")!=std::string::npos) ++status.rejected_geometry;
+        else ++status.rejected_correction;
+    }
     ~SearchJob() {
         stop=true;
         if (worker.joinable()) worker.join();
@@ -312,10 +387,10 @@ struct SearchJob {
         }
         verify(host,craft.body);
     }
-    void offer(const Proposal& plan,std::shared_ptr<Ledger> ledger,bool earliest,std::size_t count) {
+    void offer(const Proposal& plan,std::shared_ptr<Ledger> ledger,Objective objective,std::size_t count) {
         std::lock_guard<std::mutex> lock(mutex);
         auto rank=[&](const Proposal& p){
-            return earliest ? std::make_pair(p.end_s,p.delta_v_m_s) : std::make_pair(p.delta_v_m_s,p.end_s);
+            return priority(objective,p.delta_v_m_s,p.nodes.front().at_s,p.end_s,epoch,p.available_dv,horizon,tradeoff);
         };
         for (const auto& old:results) {
             const auto& p=old.proposal;
@@ -398,6 +473,31 @@ struct ArcReview {
     }
 };
 
+// Numerical stops used by both the review and the partial replay used to
+// re-anchor an outgoing leg. Do not introduce a different coast partition.
+void add_grid(std::set<double>& times,double begin,double end,size_t points) {
+    for (double t:grid(begin,end,points)) {
+        const auto right=times.lower_bound(t);
+        if (right!=times.end() && *right-t<1.e-7) continue;
+        if (right!=times.begin() && t-*std::prev(right)<1.e-7) continue;
+        times.insert(t);
+    }
+}
+size_t encounter_stops(std::set<double>& times,const orbit_planner::Solution& solution,size_t points) {
+    const auto& visits=solution.visits;
+    for (size_t i=0;i<visits.size();++i) {
+        const auto& v=visits[i];
+        times.insert(v.time_s);
+        points=std::max(points,std::min<size_t>(512,16*(v.branch.revolutions+1)));
+        if (i+1<visits.size()) {
+            const double span=std::min(v.lead_s,.04*(visits[i+1].time_s-v.time_s));
+            times.insert(v.time_s-span);
+            times.insert(v.time_s+span);
+        }
+    }
+    return points;
+}
+
 // Convert a set of trial inertial delta-v vectors to constant-thrust burns.
 // For x = |dv| / ve, m_final = m_initial * exp(-x). The first moment of
 // F / m(t) places the equivalent kick at duration * (1/(1-exp(-x)) - 1/x).
@@ -462,7 +562,7 @@ std::vector<Node> fit_meeting(const Trial& trial,const Ledger& ledger,double bou
     };
     const auto evaluate=[&](Row value) {
         auto nodes=profile(value);
-        auto branch=trial.branch(end);
+        auto branch=trial.branch(end,true);
         auto plan=ledger;
         plan.revise(craft,nodes,boundary,end);
         trial.schedule(branch,boundary,plan);
@@ -486,13 +586,13 @@ std::vector<Node> fit_meeting(const Trial& trial,const Ledger& ledger,double bou
         previous=x;
         best=error;
         orbit_planner::Matrix jac{};
-        for (int k=0;k<dimensions;++k) {
+        trial.columns(dimensions,[&](int k) {
             auto probe=x;
             const double delta=std::max(1.e-6,std::min(.001,.05/(k<3?span:weight)));
             probe[k]+=delta;
             const auto shifted=evaluate(probe);
             for (int j=0;j<dimensions;++j) jac[j][k]=(shifted[j]-miss[j])/delta;
-        }
+        });
         const auto change=orbit_planner::correction(jac,miss,dimensions);
         for (int j=0;j<dimensions;++j) x[j]-=change[j];
     }
@@ -545,7 +645,7 @@ double Forecast::progress() const {
 std::vector<Sample> Forecast::next() {
     auto& p=*impl_;
     const auto& trial=p.trial;
-    require(trial.now()==trial.host.time_s() && trial.initial.revision==trial.host.revision(),
+    require(trial.now()==trial.host.time_s() && trial.session_revision==trial.host.revision(),
             "Stale forecast");
     verify(trial.host,p.craft.body);
     const auto deadline=Clock::now()+std::chrono::milliseconds(180);
@@ -587,9 +687,18 @@ struct Planner::Impl {
     Ledgers accepted;
     std::optional<Pending> pending;
     std::unique_ptr<SearchJob> job;
+    std::unique_ptr<SearchJob> chart;
     SearchJob* reporting=nullptr; // observer in a worker-owned Planner only
 
-    void configure(Trial& trial,const orbit_planner::SearchOptions& options) {
+    void configure(Trial& trial,const orbit_planner::SearchOptions& options,Avoidance avoidance) {
+        trial.avoidance=avoidance;
+        if (avoidance==Avoidance::Surfaces) {
+            trial.surfaces.body=trial.craft.body.id;
+            for (const auto& b:trial.bodies)
+                if (b.radius_m>0. && b.id!=trial.surfaces.body && trial.host.fixed_mass(b.id))
+                    trial.surfaces.against.push_back(b.id);
+        }
+        trial.passive=trial.host.passive();
         require(options.results && options.density && options.density<=9007199254740991ULL/128 &&
                 options.budget_s>=0. && std::isfinite(options.budget_s) &&
                 options.min_altitude_m>=0. && std::isfinite(options.min_altitude_m) &&
@@ -606,7 +715,7 @@ struct Planner::Impl {
     }
 
     void offer(const Proposal& p,bool earliest,const orbit_planner::SearchOptions& options) {
-        if (reporting) reporting->offer(p,pending->candidate,earliest,options.results);
+        if (reporting) reporting->offer(p,pending->candidate,earliest?Objective::Earliest:options.objective,options.results);
     }
 
     // Every ship advances on the same clock. Retain the numerical stops of
@@ -640,30 +749,16 @@ struct Planner::Impl {
         const auto boundary = goal.boundary, end = goal.end;
         require(end>=boundary,"The preview must include its effective boundary");
         ledger.revise(craft,suffix,boundary,end);
-        // Only the comparison curve may use the detached Rail world. The
-        // candidate always includes every ship, confirmed input and shape.
+        // The candidate uses the same roster and input history as correction.
         const bool long_manual=goal.kind=="manual" && end-trial.now()>43200.;
         const bool torch=goal.route && goal.route->boost_end_s>0.;
         const bool limit_display=long_manual || torch || (goal.route && end-trial.now()>365.*86400.);
         std::optional<Host> baseline;
-        if (!limit_display) baseline.emplace(coast_display ? std::move(*coast_display) : trial.branch(end));
+        if (!limit_display) baseline.emplace(coast_display ? std::move(*coast_display) : trial.branch(end,true));
         auto candidate = trial.branch(end);
         trial.schedule(candidate,boundary,ledger);
         std::set<double> times{trial.now(),boundary,end};
         std::map<double,Vec3> approach;
-        if (goal.route) {
-            const auto& visits=goal.route->visits;
-            for (std::size_t i=0; i<visits.size(); ++i) {
-                const auto& visit=visits[i];
-                times.insert(visit.time_s);
-                if (i+1<visits.size()) {
-                    const auto span=std::min(visit.lead_s,.04*(visits[i+1].time_s-visit.time_s));
-                    approach.emplace(visit.time_s,Vec3{});
-                    times.insert(visit.time_s-span);
-                    times.insert(visit.time_s+span);
-                }
-            }
-        }
         std::optional<Host> impulse;
         if (ideal) {
             impulse.emplace(trial.branch(end));
@@ -679,18 +774,13 @@ struct Planner::Impl {
         std::size_t points=torch || long_manual ? 128 : 64;
         const auto turns=goal.branch ? goal.branch->revolutions : 0;
         if (turns) points=std::max(points,std::min<std::size_t>(512,16*(turns+1)));
-        if (goal.route) for (const auto& visit:goal.route->visits)
-            points=std::max(points,std::min<std::size_t>(512,16*(visit.branch.revolutions+1)));
+        if (goal.route) points=encounter_stops(times,*goal.route,points);
         // A user node can be a few ulps from a displayed grid value.
         // Drop the optional drawing sample, never the physical boundary.
-        for (double t : grid(trial.now(),end,points)) {
-            const auto right=times.lower_bound(t);
-            if (right!=times.end() && *right-t<1.e-7) continue;
-            if (right!=times.begin() && t-*std::prev(right)<1.e-7) continue;
-            times.insert(t);
-        }
+        add_grid(times,trial.now(),end,points);
         Proposal out;
         out.kind=goal.kind;
+        out.avoidance=trial.avoidance;
         out.plan_id=ledger.id;
         out.revision=ledger.revision;
         out.boundary_s=boundary;
@@ -713,8 +803,8 @@ struct Planner::Impl {
             state=trial.advance(candidate,t);
             arc.observe(state);
             if (baseline && coast_display) {
-                // The display world has no fleet slots. Rail primaries are
-                // prescribed and watched ships come from the full checkpoint.
+                // The display world has no fleet slots. Use the reviewed
+                // branch for the prescribed Rail bodies and any other tracks.
                 const auto coast=trial.advance(*baseline,t);
                 out.samples.push_back(trial.read(state,state));
                 out.samples.back().baseline=coast.rows.at(slot(coast,craft.body.id));
@@ -746,7 +836,7 @@ struct Planner::Impl {
                         const auto v=rel.velocity;
                         const auto drift=std::abs(radial[0]*v[0]+radial[1]*v[1]+radial[2]*v[2]);
                         require(error<=500. && drift<=1.,"Reviewed encounter missed the requested periapsis");
-                        out.encounters.push_back({visit.id,t,radius-b.radius_m,norm(v),0.});
+                        out.encounters.push_back({visit.id,t,radius-b.radius_m,norm(v),0.,visit.estimate});
                         out.altitude_m=radius-b.radius_m;
                         out.relative_speed_m_s=norm(v);
                         out.miss_m=std::max(out.miss_m,error);
@@ -756,7 +846,7 @@ struct Planner::Impl {
                     }
                     if (i+1==visits.size()) continue;
                     const auto span=std::min(visit.lead_s,.04*(visits[i+1].time_s-visit.time_s));
-                    if (t==visit.time_s-span) approach.at(visit.time_s)=unit(rel.velocity);
+                    if (t==visit.time_s-span) approach[visit.time_s]=unit(rel.velocity);
                     if (t==visit.time_s+span) {
                         const auto a=approach.at(visit.time_s),d=unit(rel.velocity);
                         out.encounters.at(i).turn_rad=std::atan2(norm(cross(a,d)),a[0]*d[0]+a[1]*d[1]+a[2]*d[2]);
@@ -823,14 +913,14 @@ struct Planner::Impl {
         out.elapsed_s=trial.elapsed();
         out.token=random_id();
         pending.emplace(Pending{craft,std::make_shared<Ledger>(std::move(ledger)),out.token,
-                                trial.initial.revision,trial.now(),boundary,Clock::now()+std::chrono::seconds(120)});
+                                trial.session_revision,trial.now(),boundary,Clock::now()+std::chrono::seconds(120)});
         return out;
     }
 };
 
 Planner::Planner() : impl_(std::make_unique<Impl>()) {}
 Planner::~Planner() = default;
-void Planner::invalidate() { impl_->pending.reset(); impl_->job.reset(); }
+void Planner::invalidate() { impl_->pending.reset(); impl_->job.reset(); impl_->chart.reset(); }
 
 std::string Planner::start_search(const Host& host,const Craft& c,SearchTask task) {
     invalidate();
@@ -839,6 +929,10 @@ std::string Planner::start_search(const Host& host,const Craft& c,SearchTask tas
     job->craft=c;
     job->epoch=host.time_s();
     job->revision=host.revision();
+    if (auto meeting=std::get_if<RendezvousTask>(&task)) {
+        if (meeting->settings.window_only) job->window_task=*meeting;
+        job->horizon=meeting->settings.departure_s+meeting->settings.wait_s+meeting->duration;
+    } else job->horizon=std::get<Journey>(task).coverage_s;
     job->worker=std::thread([job=job.get(),task=std::move(task),point=host.checkpoint(),
                              accepted=impl_->accepted]() {
         std::string error;
@@ -865,7 +959,9 @@ std::string Planner::start_search(const Host& host,const Craft& c,SearchTask tas
         job->status.done=true;
         job->status.stopped=job->stop;
         job->status.timed_out=error=="Preview time budget exceeded";
-        if (job->results.empty()) job->status.error=error.empty() ? "No Lambert branches" : error;
+        if (job->results.empty() && (!job->status.window ||
+            (!error.empty() && !job->status.timed_out && !job->status.stopped)))
+            job->status.error=error.empty() ? "No Lambert branches" : error;
         job->status.elapsed_s=std::chrono::duration<double>(Clock::now()-job->start).count();
     });
     impl_->job=std::move(job);
@@ -881,12 +977,39 @@ SearchStatus Planner::poll_search(const Host& host,const std::string& id,bool st
     auto status=job.status;
     status.examined=job.examined;
     status.attempted=job.attempted;
+    status.workers=job.workers;
     if (!status.done) status.elapsed_s=std::chrono::duration<double>(Clock::now()-job.start).count();
     for (const auto& result:job.results) {
         const auto& p=result.proposal;
         status.choices.push_back({p.nodes.front().at_s,p.end_s,p.delta_v_m_s,p.fuel_kg,p.method,p.branches});
+        for (const auto& visit:p.encounters) status.choices.back().route.push_back(visit.id);
     }
     return status;
+}
+
+std::string Planner::review_cell(const Host& host,const std::string& id,std::size_t index) {
+    auto& source=impl_->chart ? impl_->chart : impl_->job;
+    require(bool(source),"Stale search");
+    auto& job=*source;
+    job.validate(host,id);
+    RendezvousTask task;
+    const auto craft=job.craft;
+    {
+        std::lock_guard<std::mutex> lock(job.mutex);
+        require(job.status.done && job.status.error.empty() && job.status.window && job.window_task &&
+                index<job.status.window->cells.size(),"Stale search");
+        const auto& cell=job.status.window->cells[index];
+        require(cell.status=="estimate","Invalid meeting cell");
+        task=*job.window_task;
+        task.settings.window_only=false;
+        task.settings.fixed_window={{cell.departure,cell.arrival}};
+        task.settings.search.continuous=false;
+        task.settings.search.results=1;
+    }
+    auto chart=std::move(source);
+    auto next=start_search(host,craft,std::move(task));
+    impl_->chart=std::move(chart);
+    return next;
 }
 
 Proposal Planner::select(const Host& host,const std::string& id,std::size_t index) {
@@ -1000,7 +1123,7 @@ Proposal Planner::fleet(Host& h, const Craft& pilot, const std::vector<Craft>& s
     trial.budget();
     out.elapsed_s=trial.elapsed();
     out.token=random_id();
-    impl_->pending.emplace(Pending{pilot,ledger,out.token,trial.initial.revision,0.,delay,
+    impl_->pending.emplace(Pending{pilot,ledger,out.token,trial.session_revision,0.,delay,
                                    Clock::now()+std::chrono::seconds(120),std::move(batch)});
     return out;
 }
@@ -1105,20 +1228,40 @@ Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
     require(h.passive() && path.background.mode==Mode::Rail && !path.background.rail_sha256.empty() &&
             std::isfinite(path.coverage_s) && path.coverage_s>trial.now(),
             "Transfers require idle controllers and a verified long Rail");
-    // The search needs only the selected test particle and the prescribed
-    // ephemeris. Re-anchor corrections and review on the actual fleet branch.
     trial.limit=path.coverage_s-trial.now();
-    impl_->configure(trial,path.search);
-    trial.other_stops=impl_->stops(trial.now(),path.coverage_s,&c.body);
     auto ledger=impl_->basis(trial,path.departure_s);
     require(!ledger.active(trial.now()) && trial.primary!=trial.pilot,
             "Finish or cancel the previous trajectory before interbody planning");
-    const auto& initial=trial.initial.rows.at(trial.pilot);
+    const auto initial=trial.initial.rows.at(trial.pilot);
     BodySpec pilot=trial.bodies.at(trial.pilot);
     std::copy_n(initial.begin(),3,pilot.position_m.begin());
     std::copy_n(initial.begin()+3,3,pilot.velocity_m_s.begin());
     pilot.inertial_mass_kg=trial.mass();
     pilot.epoch_s=trial.now();
+    pilot.orientation_xyzw=trial.initial.orientations_xyzw[trial.pilot];
+    pilot.angular_velocity_rad_s=trial.initial.angular_velocity_rad_s[trial.pilot];
+    // The game owns future maneuvers and has checked the pilot is idle.
+    // Rail ships exert no gravity. Only a ship-to-ship contact review needs
+    // the other ships, their accepted inputs and their numerical stops.
+    std::size_t omitted=0;
+    if (path.avoidance==Avoidance::All) {
+        trial.other_stops=impl_->stops(trial.now(),path.coverage_s,&c.body);
+    } else {
+        omitted=std::count_if(trial.bodies.begin(),trial.bodies.end(),[&](const BodySpec& b) {
+            return b.id!=pilot.id && !h.fixed_mass(b.id);
+        });
+    }
+    if (omitted) {
+        auto spec=path.background;
+        spec.initial_time_s=trial.now();
+        spec.contacts=h.contacts_enabled();
+        trial.capture(Host(spec,{pilot}));
+        if (impl_->reporting) {
+            std::lock_guard<std::mutex> lock(impl_->reporting->mutex);
+            impl_->reporting->status.omitted_ships=omitted;
+        }
+    }
+    impl_->configure(trial,path.search,path.avoidance);
     orbit_planner::Request request{path.background,pilot,c.primary,path.target,path.via,
         trial.now(),path.departure_s,path.flight_s,path.coverage_s,path.altitude_m,
         c.dry_mass_kg,c.isp_s*standard_gravity_m_s2,c.max_thrust_n,
@@ -1136,11 +1279,41 @@ Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
     request.thrust_n=path.thrust_n;
     request.acceleration_m_s2=path.acceleration_m_s2;
     request.search=path.search;
+    request.assists=path.assists;
+    request.replay=[&](double epoch,const orbit_planner::Solution& route,const orbit_planner::Checkpoint& poll){
+        Trial local=trial;
+        local.poll=poll;
+        auto branch=local.branch(epoch,true);
+        const double arrival=route.visits.back().time_s;
+        std::set<double> times{trial.now(),path.departure_s,epoch};
+        std::vector<Node> commands;
+        for (const auto& a:route.commands) {
+            commands.push_back({"",a.time_s,a.duration_s,a.vector});
+            times.insert(a.time_s);
+            times.insert(a.time_s+a.duration_s);
+        }
+        add_grid(times,trial.now(),arrival,encounter_stops(times,route,64));
+        auto prefix=ledger;
+        prefix.revise(c,commands,path.departure_s,arrival);
+        local.schedule(branch,path.departure_s,prefix);
+        Goal goal{"journey",path.departure_s,arrival,0.,0,{},&route};
+        ArcReview arc(local,goal,commands.empty()?epoch:commands.front().at_s);
+        for (double t:times) {
+            if (t>epoch) break;
+            while (branch.time_s()<t) {
+                const double stop=std::min(arc.sample_by,next_coast_stop(branch.time_s(),t,trial.now()));
+                require(stop>branch.time_s(),"Unrepresentable orbit sampling interval");
+                arc.observe(local.advance(branch,stop));
+            }
+        }
+        return branch.state().rows.at(local.pilot);
+    };
+    if (impl_->reporting) request.rejected=[this](const auto& reason){impl_->reporting->rejected(reason);};
     if (impl_->reporting) request.progress=[this](std::size_t n,std::size_t attempts){
         impl_->reporting->examined=n;
         impl_->reporting->attempted=attempts;
     };
-    const auto state_at=[&](double t,const std::vector<orbit_planner::Action>& prefix,double arrival) {
+    const auto state_at=[&](const Trial& trial,double t,const std::vector<orbit_planner::Action>& prefix,double arrival) {
         if (t==trial.now()) return initial;
         auto world=trial.branch(t);
         std::set<double> stops{t};
@@ -1166,10 +1339,7 @@ Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
     display.contacts=false;
     display.initial_time_s=trial.now();
     display.window_s=21600.;
-    pilot.orientation_xyzw=trial.initial.orientations_xyzw[trial.pilot];
-    pilot.angular_velocity_rad_s=trial.initial.angular_velocity_rad_s[trial.pilot];
-    Proposal proposal;
-    const auto review=[&](const orbit_planner::Solution& route) {
+    const auto review=[&](Impl& owner,const Trial& trial,const orbit_planner::Solution& route) {
         std::vector<Node> nodes;
         for (const auto& action:route.commands)
             nodes.push_back({"",action.time_s,action.duration_s,action.vector,Frame::Inertial,action.end_thrust_n});
@@ -1177,23 +1347,60 @@ Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
         std::optional<Host> comparison;
         if (!path.torch && arrival-trial.now()<=365.*86400.)
             comparison.emplace(display,std::vector<BodySpec>{pilot});
-        proposal=impl_->review(trial,ledger,std::move(nodes),
+        auto proposal=owner.review(trial,ledger,std::move(nodes),
                                {"journey",path.departure_s,arrival,0.,0,{},&route,path.capture,true,{},nullptr,
                                 path.torch?0.:path.search.min_altitude_m},
                                nullptr,comparison ? &*comparison : nullptr);
+        for (size_t i=0;i+1<proposal.encounters.size();++i) {
+            if (proposal.encounters[i].altitude_m<path.assists.min_altitude_m) {
+                owner.pending.reset();
+                throw std::invalid_argument("Reviewed flyby periapsis too low");
+            }
+        }
         if (proposal.delta_v_m_s>route.available_dv+1.e-6 || proposal.remaining_kg<path.reserve_kg-1.e-7) {
-            impl_->pending.reset();
+            owner.pending.reset();
             throw std::invalid_argument("Reviewed route exceeds budget");
         }
         proposal.method=path.torch?"torch":"lambert";
+        proposal.omitted_ships=omitted;
         if (!path.torch) for (const auto& visit:route.visits) proposal.branches.push_back(visit.branch);
-        impl_->offer(proposal,path.earliest,path.search);
+        return proposal;
     };
+    Proposal proposal;
+    if (impl_->reporting && !path.torch) {
+        const auto workers=orbit_planner::search_workers(path.search.workers);
+        impl_->reporting->workers=workers;
+        if (workers>1) {
+            // No worker may write to the session planner or issue a live token.
+            // Each has a private ledger, Jolt forks and a cancellable trial.
+            orbit_planner::solve_parallel(request,[&]{ trial.budget(); },
+                [&](const orbit_planner::Shooter& shoot,const orbit_planner::Checkpoint& poll) {
+                    Trial local=trial;
+                    local.poll=poll;
+                    Impl owner;
+                    auto route=shoot([&](double t,const auto& prefix,double arrival){
+                        return state_at(local,t,prefix,arrival);
+                    });
+                    auto result=review(owner,local,route);
+                    return [&,result=std::move(result),candidate=owner.pending->candidate]() mutable {
+                        impl_->reporting->offer(result,std::move(candidate),
+                            path.earliest?Objective::Earliest:path.search.objective,path.search.results);
+                        proposal=std::move(result);
+                    };
+                });
+            return proposal;
+        }
+    }
     if (!impl_->reporting) {
         request.search.results=1;
         request.search.continuous=false;
     }
-    orbit_planner::solve(request,[&]{ trial.budget(); },state_at,review);
+    orbit_planner::solve(request,[&]{ trial.budget(); },
+        [&](double t,const auto& prefix,double arrival){return state_at(trial,t,prefix,arrival);},
+        [&](const orbit_planner::Solution& route){
+            proposal=review(*impl_,trial,route);
+            impl_->offer(proposal,path.earliest,path.search);
+        });
     return proposal;
 }
 
@@ -1201,7 +1408,12 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
                              double duration,const Meeting& settings) {
     invalidate();
     Trial trial(h,c);
-    impl_->configure(trial,settings.search);
+    impl_->configure(trial,settings.search,settings.avoidance);
+    if (impl_->reporting && trial.passive) {
+        const std::size_t columns=settings.finite && settings.match_velocity ? 6 : 3;
+        trial.workers=std::min(columns,orbit_planner::search_workers(settings.search.workers));
+        impl_->reporting->workers=trial.workers;
+    }
     const double first=settings.departure_s>0. ? settings.departure_s : trial.now()+lead_s;
     auto ledger=impl_->basis(trial,first);
     verify(h,target);
@@ -1236,15 +1448,39 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
         if (central) for (int k=0;k<6;++k) row[k]-=state.rows.at(trial.primary)[k];
         return row;
     };
-    auto coast=trial.branch(end_limit);
+    auto coast=trial.branch(end_limit,true);
     coast.replace_channel_at(coast.handle(c.body.id),channel,first,{});
     const auto start=trial.advance(coast,first);
     const auto body=relative_row(start,trial.pilot),other=relative_row(start,j);
     require(norm(Relative(body,other).position)>surface,"Meeting starts in contact");
     const double period=orbit_planner::orbital_period(body,mu);
     const auto density=settings.search.density;
+    const auto objective=settings.earliest?Objective::Earliest:settings.search.objective;
+    const bool manual=settings.fixed_window.has_value();
     std::set<double> departures{first,latest};
-    if (latest>first) {
+    MeetingWindow plot;
+    if (settings.window_only) {
+        require(impl_->reporting && !manual,"Window requires a background job");
+        auto axis=[&](double a,double b) {
+            std::vector<double> result{a};
+            const int intervals=density==1 ? 16 : 20;
+            for (int i=1;i<=intervals && b>a;++i) {
+                const double t=i==intervals ? b : a+(b-a)*i/intervals;
+                if (t>result.back()) result.push_back(t);
+            }
+            return result;
+        };
+        plot.epoch=trial.now();
+        plot.allowance=allowance;
+        plot.departures=axis(first,latest);
+        plot.arrivals=axis(first+low,end_limit);
+        departures={plot.departures.begin(),plot.departures.end()};
+    } else if (manual) {
+        const auto [dep,arr]=*settings.fixed_window;
+        require(dep>=first && dep<=latest && arr>=dep+low && arr<=dep+duration && arr<=end_limit,
+                "Invalid meeting window");
+        departures={dep};
+    } else if (latest>first) {
         const auto nodes=orbit_planner::node_times(body,other,mu,latest-first,poll);
         // The node line repeats twice per revolution. Distribute samples
         // over the full date window instead of multiplying two long grids.
@@ -1267,15 +1503,16 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
         Vec3 offset;
         orbit_planner::MeetingSeed seed;
     };
+    Tradeoff bounds;
     const auto better=[&](const Option& a,const Option& b) {
         if ((a.estimate<=allowance)!=(b.estimate<=allowance)) return a.estimate<=allowance;
-        if (settings.earliest && a.end!=b.end) return a.end<b.end;
-        if (a.estimate!=b.estimate) return a.estimate<b.estimate;
-        return std::tie(a.end,a.departure)<std::tie(b.end,b.departure);
+        return priority(objective,a.estimate,a.departure,a.end,trial.now(),allowance,end_limit,bounds)<
+               priority(objective,b.estimate,b.departure,b.end,trial.now(),allowance,end_limit,bounds);
     };
     std::vector<Option> options;
     std::size_t examined=0;
-    const auto shortlist=std::max<std::size_t>(settings.search.results,128*density);
+    const auto shortlist=std::max<size_t>(128*density,settings.search.results);
+    Tradeoff samples;
     double minimum=std::numeric_limits<double>::infinity(),earliest=0.;
     std::size_t affordable=0;
     struct Pair { Row craft,target; };
@@ -1289,7 +1526,11 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
     // A shared coast supplies all arrival states, including any maneuvers
     // already scheduled on the target.
     std::map<double,std::vector<double>> arrivals;
-    for (const double departure:departures) {
+    if (settings.window_only) {
+        for (double t:plot.arrivals) arrivals[t]=plot.departures;
+    } else if (manual) {
+        arrivals[settings.fixed_window->second]={settings.fixed_window->first};
+    } else for (const double departure:departures) {
         const double high=std::min(duration,limit-departure);
         if (high<low) continue;
         std::set<double> times{low,high};
@@ -1320,7 +1561,7 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
         }
     }
     if (latest>first) {
-        coast=trial.branch(end_limit);
+        coast=trial.branch(end_limit,true);
         coast.replace_channel_at(coast.handle(c.body.id),channel,first,{});
     }
     for (auto& [end,starts]:arrivals) {
@@ -1328,9 +1569,19 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
         const Pair finish{relative_row(state,trial.pilot),relative_row(state,j)};
         for (const double departure:starts) {
             poll();
+            WindowCell* cell=nullptr;
+            if (settings.window_only) {
+                plot.cells.push_back({departure,end});
+                cell=&plot.cells.back();
+                if (end<departure+low || end>departure+duration) continue;
+                cell->status="no_solution";
+            }
             const auto& initial=launches.at(departure);
             const auto delta=Relative(initial.craft,initial.target).position;
-            if (norm(delta)<=surface) continue;
+            if (norm(delta)<=surface) {
+                if (cell) cell->status="contact";
+                continue;
+            }
             // After a long coast the initial inertial line of sight can
             // point through the other hull. Approach from the side that
             // the free flight would occupy at the selected arrival.
@@ -1348,8 +1599,18 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
                     if (!earliest) earliest=end;
                 }
                 ++examined;
+                if (cell) {
+                    if (cell->status=="no_solution" || estimate<cell->dv) {
+                        cell->status=estimate<=allowance ? "estimate" : "budget";
+                        cell->dv=estimate;
+                        cell->fuel=mass*(-std::expm1(-estimate/ve));
+                        cell->turns=seed.branch.revolutions;
+                    }
+                    continue;
+                }
                 const Option option{departure,end,estimate,offset,seed};
-                if (settings.search.continuous) options.push_back(option);
+                if (estimate<=allowance) samples.add(estimate,end);
+                if (settings.search.continuous || objective==Objective::Balanced) options.push_back(option);
                 else if (options.size()<shortlist || better(option,options.front())) {
                     if (options.size()==shortlist) {
                         std::pop_heap(options.begin(),options.end(),better);
@@ -1361,9 +1622,32 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
             }
             if (impl_->reporting) impl_->reporting->examined=examined;
         }
+        if (settings.window_only) {
+            ++plot.rows_done;
+            bounds={};
+            for (const auto& cell:plot.cells)
+                if (cell.status=="estimate") bounds.add(cell.dv,cell.arrival);
+            plot.picks.fill(-1);
+            for (size_t i=0;i<plot.cells.size();++i) {
+                if (plot.cells[i].status!="estimate") continue;
+                for (auto mode:{Objective::DeltaV,Objective::Earliest,Objective::Shortest,Objective::Balanced}) {
+                    auto& pick=plot.picks[static_cast<size_t>(mode)];
+                    auto rank=[&](const WindowCell& v){
+                        return priority(mode,v.dv,v.departure,v.arrival,trial.now(),allowance,end_limit,bounds);
+                    };
+                    if (pick<0 || rank(plot.cells[i])<rank(plot.cells[pick])) pick=static_cast<int>(i);
+                }
+            }
+            std::lock_guard<std::mutex> lock(impl_->reporting->mutex);
+            impl_->reporting->status.window=plot;
+        }
     }
+    if (settings.window_only) return {};
+    bounds=samples;
+    if (impl_->reporting) impl_->reporting->tradeoff=bounds;
     require(!options.empty(),"No Lambert branches");
     std::stable_sort(options.begin(),options.end(),better);
+    if (!settings.search.continuous && options.size()>shortlist) options.resize(shortlist);
     std::string failure="Rendezvous did not converge";
     std::size_t tries=0;
     std::optional<Proposal> best;
@@ -1375,7 +1659,7 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
         const auto offset=option.offset;
         try {
             auto endpoint=[&](Vec3 dv){
-                auto branch=trial.branch(end);
+                auto branch=trial.branch(end,true);
                 std::vector<Node> nodes{{"",departure,0.,dv}};
                 auto plan=ledger;
                 plan.revise(c,nodes,first,end);
@@ -1448,17 +1732,20 @@ Proposal Planner::rendezvous(Host& h,const Craft& c,const Handle& target,double 
                     continue;
                 }
                 orbit_planner::Matrix jac{};
-                for (int k=0;k<3;++k) {
+                trial.columns(3,[&](int k) {
                     auto dv=injection;
                     const double step=std::max(.1/dt,1.e-6);
                     dv[k]+=step;
                     const auto delta=sub(endpoint(dv).position,relative.position);
                     for (int axis=0;axis<3;++axis) jac[axis][k]=delta[axis]/step;
-                }
+                });
                 const auto change=orbit_planner::correction(jac,{miss[0],miss[1],miss[2],0.,0.,0.},3);
                 for (int k=0;k<3;++k) injection[k]-=change[k];
             }
-        } catch (const std::invalid_argument& error) { failure=error.what(); }
+        } catch (const std::invalid_argument& error) {
+            failure=error.what();
+            if (impl_->reporting) impl_->reporting->rejected(failure);
+        }
     }
     if (best) return *best;
     if (!affordable || failure=="Meeting exceeds budget" || failure=="Insufficient propellant")

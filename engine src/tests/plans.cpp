@@ -1,4 +1,5 @@
 #include "../mods/orbit_game/backend/plans.hpp"
+#include "../mods/orbit_game/backend/scenes.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -197,6 +198,40 @@ void rendezvous() {
     CHECK(h.events(0,"contact.begin").empty());
 }
 
+void meeting_avoidance() {
+    auto target=ship("target");
+    target.position_m={30.,0.,0.};
+    auto obstacle=ship("other");
+    obstacle.position_m={12.,.5,0.};
+    Host h(contacts(),{ship(),target,obstacle});
+    const auto c=craft(h);
+    Planner p;
+    Meeting m;
+    const auto preview=[&]{return p.rendezvous(h,c,h.handle("target"),2.,20.,m);};
+    auto surfaces=preview();
+    CHECK(surfaces.avoidance==Avoidance::Surfaces && surfaces.clearance_m>0.);
+    m.avoidance=Avoidance::All;
+    rejects([&]{preview();});
+    rejects([&]{p.confirm(h,c,surfaces.token,true);});
+    m.avoidance=Avoidance::Off;
+    CHECK(preview().avoidance==Avoidance::Off && h.time_s()==0. && h.events().empty());
+    m.avoidance=Avoidance::Surfaces;
+    surfaces=preview();
+    p.confirm(h,c,surfaces.token,true);
+    h.advance_to(surfaces.end_s);
+    CHECK(h.contacts_enabled() && !h.events(0,"contact.begin").empty());
+
+    // Same obstacle placed last in the roster, now a gravitating body.
+    // Even when no spacecraft pairs are checked the surface still blocks.
+    obstacle.gravity_mass_kg=1.;
+    Host massive(contacts(),{ship(),target,obstacle});
+    const auto pilot=craft(massive);
+    rejects([&]{p.rendezvous(massive,pilot,massive.handle("target"),2.,20.,m);});
+    m.avoidance=Avoidance::Off;
+    CHECK(p.rendezvous(massive,pilot,massive.handle("target"),2.,20.,m).clearance_m>0.);
+    CHECK(massive.time_s()==0. && massive.events().empty());
+}
+
 void search_authorization() {
     auto target=ship("target");
     target.position_m={30.,0.,0.};
@@ -226,6 +261,154 @@ void search_authorization() {
     h.step_ticks();
     rejects([&]{p.poll_search(h,stale,false);});
     rejects([&]{p.select(h,stale,0);});
+}
+
+void meeting_window() {
+    auto target=ship("target");
+    target.position_m={30.,0.,0.};
+    Host h(contacts(),{ship(),target});
+    Planner p;
+    auto c=craft(h);
+    RendezvousTask task{{},"target",2.,30.};
+    auto& m=task.settings;
+    m.departure_s=.25;
+    m.min_flight_s=2.;
+    m.wait_s=10.;
+    m.window_only=true;
+    m.max_dv_m_s=6.;
+    const auto wait=[&](const std::string& id) {
+        auto until=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        SearchStatus result;
+        do {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            result=p.poll_search(h,id,false);
+        } while (!result.done && std::chrono::steady_clock::now()<until);
+        CHECK(result.done && result.error.empty());
+        return result;
+    };
+    auto id=p.start_search(h,c,task);
+    auto status=wait(id);
+    CHECK(status.window && status.choices.empty() && !p.status(h,c).active);
+    auto& w=*status.window;
+    CHECK(w.rows_done==17 && w.cells.size()==17*17 && w.departures.size()==17);
+    CHECK(w.cells.front().status=="budget" && w.cells[16].status=="order");
+    rejects([&]{p.select(h,id,0);});
+    rejects([&]{p.review_cell(h,id,16);});
+    rejects([&]{p.review_cell(h,id,0);});
+    rejects([&]{p.review_cell(h,id,w.cells.size());});
+    for (const auto i:w.picks) CHECK(i>=0 && w.cells.at(i).status=="estimate");
+    for (const auto& cell:w.cells) if (cell.status=="estimate") {
+        CHECK(cell.dv<=6. && cell.dv>=w.cells[w.picks[0]].dv);
+        CHECK(cell.arrival>=w.cells[w.picks[1]].arrival);
+        CHECK(cell.arrival-cell.departure>=w.cells[w.picks[2]].arrival-w.cells[w.picks[2]].departure-1.e-9);
+        near(cell.dv,52./(cell.arrival-cell.departure),1.e-6);
+    }
+    std::string previous;
+    for (const auto i:{w.picks[0],w.picks[1]}) {
+        auto review=p.review_cell(h,id,i);
+        CHECK(wait(review).choices.size()==1);
+        const auto choice=p.select(h,review,0);
+        near(choice.nodes.front().at_s,w.cells[i].departure);
+        near(choice.end_s,w.cells[i].arrival);
+        CHECK(choice.delta_v_m_s<=6. && choice.clearance_m>0.);
+        if (!previous.empty()) rejects([&]{p.confirm(h,c,previous,true);});
+        previous=choice.token;
+    }
+    CHECK(h.time_s()==0. && h.events().empty());
+    m.max_dv_m_s=0.;
+    m.wait_s=0.;
+    m.search.density=2;
+    auto locked=p.start_search(h,c,task);
+    const auto blocked=wait(locked);
+    CHECK(blocked.window && blocked.window->departures.size()==1 &&
+          blocked.window->cells.size()==21 && blocked.window->picks[0]<0);
+    rejects([&]{p.confirm(h,c,previous,true);});
+    rejects([&]{p.review_cell(h,id,0);});
+    h.step_ticks();
+    rejects([&]{p.review_cell(h,locked,0);});
+}
+
+void parallel_journey(const std::filesystem::path& assets) {
+    // The shipped day-long Rail keeps this regression independent of private
+    // ephemerides. Use one fast lunar flyby from a single parking orbit.
+    FlightSettings settings;
+    settings.levels["journey"].file=std::filesystem::absolute(assets/"levels"/"flight-day1.trk");
+    auto scene=Scenes(assets).deploy("journey","",settings);
+    scene.spec.contacts=true;
+    scene.spec.window_s=3600.;
+    Host host(scene.spec,scene.bodies);
+    // A descending test particle crosses the Rail Earth surface. A branch
+    // restricted to the Moon must leave the body's gravity and trajectory intact.
+    auto descending=scene.bodies.front();
+    descending.position_m={6371010.,0.,0.};
+    descending.velocity_m_s={-100.,0.,0.};
+    Host crossing(scene.spec,{descending});
+    const auto checkpoint=crossing.checkpoint();
+    auto earth=Host::fork_forecast(checkpoint,{descending.id,{"earth"}});
+    auto moon=Host::fork_forecast(checkpoint,{descending.id,{"moon"}});
+    auto off=Host::fork_forecast(checkpoint,{});
+    rejects([&]{Host::fork_forecast(checkpoint,{descending.id,{"absent"}});});
+    rejects([&]{Host::fork_forecast(checkpoint,{descending.id,{descending.id}});});
+    for (auto* world:{&earth,&moon,&off}) world->advance_to(1.);
+    CHECK(earth.events(0,"contact.begin").size()==1 && moon.events().empty() && off.events().empty());
+    CHECK(!off.contacts_enabled() && crossing.contacts_enabled() && crossing.time_s()==0.);
+    CHECK(earth.state().rows==moon.state().rows && earth.state().rows==off.state().rows);
+    const auto& ship=scene.ships.at(scene.pilot);
+    Craft c{host.handle(scene.pilot),"earth",ship.dry_kg,ship.isp_s,ship.thrust_n};
+    Planner planner;
+    const auto before=host.state();
+    Journey j;
+    j.target="moon";
+    j.altitude_m=100000.;
+    j.departure_s=1.;
+    j.flight_s=65000.;
+    j.coverage_s=86400.;
+    j.background=scene.spec;
+    j.capture=false;
+    j.search.results=2;
+    auto run=[&](std::size_t threads,bool stop){
+        j.search.workers=threads;
+        j.search.continuous=stop;
+        const auto id=planner.start_search(host,c,j);
+        SearchStatus s;
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        do {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            s=planner.poll_search(host,id,stop && s.reviewed>0);
+        } while (!s.done && std::chrono::steady_clock::now()<until);
+        if (!s.error.empty()) throw std::runtime_error(s.error);
+        CHECK(s.done && s.stopped==stop && !s.timed_out && !s.choices.empty());
+        CHECK(s.workers==orbit_planner::search_workers(threads));
+        CHECK(!stop ? s.choices.size()==2 : s.choices.size()<=2);
+        CHECK(s.attempted>=s.reviewed && host.state().rows==before.rows && host.events().empty());
+        std::vector<Proposal> proposals;
+        for (size_t k=0;k<s.choices.size();++k) proposals.push_back(planner.select(host,id,k));
+        CHECK(!planner.status(host,c).active);
+        return proposals;
+    };
+    const auto serial=run(1,false);
+    const auto parallel=run(4,false);
+    for (size_t i=0;i<serial.size();++i) {
+        const auto& a=serial[i];
+        const auto& b=parallel[i];
+        CHECK(a.end_s==b.end_s && a.delta_v_m_s==b.delta_v_m_s && a.remaining_kg==b.remaining_kg);
+        CHECK(a.nodes.size()==b.nodes.size() && a.miss_m==b.miss_m && b.miss_m<=500.);
+        for (size_t k=0;k<a.nodes.size();++k)
+            CHECK(a.nodes[k].at_s==b.nodes[k].at_s && a.nodes[k].vector==b.nodes[k].vector);
+    }
+    const auto stopped=run(3,true);
+    rejects([&]{planner.confirm(host,c,parallel.back().token,true);});
+    rejects([&]{planner.confirm(host,c,stopped.back().token,false);});
+    j.search.budget_s=1.e-9;
+    const auto id=planner.start_search(host,c,j);
+    SearchStatus timed;
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    do {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        timed=planner.poll_search(host,id,false);
+    } while (!timed.done && std::chrono::steady_clock::now()<until);
+    CHECK(timed.done && timed.timed_out && timed.choices.empty() && host.time_s()==0.);
+    rejects([&]{planner.select(host,id,0);});
 }
 
 void fitting() {
@@ -269,15 +452,19 @@ void fitting() {
 }
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     try {
         authorization();
         manual();
         revisions();
         contact_rejection();
+        meeting_avoidance();
         transfer();
         rendezvous();
         search_authorization();
+        meeting_window();
+        CHECK(argc==2);
+        parallel_journey(argv[1]);
         fitting();
     } catch (const std::exception& error) {
         std::cerr << "Flight plan checks failed: " << error.what() << '\n';

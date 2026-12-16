@@ -10,6 +10,12 @@ var altitude: LineEdit
 var capture: CheckButton
 var finite: CheckButton
 var auto_via: CheckButton
+var assist_range:=VBoxContainer.new()
+var min_assists:LineEdit
+var max_assists:LineEdit
+var flyby_floor:LineEdit
+var beam_width:LineEdit
+var allowed:LineEdit
 var optimize: CheckButton
 var available := {}
 const DAY:=86400.
@@ -66,6 +72,7 @@ func _changed(_value = null) -> void:
 	if loading:
 		return
 	stops.editable=not auto_via.button_pressed
+	assist_range.visible=auto_via.button_pressed
 	var powered:=propulsion.selected>0
 	torch_box.visible=powered
 	torch_times.visible=propulsion.selected==1
@@ -84,7 +91,7 @@ func _changed(_value = null) -> void:
 		advanced.hide()
 	auto_via.disabled=powered
 	finite.disabled=powered
-	correction.disabled=powered or auto_via.button_pressed or stops.text.strip_edges()!=""
+	correction.disabled=powered or (auto_via.button_pressed and min_assists.text!="0") or (not auto_via.button_pressed and stops.text.strip_edges()!="")
 	fraction.editable=correction.button_pressed and not correction.disabled
 	fraction.get_parent().visible=fraction.editable
 	limits.objective.disabled=powered
@@ -147,10 +154,18 @@ func setup(owner_mod) -> void:
 	advanced.hide()
 	advanced.add_theme_constant_override("separation",6)
 	auto_via=_toggle("自动搜索途经天体",false,advanced)
+	advanced.add_child(assist_range)
+	var bounds:=Ui.fields(assist_range,"借力次数   /   最少、最多",[1,2],["0 允许直达参与比较","至多 6 站，允许回访"])
+	min_assists=bounds[0]
+	max_assists=bounds[1]
+	allowed=Ui.fields(assist_range,"可选天体 ID   /   留空自动",[""],["例如 jupiter, saturn。只搜索与任务同一中心的天体。"])[0]
+	var flyby:=Ui.fields(advanced,"最低飞掠高度 km   /   搜索宽度",[100,4],["中间站独立求解高度，与目的地分开","每个天体保留的中间状态数，1 至 64"])
+	flyby_floor=flyby[0]
+	beam_width=flyby[1]
 	Ui.label(advanced,"途经天体 ID   /   按顺序用逗号分隔",Ui.MUTED,13)
 	stops=Ui.edit(advanced,"","留空为直达。可按顺序输入最多六个天体 ID")
 	stops.placeholder_text="例如 europa, ganymede"
-	for control in [days,altitude,stops]:
+	for control in [days,altitude,stops,min_assists,max_assists,allowed,flyby_floor,beam_width]:
 		control.text_changed.connect(_changed)
 	finite=_toggle("按额定推力拟合",false,advanced)
 	correction=_toggle("直达途中修正",false,advanced)
@@ -262,7 +277,7 @@ func describe() -> void:
 	var mode:="自动选站" if auto_via.button_pressed else ("直达" if stops.text.strip_edges()=="" else "指定途经站")
 	if correction.button_pressed and not correction.disabled:
 		mode+=" · 途中修正"
-	advanced_button.text=mode+(" · 额定推力" if finite.button_pressed else " · 脉冲")+"  ▾"
+	advanced_button.text="途经站与修正   ·   "+mode+"  ▾"
 	info.text="可用 %.3f 天  ·  目标半径 %.1f km"%[_remaining(),float(body.r)/1000.]
 	if propulsion.selected>0:
 		_torch_info(id)
@@ -371,6 +386,12 @@ func populate() -> void:
 	days.text=str(_defaults.days)
 	altitude.text=str(_defaults.altitude_km)
 	stops.text=""
+	var defaults:Dictionary=game.level.planning.assists
+	min_assists.text=str(int(defaults.min))
+	max_assists.text=str(int(defaults.max))
+	allowed.clear()
+	flyby_floor.text=str(defaults.flyby_floor_m/1000.)
+	beam_width.text=str(int(defaults.beam_width))
 	stops.editable=true
 	auto_via.set_pressed_no_signal(false)
 	finite.set_pressed_no_signal(false)
@@ -476,6 +497,33 @@ func arguments() -> Dictionary:
 			args.max_flight_s=upper*DAY
 		if not args.has("wait_s") and args.has("max_flight_s"):
 			args.wait_s=minf(380.,_remaining()*.25)*DAY
+	if auto_via.button_pressed or not via.is_empty():
+		var policy:Dictionary=game.level.planning
+		if not flyby_floor.text.is_valid_float() or not is_finite(flyby_floor.text.to_float()*1000.) or flyby_floor.text.to_float()<0.:
+			game.problem("最低飞掠高度须为非负数。")
+			return {}
+		if not beam_width.text.is_valid_int() or beam_width.text.to_int()<1 or beam_width.text.to_int()>policy.beam_limit:
+			game.problem("搜索宽度须在 1 至 %d 之间。"%int(policy.beam_limit))
+			return {}
+		args.flyby_floor_m=flyby_floor.text.to_float()*1000.
+		args.beam_width=beam_width.text.to_int()
+		if auto_via.button_pressed:
+			if not min_assists.text.is_valid_int() or not max_assists.text.is_valid_int() or min_assists.text.to_int()<0 or max_assists.text.to_int()<min_assists.text.to_int() or max_assists.text.to_int()>policy.max_assists:
+				game.problem("借力次数须在 0 至 %d 之间，最少次数不能超过最多次数。"%int(policy.max_assists))
+				return {}
+			args.min_assists=min_assists.text.to_int()
+			args.max_assists=max_assists.text.to_int()
+			var pool:Array[String]=[]
+			for part in allowed.text.replace("，",",").split(",",false):
+				var id:=part.strip_edges().to_lower()
+				if id=="":
+					continue
+				if not available.has(id) and available.has(id+"_barycenter"):
+					id+="_barycenter"
+				if not pool.has(id):
+					pool.append(id)
+			if not pool.is_empty():
+				args.assist_bodies=pool
 	if correction.button_pressed and not correction.disabled:
 		if not fraction.text.is_valid_float() or not (fraction.text.to_float()>=10. and fraction.text.to_float()<=95.):
 			game.problem("中途修正时刻须在航程的 10% 至 95% 之间。")
@@ -540,6 +588,12 @@ func load_route() -> bool:
 	stops.text=", ".join(data.via)
 	stops.editable=not data.auto_via
 	auto_via.set_pressed_no_signal(data.auto_via)
+	var defaults:Dictionary=game.level.planning.assists
+	min_assists.text=str(int(data.get("min_assists",defaults.min)))
+	max_assists.text=str(int(data.get("max_assists",defaults.max)))
+	allowed.text=", ".join(data.get("assist_bodies",[]))
+	beam_width.text=str(int(data.get("beam_width",defaults.beam_width)))
+	flyby_floor.text=str(float(data.get("flyby_floor_m",defaults.flyby_floor_m))/1000.)
 	capture.set_pressed_no_signal(data.capture)
 	optimize.set_pressed_no_signal(data.optimize)
 	finite.set_pressed_no_signal(data.finite)
@@ -574,10 +628,25 @@ func _valid(data) -> bool:
 		return false
 	if not data.get("target_id") is String or not available.has(data.target_id):
 		return false
-	if not Search.valid(data):
+	if not search.valid(data):
 		return false
-	if data.get("objective","min_dv") not in ["min_dv","earliest"]:
+	if data.get("objective","min_dv") not in limits.KEYS:
 		return false
+	for key in ["min_assists","max_assists","beam_width","flyby_floor_m"]:
+		if not data.has(key):
+			continue
+		var x=data[key]
+		if not (x is int or x is float) or not is_finite(x) or x<0.:
+			return false
+		if key!="flyby_floor_m" and (x!=floor(x) or x>64):
+			return false
+	if not data.get("assist_bodies",[]) is Array:
+		return false
+	if data.get("min_assists",1)>data.get("max_assists",2) or data.get("max_assists",2)>game.level.planning.max_assists or data.get("beam_width",4)<1:
+		return false
+	for id in data.get("assist_bodies",[]):
+		if not id is String:
+			return false
 	if not data.get("torch",false) is bool:
 		return false
 	if data.get("torch",false):
@@ -630,8 +699,10 @@ func summary(review: Dictionary) -> String:
 	if review.get("limited_baseline",false):
 		lines.append("长航程仅显示点火前的无机动对照线。")
 	for station in review.encounters:
-		lines.append("%s    T + %.3f 天\n%.2f km   /   %.2f m/s"%[str(station.id),float(station.time_s)/86400.,
+		lines.append("%s    T + %.3f 天\n%.2f km   /   %.2f m/s"%[str(Names.NAMES.get(station.id,station.id)),float(station.time_s)/86400.,
 				float(station.altitude_m)/1000.,float(station.speed_m_s)])
 		if station.turn_rad>0.:
-			lines.append("近飞转角  %.2f°"%rad_to_deg(float(station.turn_rad)))
+			lines.append("近飞区间转角  %.2f°"%rad_to_deg(float(station.turn_rad)))
+			lines.append("初估渐近转角 %.2f° / 上限 %.2f°\n入出余速差 %+.2f m/s"%[
+					rad_to_deg(station.required_turn_rad),rad_to_deg(station.max_turn_rad),station.vinf_mismatch_m_s])
 	return "\n".join(lines)

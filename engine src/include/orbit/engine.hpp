@@ -22,6 +22,12 @@ using Polynomial = std::array<double,3>; // a + b*t + c*t*t (local seconds)
 // take the point in the same fixed local datum as BodySpec::shape_center_m.
 enum class Frame { Inertial, RTN, VNB, Body, MountedInertial, MountedBody };
 enum class Mode { NBody, Rail };
+// On a forecast branch restrict contact queries to one body against a
+// specified set. An empty query omits contacts. No body state is removed.
+struct ContactQuery {
+    std::string body;
+    std::vector<std::string> against;
+};
 enum class Ias15Step { Default, Global };
 enum class GravityBackend { Reference, Direct, OpenCL, CUDA };
 
@@ -190,6 +196,7 @@ public:
     static World fork(const Checkpoint& checkpoint);
 private:
     friend class Host;
+    static World forecast(const Checkpoint&,const ContactQuery&);
     Progress control_window(double until, const std::vector<std::string>& renew,
                             const std::vector<Input>& inputs,
                             const std::function<void(double,const std::vector<Event>&)>& accept);

@@ -13,6 +13,11 @@ var last:LineEdit
 var altitude:LineEdit
 var density:LineEdit
 var results:LineEdit
+var workers:LineEdit
+const CONTACT_LABELS := {"surfaces":"只避天体","all":"全部避碰","off":"关闭"}
+var contact_modes:Array=[]
+var max_workers:=0
+var contacts:=OptionButton.new()
 var budget:LineEdit
 var opener:Button
 var is_meeting:=false
@@ -22,6 +27,13 @@ var powered:=false
 func setup(owner_mod,meeting:bool) -> void:
 	game=owner_mod
 	is_meeting=meeting
+	var row:=Ui.row(self)
+	Ui.label(row,"规划时避碰",Ui.MUTED,13)
+	row.add_child(contacts)
+	contacts.tooltip_text="只避天体会检查本船与天体的接触。全部避碰还会避开其他船。关闭会跳过规划接触检查。实飞始终检测碰撞。"
+	if not meeting:
+		contacts.tooltip_text+="\n远航时，只有「全部避碰」会同时计算其他飞船的轨道。"
+	contacts.item_selected.connect(changed)
 	opener=Ui.button(self,"",func():panel.visible=not panel.visible)
 	add_child(panel)
 	panel.hide()
@@ -40,6 +52,9 @@ func setup(owner_mod,meeting:bool) -> void:
 	dual.tooltip_text="关闭时保留飞行时间曲线右支。零圈和相切解只有一个分支。"
 	geometric.add_child(dual)
 	altitude=Ui.fields(geometric,"最低近地点高度   /   km",[0],["相对转移中心天体表面。0 仍避开天体表面。"])[0]
+	var parallel:="并行试算数" if meeting else "并行航线数"
+	workers=Ui.fields(geometric,parallel+"   /   0 自动，1 单线程",[0],["同时执行的试算数"])[0]
+	workers.text_changed.connect(changed)
 	var note:=Ui.label(geometric,"圈数按每段初始转移弧计算。顺行以出发轨道的角动量为准。",Ui.MUTED,13)
 	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	var counts:=Ui.fields(panel,"搜索密度倍数   /   返回方案数",[1,3],["增加出发和飞行时间采样，正整数","保留已复核的前 N 个不同方案"])
@@ -74,8 +89,16 @@ func changed(_value=null) -> void:
 
 func arguments() -> Dictionary:
 	var data:={}
+	if contacts.selected>=0:
+		data.contact_mode=contact_modes[contacts.selected]
 	var counts:={"density":density,"results":results}
 	if not powered:
+		if workers and max_workers>0:
+			var value:=workers.text.strip_edges()
+			if not value.is_valid_int() or value.to_int()<0 or value.to_int()>max_workers:
+				game.problem("并行数请填 0 至 %d 的整数，0 为自动。"%max_workers)
+				return {}
+			data.workers=value.to_int()
 		counts.min_revs=first
 		if last.text.strip_edges()!="":
 			counts.max_revs=last
@@ -109,10 +132,22 @@ func arguments() -> Dictionary:
 
 
 func restore(data:Dictionary) -> void:
+	var config:Dictionary=game.level.get("planning",{})
+	contact_modes=config.get("contact_modes",[])
+	contacts.clear()
+	for mode in contact_modes:
+		contacts.add_item(CONTACT_LABELS.get(mode,mode))
+	contacts.select(contact_modes.find(data.get("contact_mode",config.get("contact_mode",""))))
+	contacts.get_parent().visible=not contact_modes.is_empty()
 	first.text=str(int(data.get("min_revs",0)))
 	last.text=str(int(data.max_revs)) if data.has("max_revs") else ""
 	density.text=str(int(data.get("density",1)))
 	results.text=str(int(data.get("results",3)))
+	if workers:
+		max_workers=int(config.get("max_workers",0))
+		workers.editable=max_workers>0
+		workers.tooltip_text="自动上限 %d 路。可手动填 1 至 %d，实际并行数取决于试算任务和可用逻辑核心数。"%[int(config.get("auto_workers",0)),max_workers]
+		workers.text=str(int(data.get("workers",0)))
 	budget.text=str(data.get("compute_s",20 if is_meeting else 70))
 	altitude.text=str(float(data.get("min_altitude_m",0.))*.001)
 	forward.set_pressed_no_signal(data.get("prograde",true))
@@ -122,8 +157,10 @@ func restore(data:Dictionary) -> void:
 	caption()
 
 
-static func valid(data:Dictionary) -> bool:
-	for key in ["min_revs","max_revs","density","results","min_altitude_m","compute_s","delay_s"]:
+func valid(data:Dictionary) -> bool:
+	if data.has("contact_mode") and data.contact_mode not in contact_modes:
+		return false
+	for key in ["min_revs","max_revs","density","results","workers","min_altitude_m","compute_s","delay_s"]:
 		if not data.has(key):
 			continue
 		var value=data[key]
@@ -132,6 +169,8 @@ static func valid(data:Dictionary) -> bool:
 		if key in ["min_revs","max_revs","density","results"] and (value!=floor(value) or value>9007199254740991):
 			return false
 		if key in ["density","results"] and value<1:
+			return false
+		if key=="workers" and (value!=floor(value) or value>max_workers):
 			return false
 	for key in ["prograde","retrograde","both_roots","continuous"]:
 		if data.has(key) and not data[key] is bool:

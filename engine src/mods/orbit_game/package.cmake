@@ -52,7 +52,7 @@ foreach(item IN ITEMS orbit_planner/mission.hpp orbit_planner/planner.cpp orbit_
         message(FATAL_ERROR "Game extension file missing: ${item}")
     endif()
 endforeach()
-foreach(script IN ITEMS main.gd editor.gd journey.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
+foreach(script IN ITEMS main.gd editor.gd journey.gd meeting_window.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
                         classic/flight.gd classic/sky_paths.gd classic/sky_dialog.gd)
     if(NOT EXISTS "${frontend_root}/${script}")
         message(FATAL_ERROR "Game UI file missing: ${script}")

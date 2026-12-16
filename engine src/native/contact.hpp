@@ -23,7 +23,7 @@ class JoltContacts {
     std::unique_ptr<Pipe> pipe_;
     friend class Geometry;
 public:
-    explicit JoltContacts(const std::filesystem::path& executable);
+    explicit JoltContacts(const std::filesystem::path& executable,bool lazy=false);
     ~JoltContacts();
     JoltContacts(JoltContacts&&) noexcept;
     JoltContacts& operator=(JoltContacts&&) noexcept;
@@ -33,7 +33,8 @@ class Geometry {
     struct Data;
     std::shared_ptr<const Data> data_;
 public:
-    Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count);
+    Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count,const ContactQuery* query=nullptr);
+    const std::vector<bool>& included() const;
     void validate_mass_range(std::size_t index, double low, double high) const;
     void validate_rotation(std::size_t index) const;
     void properties(State& s, const Rotation* rotation = nullptr) const;

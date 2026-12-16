@@ -40,6 +40,8 @@ const Search=preload("res://mods/orbit_game/frontend/search_options.gd")
 var search=Search.new()
 var alternatives:OptionButton
 var search_progress:Label
+var plot_button:Button
+var automatic:Button
 var stop_search:Button
 var limits=preload("res://mods/orbit_game/frontend/plan_limits.gd").new()
 var circular_limits=preload("res://mods/orbit_game/frontend/plan_limits.gd").new()
@@ -155,11 +157,17 @@ func setup(root) -> void:
 	meeting.add_child(powered_meeting)
 	meeting.add_child(limits)
 	limits.setup(game)
+	var window_buttons:=Ui.row(meeting)
+	plot_button=Ui.button(window_buttons,"交会牛排图",func():game.scan_meeting())
+	automatic=Ui.button(window_buttons,"自动选窗",func():game.auto_meeting(),true)
+	plot_button.tooltip_text="查看出发与到达时刻的 Δv 等值图，点选格点复核。"
+	automatic.tooltip_text="按优先目标扫描窗口并复核轨迹，仍需确认才会执行。"
 	meeting.add_child(search)
 	search.setup(game,true)
 	add_child(journey)
 	journey.setup(game)
 	search_progress=Ui.label(self,"",Ui.AMBER,13)
+	search_progress.tooltip_text="尝试计入已启动的航线。同一条航线反复修正和复核时，计数会保持不变。"
 	search_progress.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	search_progress.hide()
 	stop_search=Ui.button(self,"停止搜索并保留已复核方案",game.stop_search)
@@ -464,6 +472,9 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	alternatives.disabled=busy or not game.api.paused
 	confirm.visible = armed
 	confirm.disabled = busy or not game.api.paused
+	plot_button.disabled=busy or not game.api.paused or target.selected<0 or game.pilot.is_empty()
+	automatic.disabled=plot_button.disabled
+	plot_button.text="返回牛排图" if not game.window_id.is_empty() else "交会牛排图"
 	submit.disabled = busy or not game.api.paused or game.pilot.is_empty() or game.at_limit() or (meeting.visible and target.selected<0)
 	if visible and meeting.visible:
 		_meeting_readout()
@@ -482,6 +493,11 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	if armed:
 		var summary := "%d 个节点   /   Δv %.3f m/s\n结束质量 %.3f kg   /   T + %.1f s"%[
 				review.get("nodes",[]).size(),float(review.delta_v_m_s),float(review.mass_after_kg),float(review.end_s)]
+		if game.preview_mode in ["journey","rendezvous"]:
+			match review.get("contact_mode","all"):
+				"surfaces": summary+="\n只避天体 · 未检查沿途船间碰撞"
+				"off": summary+="\n规划避碰已关闭 · 未检查沿途碰撞"
+				"all": summary+="\n已检查本船与天体及其他船的接触"
 		if game.preview_mode in ["rendezvous","fit","circularize"]:
 			var titles := {"rendezvous":"交会目标","fit":"理想脉冲","circularize":"目标圆轨道"}
 			summary += "\n对比%s  ·  位置偏差 / 相对速率\n%.4f m   /   %.4f mm/s"%[
@@ -490,6 +506,8 @@ func refresh(review: Dictionary, busy: bool) -> void:
 				summary += "\n复核高度  %.3f km"%(float(review.get("altitude_m",0.))/1000.)
 				summary += "\n预计用油 %.3f kg   ·   余油 %.3f kg"%[review.fuel_kg,review.remaining_kg]
 		if game.preview_mode=="journey":
+			if int(review.get("omitted_ships",0))>0:
+				summary+="\n本船单独复核，实飞仍推进全部飞船。"
 			summary += "\n"+journey.summary(review)
 		if review.get("method","")!="":
 			summary+="\n"+Search.describe(review)

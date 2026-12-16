@@ -468,15 +468,17 @@ std::vector<double> Kernel::advance(double target,const RotationWindow* rotation
 // A twice-differentiable curve stays within max|a| * h²/8 of its
 // chord. Split at IAS15 endpoints and Rail knots, just like the Jolt grid.
 // This broad phase may discard only windows with no possible contacts.
-bool Kernel::rail_clearance(const std::vector<BodySpec>& bodies) const {
+bool Kernel::rail_clearance(const std::vector<BodySpec>& bodies,const std::vector<bool>& included) const {
     const auto& rail=impl_->rail;
     const auto fixed=rail.bodies.size();
     const auto count=impl_->sim->N;
     if (!impl_->pending || !rail.source || fixed+count!=bodies.size()) return false;
+    if (!included.empty() && included.size()!=bodies.size()) return false;
     const auto length=[](const Vec& a){return std::hypot(a[0],a[1],a[2]);};
     const auto dot=[](Vec a,Vec b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
     std::vector<double> radii(bodies.size());
     for (size_t i=0;i<bodies.size();++i) {
+        if (!included.empty() && !included[i]) continue;
         const auto& body=bodies[i];
         if (body.radius_m==0.) continue;
         double arm=length(body.shape_center_m);
@@ -502,6 +504,7 @@ bool Kernel::rail_clearance(const std::vector<BodySpec>& bodies) const {
         if (step.rows.size()!=count || !(step.end>step.begin && step.dt>0.)) return false;
         const double u=(step.end-step.begin)/step.dt;
         for (size_t i=0;i<count;++i) {
+            if (radii[fixed+i]==0.) continue;
             const auto& d=step.rows[i];
             Vec acc{},jump{};
             double magnitude=1.;

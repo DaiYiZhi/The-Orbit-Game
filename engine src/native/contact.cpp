@@ -336,8 +336,8 @@ struct JoltContacts::Pipe {
     }
 };
 
-JoltContacts::JoltContacts(const std::filesystem::path& executable) :
-    program_(executable), pipe_(std::make_unique<Pipe>(program_)) {}
+JoltContacts::JoltContacts(const std::filesystem::path& executable,bool lazy) :
+    program_(executable), pipe_(lazy ? nullptr : std::make_unique<Pipe>(program_)) {}
 JoltContacts::~JoltContacts() = default;
 JoltContacts::JoltContacts(JoltContacts&&) noexcept = default;
 JoltContacts& JoltContacts::operator=(JoltContacts&&) noexcept = default;
@@ -347,14 +347,22 @@ struct Geometry::Data {
     std::vector<Kinematic> rotations;
     std::vector<std::size_t> slots;
     std::vector<bool> offset;
+    std::vector<bool> included;
     std::vector<double> radii;
     std::vector<std::uint32_t> owners;
+    std::size_t fixed;
     std::optional<std::size_t> anchor;
     double angular_rate = 0.;
 
-    Data(const std::vector<BodySpec>& source, std::size_t rails) : bodies(source) {
+    Data(const std::vector<BodySpec>& source, std::size_t rails,const ContactQuery* query) : bodies(source),fixed(rails) {
         if (rails > bodies.size()) throw std::invalid_argument("Invalid Rail count");
         std::set<std::string> ids;
+        std::set<std::string> targets;
+        if (query) {
+            targets.insert(query->against.begin(),query->against.end());
+            if (targets.count(query->body)) throw std::invalid_argument("Self contact query");
+            included.resize(bodies.size());
+        }
         rotations.reserve(bodies.size());
         for (std::size_t i = 0; i < bodies.size(); ++i) {
             const auto& body = bodies[i];
@@ -370,6 +378,11 @@ struct Geometry::Data {
             if (!(r >= 0 && r <= std::numeric_limits<float>::max()) ||
                 (r > 0 && static_cast<float>(r) == 0) || !finite(body.shape_center_m))
                 throw std::invalid_argument("Invalid sphere geometry");
+            if (query) {
+                if (body.id!=query->body && !targets.erase(body.id)) continue;
+                if (body.id==query->body && i<rails) throw std::invalid_argument("Expected a dynamic query body");
+                included[i]=true;
+            }
             if (r == 0) continue;
             if (slots.size() >= max_batch_rows)
                 throw std::invalid_argument("Too many shapes for a Jolt sweep");
@@ -381,9 +394,12 @@ struct Geometry::Data {
             slots.push_back(i);
             radii.push_back(r);
             // All kinematic Rail surfaces share one owner to suppress mutual hits.
-            owners.push_back(i < rails ? 0u : static_cast<std::uint32_t>(slots.size()));
+            owners.push_back(query ? (body.id==query->body ? 1u : 0u) :
+                             (i<rails ? 0u : static_cast<std::uint32_t>(slots.size())));
             offset.push_back(has_arm);
         }
+        if (query && (!ids.count(query->body) || !targets.empty()))
+            throw std::invalid_argument("Unknown contact query body");
     }
 
     void pack(std::size_t count, const double* times, const Row* states,
@@ -421,8 +437,10 @@ struct Geometry::Data {
     }
 };
 
-Geometry::Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count) :
-    data_(std::make_shared<Data>(bodies, rail_count)) {}
+Geometry::Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count,const ContactQuery* query) :
+    data_(std::make_shared<Data>(bodies, rail_count,query)) {}
+
+const std::vector<bool>& Geometry::included() const { return data_->included; }
 
 void Geometry::validate_mass_range(std::size_t index, double low, double high) const {
     validate_mass(data_->bodies.at(index), low, high);
@@ -488,7 +506,7 @@ std::vector<Event> Geometry::sweep(JoltContacts& jolt, const std::vector<double>
         !std::is_sorted(times.begin(), times.end()) ||
         !std::all_of(times.begin(), times.end(), [](double x) { return std::isfinite(x); }))
         throw std::invalid_argument("Invalid Jolt trajectory grid");
-    if (n < 2 || !g.owners.back()) {
+    if (n < 2 || std::none_of(g.owners.begin(),g.owners.end(),[](auto owner){return owner!=0;})) {
         touching.clear();
         return {};
     }
@@ -565,7 +583,7 @@ std::vector<Event> Geometry::sweep(JoltContacts& jolt, const std::vector<double>
                 const double t = grid[frame] + fraction * (grid[frame+1] - grid[frame]);
                 if (!staged.count(pair))
                     events.push_back({0, t, "contact.begin", {left, right},
-                                      {g.owners[a] ? "sphere" : "surface", g.owners[b] ? "sphere" : "surface"}});
+                                      {g.slots[a]<g.fixed ? "surface" : "sphere", g.slots[b]<g.fixed ? "surface" : "sphere"}});
                 if ((flags & 1) || t == grid[frame+1]) following.insert(pair);
             }
         } catch (...) {

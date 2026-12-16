@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(orbit_mod_example VERSION 1.0.0 LANGUAGES CXX)
-find_package(orbit_engine 0.8 CONFIG REQUIRED COMPONENTS engine host sdk)
+find_package(orbit_engine 1.0 CONFIG REQUIRED COMPONENTS engine host sdk)
 
 orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp)
 

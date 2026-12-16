@@ -1,6 +1,7 @@
 {
   "id": "orbit_game",
-  "version": "0.8.0",
+  "version": "1.0.0",
+  "release": "1.0.0.0",
   "kind": "application",
   "application_api": 393217,
   "backend": {

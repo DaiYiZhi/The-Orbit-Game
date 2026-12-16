@@ -37,6 +37,9 @@ struct Sample {
     bool has_baseline=true;
 };
 
+enum class Avoidance { Surfaces, All, Off };
+constexpr auto default_avoidance=Avoidance::Surfaces;
+
 struct Journey {
     std::string target;
     std::vector<std::string> via;
@@ -50,6 +53,8 @@ struct Journey {
     bool torch{};
     double burn_duration_s{}, brake_duration_s{}, thrust_n{}, acceleration_m_s2{};
     orbit_planner::SearchOptions search{};
+    Avoidance avoidance=default_avoidance;
+    orbit_planner::AssistOptions assists{};
 };
 
 struct Meeting {
@@ -59,6 +64,9 @@ struct Meeting {
     double wait_s{};
     bool finite{};
     orbit_planner::SearchOptions search{};
+    Avoidance avoidance=default_avoidance;
+    bool window_only=false;
+    std::optional<std::pair<double,double>> fixed_window{};
 };
 
 struct RendezvousTask {
@@ -71,6 +79,7 @@ using SearchTask=std::variant<Journey,RendezvousTask>;
 struct Encounter {
     std::string id;
     double time_s{}, altitude_m{}, speed_m_s{}, turn_rad{};
+    orbit_planner::Flyby estimate{};
 };
 
 struct Proposal {
@@ -87,23 +96,42 @@ struct Proposal {
     double minimum_estimate{}, earliest_estimate{}, available_dv{}, clearance_m{}, velocity_error_m_s{};
     std::size_t affordable{};
     bool limited_baseline{};
+    Avoidance avoidance=Avoidance::All;
     bool torch{};
     double boost_end_s{}, brake_start_s{}, boost_n{}, brake_n{}, turn_rad{};
     std::string method;
     std::vector<orbit_planner::Branch> branches;
+    std::size_t omitted_ships{};
 };
 
 struct Choice {
     double departure{},arrival{},dv{},fuel{};
     std::string method;
     std::vector<orbit_planner::Branch> branches;
+    std::vector<std::string> route{};
+};
+struct WindowCell {
+    double departure{},arrival{},dv{},fuel{};
+    std::string status="order";
+    std::size_t turns{};
+};
+struct MeetingWindow {
+    std::vector<double> departures,arrivals;
+    std::vector<WindowCell> cells;
+    std::array<int,4> picks{{-1,-1,-1,-1}};
+    double epoch{},allowance{};
+    size_t rows_done{};
 };
 struct SearchStatus {
     bool done{}, stopped{}, timed_out{};
     std::size_t examined{},attempted{},reviewed{};
+    std::size_t workers=1;
     double elapsed_s{};
     std::string error;
     std::vector<Choice> choices;
+    std::size_t rejected_budget{},rejected_contact{},rejected_geometry{},rejected_correction{};
+    std::optional<MeetingWindow> window{};
+    std::size_t omitted_ships{};
 };
 
 struct Status {
@@ -151,6 +179,7 @@ public:
                         double clearance_m, double flight_s, const Meeting& settings={});
     Proposal abort(orbit::Host&, const Craft&, double boundary_s);
     std::string start_search(const orbit::Host&,const Craft&,SearchTask);
+    std::string review_cell(const orbit::Host&,const std::string& id,std::size_t index);
     SearchStatus poll_search(const orbit::Host&,const std::string& id,bool stop);
     Proposal select(const orbit::Host&,const std::string& id,std::size_t index);
     Status confirm(orbit::Host&, const Craft&, const std::string& token, bool confirmed);

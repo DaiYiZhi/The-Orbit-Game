@@ -10,6 +10,7 @@ from sdk_bundle import bundle as bundle_sdk, native_files
 from viewer_bundle import viewer_files
 
 ROOT=Path(__file__).resolve().parents[1]
+RELEASE=json.loads((ROOT/"distribution/standalone.json").read_text(encoding="utf-8"))["engine"]
 
 
 def prepare(stage, args):
@@ -30,7 +31,7 @@ def prepare(stage, args):
                      "orbit_planner/lambert.cpp", "orbit_planner/relative.cpp", "orbit_planner/relative.hpp"):
             if not (game/"extensions"/part).is_file():
                 raise ValueError(f"Missing static extension source {part}")
-        for script in ("main.gd", "editor.gd", "journey.gd", "plan_limits.gd", "docking.gd",
+        for script in ("main.gd", "editor.gd", "journey.gd", "meeting_window.gd", "plan_limits.gd", "docking.gd",
                        "level_settings.gd", "classic/flight.gd", "search_options.gd",
                        "classic/sky_paths.gd", "classic/sky_dialog.gd"):
             if not (interface/script).is_file():
@@ -47,7 +48,8 @@ def prepare(stage, args):
                     if not (interface/"ships"/visual.get("asset_id", name)/visual["model_path"]).is_file():
                         raise ValueError(f"Missing ship model {name}")
         lock=json.loads((args.sdk/"mods/orbit_game/sdk.lock.json").read_text(encoding="utf-8"))
-        if lock["engine"]!="0.8.0" or lock["viewer_protocol"]!=json.loads((stage/"viewer.json").read_text())["protocol"]:
+        if (lock["engine"]!=RELEASE or package["release"]!=RELEASE or
+                lock["viewer_protocol"]!=json.loads((stage/"viewer.json").read_text())["protocol"]):
             raise ValueError("Game SDK or viewer protocol mismatch")
         put(ROOT/"profile.json",stage/"profile.json")
         put(ROOT/"docs/game.md",stage/"manual/game.md")
@@ -71,7 +73,7 @@ def main():
     if not args.resources:
         parser.error("Provide --resources for a desktop package")
     args.viewer=args.viewer or args.sdk
-    package("Orbit-0.8.0-"+args.target+"-x86_64",args.target,args.output,
+    package("Orbit-"+RELEASE+"-"+args.target+"-x86_64",args.target,args.output,
             lambda stage: prepare(stage,args),ROOT.parent,args.viewer,args.sdk,args.toolroot,args.resources)
 
 

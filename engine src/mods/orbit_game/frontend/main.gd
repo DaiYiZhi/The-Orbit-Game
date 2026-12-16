@@ -21,6 +21,8 @@ var _forecast_data:={}
 var searching:=false
 var stopping:=false
 var search_text:=""
+var window_plot=preload("res://mods/orbit_game/frontend/meeting_window.gd").new()
+var window_id:=""
 var choices:Array=[]
 var _search_id:=""
 var _search_next:=0
@@ -101,6 +103,8 @@ func mount(host) -> void:
 	ui.plan.add_child(editor)
 	editor.setup(self)
 	editor.hide()
+	ui.add_child(window_plot)
+	window_plot.setup(self)
 	_arrival=ui.button(ui.nav.get_child(0),"推进至到达时刻",_toggle_cruise,true)
 	_arrival.hide()
 	_next_station=ui.button(ui.nav.get_child(0),"推进至下一站",_go_next)
@@ -332,6 +336,8 @@ func _reply(packet: Dictionary) -> void:
 	if packet.get("ok",false) != true or result.has("error"):
 		_cruise=false
 		_forecast_data.clear()
+		if window_id.is_empty() and window_plot.visible:
+			window_plot.reset()
 		if searching or _verb=="search.select":
 			_clear_search()
 		if _verb == "commit":
@@ -381,7 +387,7 @@ func _reply(packet: Dictionary) -> void:
 			_receive_forecast(result)
 		"search.poll","search.stop":
 			_search_progress(result)
-		"preview","search.select":
+		"preview","search.select","search.cell":
 			if result.has("search_id"):
 				_search_id=result.search_id
 				searching=true
@@ -397,7 +403,8 @@ func _reply(packet: Dictionary) -> void:
 				_basis = _stamp()
 				preview = result.duplicate(true)
 				_preview_expiry = Time.get_ticks_msec()+119000
-				inform("已复核草稿。确认后才会安排执行。")
+				inform("已复核草稿。确认后才会安排执行。" if preview.get("contact_mode","all")=="all"
+					else "请核对轨迹与避碰范围。确认后才会安排执行。")
 				tracks=result.get("tracks",[])
 				ui.model.bind_prediction(result)
 				ui.setup_prediction()
@@ -609,6 +616,8 @@ func _stamp() -> Dictionary:
 
 func invalidate() -> void:
 	_edit_version += 1
+	window_id=""
+	window_plot.reset()
 	if searching:
 		stop_search()
 	else:
@@ -687,13 +696,29 @@ func stop_search() -> void:
 func _search_progress(data:Dictionary) -> void:
 	search_text="%.1f s   ·   初筛 %d   ·   尝试 %d   ·   通过 %d"%[
 		data.elapsed_s,int(data.examined),int(data.attempted),int(data.reviewed)]
+	if int(data.get("workers",1))>1:
+		search_text+="   ·   最多 %d 路并行"%int(data.workers)
+	if int(data.get("omitted_ships",0))>0:
+		search_text+="\n仅计算本船与星历天体，已忽略其他 %d 艘船"%int(data.omitted_ships)
+	var reasons:Dictionary=data.get("rejected",{})
+	if reasons.get("budget",0)+reasons.get("contacts",0)+reasons.get("geometry",0)+reasons.get("correction",0)>0:
+		search_text+="\n淘汰   预算 %d   接触 %d   几何 %d   修正 %d"%[reasons.budget,reasons.contacts,reasons.geometry,reasons.correction]
 	choices=data.choices
+	if data.has("window") and _sent_version==_edit_version and api.paused:
+		window_plot.receive(data.window,data.done)
+		if data.done:
+			searching=false
+			window_id=_search_id
+			_basis=_stamp()
+			inform("只显示已扫描的行。" if data.timed_out or data.stopped else "格点显示估算值，选定后可完整复核。")
+			return
 	if not choices.is_empty():
 		var first:Dictionary=choices[0]
 		search_text+="\n当前优选  %.3f m/s  ·  %s"%[first.delta_v_m_s,_search_time(first.arrival_s)]
 	if not data.done:
 		_pending="waiting-search"
 		_search_next=Time.get_ticks_msec()+(30 if stopping else 180)
+		_refresh()
 		return
 	searching=false
 	if _sent_version!=_edit_version or not api.paused or choices.is_empty():
@@ -707,10 +732,16 @@ func _search_progress(data:Dictionary) -> void:
 	editor.alternatives.clear()
 	for i in choices.size():
 		var item:Dictionary=choices[i]
+		var sequence:PackedStringArray=[]
+		for body in item.get("route",[]):
+			sequence.append(str(ui.Solar.NAMES.get(body,body)))
+		var via:String=" → ".join(sequence)
 		var name:="%d   %.3f m/s   ·   %s"%[i+1,item.delta_v_m_s,_search_time(item.arrival_s)]
+		if via!="":
+			name+="   "+via
 		editor.alternatives.add_item(name)
 		editor.alternatives.get_popup().set_item_tooltip(i,"%s\n出发 T + %.3f s   ·   用油 %.3f kg"%[
-			Search.describe(item),item.departure_s,item.fuel_kg])
+			via+"  "+Search.describe(item),item.departure_s,item.fuel_kg])
 	editor.alternatives.select(0)
 	select_candidate(0)
 
@@ -731,7 +762,33 @@ func select_candidate(index:int) -> void:
 	_send("search.select",{"search_id":_search_id,"index":index})
 
 
-func preview_plan(mode: String = "manual", altitude_m: float = -1.) -> String:
+func scan_meeting() -> String:
+	if not window_id.is_empty() and _stamp()==_basis and api.paused:
+		window_plot.show()
+		return ""
+	editor.scan.button_pressed=true
+	return preview_plan("rendezvous",-1.,true)
+
+
+func auto_meeting() -> String:
+	editor.scan.button_pressed=true
+	return preview_plan("rendezvous")
+
+
+func review_window_cell(index:int) -> String:
+	if window_id.is_empty() or _stamp()!=_basis or not api.paused or not _pending.is_empty():
+		return problem("时间或参数已变化，请重新扫描。")
+	window_plot.hide()
+	preview={}
+	tracks=[]
+	_clear_search()
+	ui.model.clear_prediction()
+	ui.setup_prediction()
+	preview_mode="rendezvous"
+	return _send("search.cell",{"search_id":window_id,"index":index})
+
+
+func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:=false) -> String:
 	if not _pending.is_empty() or not api.ready_state or not api.paused or api.body(pilot).is_empty():
 		return problem("请等待当前操作结束，并在暂停时选择飞船。")
 	invalidate()
@@ -804,6 +861,7 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1.) -> String:
 			args.merge(cap)
 			args.altitude_m = altitude_m
 		"rendezvous":
+			args.window_only=window_only
 			if editor.target.selected < 0:
 				return problem("请先选择同一主星下的另一艘飞船。")
 			var reach := Ui.values([editor.clearance,editor.flight_time])

@@ -392,6 +392,7 @@ std::vector<double> Host::command(const std::string& id,const std::string& verb,
 }
 
 Handle Host::handle(const std::string& id) const { return impl_->world.handle(id); }
+bool Host::fixed_mass(const std::string& id) const { return impl_->world.fixed_mass(id); }
 
 std::vector<Handle> Host::spawn_many(const std::vector<BodySpec>& bodies) {
     impl_->healthy();
@@ -486,8 +487,11 @@ HostCheckpoint Host::checkpoint() const {
 
 Host Host::fork(const HostCheckpoint& checkpoint) {
     require(bool(checkpoint.data_),"Empty host checkpoint");
+    return restore(checkpoint,World::fork(checkpoint.data_->physics));
+}
+Host Host::restore(const HostCheckpoint& checkpoint,World world) {
     const auto& point=*checkpoint.data_;
-    auto p=std::make_unique<Impl>(World::fork(point.physics));
+    auto p=std::make_unique<Impl>(std::move(world));
     p->ratings=point.ratings;
     p->epoch=point.epoch;
     p->ticks=point.ticks;
@@ -518,8 +522,15 @@ bool Host::contacts_enabled() const { return impl_->world.contacts_enabled(); }
 std::vector<BodySpec> Host::specification() const { return impl_->world.specification(); }
 Host Host::fork_forecast(const HostCheckpoint& point) {
     require(bool(point.data_),"Empty forecast checkpoint");
-    if (!point.data_->passive) return fork(point);
-    auto p=std::make_unique<Impl>(World::fork(point.data_->physics));
+    return forecast(point,World::fork(point.data_->physics));
+}
+Host Host::fork_forecast(const HostCheckpoint& point,const ContactQuery& query) {
+    require(bool(point.data_),"Empty forecast checkpoint");
+    return forecast(point,World::forecast(point.data_->physics,query));
+}
+Host Host::forecast(const HostCheckpoint& point,World world) {
+    if (!point.data_->passive) return restore(point,std::move(world));
+    auto p=std::make_unique<Impl>(std::move(world));
     p->ratings=point.data_->ratings;
     p->loaded=true;
     p->revision=point.data_->revision+1;

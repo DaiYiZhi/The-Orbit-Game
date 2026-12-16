@@ -19,6 +19,20 @@ int main() {
     try {
         // Quarter-orbit and long-way arcs with analytic circular solutions.
         const double pi=std::acos(-1.);
+        // A 60 degree free turn requires rp = mu / v-infinity squared.
+        const auto free_turn=match_flyby({2.,0.,0.},{1.,std::sqrt(3.),0.},40.,2.,20.);
+        near(free_turn.radius_m,10.);
+        near(free_turn.turn_rad,pi/3.);
+        near(free_turn.correction_m_s,0.);
+        const auto limited=match_flyby({2.,0.,0.},{1.,std::sqrt(3.),0.},40.,14.,20.);
+        near(limited.radius_m,14.);
+        if (limited.maximum_rad>=limited.turn_rad || limited.correction_m_s<=0.)
+            throw std::runtime_error("Required turn above limit was free");
+        const auto distant=match_flyby({2.,0.,0.},{3.,0.,0.},40.,2.,20.);
+        near(distant.radius_m,20.);
+        near(distant.mismatch_m_s,1.);
+        rejects([]{match_flyby({},{1.,0.,0.},1.,1.,2.);});
+        rejects([]{match_flyby({1.,0.,0.},{1.,0.,0.},1.,3.,2.);});
         for (const double sign:{-1.,1.}) {
             const auto arc=lambert({1.,0.,0.},{0.,sign,0.},{0.,0.,1.},sign>0 ? pi/2. : 1.5*pi,1.);
             near(arc.leave[0],0.);
@@ -75,6 +89,9 @@ int main() {
         for (int i=0;i<6;++i) near(v[i],6.-i);
         rejects([]{correction({},{});});
         rejects([]{solve({},[]{});});
+        if (search_workers(1)!=1 || search_workers(0)<1 || search_workers(0)>8 ||
+            search_workers(16)>16) throw std::runtime_error("Invalid worker limit");
+        rejects([]{search_workers(17);});
     } catch (const std::exception& e) {
         std::cerr<<"Orbital planner: "<<e.what()<<'\n';
         return 1;

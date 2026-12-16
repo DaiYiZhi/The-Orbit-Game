@@ -56,6 +56,23 @@ string params(const Ship& s) {
         ",\"delay_s\":"+n(s.delay_s)+
         ",\"fixed_pitch_inertia_kg_m2\":"+n(s.fixed_pitch_inertia);
 }
+constexpr std::array<Avoidance,3> avoidance_modes{Avoidance::Surfaces,Avoidance::All,Avoidance::Off};
+string avoidance_name(Avoidance mode) {
+    switch (mode) {
+        case Avoidance::Surfaces: return "surfaces";
+        case Avoidance::All: return "all";
+        case Avoidance::Off: return "off";
+    }
+    throw std::invalid_argument("Invalid search settings");
+}
+string planning_settings() {
+    return "{\"contact_modes\":"+list(avoidance_modes,[](auto mode){return q(avoidance_name(mode));})+
+        ",\"contact_mode\":"+q(avoidance_name(default_avoidance))+
+        ",\"objectives\":[\"min_dv\",\"earliest\",\"shortest\",\"balanced\"]"+
+        ",\"max_assists\":6,\"beam_limit\":64,\"assists\":{\"min\":1,\"max\":2,\"beam_width\":4,\"flyby_floor_m\":100000}"+
+        ",\"max_workers\":"+std::to_string(orbit_planner::max_workers)+
+        ",\"auto_workers\":"+std::to_string(orbit_planner::search_workers(0))+"}";
+}
 string metadata(const SceneInfo& s) {
     auto boolean=[](bool value){return value?"true":"false";};
     string result="\"id\":"+q(s.id)+",\"title\":"+q(s.title)+",\"primary\":"+q(s.primary)+
@@ -258,13 +275,32 @@ string branches_json(const std::vector<orbit_planner::Branch>& branches) {
     });
 }
 
+string window_json(const MeetingWindow& w) {
+    return "{\"epoch_s\":"+n(w.epoch)+",\"allowance_m_s\":"+n(w.allowance)+
+        ",\"departures_s\":"+list(w.departures,n)+",\"arrivals_s\":"+list(w.arrivals,n)+
+        ",\"rows_done\":"+std::to_string(w.rows_done)+
+        ",\"best\":{\"min_dv\":"+std::to_string(w.picks[0])+",\"earliest\":"+std::to_string(w.picks[1])+
+        ",\"shortest\":"+std::to_string(w.picks[2])+",\"balanced\":"+std::to_string(w.picks[3])+"}"+
+        ",\"cells\":"+list(w.cells,[](const auto& cell){
+            string data="{\"status\":"+q(cell.status)+",\"departure_s\":"+n(cell.departure)+",\"arrival_s\":"+n(cell.arrival);
+            if (cell.status=="estimate" || cell.status=="budget")
+                data+=",\"delta_v_m_s\":"+n(cell.dv)+",\"fuel_kg\":"+n(cell.fuel)+",\"turns\":"+std::to_string(cell.turns);
+            return data+"}";
+        })+"}";
+}
+
 string progress_json(const SearchStatus& s) {
     return "{\"done\":"+string(s.done?"true":"false")+",\"stopped\":"+(s.stopped?"true":"false")+
         ",\"timed_out\":"+(s.timed_out?"true":"false")+",\"elapsed_s\":"+n(s.elapsed_s)+
         ",\"examined\":"+std::to_string(s.examined)+",\"attempted\":"+std::to_string(s.attempted)+
-        ",\"reviewed\":"+std::to_string(s.reviewed)+",\"choices\":"+list(s.choices,[](const Choice& c) {
+        ",\"omitted_ships\":"+std::to_string(s.omitted_ships)+
+        (s.window ? ",\"window\":"+window_json(*s.window) : "")+
+        ",\"rejected\":{\"budget\":"+std::to_string(s.rejected_budget)+",\"contacts\":"+std::to_string(s.rejected_contact)+
+        ",\"geometry\":"+std::to_string(s.rejected_geometry)+",\"correction\":"+std::to_string(s.rejected_correction)+"}"+
+        ",\"workers\":"+std::to_string(s.workers)+",\"reviewed\":"+std::to_string(s.reviewed)+",\"choices\":"+list(s.choices,[](const Choice& c) {
             return "{\"departure_s\":"+n(c.departure)+",\"arrival_s\":"+n(c.arrival)+
                 ",\"delta_v_m_s\":"+n(c.dv)+",\"fuel_kg\":"+n(c.fuel)+",\"method\":"+q(c.method)+
+                ",\"route\":"+list(c.route,[](const auto& id){return q(id);})+
                 ",\"branches\":"+branches_json(c.branches)+"}";
         })+"}";
 }
@@ -272,7 +308,9 @@ string progress_json(const SearchStatus& s) {
 string preview_json(const Craft& c,const Proposal& p) {
     const auto encounters=list(p.encounters,[](const Encounter& e){
         return "{\"id\":"+q(e.id)+",\"time_s\":"+n(e.time_s)+",\"altitude_m\":"+n(e.altitude_m)+
-            ",\"speed_m_s\":"+n(e.speed_m_s)+",\"turn_rad\":"+n(e.turn_rad)+"}";
+                ",\"speed_m_s\":"+n(e.speed_m_s)+",\"turn_rad\":"+n(e.turn_rad)+
+                ",\"required_turn_rad\":"+n(e.estimate.turn_rad)+",\"max_turn_rad\":"+n(e.estimate.maximum_rad)+
+                ",\"vinf_mismatch_m_s\":"+n(e.estimate.mismatch_m_s)+"}";
     });
     return "{\"token\":"+q(p.token)+",\"plan_id\":"+q(p.plan_id)+",\"revision\":"+n(p.revision)+
         ",\"effective_s\":"+n(p.boundary_s)+",\"end_s\":"+n(p.end_s)+",\"fuel_kg\":"+n(p.fuel_kg)+
@@ -284,6 +322,8 @@ string preview_json(const Craft& c,const Proposal& p) {
         ",\"minimum_estimate_m_s\":"+n(p.minimum_estimate)+",\"earliest_estimate_s\":"+n(p.earliest_estimate)+
         ",\"available_dv_m_s\":"+n(p.available_dv)+",\"affordable\":"+n(p.affordable)+
         ",\"limited_baseline\":"+(p.limited_baseline?"true":"false")+
+        ",\"contact_mode\":"+q(avoidance_name(p.avoidance))+
+        ",\"omitted_ships\":"+std::to_string(p.omitted_ships)+
         ",\"torch\":"+(p.torch?"true":"false")+",\"boost_end_s\":"+n(p.boost_end_s)+
         ",\"brake_start_s\":"+n(p.brake_start_s)+",\"boost_n\":"+n(p.boost_n)+
         ",\"brake_n\":"+n(p.brake_n)+",\"turn_rad\":"+n(p.turn_rad)+
@@ -341,7 +381,7 @@ class Game final:public Application {
             }
         }
         const auto& scene=next.scene;
-        string result="{"+metadata(scene)+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
+        string result="{"+metadata(scene)+",\"planning\":"+planning_settings()+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
             ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+
             (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
@@ -405,9 +445,18 @@ class Game final:public Application {
             return kind=='t';
         };
         const auto objective=args.object.count("objective")?args.at("objective").string():"min_dv";
-        require(objective=="min_dv" || objective=="earliest");
+        require(objective=="min_dv" || objective=="earliest" || objective=="shortest" || objective=="balanced");
+        const auto avoidance=[&] {
+            if (!args.object.count("contact_mode")) return default_avoidance;
+            const auto& value=args.at("contact_mode").string();
+            for (auto mode:avoidance_modes) if (value==avoidance_name(mode)) return mode;
+            throw std::invalid_argument("Invalid search settings");
+        };
         const auto controls=[&] {
             orbit_planner::SearchOptions options;
+            using orbit_planner::Objective;
+            options.objective=objective=="shortest" ? Objective::Shortest : objective=="balanced" ?
+                Objective::Balanced : objective=="earliest" ? Objective::Earliest : Objective::DeltaV;
             auto count=[&](const char* key,double fallback){
                 const auto v=number(key,fallback);
                 require(std::floor(v)==v && v<=9007199254740991.);
@@ -422,10 +471,12 @@ class Game final:public Application {
             options.min_altitude_m=number("min_altitude_m");
             options.density=count("density",1);
             options.results=count("results",1);
+            options.workers=count("workers",0);
             options.continuous=flag("continuous");
             options.budget_s=number("compute_s",mode=="journey"?70.:20.);
             if (!(arcs.prograde || arcs.retrograde) || (arcs.max_revs && *arcs.max_revs<arcs.min_revs) ||
-                !options.density || options.density>9007199254740991ULL/128 || !options.results)
+                !options.density || options.density>9007199254740991ULL/128 || !options.results ||
+                options.workers>orbit_planner::max_workers)
                 throw std::invalid_argument("Invalid search settings");
             return options;
         };
@@ -457,6 +508,44 @@ class Game final:public Application {
             j.optimize=flag("optimize");
             j.auto_via=flag("auto_via");
             j.search=controls();
+            j.avoidance=avoidance();
+            auto count_assists=[&](const char* key,std::size_t fallback,std::size_t max) {
+                const double x=number(key,fallback);
+                if (x!=std::floor(x) || x>max) throw std::invalid_argument("Invalid assist settings");
+                return static_cast<std::size_t>(x);
+            };
+            auto& assists=j.assists;
+            assists.minimum=count_assists("min_assists",1,6);
+            assists.maximum=count_assists("max_assists",2,6);
+            assists.min_altitude_m=number("flyby_floor_m",assists.min_altitude_m);
+            j.search.beam_width=count_assists("beam_width",4,64);
+            if (!j.search.beam_width || assists.maximum<assists.minimum)
+                throw std::invalid_argument("Invalid assist settings");
+            const auto parent=[&](const string& id) {
+                const auto it=current.primaries.find(id);
+                return it==current.primaries.end() ? current.central_body : it->second;
+            };
+            assists.center=parent(j.target)==craft.primary ? craft.primary : current.central_body;
+            for (const auto& b:host.specification())
+                if (host.fixed_mass(b.id) && b.radius_m>0. && b.gravity_mass_kg>0. &&
+                    parent(b.id)==assists.center && b.id!=j.target && b.id!=assists.center)
+                    assists.bodies.push_back(b.id);
+            if (j.auto_via && assists.bodies.empty()) {
+                if (assists.minimum) throw std::invalid_argument("No intermediate bodies available");
+                assists.maximum=0;
+            }
+            if (j.auto_via && args.object.count("assist_bodies")) {
+                const auto& selected=args.at("assist_bodies");
+                require(selected.kind=='a' && !selected.array.empty());
+                std::vector<string> allowed;
+                for (const auto& item:selected.array) {
+                    const auto& id=item.string();
+                    if (std::find(assists.bodies.begin(),assists.bodies.end(),id)==assists.bodies.end())
+                        throw std::invalid_argument("No intermediate bodies available");
+                    allowed.push_back(id);
+                }
+                assists.bodies=std::move(allowed);
+            }
             const auto& via=args.at("via");
             require(via.kind=='a' && via.array.size()<=6 && (!j.auto_via || via.array.empty()));
             for (const auto& body:via.array) j.via.push_back(body.string());
@@ -492,11 +581,14 @@ class Game final:public Application {
             meet.wait_s=number("wait_s");
             meet.finite=flag("finite");
             meet.search=controls();
+            meet.avoidance=avoidance();
             meet.max_dv_m_s=number("budget_m_s",-1.);
             meet.reserve_kg=number("reserve_kg");
             meet.cutoff_s=current.scene.end_s();
             meet.match_velocity=flag("match_velocity",true);
             meet.earliest=objective=="earliest";
+            meet.window_only=flag("window_only");
+            require(!meet.window_only || flag("background"));
             if (args.object.count("velocity_m_s")) {
                 const auto& v=args.at("velocity_m_s");
                 require(v.kind=='a' && v.array.size()==3);
@@ -797,8 +889,22 @@ class Game final:public Application {
         }
         if (verb=="search.poll" || verb=="search.stop") {
             const auto s=planner->poll_search(host,args.at("search_id").string(),verb=="search.stop");
-            if (!s.error.empty()) return planning_error(args.at("mode").string(),s.error);
+            if (!s.error.empty()) {
+                auto result=planning_error(args.at("mode").string(),s.error);
+                if (s.attempted) {
+                    result.error+=" 已尝试 "+std::to_string(s.attempted)+" 条，预算淘汰 "+
+                        std::to_string(s.rejected_budget)+"，接触 "+std::to_string(s.rejected_contact)+
+                        "，几何 "+std::to_string(s.rejected_geometry)+"，数值修正 "+std::to_string(s.rejected_correction)+"。";
+                }
+                return result;
+            }
             return {progress_json(s),{}};
+        }
+        if (verb=="search.cell") {
+            const auto index=args.at("index").numeric();
+            require(index>=0. && index<441. && std::floor(index)==index);
+            const auto job=planner->review_cell(host,args.at("search_id").string(),static_cast<size_t>(index));
+            return {"{\"search_id\":"+q(job)+"}",{}};
         }
         if (verb=="search.select") {
             const auto index=args.at("index").numeric();
@@ -868,7 +974,8 @@ class Game final:public Application {
     AppResult planning_error(const string& mode,const string& message) {
             if (message=="Search stopped") return {{},"已停止搜索，尚无通过复核的方案。"};
             if (message=="Jolt is required for maneuver previews") return {{},"机动复核需要 Jolt 接触服务。"};
-            if (message=="Invalid search settings") return {{},"请检查圈数范围、方向、精度和返回数量。"};
+            if (message=="Invalid search settings") return {{},"请检查圈数范围、方向、密度、并行航线数和返回数量。"};
+            if (message=="Invalid assist settings") return {{},"请检查借力次数范围、最低飞掠高度和搜索宽度。"};
             if (message=="Reviewed winding changed") return {{},"修正后的实际绕行与候选分支不一致。请改变出发时刻或放宽圈数范围。"};
             if (message=="Meeting periapsis too low" || message=="Reviewed periapsis too low")
                 return {{},"候选未达到最低近地点高度，请检查转移中心及高度设置。"};
@@ -906,7 +1013,7 @@ class Game final:public Application {
             if (message=="Active flight controls") return {{},"请先解除姿态保持、持续跟踪和光压等活动控制，再搜索航线。"};
             if (message=="Missing transfer Rail") return {{},"请在主菜单「星历与时长」为本关选择包含出发天体和目的地的 .trk 星历。"};
             if (message=="Missing or repeated body on route" || message=="No intermediate bodies available")
-                return {{},"请检查途经天体是否存在、是否连续重复，或关闭自动选站后尝试直达。"};
+                return {{},"请核对途经天体 ID 和轨道中心，或把最少借力次数设为 0 来比较直达。"};
             if (message.find("Missing transfer")!=string::npos || message=="Target has no surface")
                 return {{},"星历中缺少可用目标、质量或天体表面半径。请检查所选星历。"};
             if (message.find("window")!=string::npos || message.find("coverage")!=string::npos)

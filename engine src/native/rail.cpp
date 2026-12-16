@@ -10,6 +10,7 @@
 #endif
 #include <fcntl.h>
 #include <cerrno>
+#include <mutex>
 #include <system_error>
 
 namespace orbit::detail {
@@ -61,6 +62,15 @@ public:
 #endif
     }
     int fd() const { return fd_; }
+#ifdef _WIN32
+    bool same_file(const Reader& other) const {
+        BY_HANDLE_FILE_INFORMATION a{},b{};
+        return GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(fd_)),&a) &&
+               GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(other.fd_)),&b) &&
+               (a.nFileIndexLow || a.nFileIndexHigh) && a.dwVolumeSerialNumber==b.dwVolumeSerialNumber &&
+               a.nFileIndexLow==b.nFileIndexLow && a.nFileIndexHigh==b.nFileIndexHigh;
+    }
+#endif
     FileStat info() const {
         FileStat st{};
 #ifdef _WIN32
@@ -151,9 +161,26 @@ bool RailData::sample_si(double t) const noexcept {
     return true;
 }
 
-RailData load_rail(const WorldSpec& spec) {
-    Reader file(spec.rail_path);
-    const auto before=file.info();
+// Keep the original descriptor open for the lifetime of the mapping. On
+// Windows this also retains the deny-write share mode. A new open must still
+// select the same file (including after atomic replacement), version and pin.
+struct VerifiedRail {
+    std::shared_ptr<Reader> file;
+    FileStat stamp;
+    RailData prototype;
+
+    bool matches(const Reader& other,const FileStat& current,const WorldSpec& spec) const {
+        if (prototype.digest!=spec.rail_sha256 || !unchanged(stamp,current)) return false;
+#ifdef _WIN32
+        return file->same_file(other);
+#else
+        (void)other;
+        return current.st_ino!=0;
+#endif
+    }
+};
+
+static RailData verify(Reader& file,const FileStat& before,const WorldSpec& spec) {
     char prefix[12];
     file.consume(prefix,sizeof(prefix));
     uint32_t length;
@@ -214,20 +241,46 @@ RailData load_rail(const WorldSpec& spec) {
         if (!proxy && row.object.count("radius")) body.radius_m=row.at("radius").numeric()*radius_scale;
         result.bodies.push_back(std::move(body));
     }
+    if (!unchanged(before,file.info())) throw std::runtime_error("Rail changed during validation");
+    result.source=std::make_shared<Rail>(file.fd(),offset,meta.frames,meta.bodies,meta.dt,
+            gravitational_constant,0.,indices.data(),weights.data(),indices.size(),
+            true,meta.start,meta.end);
+    if (!unchanged(before,file.info())) throw std::runtime_error("Rail changed during mapping");
+    return result;
+}
+
+RailData load_rail(const WorldSpec& spec) {
+    // Bounded, non-owning reuse across live worlds. Never trust a pathname or
+    // skip validation of an unpinned input. Hashing a miss holds no global lock.
+    static std::mutex mutex;
+    static std::weak_ptr<const VerifiedRail> last;
+    auto file=std::make_shared<Reader>(spec.rail_path);
+    const auto before=file->info();
+    std::shared_ptr<const VerifiedRail> backing;
+    if (!spec.rail_sha256.empty()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        backing=last.lock();
+    }
+    if (!backing || !backing->matches(*file,before,spec)) {
+        backing=std::make_shared<VerifiedRail>(VerifiedRail{file,before,verify(*file,before,spec)});
+        std::lock_guard<std::mutex> lock(mutex);
+        last=backing;
+    }
+    auto result=backing->prototype;
+    result.backing=std::move(backing);
     InertialFrame frame;
     if (spec.origin) {
         Row values;
         std::copy_n(spec.origin->position_ssb_m.begin(),3,values.begin());
         std::copy_n(spec.origin->velocity_ssb_m_s.begin(),3,values.begin()+3);
         // Rebase in the native knot units before Hermite interpolation.
-        for (auto& x:values) x/=metres;
+        for (auto& x:values) x/=result.metres;
         frame=InertialFrame(spec.origin->epoch_s,values.data());
     }
-    if (!unchanged(before,file.info())) throw std::runtime_error("Rail changed during validation");
-    result.source=std::make_shared<Rail>(file.fd(),offset,meta.frames,meta.bodies,meta.dt,
-            gravitational_constant,spec.softening_m,indices.data(),weights.data(),indices.size(),
-            true,meta.start,meta.end,-1,spec.origin ? &frame : nullptr);
-    if (!unchanged(before,file.info())) throw std::runtime_error("Rail changed during mapping");
+    // The default InertialFrame is SSB. Only the immutable mapping is shared.
+    result.source=std::make_shared<Rail>(*result.source,frame);
+    result.source->eps2=spec.softening_m*spec.softening_m;
+    if (!unchanged(before,file->info())) throw std::runtime_error("Rail changed during mapping");
     return result;
 }
 } // namespace orbit::detail

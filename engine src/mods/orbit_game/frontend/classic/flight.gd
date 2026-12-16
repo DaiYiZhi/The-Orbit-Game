@@ -1288,6 +1288,11 @@ func help() -> void:
 func _input(e:InputEvent) -> void:
 	if not e is InputEventKey or e.echo or menu.visible:
 		return
+	if game.window_plot.visible:
+		if e.pressed and e.keycode==KEY_ESCAPE:
+			game.window_plot.hide()
+		get_viewport().set_input_as_handled()
+		return
 	if e.keycode==KEY_ALT:
 		field.sky_modifier(e.pressed,e.shift_pressed)
 	elif e.keycode==KEY_SHIFT:

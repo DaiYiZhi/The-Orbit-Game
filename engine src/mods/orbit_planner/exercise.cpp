@@ -21,6 +21,8 @@ int main(int argc,char** argv) {
         path.altitude_m=std::stod(argv[5]);
         path.departure_s=1.;
         path.background=setup.spec;
+        path.assists.center=setup.primaries.count(path.target) && setup.primaries.at(path.target)==setup.scene.primary
+            ? setup.scene.primary : setup.central_body;
         path.coverage_s=setup.scene.coverage_s;
         bool live=false;
         for (int i=6;i<argc;++i) {
@@ -35,6 +37,11 @@ int main(int argc,char** argv) {
             else throw std::invalid_argument("Unknown transfer option: "+arg);
         }
         orbit::Host host(setup.spec,setup.bodies);
+        for (const auto& b:host.specification()) {
+            auto it=setup.primaries.find(b.id);
+            const auto& parent=it==setup.primaries.end()?setup.central_body:it->second;
+            if (host.fixed_mass(b.id) && parent==path.assists.center) path.assists.bodies.push_back(b.id);
+        }
         const auto& config=setup.ships.at(setup.pilot);
         const orbit_game::Craft ship{host.handle(setup.pilot),setup.primaries.at(setup.pilot),
                                      config.dry_kg,config.isp_s,config.thrust_n};
@@ -50,7 +57,9 @@ int main(int argc,char** argv) {
         for (const auto& e:plan.encounters) {
             std::cout<<e.id<<" t="<<e.time_s<<" altitude_m="<<e.altitude_m
                      <<" speed_m_s="<<e.speed_m_s<<" turn_rad="<<e.turn_rad<<'\n';
-            if (std::abs(e.altitude_m-path.altitude_m)>500.) throw std::runtime_error("Encounter missed");
+            if (&e==&plan.encounters.back() ? std::abs(e.altitude_m-path.altitude_m)>500. :
+                    e.altitude_m<path.assists.min_altitude_m)
+                throw std::runtime_error("Encounter missed");
         }
         for (const auto& n:plan.nodes) {
             if (path.finite!=(n.duration_s>0.)) throw std::runtime_error("Unexpected thrust model");

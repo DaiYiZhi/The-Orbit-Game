@@ -6,6 +6,7 @@ var objective:=OptionButton.new()
 var budget:LineEdit
 var reserve:LineEdit
 var remaining:Label
+const KEYS:=["min_dv","earliest","shortest","balanced"]
 
 
 func setup(owner_mod) -> void:
@@ -16,6 +17,10 @@ func setup(owner_mod) -> void:
 	objective.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	objective.add_item("最低 Δv")
 	objective.add_item("最早到达")
+	objective.add_item("最短在途")
+	objective.add_item("均衡")
+	objective.get_popup().set_item_tooltip(1,"包含等待时间，从当前时刻到抵达。")
+	objective.get_popup().set_item_tooltip(2,"只比较出发到到达的航程。")
 	objective.tooltip_text="在可用窗口及预算内排序，仍须通过轨迹和燃料复核。"
 	var pair:=Ui.fields(self,"Δv 上限 m/s   /   保留燃料 kg",["",0],["留空按实际余量","结束时至少保留"])
 	budget=pair[0]
@@ -52,7 +57,7 @@ func refresh() -> void:
 
 
 func arguments() -> Dictionary:
-	var args:={"objective":"earliest" if objective.selected==1 else "min_dv"}
+	var args:={"objective":KEYS[objective.selected]}
 	for field in [budget,reserve]:
 		var value:String=field.text.strip_edges()
 		if value=="":
@@ -71,7 +76,7 @@ func arguments() -> Dictionary:
 
 
 func restore(data:Dictionary) -> void:
-	objective.select(1 if data.get("objective")=="earliest" else 0)
+	objective.select(maxi(0,KEYS.find(data.get("objective","min_dv"))))
 	budget.text=str(data.get("budget_m_s",""))
 	reserve.text=str(data.get("reserve_kg",0))
 	refresh()
