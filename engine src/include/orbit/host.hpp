@@ -16,6 +16,11 @@ struct ControllerInfo {
     std::string digest;
 };
 
+struct RotationLimits {
+    Vec3 max_torque_nm{}, max_rate_rad_s{};
+    double delay_s{};
+};
+
 class HostCheckpoint {
     struct Data;
     std::shared_ptr<const Data> data_;
@@ -47,6 +52,8 @@ public:
     Handle handle(const std::string& id) const;
     std::vector<Handle> spawn_many(const std::vector<BodySpec>& bodies);
     void remove_many(const std::vector<Handle>& bodies);
+    // Trusted hardware ratings for controller use. Never supplied by the client.
+    void set_rotation_limits(const Handle&, const RotationLimits&);
     Progress advance_to(double target_s);
     Progress step_ticks(std::uint64_t count = 1);
     double time_s() const;

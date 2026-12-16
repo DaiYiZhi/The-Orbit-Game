@@ -257,7 +257,7 @@ Package inspect(const std::filesystem::path& path, bool application=false, bool 
         p.dependencies = names(manifest, "dependencies");
         p.capabilities = names(manifest, "requests");
         const std::set<std::string> grants{"world.read", "force.add", "torque.add", "impulse.add", "mass.write"};
-        const std::set<std::string> services{"state.relative.v1", "state.attitude.v1", "force.schedule.v1",
+        const std::set<std::string> services{"state.relative.v1", "state.attitude.v1", "state.rotation.v1", "force.schedule.v1",
                                              "torque.schedule.v1", "impulse.schedule.v1", "mass.schedule.v1"};
         for (const auto& cap : p.capabilities) require(grants.count(cap), "Unknown mod capability: " + cap);
         p.services = names(manifest, "requires");

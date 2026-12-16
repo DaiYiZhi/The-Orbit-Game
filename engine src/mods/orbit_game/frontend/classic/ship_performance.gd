@@ -68,5 +68,5 @@ func update() -> void:
 	show_value("inertia","%.1f kg·m²"%p.inertia_kg_m2 if p.inertia_kg_m2!=null else "")
 	show_value("alpha","%.2f °/s²"%rad_to_deg(p.angular_acceleration_rad_s2) if p.angular_acceleration_rad_s2!=null else "")
 	show_value("turn","%.2f s"%p.pitch_90_s if p.get("pitch_90_s")!=null else "")
-	var rates = spec.get("max_rate_deg_s")
+	var rates = p.get("max_rate_deg_s")
 	show_value("rates","%s / %s / %s °/s"%rates if rates else "无姿控" if p.turn_deg_s==null else "%.2f °/s"%p.turn_deg_s)

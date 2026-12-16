@@ -947,24 +947,29 @@ func _performance() -> void:
 	var fuel:=maxf(0.,total-dry)
 	var exhaust:=float(tags.get("isp_s",0.))*9.80665
 	var thrust:=float(tags.get("thrust_n",0.))
-	# Recover the active tank from the authoritative mass. Use the same
-	# parallel-axis shift as the physical mass stages for the pitch display.
+	# The backend supplies the current tensor. Only format the rated
+	# single-axis acceleration here, without sending gains to the controller.
 	var spec:Dictionary=feed.info.ship_types.get(tags.ship_type,{})
-	var pitch:Variant=tags.fixed_pitch_inertia_kg_m2 if tags.rotational else null
+	var tensor:Array=game.api.header.get("inertia_kg_m2",{}).get(model.pilot,[])
+	var pitch:Variant=tensor[0] if tensor.size()==6 else (tags.fixed_pitch_inertia_kg_m2 if tags.get("fixed_pitch_inertia_kg_m2",0.)>0. else null)
+	var alpha:Variant=null
+	var torque:Array=tags.get("max_torque_nm",[])
+	if tensor.size()==6 and torque.size()==3 and torque.min()>0.:
+		var norm_squared:=pow(tensor[0]/torque[0],2.)+pow(tensor[3]/torque[1],2.)+pow(tensor[4]/torque[2],2.)
+		if norm_squared>0.:
+			alpha=1./sqrt(norm_squared)
 	var loads:={}
 	for stage in spec.get("tanks",[]):
 		var load_kg:=clampf(total-stage.empty_kg,0.,stage.full_kg-stage.empty_kg)
 		loads[stage.id]=load_kg
-		if total<=stage.full_kg+.000001 and total>=stage.empty_kg-.000001:
-			pitch=stage.pitch_inertia+load_kg*(stage.specific_pitch+stage.lever_squared*stage.empty_kg/total)
 	feed.frame.pilot_performance={"body_id":model.pilot,"ship_type":tags.ship_type,
 		"mass_kg":total,"fuel_mass_kg":fuel,"com_body_m":feed.frame.centers[model.pilot],
 		"max_acceleration_m_s2":thrust/total if total>0. and thrust>0. else null,
 		"remaining_delta_v_m_s":exhaust*log(total/dry) if dry>0. and total>=dry and exhaust>0. else null,
 		"full_thrust_duration_s":fuel*exhaust/thrust if thrust>0. and exhaust>0. else null,
 		"can_maneuver":model.controllable.has(model.pilot) and fuel>0.,
-		"tank_mass_kg":loads,"inertia_kg_m2":pitch,"angular_acceleration_rad_s2":null,
-		"turn_deg_s":tags.get("spin_rate_deg_s")}
+		"tank_mass_kg":loads,"inertia_kg_m2":pitch,"angular_acceleration_rad_s2":alpha,
+		"turn_deg_s":tags.get("spin_rate_deg_s"),"max_rate_deg_s":tags.get("max_rate_deg_s")}
 
 
 func update_values() -> void:
@@ -1007,7 +1012,7 @@ func update_values() -> void:
 				var b:=Geo.angles(model.axes(),model.basis_for(model.pilot,"goal"))
 				sky_value.text+="\n目标    %+.2f°   %+.2f°   %+.2f°"%[b.x,b.y,b.z]
 			if not feed.bodies[model.subject()].tags.get("rotational",false):
-				sky_value.text+="\n此船型仅支持观察。固定惯量船可定向。"
+				sky_value.text+="\n当前对象未启用姿态控制。"
 			elif not game.api.commands.has("attitude.hold"):
 				sky_value.text+="\n未加载姿态控制器，仅观察。"
 	if docking.visible:
@@ -1103,6 +1108,7 @@ func period_dialog() -> void:
 	box.confirmed.connect(func():
 		if amount.text.is_valid_float() and amount.text.to_float()>0 and amount.text.to_float()<=game.max_horizon():
 			game.editor.horizon.text=amount.text
+			game.editor.default_span=false
 			game.forecast()
 		else:
 			notify("请输入有效的预测跨度。")

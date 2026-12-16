@@ -485,6 +485,8 @@ func _process(_delta: float) -> void:
 
 func max_horizon() -> float:
 	var limit := 120. if api.bodies.size() > 512 else (7200. if api.bodies.size() > 32 else 43200.)
+	if api.header.get("controllers_active",false):
+		limit=minf(60.,limit)
 	for id in ["attitude","sunlight","propulsion"]:
 		var status: Array = api.status(id)
 		if not status.is_empty() and status[0] == 1:
@@ -635,7 +637,9 @@ func _valid_nodes(value) -> bool:
 		if not n is Dictionary or not n.get("id") is String or n.id.is_empty() or ids.has(n.id):
 			return false
 		ids[n.id] = true
-		if not n.get("kind") in ["impulse","burn"] or not n.get("frame","inertial") in ["inertial","RTN","VNB"]:
+		if not n.get("kind") in ["impulse","burn"] or not n.get("frame","inertial") in ["inertial","RTN","VNB","body"]:
+			return false
+		if n.kind=="impulse" and n.get("frame","inertial")!="inertial":
 			return false
 		if not n.get("vector") is Array or n.vector.size() != 3:
 			return false
@@ -663,6 +667,7 @@ func load_slot(slot: int) -> bool:
 	draft = data.nodes.duplicate(true)
 	editor.delay.text = str(data.get("delay_s","1"))
 	editor.horizon.text = str(data.get("horizon_s","300"))
+	editor.default_span=false
 	editor.mode.select(0)
 	editor._mode(0)
 	editor.render_nodes(0)
@@ -696,6 +701,11 @@ func _sync() -> void:
 	if menu.visible or level.is_empty():
 		return
 	ui.model.sync()
+	# Keep the default preview usable when a controller on any ship starts.
+	if editor.default_span and not editor.horizon.has_focus():
+		var default_seconds:="60" if api.header.get("controllers_active",false) else "300"
+		if editor.horizon.text in ["60","300"] and editor.horizon.text!=default_seconds:
+			editor.horizon.text=default_seconds
 	if not _basis.is_empty() and _stamp() != _basis:
 		var armed := not preview.is_empty()
 		invalidate()

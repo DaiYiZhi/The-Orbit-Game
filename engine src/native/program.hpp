@@ -15,15 +15,11 @@ const Channel& channel(const Input& input);
 using Slots = std::unordered_map<std::string, std::size_t>;
 
 struct Interval {
-    struct Variable {
-        std::size_t slot;
-        double epoch, duration, stop;
-        Polynomial curve;
-    };
+    bool body_forces = false;
     double stop = std::numeric_limits<double>::infinity();
     std::vector<std::array<double,16>> rows;
     std::vector<double> fixed;
-    std::vector<Variable> variable;
+    std::vector<MassCurve> variable;
     std::vector<AngularLoad> angular;
     std::vector<double> masses(const std::vector<double>& times) const;
 };
@@ -39,6 +35,7 @@ struct Schedule {
     std::vector<Input> trim(const std::string& id, double t, const Channel& key = {}) const;
 private:
     std::map<std::size_t,std::vector<std::size_t>> histories_;
+    std::map<std::size_t,std::vector<double>> rotation_edges_;
 };
 
 } // namespace orbit::detail

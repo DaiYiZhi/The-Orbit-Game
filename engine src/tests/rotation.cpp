@@ -163,6 +163,163 @@ void rotating_contact() {
     check(broken.state().angular_momentum_kg_m2_s==before.angular_momentum_kg_m2_s);
 }
 
+BodySpec staged() {
+    auto b=rotor();
+    b.inertial_mass_kg=3.;
+    b.mass_stages={{2.,1.,{},{},{1.,1.,1.,0.,0.,0.},{1.,1.,1.}},
+                   {3.,2.,{},{},{2.,2.,2.,0.,0.,0.},{2.,2.,2.}}};
+    b.enable_profile_rotation();
+    return b;
+}
+
+Force drain() {
+    Force f;
+    f.body_id="rotor";
+    f.mass_kg=Polynomial{3.,-1.,0.};
+    f.duration_s=2.;
+    return f;
+}
+
+void staged_rotation() {
+    auto b=staged();
+    World world({}, {b});
+    // Izz = 4-2t until 1, then 3-t. Torque = 2 throughout.
+    world.schedule_many({drain(),z_torque()});
+    world.advance_to(.6);
+    auto branch=World::fork(world.checkpoint());
+    world.advance_to(2.);
+    branch.advance_to(2.);
+    const auto end=world.state();
+    check(end.rotational[0] && end.orientations_xyzw==branch.state().orientations_xyzw);
+    near(end.angular_velocity_rad_s[0][2],3.*std::log(2.));
+    near(end.angular_momentum_kg_m2_s[0][2],3.*std::log(2.));
+    near(end.mass_kg[0],1.);
+    near(end.rows[0],Row{});
+
+    b.angular_velocity_rad_s={0.,0.,.25};
+    World coast({}, {b});
+    coast.schedule_many({drain()});
+    coast.advance_to(2.);
+    near(coast.state().angular_velocity_rad_s[0][2],.25);
+    near(coast.state().angular_momentum_kg_m2_s[0][2],.25);
+    near(coast.state().orientations_xyzw[0][2],std::sin(.25));
+
+    World jump({}, {b});
+    jump.schedule_many({Impulse{"rotor",.5,{},1.}});
+    jump.advance_to(.5);
+    near(jump.state().angular_velocity_rad_s[0][2],.25);
+    near(jump.state().angular_momentum_kg_m2_s[0][2],.25);
+    near(jump.state().orientations_xyzw[0][2],std::sin(.0625));
+    auto curve=drain();
+    curve.mass_kg=Polynomial{3.,-8.,8.};
+    curve.duration_s=1.;
+    World twice({}, {b});
+    twice.schedule_many({curve,z_torque()});
+    twice.advance_to(1.);
+    auto split=World({}, {b});
+    split.schedule_many({curve,z_torque()});
+    for (int i=1;i<=100;++i) split.advance_to(i/100.);
+    near(twice.state().angular_velocity_rad_s[0],split.state().angular_velocity_rad_s[0]);
+    near(twice.state().orientations_xyzw[0],split.state().orientations_xyzw[0]);
+    b.mass_stages[0].inertia_kg_m2={};
+    b.enable_profile_rotation();
+    rejects([&]{World bad({}, {b});});
+    b=staged();
+    b.inertia_kg_m2=Tensor{4.,4.,4.,0.,0.,0.};
+    rejects([&]{World bad({}, {b});});
+    b.inertia_kg_m2.reset();
+    World kinematic({}, {b});
+    check(!kinematic.state().rotational[0]);
+    rejects([&]{kinematic.schedule_many({z_torque()});});
+}
+
+void staged_asymmetric_top() {
+    auto b=rotor();
+    b.angular_velocity_rad_s={.3,.4,.5};
+    b.inertia_kg_m2=Tensor{2.,3.,4.,.2,0.,.1};
+    World reference({}, {b});
+    b.mass_stages={{3.,1.,{},{},*b.inertia_kg_m2,{}}};
+    b.enable_profile_rotation();
+    World profile({}, {b});
+    auto load=z_torque();
+    load.body_frame=true;
+    load.rate={.15,-.25,.05};
+    for (auto* w:{&reference,&profile}) {
+        w->schedule_many({load});
+        w->advance_to(5.);
+    }
+    const auto a=reference.state(), c=profile.state();
+    near(c.angular_momentum_kg_m2_s[0],a.angular_momentum_kg_m2_s[0]);
+    near(c.angular_velocity_rad_s[0],a.angular_velocity_rad_s[0]);
+    near(c.orientations_xyzw[0],a.orientations_xyzw[0]);
+}
+
+void mounted_thrust() {
+    auto b=staged();
+    b.angular_velocity_rad_s={0.,0.,1.};
+    Force thrust;
+    thrust.body_id=b.id;
+    thrust.vector={3.,0.,0.};
+    thrust.duration_s=1.;
+    thrust.frame=Frame::Body;
+    World turning({}, {b});
+    turning.schedule_many({thrust});
+    turning.advance_to(1.);
+    // Integral of [cos t, sin t] in inertial axes.
+    near(turning.state().rows[0],{1.-std::cos(1.),1.-std::sin(1.),0.,std::sin(1.),1.-std::cos(1.),0.});
+
+    b.angular_velocity_rad_s={};
+    b.mass_stages={{3.,1.,{},{2.,0.,0.},{1.,1.,1.,0.,0.,0.},{}}};
+    // Fixed nozzle at x=2. Relative arm = 2/m, Izz=5-4/m.
+    // omega' = 2/(5m-4) with m=3-t.
+    auto nozzle=drain();
+    nozzle.frame=Frame::MountedBody;
+    nozzle.vector={0.,1.,0.};
+    nozzle.application_point_m=Vec3{2.,0.,0.};
+    World mounted({}, {b});
+    mounted.schedule_many({nozzle});
+    mounted.advance_to(2.);
+    near(mounted.state().angular_velocity_rad_s[0][2],.4*std::log(11.));
+    near(mounted.state().centers_m[0],Vec3{});
+    check(mounted.state().rows[0][3]<0. && mounted.state().rows[0][4]>0.);
+    World fixed({}, {b});
+    nozzle.frame=Frame::MountedInertial;
+    fixed.schedule_many({nozzle});
+    fixed.advance_to(2.);
+    near(fixed.state().rows[0][4],std::log(3.));
+    const auto rate=fixed.state().angular_velocity_rad_s[0][2];
+    check(rate>0. && rate<mounted.state().angular_velocity_rad_s[0][2]);
+    nozzle.application_point_m.reset();
+    World unmounted({}, {b});
+    rejects([&]{unmounted.schedule_many({nozzle});});
+}
+
+void staged_contact() {
+    auto b=staged();
+    b.radius_m=.05;
+    b.shape_center_m={1.,0.,0.};
+    b.angular_velocity_rad_s={0.,0.,1.};
+    BodySpec target;
+    target.id="target";
+    target.radius_m=.05;
+    target.position_m={0.,1.,0.};
+    WorldSpec spec;
+    spec.contacts=true;
+    World world(spec,{b,target});
+    world.schedule_many({drain()});
+    world.advance_to(2.);
+    near(world.events(0,"contact.begin").at(0).time_s,std::acos(-1.)/2-2*std::asin(.05),2.e-6);
+    spec.jolt_executable="/proc/self/exe";
+    World broken(spec,{b,target});
+    broken.schedule_many({drain(),z_torque()});
+    const auto before=broken.state();
+    rejects([&]{broken.advance_to(.05);});
+    const auto after=broken.state();
+    check(after.time_s==0. && after.mass_kg==before.mass_kg &&
+          after.orientations_xyzw==before.orientations_xyzw &&
+          after.angular_momentum_kg_m2_s==before.angular_momentum_kg_m2_s);
+}
+
 void invalid_inputs() {
     auto body=rotor();
     body.inertia_kg_m2=Tensor{0.,2.,2.,0.,0.,0.};
@@ -187,5 +344,9 @@ int main(int argc,char** argv) {
     free_asymmetric_body();
     off_center_force();
     rotating_contact();
+    staged_rotation();
+    staged_asymmetric_top();
+    mounted_thrust();
+    staged_contact();
     invalid_inputs();
 }

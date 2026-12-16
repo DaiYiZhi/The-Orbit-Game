@@ -5,6 +5,7 @@ var game
 var mode: OptionButton
 var delay: LineEdit
 var horizon: LineEdit
+var default_span := true
 var manual: VBoxContainer
 var transfer: VBoxContainer
 var meeting: VBoxContainer
@@ -57,6 +58,7 @@ func setup(root) -> void:
 	var times := Ui.fields(self,"生效延迟 s   /   预测跨度 s",[1,300],["相对当前仿真时间，至少 0.05 秒","从当前时刻起算"])
 	delay = times[0]
 	horizon = times[1]
+	horizon.text_changed.connect(func(_value): default_span=false)
 	manual = _group()
 	var line := Ui.row(manual)
 	nodes = _option(line,[],_choose)
@@ -65,7 +67,7 @@ func setup(root) -> void:
 	remove.size_flags_horizontal = Control.SIZE_SHRINK_END
 	var type_line := Ui.row(manual)
 	kind = _option(type_line,["瞬时脉冲","持续推力"],_kind)
-	frame = _option(type_line,["惯性系","RTN","VNB"],_kind)
+	frame = _option(type_line,["惯性系","RTN","VNB","船体系"],_kind)
 	var clocks := Ui.fields(manual,"相对生效偏移 s   /   持续时间 s",[0,2],["节点相对生效时刻的偏移","持续推力时长"])
 	at = clocks[0]
 	duration = clocks[1]
@@ -121,6 +123,7 @@ func populate() -> void:
 	altitude.text = "200" if primary == "moon" else ("300" if game.level.get("level") == "solar" and game.pilot == "SC-01" else "800")
 	clearance.text = ".5"
 	horizon.text = str(int(minf(300.,game.max_horizon())))
+	default_span=true
 	delay.text = "1"
 	mode.select(4 if long_rail else 0)
 	_mode(mode.selected)
@@ -151,7 +154,7 @@ func _kind(_i: int) -> void:
 	frame.disabled = not burn
 	if not burn:
 		frame.select(0)
-	var axes: String = ["X / Y / Z","R / T / N","V / N / B"][frame.selected]
+	var axes: String = ["X / Y / Z","R / T / N","V / N / B","船体 X / Y / Z  ·  −Z 向前"][frame.selected]
 	units.text = ("推力  N   ·   " if burn else "Δv  m/s   ·   ")+axes
 	_discard()
 
@@ -166,7 +169,7 @@ func render_nodes(index: int) -> void:
 		nodes.select(index)
 		var entry: Dictionary = game.draft[index]
 		kind.select(1 if entry.kind == "burn" else 0)
-		frame.select(maxi(0,["inertial","RTN","VNB"].find(entry.get("frame","inertial"))))
+		frame.select(maxi(0,["inertial","RTN","VNB","body"].find(entry.get("frame","inertial"))))
 		at.text = str(entry.at_s)
 		duration.text = str(entry.duration_s) if kind.selected == 1 else "2"
 		for j in 3:
@@ -193,7 +196,7 @@ func flush() -> bool:
 		return false
 	game.draft[i] = {"id":game.draft[i].id,"kind":"burn" if burn else "impulse",
 		"at_s":at.text.to_float(),"duration_s":duration.text.to_float() if burn else 0.,
-		"frame":["inertial","RTN","VNB"][frame.selected],"vector":values}
+		"frame":["inertial","RTN","VNB","body"][frame.selected],"vector":values}
 	return true
 
 
@@ -247,6 +250,7 @@ func _adopt() -> void:
 	var horizon_s := float(game.preview.end_s)-float(game.api.time_s)
 	game.draft = nodes_in.duplicate(true)
 	horizon.text = str(minf(game.max_horizon(),ceilf(horizon_s+1.)))
+	default_span=false
 	mode.select(0)
 	_mode(0)
 	render_nodes(0)

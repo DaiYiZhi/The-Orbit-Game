@@ -113,7 +113,7 @@ struct Restore {
     }
 };
 
-template<class Controller>
+template<class Controller, uint32_t StateVersion=1>
 struct Instance {
     std::map<Key, Controller> controllers;
     uint64_t controls{}, commits{}, sequence{};
@@ -239,7 +239,7 @@ struct Instance {
     }
 
     static const OrbitModApi* api(const char* id, uint32_t abi, uint32_t size) {
-        static const OrbitModApi table{ORBIT_MOD_ABI_VERSION, sizeof(OrbitModApi), 1, id,
+        static const OrbitModApi table{ORBIT_MOD_ABI_VERSION, sizeof(OrbitModApi), StateVersion, id,
             create, destroy, command, control, committed, save, restore};
         return abi == ORBIT_MOD_ABI_VERSION && size >= sizeof(OrbitModApi) ? &table : nullptr;
     }

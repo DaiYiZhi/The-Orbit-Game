@@ -18,7 +18,9 @@ using Row = std::array<double,6>; // x y z vx vy vz
 using Tensor = std::array<double,6>; // xx yy zz xy xz yz
 using Quaternion = std::array<double,4>; // x y z w
 using Polynomial = std::array<double,3>; // a + b*t + c*t*t (local seconds)
-enum class Frame { Inertial, RTN, VNB };
+// Inertial and Body use COM-relative points. MountedInertial and MountedBody
+// take the point in the same fixed local datum as BodySpec::shape_center_m.
+enum class Frame { Inertial, RTN, VNB, Body, MountedInertial, MountedBody };
 enum class Mode { NBody, Rail };
 enum class Ias15Step { Default, Global };
 enum class GravityBackend { Reference, Direct, OpenCL, CUDA };
@@ -67,9 +69,11 @@ struct BodySpec {
     Vec3 angular_velocity_rad_s{};
     double epoch_s{};
     std::vector<MassStage> mass_stages;
-    // Opt in to angular dynamics. Constant body-frame tensor about the
-    // fixed COM; orientation and angular velocity refer to creation time.
+    // Opt in to angular dynamics. Without stages this tensor is constant.
+    // With stages it is the dry tensor, checked against the first stage.
+    // Orientation and angular velocity then refer to creation time.
     std::optional<Tensor> inertia_kg_m2{};
+    void enable_profile_rotation() { inertia_kg_m2 = mass_stages.at(0).inertia_kg_m2; }
 };
 
 struct Handle {
@@ -96,8 +100,7 @@ struct Force {
     // Preserve an exact absolute stop when start + (stop - start) rounds
     // to a different double. If present, duration_s must equal stop - start.
     std::optional<double> cutoff_s{};
-    // Local application point relative to the COM. Supported for inertial
-    // forces in newtons on objects with explicit rotational dynamics.
+    // Local point for a force in newtons. See Frame for the point origin.
     std::optional<Vec3> application_point_m{};
     Channel channel{};
     double end_s() const { return cutoff_s.value_or(start_s + duration_s); }
@@ -141,7 +144,7 @@ struct State {
     std::vector<Tensor> inertia_kg_m2;
     std::vector<Vec3> angular_velocity_rad_s; // body axes
     std::vector<Vec3> angular_momentum_kg_m2_s; // inertial axes
-    std::vector<uint8_t> rotational; // explicit constant inertia
+    std::vector<uint8_t> rotational; // accepts torque, fixed or staged tensor
 };
 
 struct Progress {

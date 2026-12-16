@@ -451,8 +451,7 @@ func hold(desired:Basis,tracking:={}) -> void:
 	var mag:=sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]+v[3]*v[3])
 	for i in 4:
 		v[i]/=mag
-	var inertia:float=feed.bodies[pilot].tags.fixed_pitch_inertia_kg_m2
-	pending_point=game.api.mod_command("attitude","hold",pilot,v+[inertia*.15,inertia*.8])
+	pending_point=game.api.mod_command("attitude","hold",pilot,v)
 	if pending_point.is_empty():
 		notice.emit("姿态控制器不可用。")
 		return

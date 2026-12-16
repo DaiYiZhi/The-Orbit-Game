@@ -148,7 +148,9 @@ void check_callbacks(const fs::path& root) {
     body.generation = 1;
     bodies[1].id = "sun";
     bodies[1].generation = 2;
-    OrbitModView view{0., 1., bodies, 2, 12};
+    OrbitModRotation ratings[2]{};
+    OrbitModRotationView extended{{0., 1., bodies, 2, 12},ratings};
+    auto& view=extended.base;
     double values[10]{};
     auto request = [&](Instance& mod, const char* verb, std::vector<double> args, bool ok=true) {
         OrbitModCommand cmd{verb,body.id,body.generation,args.data(),uint32_t(args.size()),&view};

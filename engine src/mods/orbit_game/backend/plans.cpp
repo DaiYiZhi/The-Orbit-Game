@@ -138,7 +138,7 @@ struct Ledger {
             } else {
                 require(size>0 && size<=c.max_thrust_n,"Thrust outside craft rating");
                 moves.emplace_back(Burn{n.at_s,c.isp_s,n.vector,{{0.,size},{n.duration_s,size}},n.frame,
-                                        n.frame==Frame::Inertial ? "" : c.primary});
+                                        n.frame==Frame::Inertial || n.frame==Frame::Body ? "" : c.primary});
             }
         }
         std::size_t serial = 0;

@@ -1,4 +1,5 @@
 #include "kernel.hpp"
+#include "rotation.hpp"
 #include "gravity.hpp"
 #include <algorithm>
 #include <cmath>
@@ -83,7 +84,7 @@ struct VectorLaw {
         return !(vertex > 0 && vertex < duration) || positive(vertex);
     }
 
-    bool apply(Sim& sim, const Rail* rail) const noexcept {
+    bool apply(Sim& sim, const Rail* rail, const RotationWindow* angular, std::size_t rails) const {
         const double t = sim.t >= start+duration ? duration : std::clamp(sim.t-start,0.,duration);
         Vec v;
         for (int j=0; j<3; ++j) v[j] = value[j]+rate[j]*t;
@@ -91,7 +92,11 @@ struct VectorLaw {
         auto& p = sim.particles[index];
         const double m = acceleration ? 1. : mass_at(t);
         if (!(m>0) || !std::isfinite(m)) return false;
-        if (frame) {
+        if (frame==int(Frame::Body)) {
+            if (!angular) return false;
+            v=rotate_vector(angular->orientation(index+rails,sim.t),v);
+            for (double& x:v) x/=m;
+        } else if (frame) {
             double local[6];
             const double* ref;
             if (reference >= 0) {
@@ -221,6 +226,7 @@ struct Kernel::Impl {
     std::unique_ptr<Gravity> direct;
     RailData rail;
     std::vector<VectorLaw> inputs;
+    const RotationWindow* angular=nullptr;
     Trajectory window;
     std::optional<Trajectory> pending;
     bool velocity=false;
@@ -253,11 +259,15 @@ struct Kernel::Impl {
             !rail_gravity(simulation->particles,0,simulation->N,*background)))
             k.failure="Invalid Rail gravity or epoch";
         if (!k.failure) {
-            for (const auto& input : k.inputs) {
-                if (!input.apply(*simulation,background)) {
-                    k.failure="Undefined orbital frame or non-finite acceleration";
-                    break;
+            try {
+                for (const auto& input : k.inputs) {
+                    if (!input.apply(*simulation,background,k.angular,k.rail.bodies.size())) {
+                        k.failure="Undefined force frame or non-finite acceleration";
+                        break;
+                    }
                 }
+            } catch (...) {
+                k.failure="Cannot evaluate the body frame at an IAS15 stage";
             }
         }
         if (k.failure) simulation->status=REB_STATUS_USER;
@@ -394,9 +404,9 @@ void Kernel::configure(const std::vector<std::array<double,16>>& rows, bool rese
     bool velocity=false;
     for (const auto& p:rows) {
         if (!finite_row(p.data(),p.size()) || p[0]<0 || p[0]>=s.N || p[1]<-1.-double(rail_bodies().size()) ||
-            p[1]>=s.N || p[2]<0 || p[2]>2 || p[3]<0 || p[3]>1 || p[5]<=0 ||
+            p[1]>=s.N || p[2]<0 || p[2]>int(Frame::Body) || p[3]<0 || p[3]>1 || p[5]<=0 ||
             !std::isfinite(p[4]+p[5]) || p[4]+p[5]<=p[4] ||
-            (p[2]!=0 && (p[1]==-1 || p[1]==p[0])) || p[15]!=0)
+            ((p[2]==1 || p[2]==2) && (p[1]==-1 || p[1]==p[0])) || p[15]!=0)
             throw std::invalid_argument("Invalid interval, index, frame or input mode");
         for (int j=0;j<4;++j) if (std::trunc(p[j])!=p[j])
             throw std::invalid_argument("Non-integral input index");
@@ -429,7 +439,7 @@ void Kernel::kick(std::size_t index, Vec3 dv) {
     p.vx+=dv[0]; p.vy+=dv[1]; p.vz+=dv[2];
 }
 
-std::vector<double> Kernel::advance(double target) {
+std::vector<double> Kernel::advance(double target,const RotationWindow* rotation) {
     if (impl_->pending) throw std::logic_error("Uncommitted propagation window");
     auto& s=*impl_->sim;
     const double start=s.t;
@@ -438,7 +448,14 @@ std::vector<double> Kernel::advance(double target) {
     if (s.N && (!std::isfinite(s.dt) || s.dt<=0 || start+s.dt==start))
         throw std::runtime_error("Cannot advance at the requested time resolution");
     Trajectory staged;
-    impl_->propagate(target,staged);
+    impl_->angular=rotation;
+    try {
+        impl_->propagate(target,staged);
+    } catch (...) {
+        impl_->angular=nullptr;
+        throw;
+    }
+    impl_->angular=nullptr;
     if (!(s.t>start && s.t<=target) || staged.steps.empty() || staged.steps.back().end!=s.t)
         throw std::runtime_error("IAS15 failed to advance within the requested interval");
     std::vector<double> ends;

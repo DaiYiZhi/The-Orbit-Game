@@ -71,16 +71,16 @@ const std::string& target(const Input& input) {
     return std::visit([](const auto& v)->const std::string& { return v.body_id; }, input);
 }
 
+double MassCurve::at(double time) const {
+    return value(curve,time>=stop ? duration : std::clamp(time-epoch,0.,duration));
+}
+
 std::vector<double> Interval::masses(const std::vector<double>& times) const {
     std::vector<double> out(times.size()*fixed.size());
     for (std::size_t n=0;n<times.size();++n) {
         auto row = out.begin()+n*fixed.size();
         std::copy(fixed.begin(),fixed.end(),row);
-        for (const auto& v:variable) {
-            const auto t = times[n]>=v.stop ? v.duration :
-                           std::clamp(times[n]-v.epoch,0.,v.duration);
-            row[v.slot] = value(v.curve,t);
-        }
+        for (const auto& v:variable) row[v.slot]=v.at(times[n]);
     }
     return out;
 }
@@ -99,9 +99,12 @@ Schedule::Schedule(const std::vector<BodySpec>& bodies, std::size_t rails, const
         if (auto f=std::get_if<Force>(&cmd)) {
             require(std::isfinite(end(cmd)) && end(cmd)>start(cmd) &&
                     (!f->cutoff_s || f->duration_s==*f->cutoff_s-f->start_s),"Invalid force interval");
-            require(f->frame==Frame::Inertial || f->frame==Frame::RTN || f->frame==Frame::VNB,
+            const bool orbital=f->frame==Frame::RTN || f->frame==Frame::VNB;
+            const bool mounted=f->frame==Frame::MountedInertial || f->frame==Frame::MountedBody;
+            require(f->frame==Frame::Inertial || orbital || mounted || f->frame==Frame::Body,
                     "Unknown force frame");
-            require(f->frame==Frame::Inertial ? f->reference_body_id.empty() :
+            require(!mounted || f->application_point_m.has_value(),"Missing mount position");
+            require(!orbital ? f->reference_body_id.empty() :
                     f->reference_body_id!=f->body_id && slots.count(f->reference_body_id),
                     "Invalid frame reference");
             for (int j=0;j<3;++j)
@@ -109,12 +112,12 @@ Schedule::Schedule(const std::vector<BodySpec>& bodies, std::size_t rails, const
                         "Invalid vector profile");
             boundaries[end(cmd)].push_back(i);
             if (f->mass_kg) histories_[slot].push_back(i);
+            if (f->frame==Frame::Body || f->application_point_m) geometry.validate_rotation(slot);
             if (f->application_point_m) {
-                require(!f->acceleration && f->frame==Frame::Inertial,
-                        "An application point needs an inertial force");
+                require(!f->acceleration && !orbital,
+                        "A point needs an inertial or body force in newtons");
                 for (double x:*f->application_point_m)
                     require(std::isfinite(x),"Invalid application point");
-                geometry.validate_rotation(slot);
             }
         } else if (const auto* tau=std::get_if<Torque>(&cmd)) {
             geometry.validate_rotation(slot);
@@ -146,7 +149,13 @@ Schedule::Schedule(const std::vector<BodySpec>& bodies, std::size_t rails, const
             require(channel(cmd)==channel(commands[history.front()]),"Conflicting mass channel owners");
             require(start(cmd)>=last,"Overlapping mass histories");
             if (auto f=std::get_if<Force>(&cmd)) {
+                const auto offset=edges.size();
                 validate_curve(*f,body,slot,geometry,edges);
+                if (body.inertia_kg_m2 && !body.mass_stages.empty() && edges.size()>offset) {
+                    auto& own=rotation_edges_[index];
+                    own.assign(edges.begin()+offset,edges.end());
+                    std::sort(own.begin(),own.end());
+                }
                 require(std::abs((*f->mass_kg)[0]-m)<=1e-13*m,
                         "Mass discontinuity requires an explicit jump");
                 m=value(*f->mass_kg,f->duration_s);
@@ -182,7 +191,10 @@ Interval Schedule::at(const std::vector<BodySpec>& bodies, std::size_t rails, co
                 const double dt=epoch-f->start_s;
                 if (t>=end(cmd)) out.fixed[slot]=value(p,f->duration_s);
                 else {
-                    out.variable.push_back({slot,f->start_s,f->duration_s,f->end_s(),p});
+                    out.variable.push_back({slot,f->start_s,f->duration_s,f->end_s(),p,{}});
+                    const auto edges_for_curve=rotation_edges_.find(i);
+                    if (edges_for_curve!=rotation_edges_.end())
+                        out.variable.back().edges=edges_for_curve->second;
                     out.fixed[slot]=value(p,dt);
                     mass[slot]={out.fixed[slot],p[1]+2*p[2]*dt,p[2]};
                 }
@@ -197,14 +209,18 @@ Interval Schedule::at(const std::vector<BodySpec>& bodies, std::size_t rails, co
         auto f=std::get_if<Force>(&cmd);
         if (!f || t<start(cmd) || t>=end(cmd)) continue;
         const auto i=slots.at(f->body_id);
+        const bool local=f->frame==Frame::Body || f->frame==Frame::MountedBody;
+        const bool mounted=f->frame==Frame::MountedInertial || f->frame==Frame::MountedBody;
+        out.body_forces |= local;
         if (f->application_point_m)
-            out.angular.push_back({i,f->start_s,f->vector,f->rate,false,f->application_point_m});
+            out.angular.push_back({i,f->start_s,f->vector,f->rate,local,f->application_point_m,mounted});
         double ref=-1.;
-        if (f->frame!=Frame::Inertial) {
+        if (f->frame==Frame::RTN || f->frame==Frame::VNB) {
             const auto j=slots.at(f->reference_body_id);
             ref=j<rails ? -2.-double(j) : double(j-rails);
         }
-        std::array<double,16> row{double(i-rails),ref,double(int(f->frame)),double(f->acceleration),
+        const auto frame=mounted ? (local ? Frame::Body : Frame::Inertial) : f->frame;
+        std::array<double,16> row{double(i-rails),ref,double(int(frame)),double(f->acceleration),
                                   epoch,out.stop-epoch};
         for (int k=0;k<3;++k) {
             row[6+k]=f->vector[k]+(epoch-f->start_s)*f->rate[k];

@@ -270,7 +270,15 @@ void compile_profile(const Json& doc,Template& t) {
     ship.dry_kg=mass.at("dry_mass_kg").numeric();
     ship.isp_s=drive.at("isp_s").numeric();
     ship.thrust_n=drive.at("thrust_n").numeric();
-    const auto rates=vector_of<3>(doc.at("systems").at("control").at("max_rate_deg_s"));
+    const auto& control=doc.at("systems").at("control");
+    require(control.at("kind").string()=="torque.v1","Unsupported attitude system");
+    const auto rates=vector_of<3>(control.at("max_rate_deg_s"));
+    ship.max_rate_deg_s=rates;
+    ship.max_torque_nm=vector_of<3>(control.at("max_torque_nm"));
+    ship.delay_s=has(control,"delay_s") ? control.at("delay_s").numeric() : 0.;
+    for (int axis=0;axis<3;++axis)
+        require(ship.max_torque_nm[axis]>0. && rates[axis]>0.,"Invalid attitude rating");
+    require(ship.delay_s>=0.,"Invalid attitude delay");
     ship.spin_rate_deg_s=std::min(rates[0],rates[1]);
     const auto& shape=doc.at("hull").at("collision");
     require(shape.at("kind").string()=="sphere.v1","Only sphere collision shapes are supported");
@@ -303,6 +311,7 @@ void compile_profile(const Json& doc,Template& t) {
         for (int j=0;j<6;++j) inertia[j]+=base*ratio*shift[j]+(j<3?load*specific[j]:0.);
         ship.fuel_kg+=load;
     }
+    t.body.enable_profile_rotation();
 }
 
 // Only a verified local directory name can select a shipyard export. The
@@ -353,6 +362,7 @@ Template ship_template(const Path& assets,const std::string& id) {
         ship.thrust_n=doc.at("thrust_n").numeric();
         ship.radius_m=doc.at("radius_m").numeric();
         ship.spin_rate_deg_s=doc.at("turn_deg_s").numeric();
+        ship.max_rate_deg_s.fill(ship.spin_rate_deg_s);
         t.docking_radius=doc.at("docking_radius_m").numeric();
         const auto& port=doc.at("port");
         ship.port_id=port.at("id").string();

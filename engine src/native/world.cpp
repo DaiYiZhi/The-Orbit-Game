@@ -397,9 +397,18 @@ struct World::Impl {
                 }
                 const auto until=std::min({target,p.interval.stop,begin+spec.window_s});
                 require(until>begin,"Requested window is below clock resolution");
-                auto grid=p.kernel->advance(until);
+                // Torque and point loads depend on time, mass and attitude only.
+                // IAS15 can sample a body-fixed force on the same trajectory
+                // at any trial epoch. Only the accepted prefix commits.
+                const auto rotate=[&](double end) {
+                    return p.rotation.advance(begin,end,p.interval,p.layout.bodies);
+                };
+                const bool local=p.interval.body_forces;
+                auto angular=local ? rotate(until) : detail::RotationWindow{};
+                auto grid=p.kernel->advance(until,local ? &angular : nullptr);
                 const double stop=p.kernel->time_s();
-                auto angular=p.rotation.advance(begin,stop,p.interval.angular);
+                if (!local) angular=rotate(stop);
+                else if (stop<until) angular.truncate(stop);
                 sweep(begin,stop,std::move(grid),overlaps,staged,angular);
                 if (stop==p.interval.stop) {
                     auto next=p.at(p.schedule,stop);

@@ -124,7 +124,17 @@ void validate_mass(const BodySpec& body, double low, double high) {
         throw std::invalid_argument("Inertial mass outside geometry profile");
 }
 
-Vec3 center_at(const BodySpec& body, double mass, Tensor* inertia = nullptr) {
+} // namespace
+
+bool has_offset(const BodySpec& body) {
+    if (body.mass_stages.empty()) return body.shape_center_m!=Vec3{};
+    for (const auto& stage:body.mass_stages)
+        if (stage.center_m!=body.shape_center_m || stage.load_position_m!=body.shape_center_m)
+            return true;
+    return false;
+}
+
+Vec3 center_at(const BodySpec& body, double mass, Tensor* inertia) {
     validate_mass(body, mass, mass);
     const auto& stages = body.mass_stages;
     if (stages.empty()) {
@@ -144,6 +154,7 @@ Vec3 center_at(const BodySpec& body, double mass, Tensor* inertia = nullptr) {
     return combine(*stage, mass, inertia);
 }
 
+namespace {
 struct Kinematic {
     Quaternion q, tangent{};
     double epoch, speed;
@@ -351,8 +362,9 @@ struct Geometry::Data {
                 throw std::invalid_argument("Missing or duplicate geometry ID");
             validate_stages(body.mass_stages);
             validate_mass(body, body.inertial_mass_kg, body.inertial_mass_kg);
-            if (body.inertia_kg_m2 && (i<rails || !body.mass_stages.empty()))
-                throw std::invalid_argument("Explicit inertia requires a dynamic body without mass stages");
+            if (body.inertia_kg_m2 && (i<rails || (!body.mass_stages.empty() &&
+                *body.inertia_kg_m2!=body.mass_stages.front().inertia_kg_m2)))
+                throw std::invalid_argument("Expected a dynamic body and matching base inertia");
             rotations.emplace_back(body);
             const double r = body.radius_m;
             if (!(r >= 0 && r <= std::numeric_limits<float>::max()) ||
@@ -361,9 +373,7 @@ struct Geometry::Data {
             if (r == 0) continue;
             if (slots.size() >= max_batch_rows)
                 throw std::invalid_argument("Too many shapes for a Jolt sweep");
-            bool has_arm = body.mass_stages.empty() && body.shape_center_m != Vec3{};
-            for (const auto& stage : body.mass_stages)
-                has_arm |= stage.center_m != body.shape_center_m || stage.load_position_m != body.shape_center_m;
+            const bool has_arm=has_offset(body);
             if (has_arm) {
                 if (!anchor) anchor = i;
                 if (!body.inertia_kg_m2) angular_rate = std::max(angular_rate, rotations[i].speed);
@@ -420,8 +430,8 @@ void Geometry::validate_mass_range(std::size_t index, double low, double high) c
 
 void Geometry::validate_rotation(std::size_t index) const {
     const auto& body=data_->bodies.at(index);
-    if (!body.inertia_kg_m2 || !body.mass_stages.empty())
-        throw std::invalid_argument("Angular loads require an explicit constant inertia tensor");
+    if (!body.inertia_kg_m2)
+        throw std::invalid_argument("Angular loads require dynamic rotation");
 }
 
 void Geometry::properties(State& s, const Rotation* rotation) const {

@@ -216,6 +216,39 @@ void passive_coast(const std::filesystem::path& root) {
     h.step_ticks();
     near(h.state().rows[0][4],.010);
 }
+void rated_control(const std::filesystem::path& root) {
+    Host host({}, {probe()});
+    host.load({root/"attitude"});
+    const auto h=host.handle("ship");
+    const Vec3 torque{.5,.5,.5}, speed{.04,.04,.04};
+    rejects([&]{host.set_rotation_limits(h,{torque,speed,-.1});});
+    host.set_rotation_limits(h,{torque,speed,.075});
+    host.command("attitude","hold",h,{0.,0.,1.,0.});
+    host.step_ticks();
+    CHECK(host.events(0,"torque.begin").empty());
+    auto fork=Host::fork(host.checkpoint());
+    rejects([&]{fork.set_rotation_limits(h,{torque,speed,0.});});
+    for (auto* w:{&host,&fork}) {
+        w->step_ticks();
+        near(w->events(0,"torque.begin").at(0).time_s,.075);
+        near(w->state().angular_velocity_rad_s[0][2],.025*.15*std::acos(-1.));
+        w->step_ticks(10);
+        near(w->state().angular_velocity_rad_s[0][2],.04);
+        // Manual gains cannot bypass the physical ratings.
+        w->command("attitude","hold",w->handle("ship"),{0.,0.,0.,1.,1.e6,1.e6});
+        w->step_ticks();
+        near(w->state().angular_velocity_rad_s[0][2],.015);
+    }
+    CHECK(host.state().orientations_xyzw==fork.state().orientations_xyzw);
+    host.command("attitude","stop",h);
+    host.step_ticks();
+    host.remove_many({h});
+    const auto replacement=host.spawn_many({probe()}).at(0);
+    host.command("attitude","hold",replacement,{0.,0.,1.,0.,1.,0.});
+    host.step_ticks();
+    near(host.state().angular_velocity_rad_s[0][2],.05*std::acos(-1.));
+}
+
 void event_history(const std::filesystem::path& root) {
     Host host;
     host.load({root/"sunlight"});
@@ -251,6 +284,7 @@ int main(int argc,char** argv) {
     pressure(argv[1]);
     rollback(argv[1]);
     authorization(argv[1]);
+    rated_control(argv[1]);
     passive_coast(argv[1]);
     event_history(argv[1]);
 }

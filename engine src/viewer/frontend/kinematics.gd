@@ -36,6 +36,12 @@ static func decode(packet: PackedByteArray, session: String, revision: int, coun
 		return {}
 	if not numeric_row(h.get("mass_kg"),count):
 		return {}
+	if h.has("inertia_kg_m2"):
+		if not h.inertia_kg_m2 is Dictionary or h.inertia_kg_m2.size()>count:
+			return {}
+		for tensor in h.inertia_kg_m2.values():
+			if not numeric_row(tensor,6):
+				return {}
 	for k in ["orientation_xyzw","angular_velocity_rad_s","angular_momentum_kg_m2_s","centers_m"]:
 		if h.has(k):
 			if not h[k] is Array or h[k].size()!=count:

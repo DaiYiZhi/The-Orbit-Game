@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace orbit {
@@ -71,10 +72,13 @@ public:
     }
 };
 
+using Ratings=std::unordered_map<std::string,RotationLimits>;
 struct View {
     State state;
     std::vector<OrbitModBody> bodies;
-    explicit View(const World& world):state(world.state()),bodies(state.ids.size()) {
+    std::vector<OrbitModRotation> rotations;
+    const Ratings& ratings;
+    View(const World& world,const Ratings& limits):state(world.state()),bodies(state.ids.size()),ratings(limits) {
         for (std::size_t i=0;i<bodies.size();++i) {
             auto& row=bodies[i];
             row.id=state.ids[i].c_str();
@@ -87,10 +91,24 @@ struct View {
             std::copy_n(state.angular_velocity_rad_s[i].begin(),3,row.angular_velocity_rad_s);
         }
     }
-    OrbitModView slice(const Plugin& plugin,double next,uint64_t revision) const {
+    OrbitModRotationView slice(const Plugin& plugin,double next,uint64_t revision) {
         const bool read=has(plugin.capabilities,"world.read");
-        return {state.time_s,next,read ? bodies.data() : nullptr,
-                read ? static_cast<uint32_t>(bodies.size()) : 0u,revision};
+        const bool extended=read && has(plugin.services,"state.rotation.v1");
+        if (extended && rotations.empty()) {
+            rotations.resize(bodies.size());
+            for (std::size_t i=0;i<bodies.size();++i) {
+                auto& row=rotations[i];
+                std::copy_n(state.inertia_kg_m2[i].begin(),6,row.inertia_kg_m2);
+                const auto it=ratings.find(state.ids[i]);
+                if (it==ratings.end()) continue;
+                const auto& r=it->second;
+                std::copy_n(r.max_torque_nm.begin(),3,row.max_torque_nm);
+                std::copy_n(r.max_rate_rad_s.begin(),3,row.max_rate_rad_s);
+                row.delay_s=r.delay_s;
+            }
+        }
+        return {{state.time_s,next,read ? bodies.data() : nullptr,
+                read ? static_cast<uint32_t>(bodies.size()) : 0u,revision},extended ? rotations.data() : nullptr};
     }
 };
 
@@ -188,6 +206,7 @@ struct Receipt {
 
 struct HostCheckpoint::Data {
     Checkpoint physics;
+    Ratings ratings;
     bool passive=false;
     std::vector<Image> images;
     std::vector<Event> pending;
@@ -197,6 +216,7 @@ struct HostCheckpoint::Data {
 
 struct Host::Impl {
     World world;
+    Ratings ratings;
     std::vector<std::unique_ptr<Instance>> instances;
     uint64_t revision=0, cursor=0, ticks=0, receipt_sequence=0;
     double epoch{};
@@ -240,12 +260,12 @@ struct Host::Impl {
                 }
                 auto& clock=clocks[i];
                 if (clock.next<=now) {
-                    if (!shared) shared.emplace(world);
+                    if (!shared) shared.emplace(world,ratings);
                     clock.advance(now,m.package.period_s);
                     clock.next=std::min(clock.next,world.coverage_end());
                     const auto view=shared->slice(m.package,clock.next,revision);
                     const auto before=inputs.size();
-                    Writer(world,m.package,view,inputs).run(m);
+                    Writer(world,m.package,view.base,inputs).run(m);
                     clock.scheduled_until=inputs.size()>before?clock.next:now;
                     renew.push_back(m.package.id);
                 }
@@ -345,10 +365,10 @@ std::vector<double> Host::command(const std::string& id,const std::string& verb,
     require(has(m.package.commands,id+"."+verb),"Unregistered mod command");
     require(args.size()<=256 && std::all_of(args.begin(),args.end(),[](double x){return std::isfinite(x);}),
             "Invalid command parameters");
-    const View state(impl_->world);
+    View state(impl_->world,impl_->ratings);
     const auto view=state.slice(m.package,m.clock.next,revision());
     const OrbitModCommand request{verb.c_str(),h.id.c_str(),h.generation,args.data(),
-                                  static_cast<uint32_t>(args.size()),&view};
+                                  static_cast<uint32_t>(args.size()),&view.base};
     std::array<double,256> buf{};
     OrbitModResult output{buf.data(),static_cast<uint32_t>(buf.size()),0};
     try {
@@ -383,7 +403,19 @@ std::vector<Handle> Host::spawn_many(const std::vector<BodySpec>& bodies) {
 void Host::remove_many(const std::vector<Handle>& bodies) {
     impl_->healthy();
     impl_->world.remove_many(bodies);
+    for (const auto& h:bodies) impl_->ratings.erase(h.id);
     if (!bodies.empty()) ++impl_->revision;
+}
+
+void Host::set_rotation_limits(const Handle& h,const RotationLimits& limits) {
+    impl_->healthy();
+    const auto current=handle(h.id);
+    require(h.world==current.world && h.generation==current.generation,"Stale or foreign handle");
+    for (const auto& axes:{limits.max_torque_nm,limits.max_rate_rad_s})
+        for (double x:axes) require(x>=0 && std::isfinite(x),"Invalid rotation limit");
+    require(limits.delay_s>=0 && std::isfinite(limits.delay_s),"Invalid response delay");
+    impl_->ratings.insert_or_assign(h.id,limits);
+    ++impl_->revision;
 }
 
 Progress Host::advance_to(double target) {
@@ -437,6 +469,7 @@ HostCheckpoint Host::checkpoint() const {
     impl_->healthy();
     auto point=std::make_shared<HostCheckpoint::Data>();
     point->physics=impl_->world.checkpoint();
+    point->ratings=impl_->ratings;
     point->passive=passive();
     point->revision=revision();
     point->receipt_sequence=impl_->receipt_sequence;
@@ -455,6 +488,7 @@ Host Host::fork(const HostCheckpoint& checkpoint) {
     require(bool(checkpoint.data_),"Empty host checkpoint");
     const auto& point=*checkpoint.data_;
     auto p=std::make_unique<Impl>(World::fork(point.physics));
+    p->ratings=point.ratings;
     p->epoch=point.epoch;
     p->ticks=point.ticks;
     // A speculative branch inherits confirmed behavior, never the authority
@@ -486,6 +520,7 @@ Host Host::fork_forecast(const HostCheckpoint& point) {
     require(bool(point.data_),"Empty forecast checkpoint");
     if (!point.data_->passive) return fork(point);
     auto p=std::make_unique<Impl>(World::fork(point.data_->physics));
+    p->ratings=point.data_->ratings;
     p->loaded=true;
     p->revision=point.data_->revision+1;
     return Host(std::move(p));

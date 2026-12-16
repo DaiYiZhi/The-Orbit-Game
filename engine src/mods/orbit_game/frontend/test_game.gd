@@ -301,9 +301,52 @@ func _desktop() -> bool:
 		return false
 	if not await _capture("sky"):
 		return false
-	if not _check(not m.can_aim(),"A variable-inertia ship accepted a fixed-inertia controller"):
+	var moments:Dictionary=host.header.get("inertia_kg_m2",{})
+	if not _check(moments.get("SC-01",[])==[120000.,120000.,48000.,0.,0.,0.] and
+			moments.get("SC-02",[])==[192000.,192000.,48000.,0.,0.,0.] and
+			m.can_aim()==host.commands.has("attitude.hold"),
+			"Missing staged rotation state or incorrect pointing capability"):
 		return false
 	if host.commands.has("attitude.hold"):
+		# Return the forecast span to its default after the 600 s plot check.
+		game.editor.populate()
+		ui.sky.point(pixel,false)
+		if not await _settle("ferry hold") or not _check(m.targets.has(m.pilot),"Ferry pointing failed"):
+			return false
+		if not await _request(game.step_seconds(.2),"ferry turn"):
+			return false
+		if not _check(m.vec(m.attitude(m.pilot).omega).length()>.000001 and game.max_horizon()==60.
+				and game.editor.horizon.text=="60","Ferry steering or controller forecast limit failed"):
+			return false
+		if not await _capture("ferry-turn"):
+			return false
+		game.show_editor()
+		game.editor.kind.select(1)
+		game.editor._kind(1)
+		game.editor.frame.select(3)
+		game.editor._kind(3)
+		game.editor.horizon.text="4"
+		game.editor.duration.text="2"
+		game.editor.vector[0].text="0"
+		game.editor.vector[2].text="-120000"
+		if not await _request(game.preview_plan(),"body thrust preview"):
+			return false
+		var fuel_before:=_mass()
+		if not _check(game.preview.nodes[0].frame=="body" and fuel_before==12000.,"Body axes changed on preview"):
+			return false
+		var expected:float=game.preview.mass_after_kg
+		if not await _capture("body-thrust") or not await _request(game.confirm_plan(),"confirm body burn"):
+			return false
+		if not await _request(game.step_seconds(4.),"body burn"):
+			return false
+		ui.clear_layers()
+		ui.set_layer("performance",true)
+		if not _check(absf(_mass()-expected)<1.e-7 and host.header.inertia_kg_m2["SC-01"][0]<120000.
+				and ui.feed.frame.pilot_performance.angular_acceleration_rad_s2>1./6.,
+				"Body thrust failed to update live mass, inertia or steering authority"):
+			return false
+		if not await _capture("fuel-turn"):
+			return false
 		if not await _request(game.load_level("tutorial"),"fixed inertia training"):
 			return false
 		ui.clear_layers()
@@ -373,6 +416,17 @@ func _personal(id:String) -> bool:
 	game.close_view()
 	if not await _capture("personal"):
 		return false
+	if host.commands.has("attitude.hold"):
+		var m=game.ui.model
+		m.command_roll(20.)
+		if not await _settle("imported ship hold") or not _check(m.targets.has(m.pilot),"Imported ship refused hold"):
+			return false
+		var delay:float=host.body(game.pilot).tags.delay_s
+		if delay<59.:
+			if not await _request(game.step_seconds(delay+.2),"imported ship turn"):
+				return false
+			if not _check(m.vec(m.attitude(m.pilot).omega).length()>0.,"No response from imported ship"):
+				return false
 	print("ORBIT_PERSONAL "+id+" mass_kg=",_mass())
 	menu.ship_picker.select(0)
 	return await _request(game.return_menu(),"personal ship exit")

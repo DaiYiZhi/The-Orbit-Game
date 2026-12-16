@@ -39,6 +39,19 @@ typedef struct OrbitModView {
     uint64_t revision;
 } OrbitModView;
 
+/* Only for modules requiring state.rotation.v1. The host passes &base,
+ * keeping the v1 view prefix and the OrbitModBody array stride unchanged.
+ * An axis limit of zero means the host has no rating for that axis. */
+typedef struct OrbitModRotation {
+    double inertia_kg_m2[6]; /* current COM, body xx yy zz xy xz yz */
+    double max_torque_nm[3], max_rate_rad_s[3], delay_s;
+} OrbitModRotation;
+
+typedef struct OrbitModRotationView {
+    OrbitModView base;
+    const OrbitModRotation* rotations; /* body_count rows in body order */
+} OrbitModRotationView;
+
 typedef struct OrbitModCommand {
     const char* verb; /* Local name, e.g. "force" for "sunlight.force". */
     const char* body_id;

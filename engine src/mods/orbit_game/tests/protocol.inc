@@ -8,6 +8,9 @@ void application(const char* program, const std::string& root) {
     c.ack(raw);
     c.init(12);
     c.state(12);
+    const auto& tensors=c.header.at("inertia_kg_m2");
+    check(tensors.object.size()==2 && tensors.at("SC-01").array.at(0).numeric()==120000. &&
+          tensors.at("SC-02").array.at(0).numeric()==192000.,"Missing dynamic inertia telemetry");
     c.ack(raw); // exact retry must never replace the world again
     const auto old=c.command("old","app.command",R"(,"metadata_revision":2,"verb":"step","args":{"duration_s":1})");
     c.ack(c.command("second","app.command",R"(,"metadata_revision":2)"+load));

@@ -167,6 +167,51 @@ void docking_exercise(const Path& root) {
     CHECK(s.app->permits("clock.step","","",""));
 }
 
+void steering(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    s.run("load",ferry);
+    const auto initial=s.host.state();
+    const auto first=initial.ids.size()-2;
+    for (auto i:{first,first+1}) {
+        const auto& id=initial.ids[i];
+        const auto tags=JsonParser(s.app->describe(id).tags).parse();
+        CHECK(initial.rotational[i] && tags.at("rotational").kind=='t');
+        CHECK(tags.at("max_torque_nm").array[0].numeric()==20000.);
+        CHECK(tags.at("max_rate_deg_s").array[2].numeric()==45.);
+        const auto [x,y,z,w]=initial.orientations_xyzw[i];
+        const double r=std::sqrt(.5);
+        // Same 90-degree local pitch target on both ferries.
+        s.host.command("attitude","hold",s.host.handle(id),{r*(x+w),r*(y+z),r*(z-y),r*(w-x)});
+    }
+    s.run("step",R"({"duration_s":0.05})");
+    const auto turned=s.host.state();
+    for (auto i:{first,first+1}) {
+        const auto a=turned.angular_velocity_rad_s[i][0]/.05;
+        CHECK(std::abs(a-20000./initial.inertia_kg_m2[i][0])<1.e-10);
+    }
+    const std::string burn=R"({"body_id":"SC-01","generation":1,"mode":"manual",)"
+        R"("effective_s":0.25,"horizon_s":3,"nodes":[{"kind":"burn","id":"spin",)"
+        R"("frame":"body","at_s":0,"duration_s":2,"vector":[0,0,-120000]}]})";
+    const auto p=s.run("preview",burn);
+    CHECK(s.host.state().orientations_xyzw==turned.orientations_xyzw && s.mass("SC-01")==12000.);
+    CHECK(p.at("nodes").array.at(0).at("frame").string()=="body");
+    s.run("commit",confirmation(p));
+    auto trial=Host::fork(s.host.checkpoint());
+    for (const auto& time:p.at("times_s").array) trial.advance_to(time.numeric());
+    s.run("step",R"({"duration_s":3})");
+    const auto live=s.host.state(), branch=trial.state();
+    CHECK(live.inertia_kg_m2[first][0]<120000. && live.centers_m[first][2]<1.);
+    CHECK(std::abs(live.mass_kg[first]-p.at("mass_after_kg").numeric())<1.e-8);
+    const auto& last=p.at("tracks").array.back().at("states").array.back().array;
+    for (int j=0;j<6;++j) CHECK(std::abs(live.rows[first][j]-last[j].numeric())<(j<3?.002:1.e-6));
+    for (int j=0;j<4;++j)
+        CHECK(std::abs(live.orientations_xyzw[first][j]-branch.orientations_xyzw[first][j])<1.e-9);
+    for (int j=0;j<3;++j)
+        CHECK(std::abs(live.angular_velocity_rad_s[first][j]-branch.angular_velocity_rad_s[first][j])<1.e-9);
+}
+
 void application(const Path& root) {
     WorldSpec defaults;
     defaults.contacts=true;
@@ -252,6 +297,7 @@ int main(int argc,char** argv) {
         const auto root=std::filesystem::u8path(argv[1]);
         no_jolt(root);
         docking_exercise(root);
+        steering(root);
         application(root);
     } catch (const std::exception& error) {
         std::cerr<<"Orbit application test failed: "<<error.what()<<'\n';

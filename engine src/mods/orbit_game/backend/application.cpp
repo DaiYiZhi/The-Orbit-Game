@@ -51,7 +51,9 @@ string params(const Ship& s) {
         ",\"thrust_n\":"+n(s.thrust_n)+",\"radius_m\":"+n(s.radius_m)+",\"port_id\":"+q(s.port_id)+
         ",\"port_position_m\":"+list(s.port_position_m,n)+",\"port_radius_m\":"+n(s.port_radius_m)+
         ",\"spin_rate_deg_s\":"+n(s.spin_rate_deg_s)+
-        ",\"rotational\":"+(s.fixed_pitch_inertia>0.?"true":"false")+
+        ",\"rotational\":"+(s.fixed_pitch_inertia>0. || !s.tanks.empty()?"true":"false")+
+        ",\"max_torque_nm\":"+list(s.max_torque_nm,n)+",\"max_rate_deg_s\":"+list(s.max_rate_deg_s,n)+
+        ",\"delay_s\":"+n(s.delay_s)+
         ",\"fixed_pitch_inertia_kg_m2\":"+n(s.fixed_pitch_inertia);
 }
 string metadata(const SceneInfo& s) {
@@ -110,6 +112,7 @@ void customize(Deployment& d,const Json& design) {
         require(std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>other.radius_m+s.radius_m);
     }
     pilot->mass_stages.clear();
+    s.tanks.clear();
     pilot->shape_center_m={};
     pilot->radius_m=s.radius_m;
     pilot->inertial_mass_kg=s.dry_kg+s.fuel_kg;
@@ -136,6 +139,7 @@ std::vector<Node> parse_nodes(const Json& nodes,double boundary) {
         const string frame=item.object.count("frame")?item.at("frame").string():"inertial";
         if (frame=="RTN") node.frame=Frame::RTN;
         else if (frame=="VNB") node.frame=Frame::VNB;
+        else if (frame=="body" && node.duration_s>0.) node.frame=Frame::Body;
         else require(frame=="inertial");
         result.push_back(node);
     }
@@ -145,7 +149,8 @@ string nodes_json(const std::vector<Node>& nodes,double origin) {
     return list(nodes,[&](const Node& node){
         return "{\"id\":"+q(node.id)+",\"kind\":"+q(node.duration_s?"burn":"impulse")+
             ",\"at_s\":"+n(node.at_s-origin)+",\"duration_s\":"+n(node.duration_s)+
-            ",\"frame\":"+q(node.frame==Frame::RTN?"RTN":node.frame==Frame::VNB?"VNB":"inertial")+
+            ",\"frame\":"+q(node.frame==Frame::RTN?"RTN":node.frame==Frame::VNB?"VNB":
+                            node.frame==Frame::Body?"body":"inertial")+
             ",\"vector\":"+list(node.vector,n)+"}";
     });
 }
@@ -229,6 +234,13 @@ class Game final:public Application {
         next.spec.jolt_executable=context.defaults.jolt_executable;
         Host staged(next.spec,std::move(next.bodies));
         staged.load(context.controllers);
+        if (!local) {
+            for (const auto& [id,ship]:next.ships) {
+                auto rates=ship.max_rate_deg_s;
+                for (double& rate:rates) rate*=0.017453292519943295;
+                staged.set_rotation_limits(staged.handle(id),{ship.max_torque_nm,rates,ship.delay_s});
+            }
+        }
         const auto& scene=next.scene;
         string result="{"+metadata(scene)+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
             ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+

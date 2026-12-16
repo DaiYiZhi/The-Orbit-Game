@@ -152,9 +152,9 @@ private:
             if (!(norm > 0 && std::isfinite(norm)) || burn.thrust.size() < 2 ||
                 burn.thrust.front().elapsed_s != 0.)
                 throw std::invalid_argument("Invalid burn direction or curve");
-            const bool inertial = burn.frame == Frame::Inertial;
-            if ((!inertial && burn.frame != Frame::RTN && burn.frame != Frame::VNB) ||
-                inertial != burn.reference_body_id.empty() || burn.reference_body_id == id_)
+            const bool absolute = burn.frame == Frame::Inertial || burn.frame == Frame::Body;
+            if ((!absolute && burn.frame != Frame::RTN && burn.frame != Frame::VNB) ||
+                absolute != burn.reference_body_id.empty() || burn.reference_body_id == id_)
                 throw std::invalid_argument("Invalid burn frame or reference");
             last = burn.start_s;
             for (std::size_t i = 1; i < burn.thrust.size(); ++i) {

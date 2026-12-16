@@ -164,6 +164,7 @@ class Session {
     Host host;
     std::shared_ptr<Application> app;
     std::map<std::string,BodySpec> catalog;
+    std::vector<std::size_t> staged_rotors;
     std::map<std::string,Receipt> receipts;
     std::vector<Topic> topics;
     bool angular = true;
@@ -182,8 +183,10 @@ class Session {
 
     void init(const State& state) {
         std::size_t i = 0;
+        staged_rotors.clear();
         const auto roster = list(state.ids, [&](const std::string& id) {
             const auto& spec = catalog.at(id);
+            if (state.rotational[i] && !spec.mass_stages.empty()) staged_rotors.push_back(i);
             const auto info=app?app->describe(id):Presentation{id,"{\"dynamic\":true}"};
             return "{\"idx\":" + std::to_string(i++) + ",\"id\":" + quote(info.name) + ",\"body_id\":" + quote(id) +
                    ",\"generation\":" + std::to_string(host.handle(id).generation) +
@@ -244,11 +247,20 @@ class Session {
         if (new_catalog) init(state);
         const auto vectors = [](const auto& v) { return numbers(v); };
         auto header = "{\"type\":\"state\"" + stamp() + ",\"mass_kg\":" + numbers(state.mass_kg);
+        if (app) header+=host.passive() ? ",\"controllers_active\":false" : ",\"controllers_active\":true";
         if (angular)
             header += ",\"orientation_xyzw\":" + list(state.orientations_xyzw, vectors) +
                       ",\"centers_m\":" + list(state.centers_m,vectors) +
                       ",\"angular_velocity_rad_s\":" + list(state.angular_velocity_rad_s, vectors) +
                       ",\"angular_momentum_kg_m2_s\":" + list(state.angular_momentum_kg_m2_s, vectors);
+        if (angular && !staged_rotors.empty()) {
+            header+=",\"inertia_kg_m2\":{";
+            for (auto i:staged_rotors) {
+                if (i!=staged_rotors.front()) header+=',';
+                header+=quote(state.ids[i])+":"+numbers(state.inertia_kg_m2[i]);
+            }
+            header+='}';
+        }
         if (!topics.empty()) header += ",\"subscription\":{\"version\":1,\"topics\":" + readings() + "}";
         header += '}';
         // KIN1: little-endian 24-byte prefix, JSON metadata, aligned rows of six doubles.

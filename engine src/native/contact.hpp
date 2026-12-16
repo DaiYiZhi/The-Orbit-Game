@@ -10,6 +10,10 @@ namespace orbit::detail {
 class Rotation;
 class RotationWindow;
 
+// Shared by the state reader, attitude integration and contact sweeps.
+Vec3 center_at(const BodySpec&, double mass, Tensor* inertia = nullptr);
+bool has_offset(const BodySpec&);
+
 // Canonical ID pairs survive compaction of the sampled particle array.
 using Touching = std::set<std::pair<std::string, std::string>>;
 
