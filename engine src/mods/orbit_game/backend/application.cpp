@@ -1,5 +1,6 @@
 #include "scenes.hpp"
 #include "plans.hpp"
+#include "flight_clock.hpp"
 #include <orbit_constraints.hpp>
 #include <orbit/application.hpp>
 #include <orbit/mod.h>
@@ -610,37 +611,26 @@ class Game final:public Application {
 
     AppResult advance(Host& host,double end,double seek=0.) {
         const double limit=current.scene.end_s();
-        if (limit>0.) end=std::min(end,limit);
+        if (limit>0.) {
+            end=std::min(end,limit);
+            seek=std::min(seek,limit);
+        }
         require(std::isfinite(end) && end>=host.time_s());
         planner->invalidate();
         prediction.reset();
         sky_cursor.reset();
-        // The clock is shared. Preserve published comparison points and
-        // mandatory coasting boundaries for every confirmed flight.
-        if (seek>host.time_s() && host.passive()) {
-            // Publish between the same substeps that the preview took. A
-            // fast machine can finish several substeps in one display frame.
-            while (host.time_s()<end) {
-                const auto stop=planner->next_cruise_stop(host,seek);
-                if (!(stop>host.time_s())) break;
-                host.coast_to(stop);
-            }
-            end=std::max(end,host.time_s());
-        } else {
-            for (double t:planner->cruise_stops(host,end))
-                if (t<end) host.coast_to(t);
-        }
-        auto progress=host.coast_to(end);
+        const auto progress=advance_flight(host,*planner,current.spec.window_s,end,seek);
         const bool done=progress.coverage_end || (limit>0. && progress.time_s>=limit);
         return {"{\"time_s\":"+n(progress.time_s)+",\"finished\":"+(done?"true":"false")+"}",{}};
     }
 
-    AppResult forecast_page() {
+    AppResult forecast_page(const Status* flight=nullptr) {
         require(bool(prediction));
         auto page=prediction->next();
         const bool more=!prediction->done();
         string out="{\"cursor\":"+std::to_string(forecast_serial)+",\"progress\":"+n(prediction->progress())+
                    ",\"more\":"+(more?"true":"false");
+        if (flight) out+=",\"nodes\":"+nodes_json(flight->nodes,0.);
         if (!page.empty()) out+=","+trajectory_fields(forecast_craft,page,false);
         if (!more) prediction.reset();
         return {out+"}",{}};
@@ -885,7 +875,8 @@ class Game final:public Application {
             const auto s=planner->confirm(host,pending,args.at("token").string(),args.at("confirmed").kind=='t');
             prediction.reset();
             return {"{\"body_id\":"+q(pending.body.id)+",\"revision\":"+n(s.revision)+
-                ",\"plan_id\":"+q(s.plan_id)+",\"effective_s\":"+n(effective)+"}",{}};
+                ",\"plan_id\":"+q(s.plan_id)+",\"effective_s\":"+n(effective)+
+                ",\"nodes\":"+nodes_json(s.nodes,0.)+"}",{}};
         }
         if (verb=="search.poll" || verb=="search.stop") {
             const auto s=planner->poll_search(host,args.at("search_id").string(),verb=="search.stop");
@@ -945,10 +936,12 @@ class Game final:public Application {
                     if (!current.ships.count(body.id)) c.watched.push_back(body.id);
             if (args.object.count("paged") && args.at("paged").kind=='t') {
                 sky_cursor.reset();
-                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96));
+                const auto flight=planner->status(host,c);
+                const bool adaptive=args.object.count("adaptive") && args.at("adaptive").kind=='t';
+                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96),flight.nodes,adaptive);
                 forecast_craft=c;
                 ++forecast_serial;
-                return forecast_page();
+                return forecast_page(&flight);
             }
             return {"{"+trajectory_fields(c,forecast(host,c,span),false)+"}",{}};
         }

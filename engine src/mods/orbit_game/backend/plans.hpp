@@ -148,7 +148,8 @@ std::vector<Sample> forecast(const orbit::Host&, const Craft&, double horizon_s,
 // The cursor owns exactly one fork for all pages and all selected bodies.
 class Forecast {
 public:
-    Forecast(const orbit::Host&,const Craft&,double horizon_s,std::size_t intervals);
+    Forecast(const orbit::Host&,const Craft&,double horizon_s,std::size_t intervals,
+             const std::vector<Node>& scheduled={},bool adaptive=false);
     ~Forecast();
     std::vector<Sample> next();
     bool done() const;

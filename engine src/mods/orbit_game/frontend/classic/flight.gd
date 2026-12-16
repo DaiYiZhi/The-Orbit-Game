@@ -38,11 +38,13 @@ var quick:Button
 var forward:Button
 var predict:Button
 var span_button:Button
+var route_button:Button
 var sky_button:Button
 var step_field:LineEdit
 var step_unit:=OptionButton.new()
 var rate:=LineEdit.new()
-const TIME_UNITS:=[1.,3600.,86400.]
+const TIME_UNITS:=[1.,3600.,86400.,365.*86400.]
+const TIME_LABELS:=["秒","小时","天","年"]
 var slider:=HSlider.new()
 var instant:=LineEdit.new()
 var branch:=OptionButton.new()
@@ -118,6 +120,7 @@ func _ready() -> void:
 	set_chart_texture(field.near.viewport.get_texture())
 	field.edited.connect(update_values)
 	field.picked.connect(func(id):action("select",id))
+	field.fleet_picked.connect(func(ids,toggle):select_ships(ids,"toggle" if toggle else "add"))
 	field.actions.connect(roster.popup_actions)
 	field.cursor_changed.connect(cursor_changed)
 	sky.aimed.connect(console.point_direction)
@@ -134,8 +137,10 @@ func _ready() -> void:
 	nav.add_child(navigation)
 	var views:=row(navigation,4)
 	expand(button(views,"全景 H",func():field.go_to("all")))
-	expand(button(views,"定位 F",field.locate))
+	expand(button(views,"定位 F",locate_selection))
 	span_button=button(navigation,"预测周期",period_dialog)
+	route_button=button(navigation,"机动路线",game.read_history)
+	route_button.tooltip_text="暂停后查看已确认的点火、关机和耗油，或显示剩余航线。"
 	sky_button=button(navigation,"星体轨迹",sky_dialog)
 	sky_button.tooltip_text="按星体设置显示的圈数、时长和星历采样密度。"
 	sky_button.visibility_changed.connect(nav.reset_size)
@@ -259,7 +264,9 @@ func build_sky() -> void:
 	var actions:=row(sky_box)
 	expand(button(actions,"读入当前",_angles))
 	point_button=expand(button(actions,"应用方向",_aim,true))
-	expand(button(actions,"解除",func():model.stop_hold()))
+	var release:=button(actions,"解除",func():model.stop_hold())
+	release.tooltip_text="中断保持或跟踪，撤销后续控制力矩。飞船会保留当前角速度。"
+	expand(release)
 	note(sky_box,"gesture","点空白定向，Alt 吸附轴向或天体，Shift+Alt 在运行时持续跟踪。拖动橙色环滚转，Shift 微调。")
 
 
@@ -332,10 +339,10 @@ func build_clock(footer:HBoxContainer) -> void:
 	step_field=LineEdit.new()
 	step_field.custom_minimum_size.x=99.
 	step_field.text="10"
-	step_field.tooltip_text="步进跨度。大跨度将持续推进至目标时刻，可随时暂停。"
+	step_field.tooltip_text="步进到目标时刻，途中可暂停。1 年按 365 天换算，最多推进到关卡终点。"
 	step_field.text_submitted.connect(func(_text):step_forward())
 	footer.add_child(step_field)
-	for text in ["秒","小时","天"]:
+	for text in TIME_LABELS:
 		step_unit.add_item(text)
 	step_unit.focus_mode=Control.FOCUS_NONE
 	footer.add_child(step_unit)
@@ -505,6 +512,7 @@ func arrive() -> void:
 	if game.dock.visible:
 		game.dock.receive(game.level.dock,true)
 	model.begin(game)
+	roster.reset_groups()
 	list_systems()
 	setup_choices()
 	game.reference=model.reference
@@ -588,6 +596,32 @@ func _set_selected(box:OptionButton,id:String) -> void:
 			return
 
 
+func select_ships(ids:Array,mode:="replace") -> void:
+	var selection=model.fleet_selection
+	if mode=="toggle":
+		selection.toggle(ids[0])
+	else:
+		selection.select(ids,mode=="add")
+	selection_changed()
+
+
+func locate_selection() -> void:
+	if model.fleet_selection.members.size()>1:
+		field.frame_selection(model.fleet_selection.members.keys())
+	else:
+		field.locate()
+
+
+func selection_changed() -> void:
+	var members:Dictionary=model.fleet_selection.members
+	model.selected="" if members.is_empty() else members.keys().back()
+	model.review.selection_track=model.selected
+	model.refresh_track()
+	console.next_update=0
+	update_values()
+	field.refresh()
+
+
 func action(kind:String,id:String) -> void:
 	if not feed.ready or (id!="" and not model.known(id)):
 		return
@@ -643,6 +677,7 @@ func action(kind:String,id:String) -> void:
 			setup_choices()
 			update_layers()
 	elif kind=="select":
+		model.fleet_selection.select([id])
 		model.selected=id
 		model.review.selection_track=id if feed.slots.has(id) else ""
 		# Auxiliary control panels must stay bound to the controlled vessel.
@@ -667,7 +702,7 @@ func action(kind:String,id:String) -> void:
 	console.next_update=0
 	update_values()
 	field.refresh()
-	if roster.visible:
+	if roster.visible and kind!="select":
 		roster.refresh()
 
 
@@ -1058,10 +1093,12 @@ func update_values() -> void:
 	predict.text="停止预测" if forecasting else "预测"
 	predict.disabled=not forecasting and (busy or not game.api.paused or game.dock.visible or game.at_limit())
 	span_button.disabled=busy or not game.api.paused or game.dock.visible or game.at_limit()
+	route_button.disabled=busy or not game.api.paused or game.dock.visible or model.pilot==""
 	sky_button.visible=game.level.get("rail","")!="" and not game.dock.visible
 	sky_button.disabled=busy or not game.api.paused or game.at_limit()
+	var count:int=model.fleet_selection.members.size()
 	role_line.text="驾驶  %s      选中  %s      目标  %s      原点  %s"%[model.pilot if model.pilot else "—",
-		display_name(model.selected),display_name(model.partner) if model.partner else "—",origin]
+		"%d 艘 · %s"%[count,model.selected] if count>1 else display_name(model.selected),display_name(model.partner) if model.partner else "—",origin]
 	read_line.text=readout(model.selected,model.reference)
 	console.context(feed.order,model.selected,model.pilot,model.reference,model.primary(model.selected))
 	roster.update_details()
@@ -1072,7 +1109,7 @@ func update_values() -> void:
 		axis_pick.text="接口轴" if model.port_view else ("惯性 XYZ" if model.inertial else "轨道 RTN")
 		axis_pick.disabled=model.port_view
 		paint(grid_pick,model.grid)
-		point_button.disabled=not model.can_aim() or model.pending_point!=""
+		point_button.disabled=not model.can_aim()
 		if not live:
 			sky_value.text="预测轨迹未提供姿态，请返回当前。"
 		elif model.attitude(model.subject()).is_empty():
@@ -1093,7 +1130,9 @@ func update_values() -> void:
 		rotate_key.text="切至惯性轴" if model.plot.rotating else "切至随轨轴"
 		frame_value.text="原点   %s    /    %s\n机动主星   %s"%[origin,
 			"RTN" if model.plot.rotating else "XYZ",model.primary(model.pilot) if model.pilot else "—"]
-	slider.editable=not model.times.is_empty()
+	slider.editable=not model.times.is_empty() and game.api.paused
+	if not model.times.is_empty():
+		slider.max_value=model.horizon
 	branch.disabled=branch.item_count<=1
 	instant.editable=slider.editable
 	slider.set_value_no_signal(0. if live else at-feed.clock)
@@ -1127,6 +1166,18 @@ func _update_ports(live:bool,busy:bool) -> void:
 			p.drift_m_s[0]*1000.,p.drift_m_s[1]*1000.,p.angle_deg,p.roll_deg]
 
 
+func frame_plan() -> void:
+	model._watch(model.pilot)
+	var parent:String=model.primary(model.pilot)
+	action("reference",parent)
+	current()
+	var extent:float=model.future.extent(model.pilot,parent,feed.clock)
+	if extent>0.:
+		field.fly(extent*2.5,parent)
+	else:
+		field.frame_orbit(model.pilot)
+
+
 func setup_prediction() -> void:
 	branch.clear()
 	for pair in [["base","原轨迹"],["ideal","理想"],["draft","草稿"]]:
@@ -1141,6 +1192,8 @@ func setup_prediction() -> void:
 		slider.set_value_no_signal(0.)
 	else:
 		slider.max_value=model.horizon
+		if model.review.draft.is_empty():
+			branch.set_item_text(0,"预测" if model.review.nodes.is_empty() else "已确认路线")
 		if game.preview.get("limited_baseline",false) and not model.review.draft.is_empty():
 			branch.set_item_text(0,"点火前")
 			branch.select(branch.item_count-1)
@@ -1189,20 +1242,20 @@ func period_dialog() -> void:
 	var amount:=LineEdit.new()
 	line.add_child(expand(amount))
 	var units:=OptionButton.new()
-	for text in ["秒","小时","天"]:
+	for text in TIME_LABELS:
 		units.add_item(text)
 	line.add_child(units)
 	var seconds:float=game.forecast_seconds if game.forecast_seconds>0. else game.editor.horizon.text.to_float()*game.editor.time_scale()
 	units.select(2 if seconds>=86400. else (1 if seconds>=3600. else 0))
 	amount.text=String.num(seconds/TIME_UNITS[units.selected],12)
-	amount.tooltip_text="输入正数或科学计数法。超出模拟终点时自动截断。"
+	amount.tooltip_text="输入正数或科学计数法。1 年按 365 天换算，超出模拟终点时自动截断。"
 	if is_finite(left):
 		button(line,"到终点",func():
 			units.select(0)
 			amount.text=String.num(left,12))
 	label(body,"预测对象",TEXT,15)
 	var scope:=OptionButton.new()
-	scope.add_item("名册勾选的对象、驾驶船和当前目标")
+	scope.add_item("选中编队、关注对象、驾驶船和当前目标")
 	scope.add_item("全部飞船和星体")
 	scope.add_item("仅星体  ·  直接读取星历")
 	scope.set_item_disabled(2,game.level.get("rail","")=="")
@@ -1344,7 +1397,7 @@ func _unhandled_key_input(e:InputEvent) -> void:
 		KEY_2: toggle_layer("sky")
 		KEY_3: toggle_layer("dock")
 		KEY_4: toggle_layer("axes")
-		KEY_F: field.locate()
+		KEY_F: locate_selection()
 		KEY_H: field.go_to("all")
 		KEY_R: toggle_axes()
 		KEY_G: toggle_grid()

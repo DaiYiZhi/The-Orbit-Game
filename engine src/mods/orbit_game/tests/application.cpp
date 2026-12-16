@@ -122,6 +122,12 @@ void journey_scope(const Path& root) {
         CHECK(!tracks.count("SC-01") && tracks.count("earth") && tracks.count("moon"));
         CHECK(draft->at("plan_id").string()==old.at("plan_id").string() && draft->at("revision").numeric()==2);
         CHECK(std::abs(draft->at("fuel_kg").numeric()+draft->at("mass_after_kg").numeric()-s.mass("SC-02"))<1.e-7);
+        const auto& epochs=draft->at("times_s").array;
+        CHECK(epochs.size()>70 && epochs.size()==tracks.at("moon").array.size());
+        CHECK(epochs.size()==draft->at("tracks").array.back().at("states").array.size());
+        CHECK(epochs.size()==draft->at("fuel_samples_kg").array.size());
+        for (size_t i=1;i<epochs.size();++i) CHECK(epochs[i].numeric()>epochs[i-1].numeric());
+        std::cout<<"Moon transfer samples "<<epochs.size()<<"\n";
     }
     CHECK(off.at("delta_v_m_s").numeric()==solo.at("delta_v_m_s").numeric());
     CHECK(s.host.time_s()==before.time_s && s.host.revision()==before.revision &&
@@ -267,6 +273,37 @@ void steering(const Path& root) {
         CHECK(std::abs(live.angular_velocity_rad_s[first][j]-branch.angular_velocity_rad_s[first][j])<1.e-9);
 }
 
+void fleet_clock(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    for (const std::string level:{"stress-burn","stress"}) {
+        const auto load="{\"level\":\""+level+"\"}";
+        s.run("load",load);
+        const auto start=s.host.state();
+        CHECK(s.host.contacts_enabled() && s.host.passive());
+        s.run("step",R"({"duration_s":3600})");
+        const auto direct=s.host.state();
+        s.run("load",load);
+        CHECK(s.host.state().rows==start.rows);
+        int frames=0;
+        while (s.host.time_s()<3600.) {
+            // Even a tiny realtime publication budget must not fragment a seek.
+            const auto end=std::to_string(s.host.time_s()+.05);
+            const auto result=s.invoke("clock.advance","{\"until_s\":"+end+",\"seek_s\":3600}",false);
+            CHECK(result.error.empty() && ++frames<=2);
+        }
+        const auto seek=s.host.state();
+        CHECK(seek.time_s==3600. && seek.rows==direct.rows && seek.mass_kg==direct.mass_kg);
+        CHECK(seek.orientations_xyzw==direct.orientations_xyzw && s.host.events().empty());
+    }
+    s.run("load",ferry);
+    s.host.command("attitude","hold",s.host.handle("SC-01"),{.6,0.,0.,.8});
+    CHECK(!s.host.passive());
+    CHECK(s.invoke("clock.advance",R"({"until_s":0.05,"seek_s":3600})",false).error.empty());
+    CHECK(s.host.time_s()==.05);
+}
+
 void application(const Path& root) {
     WorldSpec defaults;
     defaults.contacts=true;
@@ -302,6 +339,11 @@ void application(const Path& root) {
     s.rejected("preview",impulse,false);
     const auto forecast=s.run("forecast",R"({"body_id":"SC-01","generation":1,"horizon_s":3})");
     CHECK(!forecast.at("tracks").array.empty());
+    const auto sparse=s.run("forecast",R"({"body_id":"SC-01","generation":1,"horizon_s":7200,"intervals":2,"paged":true})");
+    const auto curved=s.run("forecast",R"({"body_id":"SC-01","generation":1,"horizon_s":7200,"intervals":2,"adaptive":true,"paged":true,"watch":["SC-02"]})");
+    CHECK(sparse.at("times_s").array.size()==3 && curved.at("times_s").array.size()>24);
+    CHECK(curved.at("times_s").array.size()==curved.at("reference_states").at("SC-02").array.size());
+    CHECK(s.host.time_s()==0. && s.host.events().empty());
     const auto preview=s.run("preview",impulse);
     CHECK(preview.at("nodes").array.at(0).at("id").string()=="M0001");
     CHECK(preview.at("mass_after_kg").numeric()<12000. && !preview.at("tracks").array.empty());
@@ -317,6 +359,10 @@ void application(const Path& root) {
     s.rejected("commit","{\"confirmed\":false,\"token\":\""+fresh.at("token").string()+"\"}");
     const auto accepted=s.run("commit",commit);
     CHECK(accepted.at("revision").numeric()==1 && s.mass("SC-01")==12000.);
+    CHECK(accepted.at("nodes").array.at(0).at("at_s").numeric()==1.);
+    const auto future=s.run("forecast",R"({"body_id":"SC-01","generation":1,"horizon_s":3,"intervals":2,"paged":true})");
+    CHECK(future.at("nodes").array.at(0).at("id").string()=="M0001" && s.host.time_s()==0.);
+    CHECK(future.at("times_s").array.size()==4 && future.at("times_s").array[1].numeric()==1.);
     s.rejected("commit",commit);
     s.run("step",R"({"duration_s":2})");
     CHECK(s.host.time_s()==2. && s.host.events(0,"impulse").size()==1);
@@ -392,6 +438,7 @@ int main(int argc,char** argv) {
         journey_scope(root);
         docking_exercise(root);
         steering(root);
+        fleet_clock(root);
         application(root);
     } catch (const std::exception& error) {
         std::cerr<<"Orbit application test failed: "<<error.what()<<'\n';

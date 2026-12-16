@@ -20,7 +20,8 @@ func present(chart) -> void:
 	hide()
 	var model = chart.model
 	var f = model.feed
-	if not enabled or not model.local() or model.plot.rotating or chart.close_pair() or not f.metric:
+	var fleet:bool=model.fleet_selection.members.size()>32
+	if (not enabled and not fleet) or not model.local() or model.plot.rotating or chart.close_pair() or not f.metric:
 		count = 0
 		_stamp.clear()
 		return
@@ -30,12 +31,14 @@ func present(chart) -> void:
 	if not chart.worlds.has(parent) or not f.tracks.has(parent):
 		return
 	var sphere: Dictionary = chart.worlds[parent]
-	if not model.game.forecast_all and (chart.span<.08*sphere.r or chart.span>120.*sphere.r):
+	if not fleet and not model.game.forecast_all and (chart.span<.08*sphere.r or chart.span>120.*sphere.r):
 		return
-	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),model.engagement,model.partner,model.plot.focus_ship]
+	var level:=floori(log(maxf(chart.span,1.e-12)/maxf(chart.size.y,1.))/log(2.))
+	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),
+		model.fleet_selection.revision,enabled,model.engagement,model.partner,model.plot.focus_ship,level]
 	if key!=_stamp:
 		_stamp = key
-		rebuild(model,parent)
+		rebuild(model,parent,pow(2.,level))
 	if count==0:
 		return
 	var now: float = f.display_clock
@@ -45,14 +48,14 @@ func present(chart) -> void:
 	show()
 
 
-func rebuild(model, parent: String) -> void:
+func rebuild(model, parent: String, tolerance:float) -> void:
 	mesh.clear_surfaces()
-	var arrays := _line_arrays(model,parent)
+	var arrays := _line_arrays(model,parent,tolerance)
 	if not arrays.is_empty():
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
 
 
-func _line_arrays(model, parent: String) -> Array:
+func _line_arrays(model, parent: String,tolerance:float) -> Array:
 	var f = model.feed
 	var origin: Dictionary = f.tracks[parent]
 	var a: PackedFloat64Array = origin.a
@@ -65,15 +68,18 @@ func _line_arrays(model, parent: String) -> Array:
 	var indices := PackedInt32Array()
 	# Local FT2 delivers a shared time grid. Never guess a missing reference,
 	# join two event sides, repeat an arc or borrow samples from another run.
-	var grid := PackedVector2Array()
-	for i in range(0,a.size(),7):
-		grid.append(Vector2(a[i]-_epoch,0.))
 	var scale_m: float = f.scale
 	var subject: String = model.analysis_ship() if model.engagement else ""
+	var budget:=maxi(1,300000/maxi(1,f.tracks.size()))
 	for id in f.tracks:
 		if model.engagement and (id==model.partner or id==subject):
 			continue
-		if not model.is_ship(id) or model.primary(id)!=parent or model.review.watched.has(id) or id==model.review.selection_track:
+		if not model.is_ship(id) or model.review.watched.has(id) or id==model.review.selection_track:
+			continue
+		if model.fleet_selection.members.has(id):
+			if not model.review.context_ship(model,id):
+				continue
+		elif not enabled or model.primary(id)!=parent:
 			continue
 		var track: Dictionary = f.tracks[id]
 		var b: PackedFloat64Array = track.a
@@ -81,20 +87,40 @@ func _line_arrays(model, parent: String) -> Array:
 			continue
 		var before := positions.size()
 		var first_index := indices.size()
+		var remaining:=budget
+		var prev:=Vector3.ZERO
+		var tangent:=Vector3.ZERO
 		for i in range(0,b.size(),7):
 			if a[i]!=b[i]:
 				indices.resize(first_index)
 				break
-			# Share endpoints within a continuous arc. Equal-time knots still
-			# have distinct vertices, even when their positions coincide.
+			var point:=Vector3((b[i+1]-a[i+1])*scale_m,(b[i+2]-a[i+2])*scale_m,(b[i+3]-a[i+3])*scale_m)
+			var velocity:=Vector3((b[i+4]-a[i+4])*scale_m,(b[i+5]-a[i+5])*scale_m,(b[i+6]-a[i+6])*scale_m)
 			if i>0 and b[i]>b[i-7]:
+				var dt:=b[i]-b[i-7]
+				# For a cubic Hermite arc the largest second derivative is
+				# bounded by its two endpoint values. Chord error falls as 1/n².
+				var chord:=point-prev
+				var bend:=maxf((6.*chord-dt*(4.*tangent+2.*velocity)).length(),
+					(-6.*chord+dt*(2.*tangent+4.*velocity)).length())
+				var steps:=clampi(ceili(sqrt(bend/(8.*tolerance))),1,mini(16,remaining+1))
+				for j in range(1,steps):
+					var u:=float(j)/steps
+					indices.append(positions.size()-1)
+					indices.append(positions.size())
+					positions.append(prev+chord*u*u*(3.-2.*u)+dt*u*(1.-u)*((1.-u)*tangent-u*velocity))
+					times.append(Vector2(b[i-7]-_epoch+dt*u,0.))
+				remaining-=steps-1
 				indices.append(positions.size()-1)
 				indices.append(positions.size())
-			positions.append(Vector3((b[i+1]-a[i+1])*scale_m,(b[i+2]-a[i+2])*scale_m,(b[i+3]-a[i+3])*scale_m))
+			positions.append(point)
+			times.append(Vector2(b[i]-_epoch,0.))
+			prev=point
+			tangent=velocity
 		if indices.size()==first_index:
 			positions.resize(before)
+			times.resize(before)
 			continue
-		times.append_array(grid)
 		count += 1
 	if indices.is_empty():
 		return []

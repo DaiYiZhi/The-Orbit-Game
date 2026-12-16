@@ -23,13 +23,25 @@ var prev_button: Button
 var next_button: Button
 var filters := []
 var last_update := []
+var selection_count:Label
+var formations:=OptionButton.new()
+var name_box:=ConfirmationDialog.new()
+var group_name:=LineEdit.new()
+var confirm_change:=ConfirmationDialog.new()
+var _range_anchor:=""
+var _group_key:=""
+var _remove_group:=false
+var frame_button:Button
+var save_button:Button
+var delete_button:Button
+var recall_button:Button
 
 
 func setup(parent) -> void:
 	ui = parent
 	set_anchors_preset(Control.PRESET_LEFT_WIDE)
 	offset_left = 10
-	offset_right = 368
+	offset_right = 409
 	offset_top = 70
 	offset_bottom = -70
 	var box := VBoxContainer.new()
@@ -55,7 +67,10 @@ func setup(parent) -> void:
 	ui.button(order,"惯性系",func(): ui.action("reference",""))
 	ui.button(order,"上个视角",ui.field.previous_view)
 	var future:HBoxContainer=ui.row(box)
-	ui.expand(ui.label(future,"勾选「线」可多选物体",ui.DIM,13))
+	selection_count=ui.expand(ui.label(future,"已选 0 艘",ui.CYAN,14))
+	frame_button=ui.button(future,"取景 F",func():
+		hide()
+		ui.field.frame_selection(ui.model.fleet_selection.members.keys()))
 	ui.button(future,"一起预测",func():
 		if not ui.game.api.paused or ui.game.dock.visible or not ui.game._pending.is_empty():
 			ui.notify("请在自由飞行中先暂停，等待当前请求结束。")
@@ -64,6 +79,7 @@ func setup(parent) -> void:
 		ui.game.forecast_sky_only=false
 		hide()
 		ui.game.forecast(),true)
+	_build_groups(box)
 	box.add_child(tree)
 	pages = ui.row(box)
 	prev_button = ui.button(pages,"上一页",func():
@@ -79,7 +95,7 @@ func setup(parent) -> void:
 			refresh(true))
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tree.hide_root = true
-	tree.columns = 3
+	tree.columns = 4
 	tree.set_column_expand(0,false)
 	tree.set_column_custom_minimum_width(0,32)
 	tree.set_column_expand_ratio(1,3)
@@ -88,18 +104,24 @@ func setup(parent) -> void:
 	tree.set_column_title(0,"线")
 	tree.set_column_title(1,"对象")
 	tree.set_column_title(2,"相对距离")
+	tree.set_column_title(3,"选")
+	tree.set_column_expand(3,false)
+	tree.set_column_custom_minimum_width(3,36)
 	tree.select_mode = Tree.SELECT_ROW
 	tree.allow_rmb_select = true
-	tree.item_selected.connect(func():
-		if not changing and tree.get_selected():
-			ui.action("select",tree.get_selected().get_metadata(1)))
+	tree.gui_input.connect(_tree_input)
 	tree.item_activated.connect(func():
 		if tree.get_selected():
 			ui.action("focus",tree.get_selected().get_metadata(1)))
 	tree.item_edited.connect(func():
 		var item := tree.get_edited()
 		if item and not changing:
-			ui.action("track",item.get_metadata(1)))
+			var id:String=item.get_metadata(1)
+			if tree.get_edited_column()==3:
+				_range_anchor=id
+				ui.select_ships([id],"toggle")
+			else:
+				ui.action("track",id))
 	tree.item_mouse_selected.connect(func(at,btn):
 		if btn==MOUSE_BUTTON_RIGHT and tree.get_selected():
 			show_actions(tree.get_selected().get_metadata(1),tree.global_position+at))
@@ -111,6 +133,110 @@ func setup(parent) -> void:
 	context.id_pressed.connect(func(i):
 		if i<callbacks.size():
 			callbacks[i].call())
+
+
+func _tree_input(e:InputEvent) -> void:
+	if e is InputEventKey and e.pressed and e.keycode in [KEY_UP,KEY_DOWN,KEY_PAGEUP,KEY_PAGEDOWN,KEY_HOME,KEY_END]:
+		_keyboard_choice.call_deferred()
+		return
+	if changing or not e is InputEventMouseButton or not e.pressed or e.button_index!=MOUSE_BUTTON_LEFT:
+		return
+	var item:=tree.get_item_at_position(e.position)
+	if item==null or tree.get_column_at_position(e.position) not in [1,2]:
+		return
+	var id:String=item.get_metadata(1)
+	if e.shift_pressed and filtered.has(_range_anchor):
+		var a:=filtered.find(_range_anchor)
+		var b:=filtered.find(id)
+		ui.select_ships(filtered.slice(mini(a,b),maxi(a,b)+1),"add" if e.ctrl_pressed else "replace")
+	elif e.ctrl_pressed and ui.model.ships.has(id):
+		_range_anchor=id
+		ui.select_ships([id],"toggle")
+	else:
+		_range_anchor=id
+		ui.action("select",id)
+
+
+func _keyboard_choice() -> void:
+	if visible and tree.get_selected():
+		_range_anchor=tree.get_selected().get_metadata(1)
+		ui.action("select",_range_anchor)
+
+
+func _build_groups(box:VBoxContainer) -> void:
+	var row=ui.row(box,4)
+	ui.button(row,"全选筛选结果",func():ui.select_ships(filtered))
+	ui.button(row,"清空",func():ui.select_ships([]))
+	save_button=ui.button(row,"保存编队",func():
+		group_name.clear()
+		name_box.popup_centered(Vector2i(320,110))
+		group_name.grab_focus())
+	row=ui.row(box,4)
+	formations.fit_to_longest_item=false
+	formations.clip_text=true
+	row.add_child(ui.expand(formations))
+	recall_button=ui.button(row,"选中",_recall)
+	delete_button=ui.button(row,"删除",func():_change_group(_key(),true))
+	ui.label(box,"Ctrl 点选或框选  ·  Shift 连选  ·  「线」单独关注",ui.DIM,13)
+	name_box.title="保存当前选择"
+	group_name.placeholder_text="输入编队名称"
+	group_name.max_length=40
+	name_box.add_child(group_name)
+	name_box.register_text_enter(group_name)
+	name_box.confirmed.connect(func():_change_group(group_name.text.strip_edges(),false))
+	confirm_change.confirmed.connect(_save_group)
+	ui.add_child(name_box)
+	ui.add_child(confirm_change)
+
+
+func _key() -> String:
+	return formations.get_item_metadata(formations.selected) if formations.selected>=0 else ""
+
+
+func reset_groups(preferred:="") -> void:
+	_range_anchor=""
+	formations.clear()
+	var groups:Dictionary=ui.model.fleet_selection.groups
+	var keys:=groups.keys()
+	keys.sort()
+	for key in keys:
+		formations.add_item("%s · %d 艘"%[key,groups[key].size()])
+		formations.set_item_metadata(formations.item_count-1,key)
+		if preferred==key:
+			formations.select(formations.item_count-1)
+	formations.disabled=keys.is_empty()
+	if keys.is_empty():
+		formations.text="暂无编队"
+	recall_button.disabled=keys.is_empty()
+	delete_button.disabled=keys.is_empty()
+
+
+func _recall() -> void:
+	var key:=_key()
+	var missing:int=ui.model.fleet_selection.recall(key)
+	if missing<0:
+		return
+	ui.selection_changed()
+	ui.notify("已选择「%s」"%key+("，跳过 %d 艘已不存在的飞船"%missing if missing else ""))
+
+
+func _change_group(key:String,remove:bool) -> void:
+	_group_key=key
+	_remove_group=remove
+	if ui.model.fleet_selection.groups.has(key):
+		confirm_change.dialog_text=("删除编队「%s」？" if remove else "用当前选择覆盖编队「%s」？")%key
+		confirm_change.popup_centered()
+	else:
+		_save_group()
+
+
+func _save_group() -> void:
+	var message:String=ui.model.fleet_selection.save(_group_key,_remove_group)
+	if message!="":
+		ui.notify(message)
+		return
+	reset_groups(_group_key)
+	ui.notify(("已删除编队「%s」" if _remove_group else "已保存编队「%s」")%_group_key)
 
 
 func refresh(turn_page := false) -> void:
@@ -171,6 +297,10 @@ func refresh(turn_page := false) -> void:
 			item.set_editable(0,true)
 			item.set_checked(0,model.review.watched.has(id))
 		item.set_metadata(1,id)
+		if model.ships.has(id):
+			item.set_cell_mode(3,TreeItem.CELL_MODE_CHECK)
+			item.set_editable(3,true)
+			item.set_checked(3,model.fleet_selection.members.has(id))
 		item.set_text(1,model.label(id))
 		item.set_tooltip_text(1,id)
 		if id==model.selected:
@@ -206,12 +336,16 @@ func update_details() -> void:
 	var model = ui.model
 	var id: String = model.selected
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
-	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,
+	var fleet=model.fleet_selection
+	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,fleet.revision,
 		model.review.watched.keys(),model.review.time() if is_finite(model.review.time()) else -INF,
 		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
 	if model.fleet and stamp==last_update:
 		return
 	last_update = stamp
+	selection_count.text="已选 %d 艘"%fleet.members.size()
+	frame_button.disabled=fleet.members.is_empty()
+	save_button.disabled=fleet.members.is_empty()
 	changing = true
 	for key in entries:
 		var node: TreeItem = entries[key]
@@ -219,8 +353,18 @@ func update_details() -> void:
 			continue
 		if not ui.feed.lagrange.points.has(key) and node.is_checked(0)!=model.review.watched.has(key):
 			node.set_checked(0,model.review.watched.has(key))
+		if model.ships.has(key):
+			var selected:bool=fleet.members.has(key)
+			if node.is_checked(3)!=selected:
+				node.set_checked(3,selected)
+			if selected:
+				node.set_custom_color(1,Color("#62e8d9"))
+			else:
+				node.clear_custom_color(1)
 		if id==key and not node.is_selected(1):
 			node.select(1)
+		elif id!=key and node.is_selected(1):
+			node.deselect(1)
 		var text: String
 		if is_finite(model.review.time()):
 			var row: Dictionary = model.review.relative(model,key,anchor,model.review.branch)

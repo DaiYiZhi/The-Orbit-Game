@@ -1,4 +1,5 @@
 #include "plans.hpp"
+#include "trajectory_sampling.hpp"
 #include "propulsion.hpp"
 #include "mission.hpp"
 #include "relative.hpp"
@@ -296,7 +297,7 @@ std::set<double> grid(double now, double end, std::size_t count) {
 }
 
 // A cruise request and the preview fork share these mandatory coast stops.
-// The additional marks are for propagation only, not trajectory download.
+// Additional drawing samples must never change these propagation marks.
 double next_coast_stop(double now,double end,double epoch) {
     constexpr double stride=14.*86400.;
     const double stop=epoch+(std::floor((now-epoch)/stride)+1.)*stride;
@@ -625,16 +626,30 @@ struct Forecast::Impl {
     Trial trial;
     double end, slice;
     std::size_t intervals, index=0;
+    // Merge the pilot's confirmed boundaries lazily with the requested grid.
+    // Keep continuous-burn endpoints even on a sparse, multi-year forecast.
+    std::set<double> boundaries;
+    std::optional<TrajectorySampling> spacing;
+    std::size_t extra{};
+    double next_sample=std::numeric_limits<double>::infinity();
     Host world;
-    Impl(const Host& h,const Craft& c,double seconds,std::size_t n)
+    Impl(const Host& h,const Craft& c,double seconds,std::size_t n,const std::vector<Node>& scheduled,bool adaptive)
         : craft(c),trial(h,craft),end(trial.now()+seconds),slice(h.passive()?120.:.25),
           intervals(n),world(trial.branch(end)) {
         require(n>0 && trial.now()+seconds/n>trial.now(),"Unrepresentable forecast sampling interval");
+        if (adaptive) {
+            spacing.emplace(trial.bodies,trial.pilot,trial.context);
+            extra=std::min<std::size_t>(8192,500000/(trial.context.size()+1));
+        }
+        for (const auto& node:scheduled)
+            for (double time:{node.at_s,node.at_s+node.duration_s})
+                if (time>trial.now() && time<end) boundaries.insert(time);
     }
 };
 
-Forecast::Forecast(const Host& host,const Craft& c,double seconds,std::size_t intervals)
-    :impl_(std::make_unique<Impl>(host,c,seconds,intervals)) {}
+Forecast::Forecast(const Host& host,const Craft& c,double seconds,std::size_t intervals,
+                   const std::vector<Node>& scheduled,bool adaptive)
+    :impl_(std::make_unique<Impl>(host,c,seconds,intervals,scheduled,adaptive)) {}
 Forecast::~Forecast()=default;
 bool Forecast::done() const { return impl_->index>impl_->intervals; }
 double Forecast::progress() const {
@@ -654,8 +669,15 @@ std::vector<Sample> Forecast::next() {
     const auto rows=std::max<std::size_t>(1,20000/(trial.context.size()+3));
     std::vector<Sample> samples;
     while (!done() && samples.size()<rows) {
-        const auto t=p.index==p.intervals ? p.end :
+        const auto tick=p.index==p.intervals ? p.end :
             trial.now()+(p.end-trial.now())*(double(p.index)/p.intervals);
+        const double edge=p.boundaries.empty() ? p.end : *p.boundaries.begin();
+        // Prefer an actual maneuver over a drawing tick a few ulps away.
+        const bool merged=p.index>0 && p.index<p.intervals && !p.boundaries.empty() &&
+                          std::abs(edge-tick)<1.e-7;
+        const auto fixed=merged ? edge : std::min(tick,edge);
+        const bool insert=p.next_sample<fixed-1.e-7;
+        const auto t=insert ? p.next_sample : fixed;
         while (p.world.time_s()<t) {
             const auto start=Clock::now();
             const auto before=p.world.time_s();
@@ -667,7 +689,12 @@ std::vector<Sample> Forecast::next() {
         }
         const auto state=p.world.state();
         samples.push_back(trial.read(state,state));
-        ++p.index;
+        if (insert) --p.extra;
+        else {
+            p.boundaries.erase(t);
+            if (merged || t==tick) ++p.index;
+        }
+        p.next_sample=p.extra ? p.spacing->next(state) : std::numeric_limits<double>::infinity();
         if (Clock::now()>=deadline) break;
     }
     return samples;
@@ -788,30 +815,28 @@ struct Planner::Impl {
         out.nodes=std::move(suffix);
         out.limited_baseline=limit_display;
         ArcReview arc(trial,goal,out.nodes.empty()?end:out.nodes.front().at_s);
+        const bool long_path=goal.route || long_manual || goal.kind=="rendezvous";
+        const TrajectorySampling spacing(trial.bodies,trial.pilot);
+        // Leave space for every mandatory sample, baseline and JSON overhead.
+        // Optional points are read from an isolated branch between reviewed
+        // states. Neither the live flight nor the shooting replay sees them.
+        const auto capacity=20000/(trial.context.size()+5);
+        FlightSampleBudget extra(capacity>times.size() ? capacity-times.size() : 0,
+                                 goal.route ? arc.departure : trial.now());
+        if (goal.route) for (const auto& visit:goal.route->visits) extra.encounter(visit.time_s);
         State state;
-        for (const double t : times) {
-            if (goal.route || long_manual || goal.kind=="rendezvous") {
-                while (candidate.time_s()<t) {
-                    const auto stop=std::min(arc.sample_by,next_coast_stop(candidate.time_s(),t,trial.now()));
-                    if (stop==t) break;
-                    require(stop>candidate.time_s(),"Unrepresentable orbit sampling interval");
-                    ledger.cruise_stops.push_back(stop);
-                    arc.observe(trial.advance(candidate,stop));
-                }
-                ledger.cruise_stops.push_back(t);
-            }
-            state=trial.advance(candidate,t);
-            arc.observe(state);
+        const auto append=[&](const State& point) {
+            const double t=point.time_s;
             if (baseline && coast_display) {
                 // The display world has no fleet slots. Use the reviewed
                 // branch for the prescribed Rail bodies and any other tracks.
                 const auto coast=trial.advance(*baseline,t);
-                out.samples.push_back(trial.read(state,state));
+                out.samples.push_back(trial.read(point,point));
                 out.samples.back().baseline=coast.rows.at(slot(coast,craft.body.id));
             } else if (baseline) {
-                out.samples.push_back(trial.read(state,trial.advance(*baseline,t)));
+                out.samples.push_back(trial.read(point,trial.advance(*baseline,t)));
             } else {
-                out.samples.push_back(trial.read(state,state));
+                out.samples.push_back(trial.read(point,point));
                 out.samples.back().has_baseline=t<=(long_manual ? boundary : out.nodes.front().at_s) &&
                     (t<out.nodes.front().at_s || out.nodes.front().duration_s>0.);
             }
@@ -820,6 +845,38 @@ struct Planner::Impl {
                 out.samples.back().ideal=reference.rows.at(trial.pilot);
                 if (trial.primary!=trial.pilot) out.samples.back().ideal_primary=reference.rows.at(trial.primary);
             }
+        };
+        for (const double t : times) {
+            if (long_path) {
+                while (candidate.time_s()<t) {
+                    const auto stop=std::min(arc.sample_by,next_coast_stop(candidate.time_s(),t,trial.now()));
+                    require(stop>candidate.time_s(),"Unrepresentable orbit sampling interval");
+                    if (extra.available(candidate.time_s()) && candidate.passive() && !state.rows.empty()) {
+                        double next=spacing.next(state);
+                        if (next<stop-1.e-7) {
+                            auto detail=Host::fork_forecast(candidate.checkpoint(),ContactQuery{});
+                            while (extra.available(detail.time_s()) && next<stop-1.e-7) {
+                                const auto sample=trial.advance(detail,next);
+                                append(sample);
+                                extra.consume();
+                                next=spacing.next(sample);
+                            }
+                        }
+                    }
+                    if (stop==t) break;
+                    ledger.cruise_stops.push_back(stop);
+                    state=trial.advance(candidate,stop);
+                    arc.observe(state);
+                    if (extra.available(stop)) {
+                        append(state);
+                        extra.consume();
+                    }
+                }
+                ledger.cruise_stops.push_back(t);
+            }
+            state=trial.advance(candidate,t);
+            arc.observe(state);
+            append(state);
             require(std::abs(state.mass_kg.at(trial.pilot)-ledger.plan.mass_at(t))<=1.e-8,
                     "Propulsion ledger differs from the accepted physical state");
             if (goal.route) {

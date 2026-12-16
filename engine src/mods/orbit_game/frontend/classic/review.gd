@@ -138,6 +138,12 @@ func _visible_ids() -> Array:
 
 func _predicted_ids(model) -> Array:
 	var ids:=_visible_ids()
+	var selected:Dictionary=model.fleet_selection.members
+	for id in selected:
+		if not model.feed.tracks.has(id) or watched.has(id) or selection_track==id:
+			continue
+		if not context_ship(model,id):
+			ids.append(id)
 	if show_sky:
 		for id in model.world_ids:
 			if (model.feed.tracks.has(id) or model.feed.sky_paths.has(id)) and not ids.has(id):
@@ -147,9 +153,15 @@ func _predicted_ids(model) -> Array:
 		# Use the regular time-aware path for other systems and references.
 		var context:bool=model.world_ids.has(model.reference) and not model.plot.active()
 		for id in model.ship_ids:
-			if model.feed.tracks.has(id) and (not context or model.primary(id)!=model.reference) and not ids.has(id):
+			if model.feed.tracks.has(id) and (not context or model.primary(id)!=model.reference) and not context_ship(model,id) and not ids.has(id):
 				ids.append(id)
 	return ids
+
+
+func context_ship(model,id:String) -> bool:
+	# Large selections use the same batched mesh as a fleet forecast.
+	return model.fleet_selection.members.size()>32 and model.fleet_selection.members.has(id) and \
+		model.world_ids.has(model.reference) and not model.plot.active() and id!=model.pilot and id!=model.partner
 
 
 func rebuild(model) -> void:

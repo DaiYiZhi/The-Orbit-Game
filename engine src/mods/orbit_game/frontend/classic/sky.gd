@@ -264,7 +264,7 @@ func draw_pose(target: Basis, frame: Basis) -> void:
 	if not model.attitude(model.subject()).has("q"):
 		return
 	var body: Basis = model.body()
-	var goal: Vector3 = model.pending_direction if model.pending_point!="" else -target.z
+	var goal: Vector3 = model.pending_direction if model.steering.busy() else -target.z
 	var nose := sky_point(-body.z)
 	var dest := sky_point(goal)
 	var area := Rect2(Vector2.ZERO,size).grow(-16.)

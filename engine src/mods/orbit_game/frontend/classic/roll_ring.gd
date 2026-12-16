@@ -14,7 +14,7 @@ var delta := 0.
 
 
 func available(model) -> bool:
-	if not model.sky_open or not model.can_aim() or model.pending_point!="":
+	if not model.sky_open or not model.can_aim() or model.steering.busy():
 		return false
 	var pose: Dictionary = model.attitude(model.pilot)
 	var kind = model.feed.bodies[model.pilot].get("tags",{}).get("ship_type")

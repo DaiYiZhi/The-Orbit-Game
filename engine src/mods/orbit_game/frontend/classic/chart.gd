@@ -441,6 +441,9 @@ func draw_paths() -> void:
 	if plot.valid:
 		plot_origin = reference_point
 		geometry.draw(self)
+	var center:=pivot+(eye-view.z*DIST)/unit_scale
+	if plot.valid and plot.rotating:
+		center=plot.axes.transposed()*(center-plot_origin)
 	for group in model.review.groups:
 		if not model.feed.replay.is_empty() or not model.review.event_frame.is_empty():
 			break
@@ -457,7 +460,8 @@ func draw_paths() -> void:
 			continue
 		if plot.valid and plot.rotating:
 			live = plot.axes.transposed()*model.feed.display_relative(group.id,plot.anchor)
-		var part := Sampling.display_group(group,plot.zero_shift if plot.valid and plot.rotating else reference_shift,model.feed.display_clock,live,span,size.y)
+		var part := Sampling.display_group(group,plot.zero_shift if plot.valid and plot.rotating else reference_shift,
+			model.feed.display_clock,live,span,size.y,center)
 		if not part.is_empty() and not plot.active():
 			part = model.orbit_window.trim(part)
 		if part.is_empty():

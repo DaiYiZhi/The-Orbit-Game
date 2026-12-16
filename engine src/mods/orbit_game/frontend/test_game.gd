@@ -54,7 +54,7 @@ func _settle(stage: String) -> bool:
 		await get_tree().process_frame
 		if not _check(host.failures == 0,stage+" command failure"):
 			return false
-		if host.ready_state and host.idle() and not game.searching and not game._cruise and game._pending.is_empty() and host.bodies.size()*6 == host.rows.size():
+		if host.ready_state and host.idle() and not game.ui.model.steering.busy() and not game.searching and not game._cruise and game._pending.is_empty() and host.bodies.size()*6 == host.rows.size():
 			frames += 1
 			if frames >= 3:
 				return _check(game.last_error.is_empty(),stage+" error")
@@ -280,6 +280,19 @@ func _scenario(scenario:String) -> bool:
 	if not await _request(game.preview_plan("journey"),scenario+" proposal"):
 		return false
 	var plan:Dictionary=game.preview
+	if scenario in ["uranus","torch","assist","assist30"]:
+		var display_points:=0
+		for strip in ui.model.review.groups:
+			if strip.id!=game.pilot or strip.branch!="draft":
+				continue
+			var part:Dictionary=ui.feed.Sampling.display_group(strip,PackedFloat64Array([0.,0.,0.]),
+				ui.feed.clock,Vector3.ZERO,ui.field.span,900.)
+			display_points+=part.get("times",[]).size()
+		var launch:float=plan.effective_s+plan.nodes[0].at_s
+		var cruise:int=plan.times_s.size()-plan.times_s.bsearch(launch)
+		print("ORBIT_ROUTE ",scenario," samples=",plan.times_s.size()," after_launch=",cruise," vertices=",display_points)
+		if not _check(cruise>64 and display_points>=cruise,"Missing reviewed flight vertices"):
+			return false
 	if scenario.begins_with("assist"):
 		if not _check(plan.encounters.size()>=2 and plan.encounters[0].altitude_m>=100000.,"Missing intermediate assist"):
 			return false
@@ -407,6 +420,8 @@ func _interplanetary() -> bool:
 func _fleet() -> bool:
 	if not await _request(game.load_level("stress-burn"),"fleet launch"):
 		return false
+	if not await _formations():
+		return false
 	if not _check(game.fleet_button.is_visible_in_tree() and not game.fleet_button.disabled,"Fleet panel missing"):
 		return false
 	game.ui.action("track","SC-02")
@@ -421,22 +436,148 @@ func _fleet() -> bool:
 	if not _check(absf(float(game.preview.total_fuel_kg)-expected)<1.e-5 and game.fleet_consumed==0. and
 			host.time_s==0. and game.fleet_confirm.is_visible_in_tree(),"Invalid fleet preview"):
 		return false
+	var companion:PackedFloat64Array=game.ui.model.review.draft["SC-02"].a
 	game.fleet_confirm.pressed.emit()
 	if not await _settle("fleet confirmation") or not _check(game.fleet_confirmed,"Missing fleet receipt"):
 		return false
 	if not await _request(game.step_seconds(10.),"fleet ignition"):
 		return false
-	if not _check(game.fleet_active.size()==1000 and absf(game.fleet_consumed-expected*8./300.)<1.e-5,
+	if not _check(game.ui.feed.tracks["SC-02"].a==companion and game.ui.model.review.draft.is_empty() and
+			game.ui.model.review.nodes[0].duration_s==300. and game.fleet_active.size()==1000 and absf(game.fleet_consumed-expected*8./300.)<1.e-5,
 			"Fleet failed to start in unison") or not await _capture("fleet"):
 		return false
 	game.fleet_step.pressed.emit()
 	if not await _settle("fleet cutoff"):
 		return false
-	if not _check(host.paused and game.fleet_active.is_empty() and host.time_s==304. and
+	if not _check(host.paused and game.fleet_active.is_empty() and host.time_s==304. and game.ui.model.times.is_empty() and
 			absf(game.fleet_consumed-expected)<1.e-5,"Incorrect total fleet consumption"):
 		return false
 	print("ORBIT_FLEET 1000 starts and stops, t=304, consumed_kg=",game.fleet_consumed)
+	if host.commands.has("attitude.hold") and not await _fleet_steering():
+		return false
 	return await _request(game.return_menu(),"fleet exit")
+
+
+func _formations() -> bool:
+	var ui=game.ui
+	var roster=ui.roster
+	var m=ui.model
+	ui.toggle_list()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for id in ["SC-03","SC-04"]:
+		var mouse:=InputEventMouseButton.new()
+		roster.tree.scroll_to_item(roster.entries[id])
+		await get_tree().process_frame
+		# Hit-test in Tree coordinates including the theme's heading and scroll.
+		for y in range(0,int(roster.tree.size.y),2):
+			var at:=Vector2(70,y)
+			if roster.tree.get_item_at_position(at)==roster.entries[id] and roster.tree.get_column_at_position(at)==1:
+				mouse.position=at
+				break
+		if not _check(mouse.position.x>0.,"Roster row outside the visible area "+id+" "+str(roster.tree.size)):
+			return false
+		mouse.button_index=MOUSE_BUTTON_LEFT
+		mouse.pressed=true
+		mouse.ctrl_pressed=id=="SC-04"
+		roster._tree_input(mouse)
+	if not _check(m.fleet_selection.members.keys()==["SC-03","SC-04"],"Roster Ctrl click failed "+str(m.fleet_selection.members)):
+		return false
+	ui.select_ships(["SC-975"],"toggle")
+	roster.next_button.pressed.emit()
+	roster.search.text="SC-975"
+	roster.refresh()
+	if not _check(roster.entries["SC-975"].is_checked(3) and m.fleet_selection.members.size()==3 and
+			not m.review.watched.has("SC-03"),"Selection lost across roster pages or changed watched tracks"):
+		return false
+	roster._change_group("转移组 A",false)
+	if not _check(m.fleet_selection.groups.has("转移组 A"),"Missing saved group"):
+		return false
+	var other=preload("res://mods/orbit_game/frontend/classic/fleet_selection.gd").new()
+	other.begin("another-level",m.ships,m.fleet_selection._path)
+	if not _check(other.groups.is_empty(),"Saved selection crossed level boundaries"):
+		return false
+	var partial=preload("res://mods/orbit_game/frontend/classic/fleet_selection.gd").new()
+	partial.begin("stress-burn",{"SC-04":true},m.fleet_selection._path)
+	if not _check(partial.recall("转移组 A")==2 and partial.members.keys()==["SC-04"],"Unavailable group members were not skipped"):
+		return false
+	roster.search.clear()
+	ui.toggle_list()
+	if not await _request(game.load_level("stress-burn"),"restore formations"):
+		return false
+	m=ui.model
+	ui.toggle_list()
+	roster.recall_button.pressed.emit()
+	if not _check(m.fleet_selection.members.keys()==["SC-03","SC-04","SC-975"] and
+			m.pilot=="SC-01" and host.selected==m.pilot and m.partner=="","Recall changed the pilot or target"):
+		return false
+	roster.frame_button.pressed.emit()
+	if not _check(ui.field.focus=="SC-03" and ui.field.goal>1.e9,"Group view missed the other system"):
+		return false
+	game.forecast_intervals=8
+	game.forecast_seconds=120.
+	if not await _request(game.forecast(),"selected forecast"):
+		return false
+	for id in m.fleet_selection.members:
+		if not _check(m.feed.tracks.has(id) and m.review.groups.any(func(g):return g.id==id and g.branch=="base"),
+				"Missing selected trajectory "+id):
+			return false
+	ui.select_ships([])
+	var field=ui.field
+	field.hits={"SC-04":Vector2(30,30),"SC-05":Vector2(50,50),"SC-06":Vector2(200,200),"earth":Vector2(40,40)}
+	for pressed in [true,false]:
+		var event:=InputEventMouseButton.new()
+		event.button_index=MOUSE_BUTTON_LEFT
+		event.pressed=pressed
+		event.ctrl_pressed=true
+		event.position=Vector2(10,10) if pressed else Vector2(90,90)
+		field._gui_input(event)
+	if not _check(m.fleet_selection.members.keys()==["SC-04","SC-05"],"Box included a body or an outside ship"):
+		return false
+	ui.select_ships(m.ship_ids.slice(0,48))
+	if not await _request(game.forecast(),"batch 48 selected ships"):
+		return false
+	if not _check(field.near.context_paths.count==46 and m.feed.tracks.has("SC-48"),
+			"Selected fleet mesh or reference timeline missing"):
+		return false
+	roster.delete_button.pressed.emit()
+	roster.confirm_change.confirmed.emit()
+	roster.confirm_change.hide()
+	if not _check(m.fleet_selection.groups.is_empty(),"Formation deletion did not persist"):
+		return false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.fleet_selection._path))
+	return await _request(game.load_level("stress-burn"),"fresh fleet")
+
+
+func _fleet_steering() -> bool:
+	if not await _request(game.load_level("stress","ferry"),"2000 ship launch"):
+		return false
+	var m=game.ui.model
+	m.hold(Basis.IDENTITY)
+	if not await _settle("fleet hold"):
+		return false
+	game._toggle()
+	while host.time_s<.1 and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	m.stop_hold()
+	if not await _settle("fleet release") or not _check(not host.paused and
+			not m.targets.has(m.pilot) and host.status("attitude")[0]==0.,"Fleet release was lost"):
+		return false
+	game._toggle()
+	if not await _settle("fleet pause"):
+		return false
+	# The one-day Rail must clip a year request before it reaches the solver.
+	game.ui.step_unit.select(3)
+	game.ui.step_field.text="1"
+	game.ui.forward.pressed.emit()
+	if not _check(game._cruise_until==86400.,"Year seek was not clipped to the ephemeris"):
+		return false
+	while host.time_s<1. and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	game._stop_seek()
+	if not await _settle("pause fleet seek"):
+		return false
+	return _check(host.paused and host.time_s>=1. and host.time_s<86400.,"Seek failed to stop between windows")
 
 
 func _draft() -> bool:
@@ -711,6 +852,26 @@ func _desktop() -> bool:
 		m.stop_hold()
 		if not await _settle("release hold") or not _check(not m.targets.has(m.pilot),"Hold not released"):
 			return false
+		# A release arriving before the hold receipt must win over tracking.
+		m.hold(Basis.IDENTITY,{"kind":"body","id":"earth"})
+		m.stop_hold()
+		if not await _settle("release queued hold") or not _check(not m.targets.has(m.pilot) and
+				m.tracked.is_empty(),"Pending hold replaced a release"):
+			return false
+		ui.sky.point(pixel,false)
+		if not await _settle("retarget before play"):
+			return false
+		game._toggle()
+		var start:float=host.time_s
+		while host.time_s<start+.1 and Time.get_ticks_msec()<deadline:
+			await get_tree().process_frame
+		m.stop_hold()
+		if not await _settle("live interruption") or not _check(not host.paused and
+				not m.targets.has(m.pilot) and host.status("attitude")[0]==0.,"Still under attitude control"):
+			return false
+		game._toggle()
+		if not await _settle("pause after release"):
+			return false
 	ui.clear_layers()
 	print("ORBIT_CLASSIC sky, RTN, FP64 observations, fixed frame, controls and time cursor")
 	return await _request(game.load_level("ferry"),"reset after controls")
@@ -775,7 +936,86 @@ func _personal(id:String) -> bool:
 	return await _request(game.return_menu(),"personal ship exit")
 
 
+func _coast_prediction() -> bool:
+	var m=game.ui.model
+	var grid:PackedFloat64Array=m.times
+	var path:PackedFloat64Array=m.feed.tracks[m.pilot].a
+	game.ui.pin(grid[-1])
+	game._toggle()
+	while host.time_s==grid[0] and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not _check(not host.paused and m.times==grid and not is_finite(m.review.time()),
+			"Resume dropped forecast or left a stale cursor"):
+		return false
+	game.change_rate(2.)
+	if not await _settle("change rate"):
+		return false
+	game._toggle()
+	if not await _settle("pause coast") or not await _request(game.step_seconds(.5),"short coast"):
+		return false
+	if not _check(m.feed.tracks[m.pilot].a==path and absf(game.ui.slider.max_value-(grid[-1]-host.time_s))<1.e-6,
+			"Coast changed samples or left the full timeline"):
+		return false
+	if not await _request(game.preview_plan("manual"),"temporary draft"):
+		return false
+	if not await _request(game.step_seconds(.1),"leave draft") or not _check(game.preview.is_empty()
+			and m.review.draft.is_empty() and m.feed.tracks[m.pilot].a==path,"Stale draft replaced the active forecast"):
+		return false
+	game.forecast_seconds=180.
+	if not await _request(game.forecast(),"longer forecast"):
+		return false
+	var end:float=m.times[-1]
+	game.step_seconds(90.)
+	if not await _settle("long coast") or not _check(m.times[-1]==end and host.paused and
+			absf(m.horizon-90.)<1.e-8 and m.review.groups.any(func(g):return g.branch=="base" and g.id==m.pilot),
+			"Long seek lost the unflown arc"):
+		return false
+	if host.commands.has("attitude.hold"):
+		m.hold(Basis.IDENTITY)
+		if not await _settle("control change") or not _check(m.times.is_empty(),"Stale forecast after a new controller command"):
+			return false
+	return true
+
+
+func _curves() -> bool:
+	var sampling=preload("res://mods/orbit_game/frontend/classic/sampling.gd")
+	# A straight first chord followed by an inflection whose midpoint lies
+	# on the chord. Both halves must be refined and remain pickable.
+	var track:={"stride":7,"a":PackedFloat64Array([
+		0.,0.,0.,0.,1.,0.,0., 1.,1.,0.,0.,1.,0.,0.,
+		2.,2.,0.,0.,1.,6.,0., 3.,3.,0.,0.,1.,6.,0.])}
+	var group:Dictionary=sampling.segments({"ship":track},"ship","",1.,0.)[0]
+	var shift:=PackedFloat64Array([0.,0.,0.])
+	for branch in ["base","draft","ideal"]:
+		group.branch=branch
+		var far:Dictionary=sampling.display_group(group,shift,0.,Vector3.ZERO,1.e6,900.)
+		var close:Dictionary=sampling.display_group(group,shift,0.,Vector3.ZERO,4.,900.)
+		if not _check(close.times.size()>far.times.size() and close.times.size()==close.display.size()
+				and close.times[-2]>2.5 and close.times[1]==1.,"Missing adaptive subdivision of "+branch):
+			return false
+		var worst:=0.
+		for i in range(1,close.times.size()):
+			var t:float=(close.times[i]+close.times[i-1])*.5
+			var sample:Vector3=sampling._point(group,t,"right")
+			worst=maxf(worst,sample.distance_to((close.display[i-1]+close.display[i])*.5)*900./4.)
+		if not _check(worst<.45,"Excess chord deviation"):
+			return false
+		print("ORBIT_CURVE ",branch," knots=",group.times.size()," vertices=",close.times.size()," error_px=",worst)
+	sampling.split_impulses(track,[{"kind":"impulse","at_s":2.,"vector":[0.,6.,0.]}],0.)
+	var pieces:Array=sampling.segments({"ship":track},"ship","",1.,0.)
+	var coarse:={"a":PackedFloat64Array([0.,1.,0.,0.,0.,1.,0.,100.,1.,0.,0.,0.,1.,0.]),"stride":7}
+	var ref:={"a":PackedFloat64Array([0.,0.,0.,0.,0.,0.,0.,100.,0.,0.,0.,0.,0.,0.]),"stride":7}
+	sampling.mark_sparse_arcs(coarse,ref)
+	if not _check(sampling.sample(coarse,50.).is_empty() and not sampling.sample(coarse,100.).is_empty(),
+			"Undersampled waiting orbit became a spurious arc"):
+		return false
+	return _check(pieces.size()==2 and sampling.sample(track,2.,"left")[4]==0. and
+		sampling.sample(track,2.,"right")[4]==6.,"Impulse joined opposite tangents")
+
+
 func _suite() -> bool:
+	if not _curves():
+		return false
 	if not await _settle("catalog"):
 		return false
 	if not _check(game.menu.visible and not game.levels.is_empty() and game.ships.size()>=2 and
@@ -828,10 +1068,32 @@ func _suite() -> bool:
 	if not _check(expected < original and game.editor.confirm.visible and
 			not game.editor.confirm.disabled,"Confirmation UI was not armed"):
 		return false
+	var reviewed:PackedFloat64Array=game.ui.model.review.draft[game.pilot].a
 	game.editor.confirm.pressed.emit()
 	if not await _settle("explicit confirmation"):
 		return false
-	if not _check(game.preview.is_empty() and _mass()==original,"Confirmation moved the simulation clock"):
+	if not _check(game.preview.is_empty() and _mass()==original and game.ui.model.review.draft.is_empty()
+			and game.ui.feed.tracks[game.pilot].a==reviewed and game.ui.model.review.nodes.size()==1
+			and not game.editor.confirm.visible,"Confirmation lost the accepted route or moved the clock"):
+		return false
+	game.ui.route_button.pressed.emit()
+	if not await _settle("read pending plan") or not _check(game._journal.visible and
+			not game._plot_plan.disabled and game._history.text.contains("待执行"),"Missing planned maneuver"):
+		return false
+	game._plot_plan.pressed.emit()
+	if not await _settle("display route") or not _check(game.ui.model.review.groups.any(
+			func(g):return g.id==game.pilot and g.branch=="base"),"Accepted path not drawn"):
+		return false
+	game.ui.action("pilot","SC-02")
+	if not await _settle("other pilot") or not _check(game.ui.model.times.is_empty(),"Unrelated ship inherited the route"):
+		return false
+	game.ui.action("pilot","SC-01")
+	if not await _settle("restore pilot") or not await _request(game.read_history(),"lookup accepted plan"):
+		return false
+	game._plot_plan.pressed.emit()
+	if not await _settle("rebuild accepted route") or not _check(game.ui.model.review.nodes.size()==1
+			and game.ui.model.times[-1]==20. and game.preview.is_empty() and host.time_s==0.,
+			"Route lookup lost the planned horizon or armed a draft"):
 		return false
 	if not await _request(game.step_seconds(3.),"committed step"):
 		return false
@@ -843,6 +1105,8 @@ func _suite() -> bool:
 		return false
 	game._journal.hide()
 	if not await _request(game.forecast(),"forecast") or not _check(not game.tracks.is_empty(),"Missing forecast"):
+		return false
+	if not await _coast_prediction():
 		return false
 	if not await _request(game.return_menu(),"close mission"):
 		return false

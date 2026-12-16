@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -573,6 +574,7 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot, const std:
     const bool multi=has(doc,"regions");
     // All reviewed paired deployments use the first two IDs in region one.
     const auto* pair=has(doc,"pair")?&doc.at("pair"):nullptr;
+    double shortest_period=std::numeric_limits<double>::infinity();
     if (pair) require(vector_of<2>(pair->at("indices"))==std::array<double,2>{1.,2.},"Unsupported pair slots");
     auto region=[&](const Json& options) {
         const auto primary=options.at("primary").string();
@@ -610,6 +612,7 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot, const std:
             const double radius=center.radius+1000*height;
             require(height>0 && std::isfinite(radius),"Invalid orbit altitude");
             const double speed=std::sqrt(center.mu/radius);
+            shortest_period=std::min(shortest_period,2.*pi*radius/speed);
             const Vec3 u{std::cos(node),std::sin(node),0.};
             const Vec3 v{-std::sin(node)*std::cos(inc),std::cos(node)*std::cos(inc),std::sin(inc)};
             Row row;
@@ -635,6 +638,14 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot, const std:
     };
     if (multi) for (const auto& item:doc.at("regions").array) region(item);
     else region(doc);
+    if (d.scene.count>=256) {
+        // Use the fastest initial orbit only to bound work between commits.
+        // Deep-space fleets retain long windows. IAS15 still chooses every
+        // internal step and the engine still splits at all scheduled inputs.
+        constexpr double fleet_orbits_per_window=700.;
+        const double span=std::floor(shortest_period*fleet_orbits_per_window/d.scene.count);
+        d.spec.window_s=std::clamp(span,30.,21600.);
+    }
     require(d.bodies.size()==size_t(d.scene.count) && d.ships.count(d.pilot) &&
             (d.target.empty() || d.ships.count(d.target)) &&
             (d.ships.count(d.focus) || primaries.count(d.focus)),"Invalid flight roster");
