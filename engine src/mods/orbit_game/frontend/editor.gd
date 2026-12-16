@@ -103,7 +103,7 @@ func setup(root) -> void:
 
 
 func populate() -> void:
-	var long_rail := float(game.level.get("coverage_s",0.))>86400. and int(game.level.get("count",0))==1
+	var long_rail:bool=game.level.has("transfer")
 	mode.set_item_disabled(4,not long_rail)
 	if long_rail:
 		journey.populate()
@@ -118,9 +118,7 @@ func populate() -> void:
 			choice = target.item_count-1
 	if target.item_count > 0:
 		target.select(maxi(0,choice))
-	var body: Dictionary = game.api.body(game.pilot)
-	var primary: String = body.get("tags",{}).get("primary","")
-	altitude.text = "200" if primary == "moon" else ("300" if game.level.get("level") == "solar" and game.pilot == "SC-01" else "800")
+	altitude.text = str(game.level.altitude_km)
 	clearance.text = ".5"
 	horizon.text = str(int(minf(300.,game.max_horizon())))
 	default_span=true

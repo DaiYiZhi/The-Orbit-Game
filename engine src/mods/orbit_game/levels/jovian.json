@@ -1,0 +1,17 @@
+{
+  "extends": "journey.json",
+  "id": "jovian",
+  "title": "木星巡游 · 伽利略卫星",
+  "transfer": {"target":"europa","days":1,"altitude_km":200,"capture":false,"optimize":true},
+  "summary": "从木星停泊轨道出发，在多次近飞中调整共振与观测方位。",
+  "epoch": "2030-04-01 00:00:00 UTC",
+  "rail": "jovian-2030.trk",
+  "sha256": "4f151697493f528c62af2296e9bf0ff1d0f064b6b879a778c2392fc1d0dd9275",
+  "coverage_s": 10368000,
+  "primary": "jupiter",
+  "reference": "jupiter",
+  "altitude_range_km": [
+    420000,
+    420000
+  ]
+}

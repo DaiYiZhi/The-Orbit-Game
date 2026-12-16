@@ -1,0 +1,16 @@
+{
+  "id": "ferry",
+  "extends": "solar.json",
+  "title": "渡舟 · 船型试飞",
+  "summary": "单舱 SC-01 与双舱 SC-02，质量和推力相同。接管后打开「性能」，比较质心、惯量与转向用时。",
+  "count": 2,
+  "allow_personal_ships": true,
+  "altitude_km": 800,
+  "pair": null,
+  "ship_type": "ferry",
+  "ship_types": { "SC-02": "ferry-twin" },
+  "pilot": "SC-01",
+  "target": "SC-02",
+  "focus": "SC-01",
+  "capabilities": ["clock", "forecast", "maneuver", "attitude", "observe"]
+}

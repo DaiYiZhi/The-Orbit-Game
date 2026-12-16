@@ -11,27 +11,29 @@ var release: Button
 var advance: Button
 var reset: Button
 var progress: ProgressBar
+var heading:Label
+var description:Label
 
 
 func setup(owner_mod) -> void:
 	game=owner_mod
 	add_theme_constant_override("separation",9)
-	Ui.label(self,"接口控制   /   A1",Ui.AMBER,16)
+	heading=Ui.label(self,"接口控制",Ui.AMBER,16)
 	state=Ui.label(self,"",Ui.INK,16)
 	readout=Ui.label(self,"",Ui.MUTED,14)
 	progress=ProgressBar.new()
 	progress.show_percentage=false
 	progress.custom_minimum_size.y=6.
-	progress.max_value=2.
 	progress.add_theme_stylebox_override("background",Ui.box(Ui.WELL,Ui.WELL,3,0))
 	progress.add_theme_stylebox_override("fill",Ui.box(Ui.CYAN,Ui.CYAN,3,0))
 	add_child(progress)
 	hit=Ui.note(self)
 	arm=Ui.button(self,"允许接触时锁定",_arm,true)
-	release=Ui.button(self,"确认分离   ·   0.20 m/s",_release,true)
+	release=Ui.button(self,"确认分离",_release,true)
 	advance=Ui.button(self,"步进通过接触时刻",_advance)
-	reset=Ui.button(self,"重置双船练习",func(): game.load_level("docking"))
-	Ui.label(self,"两个接口对向接近。关闭锁定时按恢复系数 0.5 回弹，开启后由 Jolt 接触触发刚性连接。",Ui.MUTED,13).autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	reset=Ui.button(self,"重置双船练习",func(): game.load_level(game.level.level))
+	description=Ui.label(self,"",Ui.MUTED,13)
+	description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	hide()
 
 
@@ -44,12 +46,17 @@ func _release() -> void:
 
 
 func _advance() -> void:
-	game.step_seconds(maxf(.1,12.-float(game.api.time_s)))
+	game.step_seconds(maxf(.1,game.level.contact_pair.advance_s-float(game.api.time_s)))
 
 
 func receive(packet: Dictionary, fresh := false) -> void:
 	data=packet
 	if fresh:
+		var spec:Dictionary=game.level.contact_pair
+		heading.text="接口控制   /   "+str(game.api.body(game.level.pilot).tags.port_id)
+		description.text="关闭锁定时按恢复系数 %s 回弹，开启后由 Jolt 接触触发刚性连接。"%spec.restitution
+		release.text="确认分离   ·   %.2f m/s"%spec.separation_m_s
+		progress.max_value=maxf(.001,float(packet.gap_m))
 		hit.text=""
 		hit.hide()
 	for e in data.hits:
@@ -67,7 +74,7 @@ func refresh(busy: bool) -> void:
 	state.text="已锁定   /   刚性组合" if data.locked else ("等待接触   /   可锁定" if data.armed else "独立飞行   /   可回弹")
 	state.add_theme_color_override("font_color",Ui.CYAN if data.locked else Ui.INK)
 	readout.text="接口净距  %.4f m\n组合总质量  %.1f kg"%[maxf(0.,float(data.gap_m)),float(data.mass_kg)]
-	progress.value=clampf(2.-float(data.gap_m),0.,2.)
+	progress.value=clampf(progress.max_value-float(data.gap_m),0.,progress.max_value)
 	arm.visible=not data.locked and hit.text.is_empty()
 	arm.text="取消锁定许可" if data.armed else "允许接触时锁定"
 	release.visible=data.locked

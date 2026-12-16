@@ -88,11 +88,16 @@ void check_deployment(Deployment d) {
 void check_scenes(const std::filesystem::path& assets) {
     Scenes scenes(assets);
     const auto catalog=scenes.list();
-    check(catalog.size()==10 && scenes.ships().size()==3,"Unexpected scenario catalog");
+    check(catalog.size()==11 && scenes.ships().size()>=3,"Unexpected scenario catalog");
     rejects([&]{ scenes.deploy("../solar"); });
     rejects([&]{ scenes.deploy("solar","../flight"); });
     for (const auto& entry:catalog) {
         const auto& id=entry.id;
+        if (entry.contact_pair) {
+            const auto d=scenes.deploy(id);
+            check(d.rig && d.bodies.size()==2 && !entry.allow_ship_selection,"Invalid contact level");
+            continue;
+        }
         if (id=="journey" || id=="expedition" || id=="jovian") {
             if (!entry.available) {
                 check(!entry.reason.empty(),"Missing optional Rail diagnostic");

@@ -448,7 +448,7 @@ func layout_rail() -> void:
 func enter(id:String, trial:=false) -> void:
 	if menu.busy:
 		return
-	var ship: String=menu.ship_picker.get_item_metadata(menu.ship_picker.selected) if id!="docking" else ""
+	var ship: String=menu.ship_picker.get_item_metadata(menu.ship_picker.selected) if menu.ship_picker.visible else ""
 	_forecasting=trial
 	game.load_level(id,ship)
 
@@ -488,13 +488,12 @@ func arrive() -> void:
 	field.set_guides(1)
 	field.set_context(true)
 	field.home()
-	if game.level.level in ["docking","tutorial"]:
+	if game.level.get("view")=="pair":
 		set_layer("dock",true)
 		pair_view()
-	elif game.level.level=="stress-burn":
-		set_layer("fleet",true)
-		if _forecasting:
-			game.preview_plan("fleet")
+	elif game.level.get("view")=="focus":
+		field.focus_on(game.level.focus)
+		update_layers()
 	else:
 		var center:=model.primary(model.pilot)
 		if feed.slots.has(center):
@@ -506,6 +505,10 @@ func arrive() -> void:
 			if axes.determinant()>.5:
 				field.camera=axes
 		update_layers()
+	if game.level.has("benchmark"):
+		set_layer("fleet",true)
+		if _forecasting:
+			game.preview_plan("fleet")
 	_forecasting=false
 	update_values()
 	field.refresh()
@@ -684,7 +687,7 @@ func update_layers() -> void:
 	plan.visible=opened.has("plan")
 	game.editor.visible=plan.visible
 	_layers.visible=opened.has("controls")
-	game._fleet.visible=game.level.get("level")=="stress-burn" and opened.has("fleet")
+	game._fleet.visible=game.level.has("benchmark") and opened.has("fleet")
 	_pro_layout()
 	nav.reset_size()
 
@@ -704,7 +707,7 @@ func toggle_controls() -> void:
 	if game.dock.visible:
 		notify("对接练习使用固定配置。")
 		return
-	if game.level.get("level")=="stress-burn" and not game._fleet.visible:
+	if game.level.has("benchmark") and not game._fleet.visible:
 		set_layer("fleet",true)
 		return
 	if _layers.get_child_count()==0:
@@ -820,8 +823,9 @@ func draw_dock() -> void:
 		var a:Vector2=field.near.anchor(field.near.self_point)
 		var b:Vector2=field.near.anchor(field.near.other_point)
 		if a.is_finite() and b.is_finite() and a.distance_to(b)>50.:
-			var ratio:=3./maxf(.01,float(p.distance))
-			for segment in [[a,b],[b,a]]:
+			for segment in [[a,b,model.pilot],[b,a,model.partner]]:
+				var arm:Vector3=model.vec(feed.bodies[segment[2]].tags.port.position_m)
+				var ratio:=arm.length()/maxf(.01,float(p.distance))
 				var ring:Vector2=segment[0].lerp(segment[1],ratio)
 				screen.draw_line(segment[0].lerp(ring,.60),ring,DIM,5.,true)
 				screen.draw_arc(ring,6.,0,TAU,24,CYAN,2.,true)
@@ -982,9 +986,11 @@ func update_values() -> void:
 	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
 	status.text="%s   T + %.2f s"%["暂停" if game.api.paused else "运行",feed.clock]
 	pause.text="继续" if game.api.paused else "暂停"
-	pause.disabled=busy or game.dock.visible
-	forward.disabled=busy or not game.api.paused
-	manual.disabled=busy or model.pilot=="" or game.dock.visible
+	if game.at_limit():
+		status.text="模拟结束   T + %.3f s"%feed.clock
+	pause.disabled=busy or game.dock.visible or game.at_limit()
+	forward.disabled=busy or not game.api.paused or game.at_limit()
+	manual.disabled=busy or model.pilot=="" or game.dock.visible or game.at_limit()
 	quick.disabled=manual.disabled
 	predict.disabled=manual.disabled or not game.api.paused
 	span_button.disabled=predict.disabled
@@ -1184,6 +1190,11 @@ func _input(e:InputEvent) -> void:
 
 func _unhandled_key_input(e:InputEvent) -> void:
 	if not e is InputEventKey or not e.pressed or e.echo:
+		return
+	if game.settings.visible:
+		if e.keycode==KEY_ESCAPE:
+			game.settings.hide()
+		get_viewport().set_input_as_handled()
 		return
 	if menu.visible:
 		if menu.handle_key(e):

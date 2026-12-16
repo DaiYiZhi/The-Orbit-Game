@@ -1,0 +1,10 @@
+{
+  "extends": "solar.json",
+  "id": "neptune",
+  "altitude_km": 800,
+  "title": "海王星 · 交会对接",
+  "summary": "绕海王星系统质心部署，使用近似半径，不含海卫一。SC-01 与 SC-02 配有 A1 接口。",
+  "primary": "neptune_barycenter",
+  "focus": "neptune_barycenter",
+  "reference": "neptune_barycenter"
+}

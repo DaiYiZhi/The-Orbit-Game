@@ -57,20 +57,63 @@ string params(const Ship& s) {
         ",\"fixed_pitch_inertia_kg_m2\":"+n(s.fixed_pitch_inertia);
 }
 string metadata(const SceneInfo& s) {
-    return "\"id\":"+q(s.id)+",\"title\":"+q(s.title)+",\"primary\":"+q(s.primary)+
-        ",\"epoch\":"+q(s.epoch)+",\"coverage_s\":"+n(s.coverage_s)+",\"count\":"+n(s.count);
-}
-SceneInfo dock_scene(bool contacts) {
-    return {"docking","双船对接 · 接触与锁定","双船对向接近。选择锁定或回弹，再观察分离后的相对速度。",
-        "SC-02","局部惯性系",2,0.,contacts,contacts?"":"需要 Jolt 接触服务"};
+    auto boolean=[](bool value){return value?"true":"false";};
+    string result="\"id\":"+q(s.id)+",\"title\":"+q(s.title)+",\"primary\":"+q(s.primary)+
+        ",\"rail\":"+q(s.rail)+",\"duration_s\":"+n(s.duration_s)+
+        ",\"default_rail\":"+q(s.default_rail)+",\"default_coverage_s\":"+n(s.default_coverage_s)+
+        ",\"epoch\":"+q(s.epoch)+",\"coverage_s\":"+n(s.coverage_s)+",\"count\":"+n(s.count)+
+        ",\"view\":"+q(s.view)+",\"reference\":"+q(s.reference)+",\"hint\":"+q(s.hint)+",\"pilot_ship\":"+q(s.pilot_ship)+
+        ",\"altitude_km\":"+n(s.altitude_km)+",\"fit_hulls\":"+boolean(s.fit_hulls)+
+        ",\"allow_ship_selection\":"+boolean(s.allow_ship_selection)+
+        ",\"allow_personal_ships\":"+boolean(s.allow_personal_ships);
+    const auto& t=s.transfer;
+    if (!t.target.empty()) result+=",\"transfer\":{\"target\":"+q(t.target)+",\"days\":"+n(t.days)+
+        ",\"altitude_km\":"+n(t.altitude_km)+",\"capture\":"+boolean(t.capture)+",\"optimize\":"+boolean(t.optimize)+"}";
+    if (s.rendezvous.max_gap_m>0.) result+=",\"rendezvous\":{\"max_gap_m\":"+n(s.rendezvous.max_gap_m)+
+        ",\"max_speed_m_s\":"+n(s.rendezvous.max_speed_m_s)+"}";
+    const auto& f=s.fleet;
+    if (f.duration>0.) result+=",\"benchmark\":{\"kind\":\"fleet_burn\",\"at_s\":"+n(f.delay)+
+        ",\"duration_s\":"+n(f.duration)+",\"thrust_n\":"+n(f.thrust)+",\"stop_s\":"+n(f.stop)+"}";
+    const auto& c=s.contact;
+    if (s.contact_pair) result+=",\"contact_pair\":{\"advance_s\":"+n(c.advance)+
+        ",\"step_limit_s\":"+n(c.step_limit)+",\"restitution\":"+n(c.policy.restitution)+
+        ",\"separation_m_s\":"+n(c.separation)+"}";
+    return result;
 }
 
-string catalog(const Scenes& scenes,bool contacts) {
-    auto choices=scenes.list();
-    choices.insert(choices.begin()+std::min<size_t>(2,choices.size()),dock_scene(contacts));
+FlightSettings flight_settings(const Json& args) {
+    FlightSettings settings;
+    auto path=[](const Json& value) {
+        const auto& s=value.string();
+        require(s.find('\0')==string::npos);
+        auto p=std::filesystem::u8path(s);
+        require(p.empty() || p.is_absolute());
+        return p;
+    };
+    if (args.object.count("rail_dir")) settings.directory=path(args.at("rail_dir"));
+    if (args.object.count("levels")) {
+        const auto& levels=args.at("levels");
+        require(levels.kind=='o');
+        for (const auto& [id,row]:levels.object) {
+            require(row.kind=='o');
+            auto& choice=settings.levels[id];
+            if (row.object.count("rail_path")) choice.file=path(row.at("rail_path"));
+            if (row.object.count("sha256")) choice.sha256=row.at("sha256").string();
+            if (row.object.count("duration_s")) choice.duration_s=row.at("duration_s").numeric();
+        }
+    }
+    return settings;
+}
+
+string catalog(const Scenes& scenes,bool contacts,const FlightSettings& settings) {
+    auto choices=scenes.list(settings);
+    for (auto& scene:choices) if (scene.contact_pair && !contacts) {
+        scene.available=false;
+        scene.reason="需要 Jolt 接触服务";
+    }
     const auto levels=list(choices,[](const SceneInfo& s) {
         return "{"+metadata(s)+",\"summary\":"+q(s.summary)+",\"available\":"+(s.available?"true":"false")+
-            ",\"reason\":"+q(s.reason)+",\"reference\":"+q(s.primary)+",\"goals\":"+list(s.goals,q)+
+            ",\"reason\":"+q(s.reason)+",\"goals\":"+list(s.goals,q)+
             ",\"altitudes_km\":"+list(s.altitudes_km,n)+(s.regions.empty()?"":",\"regions\":"+list(s.regions,[](const auto& r){
                 return "{\"primary\":"+q(r.primary)+",\"label\":"+q(r.label)+",\"count\":"+n(r.count)+"}";
             }))+"}";
@@ -208,7 +251,11 @@ string preview_json(const Craft& c,const Proposal& p) {
 
 string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
     const auto a=rig.center_m(0,"port"), b=rig.center_m(1,"port");
-    const double gap=std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])-.5;
+    auto port_radius=[&](size_t i){
+        const auto& shapes=rig.shapes(i);
+        return std::find_if(shapes.begin(),shapes.end(),[](const auto& shape){return shape.port;})->radius_m;
+    };
+    const double gap=std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])-port_radius(0)-port_radius(1);
     const auto events=list(hits,[](const auto& h){
         return "{\"time_s\":"+n(h.time_s)+",\"first\":"+q(h.first_shape)+",\"second\":"+q(h.second_shape)+
             ",\"closing_m_s\":"+n(h.closing_m_s)+",\"impulse_ns\":"+n(h.impulse_ns)+
@@ -229,7 +276,8 @@ class Game final:public Application {
     bool fleet_pending=false, fleet_active=false;
     std::optional<Rig> rig;
 
-    AppResult replace(Host& host,Deployment next,std::optional<Rig> local={}) {
+    AppResult replace(Host& host,Deployment next) {
+        auto local=std::move(next.rig);
         next.spec.contacts=context.defaults.contacts;
         next.spec.jolt_executable=context.defaults.jolt_executable;
         Host staged(next.spec,std::move(next.bodies));
@@ -262,15 +310,21 @@ class Game final:public Application {
         std::vector<constraints::Hit> hits;
         if (verb=="step") {
             const double dt=args.at("duration_s").numeric();
-            require(dt>0. && dt<=60.);
-            hits=next.advance_to(next.time_s()+dt,current.spec);
+            require(dt>0. && dt<=current.scene.contact.step_limit);
+            require(!current.scene.end_s() || next.time_s()+dt<=current.scene.end_s());
+            // Rail bodies provide a sky for this local exercise only. The
+            // constrained pair must still evolve in its free-space Jolt rig.
+            WorldSpec local;
+            local.contacts=current.spec.contacts;
+            local.jolt_executable=current.spec.jolt_executable;
+            hits=next.advance_to(next.time_s()+dt,local);
         } else if (verb=="dock.arm") {
             const char flag=args.at("enabled").kind;
             require(flag=='t'||flag=='f');
             next.set_armed(flag=='t');
         } else {
             require(verb=="dock.release" && args.at("confirmed").kind=='t' && next.locked());
-            next.separate(.2);
+            next.separate(current.scene.contact.separation);
         }
         auto spec=current.spec;
         spec.initial_time_s=next.time_s();
@@ -286,10 +340,10 @@ class Game final:public Application {
         const auto& mode=args.at("mode").string();
         const auto start=args.at("effective_s").numeric();
         if (mode=="journey") {
-            require(current.scene.coverage_s>86400. && current.ships.size()==1 && host.passive());
+            require(!current.scene.transfer.target.empty() && current.ships.size()==1 && host.passive());
             Journey j;
             j.background=current.spec;
-            j.coverage_s=current.scene.coverage_s;
+            j.coverage_s=current.scene.end_s();
             j.target=args.at("target_id").string();
             j.departure_s=start;
             j.flight_s=args.at("flight_s").numeric();
@@ -309,8 +363,8 @@ class Game final:public Application {
             return planner->journey(host,craft,j);
         }
         if (mode=="fleet") {
-            const auto& f=current.fleet;
-            require(current.scene.id=="stress-burn" && start==f.delay);
+            const auto& f=current.scene.fleet;
+            require(f.duration>0. && start==f.delay);
             std::vector<Craft> ships;
             for (const auto& [id,s]:current.ships)
                 ships.push_back({host.handle(id),current.primaries.at(id),s.dry_kg,s.isp_s,s.thrust_n});
@@ -333,41 +387,29 @@ class Game final:public Application {
 
     AppResult process(Host& host,const string& verb,const Json& args,bool paused) {
         require(args.kind=='o');
-        if (verb=="catalog") return {catalog(scenes,context.defaults.contacts),{}};
+        if (verb=="catalog") return {catalog(scenes,context.defaults.contacts,flight_settings(args)),{}};
         require(paused);
         if (verb=="menu") return replace(host,{});
         if (verb=="load") {
-            if (args.at("level").string()=="docking") {
-                require(context.defaults.contacts && !args.object.count("custom_ship") && !args.object.count("pilot_ship"));
-                auto pair=Rig::exercise();
-                Deployment d;
-                d.scene=dock_scene(true);
-                d.bodies=pair.bodies();
-                d.pilot=d.focus="SC-01";
-                d.target="SC-02";
-                for (const auto& b:d.bodies) {
-                    const bool pilot=b.id==d.pilot;
-                    d.names[b.id]=pilot?"渡口一号":"渡口二号";
-                    d.primaries[b.id]=pilot?d.target:d.pilot;
-                    d.ships[b.id]={"flight",d.names.at(b.id),b.inertial_mass_kg,0.,0.,0.,b.radius_m,0.,
-                                   "port",{0.,0.,-3.},.25};
-                }
-                return replace(host,std::move(d),std::move(pair));
-            }
+            const auto settings=flight_settings(args);
             auto next=scenes.deploy(args.at("level").string(),
-                args.object.count("pilot_ship")?args.at("pilot_ship").string():"");
-            if (args.object.count("custom_ship")) customize(next,args.at("custom_ship"));
+                args.object.count("pilot_ship")?args.at("pilot_ship").string():"",settings);
+            require(!next.rig || context.defaults.contacts);
+            if (args.object.count("custom_ship")) {
+                require(next.scene.allow_ship_selection);
+                customize(next,args.at("custom_ship"));
+            }
             return replace(host,std::move(next));
         }
         require(!current.scene.id.empty());
         if (rig) return dock(host,verb,args);
         if (verb=="step") {
             const double duration=args.at("duration_s").numeric();
-            const auto large=fleet_active?std::max(120.,current.fleet.stop-host.time_s()):120.;
+            const auto large=fleet_active?std::max(120.,current.scene.fleet.stop-host.time_s()):120.;
             const auto bound=host.passive()?(current.ships.size()>512?large:86400.):60.;
             const double end=host.time_s()+duration;
             require(duration>0. && duration<=bound && end>host.time_s());
-            require(!current.scene.coverage_s || end<=current.scene.coverage_s);
+            require(!current.scene.end_s() || end<=current.scene.end_s());
             planner->invalidate();
             host.coast_to(end);
             return {"{\"time_s\":"+n(host.time_s())+"}",{}};
@@ -397,6 +439,7 @@ class Game final:public Application {
                 ",\"consumed_kg\":"+n(s.consumed_kg)+",\"nodes\":"+nodes_json(s.nodes,0.)+"}",{}};
         }
         if (verb=="forecast") {
+            require(!current.scene.end_s() || host.time_s()+args.at("horizon_s").numeric()<=current.scene.end_s());
             return {"{"+trajectory_fields(c,forecast(host,c,args.at("horizon_s").numeric()),false)+"}",{}};
         }
         require(verb=="preview");
@@ -408,6 +451,10 @@ class Game final:public Application {
             if (string(e.what())=="Preview time budget exceeded")
                 return {{},"远航复核超出时间预算。可缩短飞行时间或减少途经站。"};
             return {{},"未找到通过复核的航线。请检查目标、途经顺序、星历时长、推进剂和控制器。"};
+        }
+        if (current.scene.end_s() && plan.end_s>current.scene.end_s()) {
+            planner->invalidate();
+            return {{},"计划超出本关模拟时长，请缩短计划或在主菜单调整时长。"};
         }
         fleet_pending=args.at("mode").string()=="fleet";
         pending=c;
@@ -435,14 +482,15 @@ public:
         const auto it=current.ships.find(id);
         if (it==current.ships.end()) {
             const auto p=current.primaries.find(id);
-            return {name,"{\"dynamic\":false,\"primary\":"+q(p==current.primaries.end()?"":p->second)+"}"};
+            return {name,"{\"dynamic\":false,\"primary\":"+q(p==current.primaries.end()?current.central_body:p->second)+"}"};
         }
         return {name,"{\"dynamic\":true,\"primary\":"+q(current.primaries.at(id))+
-            ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.id)+","+params(it->second)+"}"};
+            ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.model)+","+params(it->second)+"}"};
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
         if (current.scene.id.empty() || rig) return false;
-        if (command=="runtime_timing" || command=="clock.step") return true;
+        if (command=="runtime_timing") return true;
+        if (command=="clock.step") return !current.scene.duration_s;
         return command=="mod.command" && (verb=="status" ||
             ((mod=="attitude" || mod=="sunlight") && current.ships.count(id)));
     }

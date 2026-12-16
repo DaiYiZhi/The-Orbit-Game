@@ -46,7 +46,6 @@ struct Totals {
 class Rig {
 public:
     Rig(Member first, Member second, Policy policy = {}, double time_s = 0.);
-    static Rig exercise(bool armed = false, double restitution = .5);
 
     double time_s() const noexcept { return time_; }
     bool locked() const noexcept { return locked_; }

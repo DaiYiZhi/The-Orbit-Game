@@ -1,0 +1,18 @@
+{
+  "extends": "solar.json",
+  "id": "journey",
+  "title": "远航 · 地月与行星转移",
+  "summary": "地球 420 km 停泊轨道。暂停后在快捷机动中选择远航。",
+  "transfer": {"target":"moon","days":3.5,"altitude_km":100,"capture":true,"optimize":true},
+  "altitude_km": 800,
+  "rail": "journey-730-20260521.trk",
+  "sha256": "1105b1afcf7df77dc4efc8e6eeaea4be76808bdca9175ae6815c17303f11aeea",
+  "coverage_s": 63072000,
+  "count": 1,
+  "pair": null,
+  "altitude_range_km": [420, 420],
+  "inclination_range_deg": [0, 0],
+  "pilot": "SC-01",
+  "focus": "SC-01",
+  "capabilities": ["clock", "forecast", "maneuver", "attitude", "observe", "transfer"]
+}

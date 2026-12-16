@@ -164,25 +164,6 @@ Rig::Rig(Member first, Member second, Policy policy, double time_s)
     for (std::size_t i=0;i<2;++i) copy_state(members_[i].body,checked,i);
 }
 
-Rig Rig::exercise(bool armed,double restitution) {
-    auto sample=[](const char* id, double sign) {
-        BodySpec b;
-        b.id=id;
-        b.inertial_mass_kg=1000.;
-        b.radius_m=2.;
-        b.position_m={-4.25*sign,0.,0.};
-        b.velocity_m_s={.1*sign,0.,0.};
-        b.orientation_xyzw={0.,-sign*std::sqrt(.5),0.,std::sqrt(.5)};
-        b.inertia_kg_m2=Tensor{1600.,1600.,1600.,0.,0.,0.};
-        return Member{b,{{"hull",{},2.,false},{"port",{0.,0.,-3.},.25,true}}};
-    };
-    Policy policy;
-    policy.restitution=restitution;
-    Rig pair(sample("SC-01",1.),sample("SC-02",-1.),policy);
-    pair.set_armed(armed);
-    return pair;
-}
-
 void Rig::set_armed(bool enabled) {
     require(!locked_,"Release the joint before changing authorization");
     armed_=enabled;

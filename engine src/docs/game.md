@@ -68,7 +68,14 @@
 
 ## 关卡数据
 
-随包提供地球、月轨练习、双船对接、木星、海王星、渡舟、2000 艘压力场景和千船持续燃烧。另三项需要自行提供匹配的 SI Hermite v2 星历。将环境变量 `ORBIT_RAIL_DIR` 指向包含下列文件的目录后启动。每次装载按关卡文件指定的 SHA-256 校验。缺文件时菜单显示原因，摘要不匹配时加载失败并保留原世界。程序不自动下载或采用任何本机缓存。
+主菜单选择关卡，点底部的“星历与时长”。可填写路径，也可以点“浏览”选文件或目录。保存后菜单立即刷新。即使关卡缺少星历，仍能打开这个窗口。
+
+- **通用星历目录**用于按关卡 JSON 中的文件名寻找缺少的外部星历。内置文件优先。未填写目录时仍兼容旧的 `ORBIT_RAIL_DIR`。
+- **本关星历文件**优先于上述目录和内置文件。选取覆盖 T+0 的 SI Hermite v2 文件，坐标系须为 ECLIPJ2000、SSB，无光行时修正。文件应包含部署所需的主星。月轨练习会使用星历里的月球替代局部月球。双船接触练习的星历仅作背景，约束求解仍在局部自由漂移系内进行。
+- **模拟时长**可选天、小时或秒，从 T+0 起算。留空沿用关卡默认值，不能超过星历可用终点。到时游戏暂停，步进在终点截断。规划器中的飞行天数是独立的搜索参数。
+- “重置本关”清空本关的两个覆盖值，保留通用目录和其他关卡。点“保存并刷新”生效。设置保存在 Godot 的 `user://orbit_game_levels.json`，悬停“仅保存到本机”可查看实际路径。
+
+关卡清单中已声明的星历文件名仍按配套 SHA-256 校验。另选新文件名时，保存设置会记录文件摘要，加载时引擎重新校验内容。如果修改了文件，需要重新选择并保存。加载失败不会替换当前物理世界。下列三份远航星历需另行提供。
 
 | 关卡 | 文件 | 覆盖 |
 |---|---|---|
@@ -77,6 +84,31 @@
 | 木星巡游 | `jovian-2030.trk` | 120 天 |
 
 ## 给开发者
+
+OrbitGame 的配置位于 Mod 源码目录内。关卡清单 `levels.json` 按显示顺序列出 `levels/` 下的文件。船型清单 `ships.json` 列出 `ships/<型号>/ship.json` 的 ID 和全局 `default`。已安装的版本中，两个清单分别为 `mods/orbit_game/assets/levels/index.json` 和 `mods/orbit_game/assets/ships/index.json`。修改安装目录里的 JSON 后重启游戏即可。发布新版本时从源码重新打包，避免覆盖本机修改。
+
+例如，要增加一个使用双舱船的金星关卡，将以下内容保存为 `levels/venus-demo.json`，把 `venus-demo.json` 加入关卡清单的 `scenes` 数组。继承按顶层字段替换，父文件也要在清单内。
+
+```json
+{
+  "extends": "expedition.json",
+  "id": "venus-demo",
+  "title": "金星飞掠 · 双舱试飞",
+  "ship_type": "ferry-twin",
+  "duration_s": 31536000,
+  "transfer": {"target":"venus","days":140,"altitude_km":300,"capture":false,"optimize":true}
+}
+```
+
+| 配置 | 用途 |
+|---|---|
+| `source: rail` | 根据星历、主星、种子、轨道分布和数量部署，支持 `regions`、`pair`。 |
+| `source: states` | 从 `ships` 中读取每船的位置、速度、姿态和接口偏移。可用 `gravity_bodies` 定义局部天体。 |
+| `contact_pair` | 两艘固定质量船的 Jolt 接触、回弹、锁定和分离配置。要求两船接口匹配，且关闭船型选择。 |
+| `transfer`、`rendezvous`、`benchmark.kind` | 单船远航、相对速度与净距目标、编队燃烧参数。编队燃烧使用 `fleet_burn`。 |
+| `view`、`reference`、`focus` | 初始轨道视图 `orbit`、双船视图 `pair` 或聚焦视图 `focus`，以及绘图原点和聚焦对象。 |
+
+船型优先级从高到低为菜单选择的驾驶船、`ship_types` 中的单船覆盖、显式初态的 `ship_type`、关卡 `ship_type`、全局 `default`。可用 `allow_ship_selection` 和 `allow_personal_ships` 控制菜单。船型可以用 `selectable: false` 限制为关卡配置使用。质量模型支持固定惯量 `fixed_inertia.v1`、单舱端点 `endpoints.v1` 和分舱 `tanks.v1`。模型文件名为 `model.glb`，可用 `visual.asset_id` 复用另一个型号的模型。新模型可直接放在源码船型目录，已安装的显示模型位于 `frontend/mods/orbit_game/frontend/ships/<型号>/`。
 
 应用包的后端清单声明 `kind=application` 和 `application_api=393217`。使用同版 C++17 编译器、标准库、SDK 头文件和运行库。动态库导出 `orbit_create_application`，接收版本号以及只由启动者构造的 AppContext。前端在自己的清单中声明 `application`。宿主每个连接创建一个实例，程序结束时先调用 `destroy()` 再释放库。应用能替换整个场景，权限高于仅处理力和力矩的 C ABI 控制器。无须为其他游戏改写核心协议。
 

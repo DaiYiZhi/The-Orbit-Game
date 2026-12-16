@@ -30,7 +30,7 @@
     "bins": 6, "altitude_step": 100, "chart_font_size": 13, "bar_width": 2
   },
   "text": {
-    "no_scenes": "未找到可用场景，请从 Operator 启动。",
+    "no_scenes": "未找到可用场景，请检查游戏 Mod 的关卡清单。",
     "no_goals": "自由模拟，无强制目标", "goal": "·  {goal}", "region": "{label}    /    {count} 艘",
     "route_separator": " → ", "burn": "全队耗油", "rendezvous": "锁定结果", "range": "{low}–{high} km"
   },

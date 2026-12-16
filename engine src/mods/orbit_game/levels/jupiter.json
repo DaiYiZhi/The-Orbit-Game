@@ -1,0 +1,10 @@
+{
+  "extends": "solar.json",
+  "id": "jupiter",
+  "altitude_km": 800,
+  "title": "木星 · 交会对接",
+  "summary": "绕木星系统质心部署，使用近似半径。SC-01 与 SC-02 配有 A1 接口。",
+  "primary": "jupiter_barycenter",
+  "focus": "jupiter_barycenter",
+  "reference": "jupiter_barycenter"
+}

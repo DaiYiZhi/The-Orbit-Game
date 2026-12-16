@@ -57,10 +57,9 @@ func setup(owner_mod) -> void:
 func populate() -> void:
 	available.clear()
 	destination.clear()
-	var jovian: bool=game.level.get("level")=="jovian"
+	var defaults:Dictionary=game.level.transfer
 	var primary := str(game.level.get("primary",""))
-	var planetary: bool=game.level.get("level")=="expedition"
-	var preferred := "europa" if jovian else ("venus" if planetary else "moon")
+	var preferred:String=defaults.target
 	for b in game.api.bodies:
 		var id:=str(b.body_id)
 		if b.tags.get("dynamic",false) or id==primary or id=="sun" or float(b.m)<=0.:
@@ -70,14 +69,14 @@ func populate() -> void:
 		destination.set_item_metadata(destination.item_count-1,id)
 		if id==preferred:
 			destination.select(destination.item_count-1)
-	days.text="1" if jovian else ("140" if planetary else "3.5")
-	altitude.text="200" if jovian else ("300" if planetary else "100")
+	days.text=str(defaults.days)
+	altitude.text=str(defaults.altitude_km)
 	stops.text=""
 	stops.editable=true
 	auto_via.set_pressed_no_signal(false)
 	finite.set_pressed_no_signal(false)
-	capture.set_pressed_no_signal(not (jovian or planetary))
-	optimize.set_pressed_no_signal(true)
+	capture.set_pressed_no_signal(defaults.capture)
+	optimize.set_pressed_no_signal(defaults.optimize)
 
 
 func arguments() -> Dictionary:

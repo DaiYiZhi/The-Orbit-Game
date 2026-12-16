@@ -1,0 +1,9 @@
+{
+  "schema":"the_orbit_game.ship-type.v2", "id":"tug", "name":"渡口", "selectable":false,
+  "visual":{"model_path":"model.glb","asset_id":"flight"},
+  "hull":{"collision":{"kind":"sphere.v1","center_m":[0,0,0],"radius_m":2}},
+  "mass":{"model":"fixed_inertia.v1","dry_mass_kg":1000,"fuel_mass_kg":0,
+          "inertia_kg_m2":[1600,1600,1600,0,0,0]},
+  "systems":{},
+  "port":{"id":"port","position_m":[0,0,-3],"radius_m":0.25}
+}

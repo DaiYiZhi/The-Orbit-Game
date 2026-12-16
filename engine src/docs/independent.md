@@ -14,7 +14,7 @@
 | `engine src/science/`、`sdk/`、`sdk_check/` | 独立版同名目录 |
 | `engine src/mods/` | `mods/`，包含应用、控制器、约束与规划库 |
 | `engine src/viewer/frontend/mods/`、`viewer/examples/breeze/frontend/` | `mods/<id>/frontend/` 和 `sdk/template/frontend/` |
-| OrbitGame 关卡清单列出的 JSON、`flight-day1.trk`、三种船型和地月贴图 | `mods/data/`，沿用独立游戏源码包的布局 |
+| `flight-day1.trk`、船型清单中 `shared_models` 指向的模型和地月贴图 | `mods/data/`，关卡与船型 JSON 随 `mods/orbit_game/` 源码分发 |
 
 ## 审核与导出
 

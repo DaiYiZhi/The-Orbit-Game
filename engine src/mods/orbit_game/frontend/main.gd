@@ -5,6 +5,9 @@ const Editor = preload("res://mods/orbit_game/frontend/editor.gd")
 var api
 var ui = preload("res://mods/orbit_game/frontend/classic/flight.gd").new()
 var menu = ui.menu
+var settings = preload("res://mods/orbit_game/frontend/level_settings.gd").new()
+var _finish_step:=false
+var _fleet_label:Label
 var last_ship := ""
 var _viewport_mode: ProcessMode
 var _viewport_visible: bool
@@ -70,6 +73,8 @@ func mount(host) -> void:
 	add_child(plane)
 	ui.game=self
 	plane.add_child(ui)
+	ui.add_child(settings)
+	settings.setup(self)
 	ui.plan.add_child(editor)
 	editor.setup(self)
 	editor.hide()
@@ -136,23 +141,22 @@ func _build_fleet() -> void:
 	_fleet.hide()
 	ui.section_title(_fleet,"编队变轨","fleet")
 
-	Ui.label(_fleet,"T + 2 至 302 秒   ·   顺轨 12 kN / 艘",Ui.MUTED,13)
+	_fleet_label=Ui.label(_fleet,"",Ui.MUTED,13)
 	_fleet_actual = Ui.label(_fleet,"",Ui.INK,14)
 	_fleet_progress = ProgressBar.new()
 	_fleet_progress.show_percentage = false
 	_fleet_progress.custom_minimum_size.y = 5.
-	_fleet_progress.max_value = 300.
 	_fleet_progress.add_theme_stylebox_override("background",Ui.box(Ui.WELL,Ui.WELL,3,0))
 	_fleet_progress.add_theme_stylebox_override("fill",Ui.box(Ui.AMBER,Ui.AMBER,3,0))
 	_fleet.add_child(_fleet_progress)
 	_fleet_result = Ui.note(_fleet)
-	fleet_button = Ui.button(_fleet,"预览千船计划",func(): preview_plan("fleet"),true)
+	fleet_button = Ui.button(_fleet,"预览编队计划",func(): preview_plan("fleet"),true)
 	fleet_confirm = Ui.button(_fleet,"确认全队点火",confirm_plan,true)
-	fleet_step = Ui.button(_fleet,"步进至 T + 304 s",func(): step_seconds(304.-float(api.time_s)))
+	fleet_step = Ui.button(_fleet,"步进至结束",func(): step_seconds(level.benchmark.stop_s-float(api.time_s)))
 
 
 func _reset_fleet() -> void:
-	_fleet.visible = level.get("level") == "stress-burn"
+	_fleet.visible = level.has("benchmark")
 	fleet_active.clear()
 	fleet_consumed = 0.
 	fleet_confirmed = false
@@ -161,6 +165,10 @@ func _reset_fleet() -> void:
 	_fleet_initial = PackedFloat64Array()
 	if not _fleet.visible:
 		return
+	var f:Dictionary=level.benchmark
+	_fleet_progress.max_value=f.duration_s
+	_fleet_label.text="T + %s 至 %s 秒   ·   顺轨 %s kN / 艘"%[f.at_s,f.at_s+f.duration_s,f.thrust_n/1000.]
+	fleet_step.text="步进至 T + %s s"%f.stop_s
 	for b in api.bodies:
 		if b.tags.get("dynamic",false):
 			_fleet_slots.append(int(b.idx))
@@ -174,7 +182,7 @@ func _fleet_metrics(mass: Array) -> void:
 		fleet_consumed += _fleet_initial[i]-float(mass[_fleet_slots[i]])
 	_fleet_actual.text = "推进中  %d / %d 艘\n全队消耗  %.3f kg"%[
 			fleet_active.size(),_fleet_slots.size(),fleet_consumed]
-	_fleet_progress.value = clampf(float(api.time_s)-2.,0.,300.) if fleet_confirmed else 0.
+	_fleet_progress.value = clampf(float(api.time_s)-level.benchmark.at_s,0.,_fleet_progress.max_value) if fleet_confirmed else 0.
 
 
 func _fleet_buttons(busy: bool) -> void:
@@ -184,7 +192,7 @@ func _fleet_buttons(busy: bool) -> void:
 	fleet_button.disabled = busy or not api.paused
 	fleet_confirm.visible = armed
 	fleet_confirm.disabled = busy or not api.paused
-	fleet_step.visible = fleet_confirmed and api.time_s < 304.
+	fleet_step.visible = fleet_confirmed and api.time_s < level.benchmark.stop_s
 	fleet_step.disabled = busy or not api.paused
 	_fleet_result.visible = true
 	_fleet_result.add_theme_color_override("font_color",Ui.CYAN if armed or fleet_confirmed else Ui.MUTED)
@@ -192,8 +200,8 @@ func _fleet_buttons(busy: bool) -> void:
 		_fleet_result.text = "预计全队消耗  %.3f kg\n确认后将安排全部飞船的持续推力。"%float(preview.total_fuel_kg)
 	elif fleet_confirmed:
 		_fleet_result.text = "预计全队消耗  %.3f kg"%_fleet_estimate
-		if api.time_s >= 304.:
-			_fleet_result.text += "\nT + 304 s 核对差值  %.6f kg"%(fleet_consumed-_fleet_estimate)
+		if api.time_s >= level.benchmark.stop_s:
+			_fleet_result.text += "\nT + %s s 核对差值  %.6f kg"%[level.benchmark.stop_s,fleet_consumed-_fleet_estimate]
 	else:
 		_fleet_result.text = "请在初始暂停帧关闭其他控制器后预览。" if start else "请重新进入任务，在起始帧预览全队计划。"
 
@@ -260,11 +268,12 @@ func _send(verb: String, args := {}) -> String:
 
 
 func catalog() -> String:
-	return _send("catalog")
+	return _send("catalog",settings.options)
 
 
 func load_level(id: String, ship: String = "") -> String:
 	var args := {"level":id}
+	args.merge(settings.options)
 	if not ship.is_empty():
 		args.pilot_ship = ship
 	var key:=_send("load",args)
@@ -304,6 +313,7 @@ func _reply(packet: Dictionary) -> void:
 			ships = result.get("ships",[])
 			menu.populate()
 		"load":
+			_finish_step=false
 			level = result
 			_cruise=false
 			_route.clear()
@@ -311,6 +321,9 @@ func _reply(packet: Dictionary) -> void:
 			_awaiting_roster = true
 			menu.set_loading(true)
 		"menu":
+			_finish_step=false
+			_fleet.hide()
+			dock.hide()
 			_cruise=false
 			arrival_time=0.
 			_awaiting_roster = false
@@ -346,7 +359,7 @@ func _reply(packet: Dictionary) -> void:
 			invalidate()
 			_new_draft()
 			if preview_mode == "fleet":
-				inform("千船计划已确认。运行或步进以观察全队燃烧。")
+				inform("编队计划已确认。运行或步进以观察全队燃烧。")
 			else:
 				inform("计划已确认   /   修订 %d   ·   生效 T + %.2f s"%[
 						int(result.get("revision",0)),float(result.get("effective_s",api.time_s))])
@@ -365,10 +378,8 @@ func _arrive() -> void:
 	_practice_complete=false
 	ui.arrive()
 	_refresh()
-	if dock.visible:
-		inform("步进观察双船接近，或直接推进到第 12 秒。")
-	elif level.level=="tutorial":
-		inform("交会练习  ·  保持正净距，并将相对速率降至 1 mm/s 以内。")
+	if level.get("hint","")!="":
+		inform(level.hint)
 
 
 func _editor_reset() -> void:
@@ -379,6 +390,11 @@ func _editor_reset() -> void:
 
 
 func _toggle() -> void:
+	if api.paused and (at_limit() or _finish_step):
+		return
+	if api.paused and end_time()>0. and end_time()-api.time_s<=.05:
+		step_seconds(end_time()-api.time_s)
+		return
 	api.send("runtime_timing",{"paused":not api.paused})
 
 
@@ -428,9 +444,22 @@ func _frame_route() -> void:
 		ui.field.fly(span*2.5,reference)
 
 
+func end_time() -> float:
+	var duration:=float(level.get("duration_s",0.))
+	return duration if duration>0. else float(level.get("coverage_s",0.))
+
+
+func at_limit() -> bool:
+	return end_time()>0. and api.time_s>=end_time()
+
+
 func step_seconds(seconds: float) -> String:
-	if dock.visible and seconds>60.:
-		return problem("双船练习每次最多推进 60 秒。")
+	if at_limit():
+		return problem("已到达本关模拟时长。")
+	if end_time()>0. and is_finite(seconds):
+		seconds=minf(seconds,end_time()-api.time_s)
+	if dock.visible and seconds>level.contact_pair.step_limit_s:
+		return problem("本关每次最多推进 %s 秒。"%level.contact_pair.step_limit_s)
 	if not is_finite(seconds) or seconds <= 0. or seconds > 86400.:
 		return problem("步进时长必须在 0 到 86,400 秒之间。")
 	return _send("step",{"duration_s":seconds})
@@ -469,6 +498,10 @@ func invalidate() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _finish_step and api.paused and api.idle() and _pending.is_empty():
+		_finish_step=false
+		if not at_limit() and not menu.visible:
+			step_seconds(end_time()-api.time_s)
 	if _cruise and api.idle() and _pending.is_empty():
 		var remaining:=_cruise_until-float(api.time_s)
 		if remaining<=0. or not api.paused or menu.visible:
@@ -491,7 +524,7 @@ func max_horizon() -> float:
 		var status: Array = api.status(id)
 		if not status.is_empty() and status[0] == 1:
 			limit = minf(60.,limit)
-	var coverage := float(level.get("coverage_s",0.))
+	var coverage := end_time()
 	return minf(limit,maxf(0.,coverage-float(api.time_s))) if coverage > 0 else limit
 
 
@@ -512,14 +545,14 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1.) -> String:
 	invalidate()
 	if mode == "fleet":
 		if not _fleet.visible or api.time_s != 0. or fleet_confirmed:
-			return problem("千船计划需要尚未点火的任务初始帧。")
+			return problem("编队计划需要尚未点火的任务初始帧。")
 		if editor.visible:
 			show_editor()
 		preview_mode = mode
 		var fleet := _target()
 		fleet.mode = mode
-		fleet.effective_s = 2.
-		fleet.horizon_s = 304.
+		fleet.effective_s = level.benchmark.at_s
+		fleet.horizon_s = level.benchmark.stop_s
 		return _send("preview",fleet)
 	var delay := 0.05 if mode == "rendezvous" else float(editor.delay.text.to_float())
 	if not is_finite(delay) or delay < .05 or (mode != "rendezvous" and not editor.delay.text.is_valid_float()):
@@ -686,7 +719,7 @@ func _refresh() -> void:
 	_next_station.visible=not _cruise and _route.size()>1 and float(_route[-2].time_s)>api.time_s
 	_next_station.disabled=busy or not api.paused
 	_history_request.disabled = busy or pilot.is_empty() or not api.paused
-	if _fleet.visible:
+	if _fleet.visible and level.has("benchmark"):
 		_fleet_buttons(busy)
 	editor.refresh({} if preview_mode == "fleet" else preview,busy or _cruise)
 	ui.update_values()
@@ -700,6 +733,11 @@ func _sync() -> void:
 		return
 	if menu.visible or level.is_empty():
 		return
+	if not api.paused and not _finish_step and level.get("duration_s",0.)>0. and end_time()-api.time_s<=.050000001:
+		_finish_step=not api.send("runtime_timing",{"paused":true}).is_empty()
+	if at_limit():
+		_cruise=false
+		inform("已到达本关模拟时长。")
 	ui.model.sync()
 	# Keep the default preview usable when a controller on any ship starts.
 	if editor.default_span and not editor.horizon.has_focus():
@@ -715,14 +753,14 @@ func _sync() -> void:
 	var mass: Array = api.header.get("mass_kg",[])
 	if not _fleet_slots.is_empty() and mass.size() == api.bodies.size():
 		_fleet_metrics(mass)
-	if not _practice_complete and level.get("level") == "tutorial" and api.time_s > 0.:
+	if not _practice_complete and level.has("rendezvous") and api.time_s > 0.:
 		var key := str(level.get("target",""))
 		var other: Dictionary = api.body(key)
 		if pilot == level.get("pilot") and not other.is_empty() and not body.is_empty():
 			var gap := relative(pilot,key).length()-float(body.r)-float(other.r)
-			if gap > 0. and gap <= 5.01 and relative(pilot,key,true).length() < .001:
+			if gap > 0. and gap <= level.rendezvous.max_gap_m and relative(pilot,key,true).length() < level.rendezvous.max_speed_m_s:
 				_practice_complete = true
-				inform("练习完成   /   相对速率低于 1 mm/s，净距 %.3f m。"%gap)
+				inform("交会完成   /   相对速率低于 %s mm/s，净距 %.3f m。"%[level.rendezvous.max_speed_m_s*1000.,gap])
 	_refresh()
 	ui.field.refresh()
 

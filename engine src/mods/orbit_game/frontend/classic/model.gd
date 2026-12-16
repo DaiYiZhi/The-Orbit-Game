@@ -93,10 +93,6 @@ func parent_body(id: String) -> String:
 	var tags: Dictionary = feed.bodies.get(id,{}).get("tags",{})
 	var key = tags.get("parent_body_id",tags.get("primary",""))
 	var parent := str(key) if key else ""
-	if id=="moon" and feed.slots.has("earth"):
-		parent = "earth"
-	elif parent=="" and Solar.NAMES.has(id):
-		parent = "sun"
 	return parent if parent!=id and feed.slots.has(parent) else ""
 
 
@@ -132,8 +128,6 @@ func primary(id: String) -> String:
 	var central: String = feed.info.get("scene",{}).get("primary","")
 	if feed.bodies.get(central,{}).get("m",0)>0:
 		return central
-	if feed.slots.has("earth"):
-		return "earth"
 	for body_id in world_ids:
 		if float(feed.bodies[body_id].get("m",0))>0.:
 			return body_id
@@ -211,13 +205,10 @@ func begin(owner_mod) -> void:
 	instance="%s-%s"%[scene.level,api.header.metadata_revision]
 	fleet=api.bodies.size()>256
 	scene.fleet=fleet
-	scene.reference=scene.primary
 	pilot=scene.pilot
 	selected=pilot
 	partner=scene.target
-	reference=scene.primary
-	if scene.level in ["tutorial","docking"]:
-		reference=partner
+	reference=scene.get("reference",scene.primary)
 	feed.info={"scene":scene,"G":6.67430e-11,"position_scale":1.,"ship_types":{}}
 	feed.scene=scene.level
 	for s in game.ships:
@@ -237,7 +228,7 @@ func begin(owner_mod) -> void:
 				controllable[id]=true
 			if b.tags.port_id!="":
 				b.tags.port={"id":b.tags.port_id,"position_m":b.tags.port_position_m,"radius_m":b.tags.port_radius_m}
-			var kind: String=b.tags.ship_type
+			var kind: String=b.tags.model
 			hull_radii[id]=maxf(.01,float(b.r))
 			if not mesh_cache.has(kind):
 				mesh_cache[kind]=load_mesh(kind)
@@ -245,7 +236,7 @@ func begin(owner_mod) -> void:
 			if mesh.has("mesh"):
 				var local_transform:Transform3D=mesh.local
 				var ratio:=1.
-				if scene.has("dock") or scene.level=="tutorial":
+				if scene.get("fit_hulls",false):
 					ratio=float(b.r)/float(mesh.extent)
 				hull_models[id]={"mesh":mesh.mesh,"basis":local_transform.basis.scaled(Vector3.ONE*ratio),
 					"offset":local_transform.origin*ratio,"aft_scale":ARM/(float(mesh.extent)*ratio)}
@@ -276,7 +267,7 @@ func load_mesh(kind: String) -> Dictionary:
 		if not root.is_absolute_path():
 			root=ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir().path_join("ships")
 		return Assets.decode(root.path_join(key).path_join("model.glb"))
-	if kind in ["flight","ferry","ferry-twin"]:
+	if kind.is_valid_filename() and not kind.contains("."):
 		return Assets.decode("res://mods/orbit_game/frontend/ships/%s/model.glb"%kind)
 	return {}
 

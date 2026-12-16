@@ -17,12 +17,12 @@ target_link_libraries(my_application PRIVATE orbit_constraints)
 ```cpp
 #include <orbit_constraints.hpp>
 
-int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+int compare(orbit::constraints::Member first, orbit::constraints::Member second,
+            const std::filesystem::path& jolt) {
     orbit::WorldSpec spec;
     spec.contacts = true;
-    spec.jolt_executable = argv[1];
-    auto rig = orbit::constraints::Rig::exercise();
+    spec.jolt_executable = jolt;
+    orbit::constraints::Rig rig(first, second);
     auto authorized = rig;
     authorized.set_armed(true);
     auto bounce = rig.advance_to(12., spec);

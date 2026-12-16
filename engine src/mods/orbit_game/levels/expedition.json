@@ -1,0 +1,11 @@
+{
+  "extends": "journey.json",
+  "id": "expedition",
+  "title": "深空远航 · 自动借力规划",
+  "summary": "选择目的地、时间与燃料约束，自动搜索途经站或自行编排行程。",
+  "transfer": {"target":"venus","days":140,"altitude_km":300,"capture":false,"optimize":true},
+  "epoch": "2026-05-22 00:00:00 UTC",
+  "rail": "expedition-2026-05-22.trk",
+  "sha256": "c20e753fa521aeb272ce14fb582cf3709a10d8ebba8693327d97ff4b2630abd3",
+  "coverage_s": 630720000
+}

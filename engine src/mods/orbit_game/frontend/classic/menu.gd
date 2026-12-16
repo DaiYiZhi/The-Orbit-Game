@@ -1,5 +1,5 @@
 extends Control
-## Presentation is local to this menu. Scene IDs always come from LocalFlight.
+## The game Mod supplies the scene catalog and per-level launch settings.
 const Config = preload("res://mods/orbit_game/frontend/classic/menu_config.gd")
 const Art = preload("res://mods/orbit_game/frontend/classic/menu_art.gd")
 const Editor = preload("res://mods/orbit_game/frontend/classic/menu_editor.gd")
@@ -11,6 +11,7 @@ var options := []
 var result: Label
 var trial: Button
 var ship_picker: OptionButton
+var level_options:Button
 var ship_choices := []
 var busy := false
 var start: Button
@@ -122,6 +123,9 @@ func apply_json(raw: String) -> String:
 	ship_picker.tooltip_text = "选择已导出的船型。个人型号可在独立网页设计器中编辑。"
 	start.get_parent().add_child(ship_picker)
 	start.get_parent().move_child(ship_picker,start.get_index())
+	level_options=ui.button(start.get_parent(),"星历与时长",func():ui.game.settings.open(scenes[index]))
+	start.get_parent().move_child(level_options,ship_picker.get_index())
+	level_options.disabled=busy or scenes.is_empty()
 	update_ship_choices(ui.game.ships)
 	for item in config.items.values():
 		init_control(item)
@@ -266,8 +270,13 @@ func update_ship_choices(choices: Array) -> void:
 
 
 func populate() -> void:
+	var previous:String=ship_picker.get_item_metadata(ship_picker.selected) if ship_picker and ship_picker.selected>=0 else ""
 	catalog=ui.game.levels
 	reload_menu()
+	for i in ship_picker.item_count:
+		if ship_picker.get_item_metadata(i)==previous and not ship_picker.is_item_disabled(i):
+			ship_picker.select(i)
+			break
 	set_loading(false)
 
 
@@ -282,6 +291,7 @@ func set_loading(value: bool) -> void:
 	for b in options:
 		b.disabled=value
 	ship_picker.disabled=value
+	level_options.disabled=value or scenes.is_empty()
 	if not scenes.is_empty():
 		choose(index)
 	if value:
@@ -320,9 +330,14 @@ func choose(i: int) -> void:
 	if scenes.is_empty():
 		warn(config.values.text.no_scenes)
 		return
-	ship_picker.visible = scene.get("id")!="docking"
+	ship_picker.visible = scene.get("allow_ship_selection",true)
+	ship_picker.set_item_text(0,"沿用场景船型")
+	for spec in ui.game.ships:
+		if spec.id==scene.get("pilot_ship",""):
+			ship_picker.set_item_text(0,"默认 · "+str(spec.name))
+			break
 	for k in ship_picker.item_count:
-		var restricted:bool=str(ship_picker.get_item_metadata(k)).begins_with("personal:") and scene.get("id")!="ferry"
+		var restricted:bool=str(ship_picker.get_item_metadata(k)).begins_with("personal:") and not scene.get("allow_personal_ships",false)
 		ship_picker.set_item_disabled(k,restricted)
 		if restricted and ship_picker.selected==k:
 			ship_picker.select(0)
@@ -344,6 +359,12 @@ func choose(i: int) -> void:
 		config.items.SceneScroll.ensure_control_visible.call_deferred(options[index])
 	config.items.DetailScroll.scroll_vertical = 0
 	warn(str(scene.get("reason","")))
+	if scene.get("available",false):
+		var duration:=float(scene.get("duration_s",0.))
+		var rail:=str(scene.get("rail",""))
+		result.text=(rail+"    ·    " if rail!="" else "")+"模拟时长  "+ui.game.settings.interval(
+				duration if duration>0. else float(scene.get("coverage_s",0.)))
+		result.tooltip_text=result.text
 
 
 func activate(action: String, item_index := -1) -> void:

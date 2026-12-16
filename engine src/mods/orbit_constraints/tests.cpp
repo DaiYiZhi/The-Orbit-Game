@@ -28,8 +28,27 @@ template<class Fn> void rejects(Fn fn) {
     throw std::runtime_error("Constraint input unexpectedly accepted");
 }
 
+Rig fixture(bool armed=false,double restitution=.5) {
+    auto sample=[](const char* id, double sign) {
+        BodySpec b;
+        b.id=id;
+        b.inertial_mass_kg=1000.;
+        b.radius_m=2.;
+        b.position_m={-4.25*sign,0.,0.};
+        b.velocity_m_s={.1*sign,0.,0.};
+        b.orientation_xyzw={0.,-sign*std::sqrt(.5),0.,std::sqrt(.5)};
+        b.inertia_kg_m2=Tensor{1600.,1600.,1600.,0.,0.,0.};
+        return Member{b,{{"hull",{},2.,false},{"port",{0.,0.,-3.},.25,true}}};
+    };
+    Policy policy;
+    policy.restitution=restitution;
+    Rig pair(sample("SC-01",1.),sample("SC-02",-1.),policy);
+    pair.set_armed(armed);
+    return pair;
+}
+
 void exercise(const WorldSpec& spec) {
-    auto demo=Rig::exercise();
+    auto demo=fixture();
     rejects([&]{ demo.separate(); });
     near(distance(demo.center_m(0,"port"),demo.center_m(1,"port")),2.5);
     const auto old=demo.totals();
@@ -64,7 +83,7 @@ void exercise(const WorldSpec& spec) {
 }
 
 void unequal_mass_rotating_joint(const WorldSpec& spec) {
-    const auto original=Rig::exercise();
+    const auto original=fixture();
     auto bodies=original.bodies();
     bodies[1].inertial_mass_kg=3000.;
     bodies[1].inertia_kg_m2=Tensor{4800.,4700.,4600.,15.,0.,0.};
@@ -91,7 +110,7 @@ void unequal_mass_rotating_joint(const WorldSpec& spec) {
 }
 
 void composite_and_spin(const WorldSpec& spec) {
-    const auto original=Rig::exercise();
+    const auto original=fixture();
     const auto bodies=original.bodies();
     Member a{bodies[0],original.shapes(0)}, b{bodies[1],original.shapes(1)};
     // These non-port bumps meet before the facing mating spheres.
@@ -121,8 +140,8 @@ void composite_and_spin(const WorldSpec& spec) {
 }
 
 void reject_and_rollback(const WorldSpec& spec) {
-    rejects([]{ Rig::exercise(false,1.1); });
-    auto demo=Rig::exercise(true);
+    rejects([]{ fixture(false,1.1); });
+    auto demo=fixture(true);
     auto data=demo.bodies();
     Member a{data[0],demo.shapes(0)},b{data[1],demo.shapes(1)};
     Policy slow;

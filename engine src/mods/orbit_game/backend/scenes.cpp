@@ -23,10 +23,7 @@ using the_orbit_game_rail::JsonParser;
 using Path=std::filesystem::path;
 constexpr double pi=3.14159265358979323846;
 constexpr double G=6.67430e-11;
-const std::vector<std::string> levels{
-    "solar","tutorial","jupiter","neptune","ferry","journey","expedition","jovian","stress","stress-burn"
-};
-const std::vector<std::string> templates{"flight","ferry","ferry-twin"};
+
 
 void require(bool valid,const std::string& reason) {
     if (!valid) throw std::invalid_argument(reason);
@@ -57,6 +54,13 @@ std::string text(const Json& document,const std::string& key,const std::string& 
     return has(document,key)?document.at(key).string():fallback;
 }
 
+bool flag(const Json& doc,const std::string& key,bool fallback=false) {
+    if (!has(doc,key)) return fallback;
+    const auto kind=doc.at(key).kind;
+    require(kind=='t' || kind=='f',"Expected a boolean");
+    return kind=='t';
+}
+
 int integer(const Json& value,int limit=100000) {
     const auto x=value.numeric();
     require(value.integer && x>=0 && x<=limit,"Invalid scenario integer");
@@ -71,16 +75,17 @@ std::array<double,N> vector_of(const Json& value) {
     return out;
 }
 
-Json level_doc(const Path& directory,const std::string& id,std::set<std::string> chain={}) {
+Json level_doc(const Path& directory,const std::vector<std::string>& ids,const std::string& id,
+               std::set<std::string> chain={}) {
     // Only known catalog names can reach the filesystem. Inheritance replaces
     // one top-level field at a time, including explicit null for a removed pair.
-    require(contains(levels,id) && chain.insert(id).second,"Unknown or cyclic scenario");
+    require(contains(ids,id) && chain.size()<64 && chain.insert(id).second,"Unknown or cyclic scenario");
     auto doc=read_object(directory/(id+".json"));
     require(doc.at("id").string()==id,"Level ID and filename disagree");
     if (has(doc,"extends")) {
         const auto& base=doc.at("extends").string();
         require(base.size()>5 && base.substr(base.size()-5)==".json","Invalid base level");
-        auto parent=level_doc(directory,base.substr(0,base.size()-5),std::move(chain));
+        auto parent=level_doc(directory,ids,base.substr(0,base.size()-5),std::move(chain));
         for (auto& entry:doc.object) parent.object[entry.first]=std::move(entry.second);
         doc=std::move(parent);
     }
@@ -109,26 +114,87 @@ bool present(const Path& file) {
     return !ec && std::filesystem::is_regular_file(status);
 }
 
-Path rail_path(const Path& directory,const Json& doc) {
-    const auto name=doc.at("rail").string();
-    const auto id=doc.at("id").string();
-    const std::string expected=id=="journey"?"journey-730-20260521.trk":
-        id=="expedition"?"expedition-2026-05-22.trk":id=="jovian"?"jovian-2030.trk":"flight-day1.trk";
-    require(name==expected,"Unexpected Rail name for this scenario");
-    const auto local=directory/name;
-    if (name=="flight-day1.trk" || present(local)) return local;
-    const auto other=external_rails();
-    return other.empty()?local:other/name;
+// The menu reads only a bounded header. World still verifies the complete
+// descriptor, payload, finite states and SHA-256 when starting a flight.
+void inspect_rail(SceneInfo& scene,const Path& path) {
+    std::ifstream in(path,std::ios::binary);
+    char magic[8]{};
+    std::uint32_t length{};
+    require(in.read(magic,8) && in.read(reinterpret_cast<char*>(&length),4) &&
+            the_orbit_game_rail::matches_magic(magic,true) && length && length<=4*1024*1024,
+            "请选择 Hermite v2 格式的 .trk 星历。");
+    std::string header(length,'\0');
+    require(bool(in.read(header.data(),length)),"星历文件不完整。");
+    const the_orbit_game_rail::Metadata meta(header);
+    const auto& data=meta.json;
+    const auto& units=data.at("units");
+    require(data.at("frame").string()=="ECLIPJ2000" && data.at("observer").string()=="SSB" &&
+            data.at("abcorr").string()=="NONE" && units.at("position").string()=="m" &&
+            (!has(units,"radius") || units.at("radius").string()=="m") && meta.start<=0. && meta.end>0.,
+            "星历须为 SI 单位、ECLIPJ2000、SSB，且覆盖 T+0。");
+    const auto bytes=std::filesystem::file_size(path);
+    require(meta.frames<=(bytes-12-length)/48/meta.bodies &&
+            bytes==12+length+48*meta.frames*meta.bodies,"星历文件长度与采样数不符。");
+    const auto& bodies=data.at("bodies").array;
+    auto check_primary=[&](const std::string& name){
+        require(std::any_of(bodies.begin(),bodies.end(),[&](const Json& row){
+            return row.at("body_id").string()==name && has(row,"mass_kg") &&
+                row.at("mass_kg").numeric()>0 && has(row,"radius") && row.at("radius").numeric()>0;
+        }),"所选星历缺少关卡所需的主星 "+name);
+    };
+    if (!scene.contact_pair) check_primary(scene.primary);
+    for (const auto& region:scene.regions) check_primary(region.primary);
+    scene.epoch=data.at("epoch").string();
+    scene.coverage_s=meta.end;
 }
 
-SceneInfo describe(const Path& directory,const Json& doc) {
+SceneInfo describe(const Json& doc) {
     SceneInfo scene;
     scene.id=doc.at("id").string();
     scene.title=doc.at("title").string();
     scene.epoch=doc.at("epoch").string();
-    scene.primary=text(doc,"primary","moon");
-    scene.count=integer(doc.at("count"),10000);
-    require(scene.count>0,"Empty flight level");
+    scene.primary=doc.at("primary").string();
+    scene.reference=text(doc,"reference",scene.primary);
+    scene.states=doc.at("source").string()=="states";
+    scene.count=scene.states?static_cast<int>(doc.at("ships").array.size()):integer(doc.at("count"),10000);
+    require(scene.count>0 && scene.count<=10000,"Invalid flight level size");
+    scene.fit_hulls=flag(doc,"fit_hulls");
+    scene.allow_ship_selection=flag(doc,"allow_ship_selection",true);
+    scene.allow_personal_ships=flag(doc,"allow_personal_ships");
+    scene.hint=text(doc,"hint");
+    scene.view=text(doc,"view","orbit");
+    if (has(doc,"altitude_km")) scene.altitude_km=doc.at("altitude_km").numeric();
+    if (has(doc,"transfer")) {
+        const auto& t=doc.at("transfer");
+        scene.transfer={t.at("target").string(),t.at("days").numeric(),t.at("altitude_km").numeric(),
+                        flag(t,"capture"),flag(t,"optimize",true)};
+        require(scene.count==1 && scene.transfer.days>0. && scene.transfer.altitude_km>0. &&
+                !scene.transfer.target.empty(),"Invalid transfer defaults");
+    }
+    if (has(doc,"rendezvous")) {
+        const auto& r=doc.at("rendezvous");
+        scene.rendezvous={r.at("max_gap_m").numeric(),r.at("max_speed_m_s").numeric()};
+    }
+    if (has(doc,"benchmark") && text(doc.at("benchmark"),"kind")=="fleet_burn") {
+        const auto& bench=doc.at("benchmark");
+        const auto& burn=bench.at("burn");
+        scene.fleet={burn.at("at_s").numeric(),burn.at("duration_s").numeric(),burn.at("thrust_n").numeric(),
+                     bench.at("stop_s").numeric()};
+        const auto& f=scene.fleet;
+        require(f.delay>=.05 && f.duration>0. && f.thrust>0. && f.delay+f.duration<=f.stop,"Invalid fleet burn");
+    }
+    if (has(doc,"contact_pair")) {
+        require(scene.states && scene.count==2 && !scene.allow_ship_selection,"Expected two fixed contact members");
+        scene.contact_pair=true;
+        const auto& rig=doc.at("contact_pair");
+        auto& c=scene.contact;
+        c.policy={rig.at("restitution").numeric(),rig.at("friction").numeric(),rig.at("max_closing_m_s").numeric(),
+                  rig.at("max_lateral_m_s").numeric(),rig.at("max_angle_rad").numeric()};
+        c.separation=rig.at("separation_m_s").numeric();
+        c.advance=rig.at("advance_s").numeric();
+        c.step_limit=rig.at("step_limit_s").numeric();
+        require(c.separation>0. && c.advance>0. && c.step_limit>0. && c.step_limit<=3600.,"Invalid pair settings");
+    }
     scene.summary=doc.at("summary").string();
     if (has(doc,"goals")) for (const auto& goal:doc.at("goals").array)
         scene.goals.push_back(goal.string());
@@ -136,18 +202,17 @@ SceneInfo describe(const Path& directory,const Json& doc) {
         const auto name=region.at("primary").string();
         scene.regions.push_back({name,text(region,"label",name),integer(region.at("count"))});
     }
-    if (scene.id=="tutorial") scene.summary="月轨双船，练习手动机动、近距交会与相对速度匹配。";
-    if (scene.id=="expedition") {
-        scene.title="深空远航 · 行星转移";
-        scene.summary="7,300 天 · 17 天体。搜索转移窗口并复核借力方案。";
-    }
-    if (scene.id=="journey") scene.summary="730 天 · 地球 420 km 停泊轨道。需提供已生成的地月与行星星历。";
-    scene.available=scene.id=="tutorial";
-    if (!scene.available) {
+    if (has(doc,"duration_s")) scene.duration_s=doc.at("duration_s").numeric();
+    scene.available=true;
+    if (!scene.states || has(doc,"rail")) {
+        scene.rail=doc.at("rail").string();
+        scene.rail_sha256=doc.at("sha256").string();
+        require(scene.rail.size()>4 && scene.rail.substr(scene.rail.size()-4)==".trk" &&
+                scene.rail.find_first_of("/\\:")==std::string::npos && scene.rail.find('\0')==std::string::npos &&
+                doc.at("axes").string()=="ECLIPJ2000" &&
+                (scene.states || doc.at("source").string()=="rail"),"Invalid Rail level identity");
         scene.coverage_s=doc.at("coverage_s").numeric();
-        const auto path=rail_path(directory,doc);
-        scene.available=present(path);
-        if (!scene.available) scene.reason="需要已验证的星历文件 "+path.filename().u8string();
+        require(scene.coverage_s>0.,"Invalid Rail coverage");
     }
     return scene;
 }
@@ -267,23 +332,6 @@ void compile_profile(const Json& doc,Template& t) {
             !order.array.empty() && (!single || order.array.size()==1) &&
             order.array.size()==tanks.object.size(),"Invalid ship feed order");
     auto& ship=t.info;
-    ship.dry_kg=mass.at("dry_mass_kg").numeric();
-    ship.isp_s=drive.at("isp_s").numeric();
-    ship.thrust_n=drive.at("thrust_n").numeric();
-    const auto& control=doc.at("systems").at("control");
-    require(control.at("kind").string()=="torque.v1","Unsupported attitude system");
-    const auto rates=vector_of<3>(control.at("max_rate_deg_s"));
-    ship.max_rate_deg_s=rates;
-    ship.max_torque_nm=vector_of<3>(control.at("max_torque_nm"));
-    ship.delay_s=has(control,"delay_s") ? control.at("delay_s").numeric() : 0.;
-    for (int axis=0;axis<3;++axis)
-        require(ship.max_torque_nm[axis]>0. && rates[axis]>0.,"Invalid attitude rating");
-    require(ship.delay_s>=0.,"Invalid attitude delay");
-    ship.spin_rate_deg_s=std::min(rates[0],rates[1]);
-    const auto& shape=doc.at("hull").at("collision");
-    require(shape.at("kind").string()=="sphere.v1","Only sphere collision shapes are supported");
-    ship.radius_m=shape.at("radius_m").numeric();
-    t.body.shape_center_m=vector_of<3>(shape.at("center_m"));
     Vec3 center=vector_of<3>(mass.at("dry_com_m"));
     const auto diagonal=vector_of<3>(mass.at("dry_inertia_kg_m2"));
     Tensor inertia{diagonal[0],diagonal[1],diagonal[2],0.,0.,0.};
@@ -336,7 +384,7 @@ Path personal_dir(const Path& assets) {
 Template ship_template(const Path& assets,const std::string& id) {
     const bool external=id.rfind("personal:",0)==0;
     const auto key=external?id.substr(9):id;
-    require(external?personal_id(key):contains(templates,id),"Unknown ship template");
+    require(personal_id(key),"Invalid ship ID");
     const auto dir=external?personal_dir(assets):assets/"ships";
     require(!std::filesystem::is_symlink(dir) && !std::filesystem::is_symlink(dir/key),
             "Ship resources cannot use symlinks");
@@ -353,41 +401,62 @@ Template ship_template(const Path& assets,const std::string& id) {
     Template t;
     auto& ship=t.info;
     ship.id=id;
-    ship.name=text(doc,"name","标准航天器");
+    require(doc.at("schema").string()=="the_orbit_game.ship-type.v2" &&
+            doc.at("id").string()==key,"Ship template identity mismatch");
+    ship.name=doc.at("name").string();
+    const auto& visual=doc.at("visual");
+    ship.model=external?id:text(visual,"asset_id",id);
+    require((external || personal_id(ship.model)) && visual.at("model_path").string()=="model.glb",
+            "Invalid ship model");
+    ship.selectable=external || flag(doc,"selectable",true);
     require(!ship.name.empty() && ship.name.size()<=256,"Invalid ship name");
-    if (id=="flight") {
-        ship.dry_kg=doc.at("dry_mass_kg").numeric();
-        ship.fuel_kg=doc.at("fuel_mass_kg").numeric();
-        ship.isp_s=doc.at("isp_s").numeric();
-        ship.thrust_n=doc.at("thrust_n").numeric();
-        ship.radius_m=doc.at("radius_m").numeric();
-        ship.spin_rate_deg_s=doc.at("turn_deg_s").numeric();
-        ship.max_rate_deg_s.fill(ship.spin_rate_deg_s);
-        t.docking_radius=doc.at("docking_radius_m").numeric();
+    const auto& shape=doc.at("hull").at("collision");
+    require(shape.at("kind").string()=="sphere.v1","Only sphere collision shapes are supported");
+    ship.radius_m=shape.at("radius_m").numeric();
+    t.body.shape_center_m=vector_of<3>(shape.at("center_m"));
+    const auto& mass=doc.at("mass");
+    ship.dry_kg=mass.at("dry_mass_kg").numeric();
+    const auto& systems=doc.at("systems");
+    if (has(systems,"drive")) {
+        const auto& drive=systems.at("drive");
+        ship.isp_s=drive.at("isp_s").numeric();
+        ship.thrust_n=drive.at("thrust_n").numeric();
+        require(ship.isp_s>0. && ship.thrust_n>0.,"Invalid main drive");
+    }
+    if (has(systems,"control")) {
+        const auto& control=systems.at("control");
+        require(control.at("kind").string()=="torque.v1","Unsupported attitude system");
+        ship.max_rate_deg_s=vector_of<3>(control.at("max_rate_deg_s"));
+        ship.max_torque_nm=vector_of<3>(control.at("max_torque_nm"));
+        ship.delay_s=has(control,"delay_s") ? control.at("delay_s").numeric() : 0.;
+        for (int axis=0;axis<3;++axis)
+            require((ship.max_torque_nm[axis]>0. || (!external && ship.max_torque_nm[axis]==0.)) &&
+                    ship.max_rate_deg_s[axis]>0.,"Invalid attitude rating");
+        require(ship.delay_s>=0.,"Invalid attitude delay");
+        ship.spin_rate_deg_s=std::min(ship.max_rate_deg_s[0],ship.max_rate_deg_s[1]);
+    }
+    if (mass.at("model").string()=="fixed_inertia.v1") {
+        ship.fuel_kg=mass.at("fuel_mass_kg").numeric();
+        t.body.inertia_kg_m2=vector_of<6>(mass.at("inertia_kg_m2"));
+        ship.fixed_pitch_inertia=t.body.inertia_kg_m2->at(0);
+    } else compile_profile(doc,t);
+    if (has(doc,"port")) {
         const auto& port=doc.at("port");
         ship.port_id=port.at("id").string();
         ship.port_position_m=vector_of<3>(port.at("position_m"));
         ship.port_radius_m=port.at("radius_m").numeric();
+        t.docking_radius=has(port,"docking_radius_m")?port.at("docking_radius_m").numeric():ship.radius_m;
         require(t.docking_radius>0 && ship.port_radius_m>0,"Invalid ship interface");
-        // This template specifies a sphere and no inertia tensor. The scalar
-        // mass law leaves the corresponding initial spherical inertia fixed.
-        const double inertia=.4*(ship.dry_kg+ship.fuel_kg)*ship.radius_m*ship.radius_m;
-        ship.fixed_pitch_inertia=inertia;
-        t.body.inertia_kg_m2=Tensor{inertia,inertia,inertia,0.,0.,0.};
-    } else {
-        require(doc.at("schema").string()=="the_orbit_game.ship-type.v2" &&
-                doc.at("id").string()==key,"Ship template identity mismatch");
-        compile_profile(doc,t);
     }
-    require(ship.dry_kg>0 && ship.fuel_kg>=0 && ship.isp_s>0 && ship.thrust_n>0 &&
-            ship.radius_m>0 && ship.spin_rate_deg_s>0,"Invalid ship template");
+    require(ship.dry_kg>0 && ship.fuel_kg>=0 && ship.radius_m>0 &&
+            (!ship.selectable || (ship.isp_s>0 && ship.thrust_n>0 && ship.spin_rate_deg_s>0)),"Invalid ship template");
     t.body.inertial_mass_kg=ship.dry_kg+ship.fuel_kg;
     t.body.radius_m=ship.radius_m;
     return t;
 }
 
-std::string body_id(int i) {
-    return std::string(i<10?"SC-0":"SC-")+std::to_string(i);
+std::string body_id(const Json& doc,int i) {
+    return doc.at("prefix").string()+(i<10?"0":"")+std::to_string(i);
 }
 
 void place(Deployment& d, const Template& t, std::string id, const std::string& name,
@@ -406,50 +475,6 @@ void place(Deployment& d, const Template& t, std::string id, const std::string& 
     d.bodies.push_back(std::move(body));
 }
 
-
-void practice(Deployment& d,const Json& doc,const Template& pilot,const Template& other) {
-    // The legacy tutorial was an illustration. Give its port-frame initial
-    // offsets and closing velocity to an actual two-craft lunar orbit.
-    const auto& exercise=doc.at("practice");
-    const auto center=vector_of<3>(exercise.at("center_m"));
-    const auto velocity=vector_of<3>(exercise.at("velocity_m_s"));
-    const auto tilt=vector_of<3>(exercise.at("angles_deg"));
-    constexpr double arm=5.5, radius=3.4e6, mu=4.9028e12;
-    const double speed=std::sqrt(mu/radius);
-    const double theta=-exercise.at("node_s").numeric()*speed/radius;
-    const Vec3 r{std::cos(theta),std::sin(theta)*std::cos(.31),std::sin(theta)*std::sin(.31)};
-    const Vec3 v{-std::sin(theta),std::cos(theta)*std::cos(.31),std::cos(theta)*std::sin(.31)};
-    const auto normal=cross(v,r);
-    BodySpec moon;
-    moon.id="moon";
-    moon.gravity_mass_kg=moon.inertial_mass_kg=mu/G;
-    moon.radius_m=1.7374e6;
-    d.bodies.push_back(moon);
-    d.names[moon.id]="月球";
-    d.pilot=d.focus=body_id(1);
-    d.target=body_id(2);
-    Row own{},station{};
-    // The tutorial's small hull and 5.5 m port arm differ from the ordinary
-    // flight template. Keep centre separation positive with larger overrides.
-    const double gap=std::max(center[2]+arm,pilot.info.radius_m+other.info.radius_m+.1);
-    for (int j=0;j<3;++j) {
-        station[j]=radius*r[j];
-        station[3+j]=speed*v[j];
-        own[j]=station[j]+center[0]*r[j]+center[1]*normal[j]+gap*v[j];
-        own[3+j]=station[3+j]+velocity[0]*r[j]+velocity[1]*normal[j]+velocity[2]*v[j];
-    }
-    const auto pose=pointing({-v[0],-v[1],-v[2]},normal);
-    const auto local=product(product(rotation({0,1,0},-tilt[0]*(pi/180.)),
-                                     rotation({1,0,0},tilt[1]*(pi/180.))),
-                             rotation({0,0,1},-tilt[2]*(pi/180.)));
-    const auto& names=exercise.at("names").array;
-    place(d,pilot,d.pilot,names.at(0).string(),moon.id,own,product(pose,local),false);
-    place(d,other,d.target,names.at(1).string(),moon.id,station,pointing(v,normal),false);
-    for (auto& entry:d.ships) if (entry.second.id=="flight") {
-        entry.second.port_id=exercise.at("port_id").string();
-        entry.second.port_position_m={0.,0.,-arm};
-    }
-}
 
 struct Primary {
     double radius,mu;
@@ -472,18 +497,66 @@ std::map<std::string,Primary> background(Deployment& d) {
         for (int j=0;j<6;++j) delta[j]=state.rows[i][j]-row[j];
         const auto& b=bodies[i];
         result.emplace(b.id,Primary{b.radius_m,b.gravity_mass_kg*G,delta});
-        d.primaries[b.id]=b.id=="sun"?"":b.id=="moon"?"earth":
-            (b.id=="io" || b.id=="europa" || b.id=="ganymede" || b.id=="callisto")?"jupiter":
-            b.id=="titan"?"saturn":b.id=="charon"?"pluto":"sun";
     }
     return result;
 }
 
-void orbits(Deployment& d, const Json& doc, const std::string& pilot,
+void explicit_states(Deployment& d,const Json& doc,const std::string& pilot,const std::string& default_ship,
+                     const std::map<std::string,Template>& ships) {
+    d.pilot=doc.at("pilot").string();
+    d.target=text(doc,"target");
+    d.focus=text(doc,"focus",d.pilot);
+    if (d.spec.mode==Mode::Rail && !d.scene.contact_pair) {
+        // The selected ephemeris provides the central body at the local origin.
+        background(d);
+    } else if (has(doc,"gravity_bodies")) {
+        for (const auto& entry:doc.at("gravity_bodies").array) {
+            BodySpec body;
+            body.id=entry.at("id").string();
+            body.gravity_mass_kg=body.inertial_mass_kg=entry.at("mu_m3_s2").numeric()/G;
+            body.radius_m=entry.at("radius_m").numeric();
+            if (has(entry,"position_m")) body.position_m=vector_of<3>(entry.at("position_m"));
+            if (has(entry,"velocity_m_s")) body.velocity_m_s=vector_of<3>(entry.at("velocity_m_s"));
+            d.names[body.id]=text(entry,"name",body.id);
+            d.bodies.push_back(std::move(body));
+        }
+    }
+    for (const auto& entry:doc.at("ships").array) {
+        const auto& id=entry.at("id").string();
+        auto kind=text(entry,"ship_type",text(doc,"ship_type",default_ship));
+        if (has(doc,"ship_types")) kind=text(doc.at("ship_types"),id,kind);
+        if (id==d.pilot && !pilot.empty()) kind=pilot;
+        auto t=ships.at(kind);
+        if (has(entry,"port_position_m") && !t.info.port_id.empty())
+            t.info.port_position_m=vector_of<3>(entry.at("port_position_m"));
+        const auto p=vector_of<3>(entry.at("position_m"));
+        const auto v=vector_of<3>(entry.at("velocity_m_s"));
+        auto q=vector_of<4>(entry.at("orientation_xyzw"));
+        require(!d.ships.count(id),"Duplicate ship ID");
+        // Explicit states already specify the separation; keep the model's hull.
+        t.docking_radius=t.info.radius_m;
+        place(d,t,id,text(entry,"name",id),text(entry,"primary",d.scene.primary),
+              {p[0],p[1],p[2],v[0],v[1],v[2]},q,true);
+    }
+    require(d.ships.count(d.pilot) && (d.target.empty() || d.ships.count(d.target)),"Invalid explicit roster");
+    if (d.scene.contact_pair) {
+        require(d.bodies.size()==2 && d.pilot!=d.target && d.ships.count(d.target),"Invalid contact members");
+        auto member=[&](const BodySpec& body){
+            const auto& s=d.ships.at(body.id);
+            require(!s.port_id.empty() && s.port_id==d.ships.at(d.pilot).port_id,"Incompatible ports");
+            return constraints::Member{body,{{"hull",{},body.radius_m,false},
+                                             {"port",s.port_position_m,s.port_radius_m,true}}};
+        };
+        d.rig.emplace(member(d.bodies[0]),member(d.bodies[1]),d.scene.contact.policy);
+        d.bodies=d.rig->bodies();
+    }
+}
+
+void orbits(Deployment& d, const Json& doc, const std::string& pilot, const std::string& default_ship,
             const std::map<std::string,Template>& ships) {
     const auto primaries=background(d);
-    d.pilot=text(doc,"pilot",body_id(1));
-    d.target=text(doc,"target",d.scene.count>1?body_id(2):"");
+    d.pilot=text(doc,"pilot",body_id(doc,1));
+    d.target=text(doc,"target",d.scene.count>1?body_id(doc,2):"");
     d.focus=text(doc,"focus",d.scene.primary);
     const auto seed=integer(doc.at("seed"),2147483647);
     Random rng(static_cast<std::uint32_t>(seed));
@@ -509,7 +582,7 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot,
             rng.shuffle(shells);
         }
         for (int i=0;i<count;++i) {
-            const auto id=body_id(first+i);
+            const auto id=body_id(doc,first+i);
             std::string name=id;
             double height,inc=0.,node=0.,phase=0.;
             if (i<paired) {
@@ -545,7 +618,7 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot,
                 orientation=pointing({0.,1.-2*i,0.},{1.,0.,0.});
                 orientation=product(rotation({0.,0.,1.},pair->at("tilt_deg").numeric()*(pi/180.)),orientation);
             }
-            auto kind=text(doc,"ship_type","flight");
+            auto kind=text(doc,"ship_type",default_ship);
             if (has(doc,"ship_types")) kind=text(doc.at("ship_types"),id,kind);
             if (!pilot.empty() && id==d.pilot) kind=pilot;
             place(d,ships.at(kind),id,name,primary,row,orientation,i<paired);
@@ -560,28 +633,101 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot,
 } // namespace
 
 Scenes::Scenes(Path assets):assets_(std::move(assets)) {
-    require(!std::filesystem::is_symlink(assets_/"levels"),"Level directory cannot use symlinks");
-}
-
-std::vector<SceneInfo> Scenes::list() const {
     const auto directory=assets_/"levels";
+    require(!std::filesystem::is_symlink(directory),"Level directory cannot use symlinks");
+    const auto ships=read_object(assets_/"ships"/"index.json");
+    require(ships.at("schema").string()=="orbit_game.ships.v1","Invalid ship catalog");
+    for (const auto& item:ships.at("types").array) {
+        const auto& id=item.string();
+        require(personal_id(id) && !contains(types_,id),"Invalid or duplicate ship type");
+        types_.push_back(id);
+    }
+    default_ship_=ships.at("default").string();
+    require(contains(types_,default_ship_),"Default ship missing from catalog");
     const auto index=read_object(directory/"index.json");
     require(index.at("schema").string()=="the_orbit_game.flight-levels.v1" &&
             index.at("scenes").kind=='a',"Unsupported scene catalog");
-    std::vector<SceneInfo> result;
-    std::set<std::string> seen;
+    central_body_=text(index,"central_body");
+    if (has(index,"parents"))
+        for (const auto& [id,parent]:index.at("parents").object) parents_.emplace(id,parent.string());
     for (const auto& entry:index.at("scenes").array) {
         const auto& file=entry.string();
-        if (file.size()<=5 || file.substr(file.size()-5)!=".json") continue;
+        require(file.size()>5 && file.substr(file.size()-5)==".json","Invalid level filename");
         const auto id=file.substr(0,file.size()-5);
-        if (!contains(levels,id)) continue;
-        require(seen.insert(id).second,"Duplicate scenario in catalog");
+        require(id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")==std::string::npos &&
+                !contains(ids_,id),"Invalid or duplicate level ID");
+        ids_.push_back(id);
+    }
+    for (const auto& id:ids_) {
+        SceneInfo info;
+        try { info=describe(level_doc(directory,ids_,id)); }
+        catch (const std::exception&) { continue; } // list() reports malformed levels individually.
+        if (!info.rail.empty()) {
+            const auto pin=pins_.emplace(info.rail,info.rail_sha256);
+            require(pin.first->second==info.rail_sha256,"Conflicting Rail hashes in level catalog");
+        }
+    }
+}
+
+void Scenes::configure(SceneInfo& scene,WorldSpec& spec,const FlightSettings& settings) const {
+    const auto directory=assets_/"levels";
+    const auto it=settings.levels.find(scene.id);
+    const LevelSettings defaults;
+    const auto& selected=it==settings.levels.end()?defaults:it->second;
+    scene.default_rail=scene.rail;
+    scene.default_coverage_s=scene.coverage_s;
+    if (selected.duration_s!=0.) scene.duration_s=selected.duration_s;
+    const bool custom=!selected.file.empty();
+    if (custom || !scene.rail.empty()) {
+        spec.mode=Mode::Rail;
+        if (custom) {
+            require(selected.file.is_absolute() && selected.file.extension()==".trk","请选择 .trk 星历文件的绝对路径。");
+            spec.rail_path=selected.file;
+            scene.rail=selected.file.filename().u8string();
+            spec.rail_sha256=selected.sha256;
+            // Standard filenames keep the published digest across levels.
+            if (pins_.count(scene.rail)) spec.rail_sha256=pins_.at(scene.rail);
+        } else {
+            const auto name=std::filesystem::u8path(scene.rail);
+            spec.rail_path=directory/name;
+            spec.rail_sha256=scene.rail_sha256;
+            if (!present(spec.rail_path)) {
+                const auto fallback=settings.directory.empty()?external_rails():settings.directory;
+                if (!fallback.empty()) spec.rail_path=fallback/name;
+            }
+        }
+        if (!present(spec.rail_path)) {
+            scene.available=false;
+            scene.reason="缺少 "+scene.rail+"，请打开「星历与时长」选择文件或目录。";
+            return;
+        }
+        require(spec.rail_sha256.size()==64 && spec.rail_sha256.find_first_not_of("0123456789abcdef")==std::string::npos,
+                "请重新选择星历以记录 SHA-256。");
+        if (custom) inspect_rail(scene,spec.rail_path);
+    }
+    require(std::isfinite(scene.duration_s) && scene.duration_s>=0. &&
+            (!scene.coverage_s || scene.duration_s<=scene.coverage_s),"模拟时长超出星历覆盖范围。");
+}
+
+std::vector<SceneInfo> Scenes::list(const FlightSettings& settings) const {
+    const auto directory=assets_/"levels";
+    std::vector<SceneInfo> result;
+    for (const auto& id:ids_) {
         try {
-            auto doc=level_doc(directory,id);
-            auto info=describe(directory,doc);
+            auto doc=level_doc(directory,ids_,id);
+            auto info=describe(doc);
+            const auto pilot=info.states?doc.at("pilot").string():text(doc,"pilot",body_id(doc,1));
+            info.pilot_ship=text(doc,"ship_type",default_ship_);
+            if (info.states) for (const auto& ship:doc.at("ships").array)
+                if (ship.at("id").string()==pilot) info.pilot_ship=text(ship,"ship_type",info.pilot_ship);
+            if (has(doc,"ship_types")) info.pilot_ship=text(doc.at("ship_types"),pilot,info.pilot_ship);
+            require(contains(types_,info.pilot_ship),"Unknown pilot ship type in level");
+            WorldSpec spec;
+            try { configure(info,spec,settings); }
+            catch (const std::invalid_argument& error) { info.available=false; info.reason=error.what(); }
             // Match the seeded altitude draws used by orbits() without
             // opening any large ephemeris just to display the menu.
-            if (id!="tutorial" && info.regions.empty()) {
+            if (!info.states && info.regions.empty()) {
                 Random random(static_cast<std::uint32_t>(integer(doc.at("seed"),2147483647)));
                 const auto range=vector_of<2>(doc.at("altitude_range_km"));
                 for (int i=0;i<info.count;++i) {
@@ -608,7 +754,10 @@ std::vector<SceneInfo> Scenes::list() const {
 
 std::vector<Ship> Scenes::ships() const {
     std::vector<Ship> result;
-    for (const auto& id:templates) result.push_back(ship_template(assets_,id).info);
+    for (const auto& id:types_) {
+        auto info=ship_template(assets_,id).info;
+        if (info.selectable) result.push_back(std::move(info));
+    }
     std::error_code ec;
     const auto dir=personal_dir(assets_);
     if (std::filesystem::is_symlink(dir,ec)) return result;
@@ -624,34 +773,29 @@ std::vector<Ship> Scenes::ships() const {
     return result;
 }
 
-Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship) const {
+Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship,const FlightSettings& settings) const {
     const bool external=pilot_ship.rfind("personal:",0)==0;
-    require(pilot_ship.empty() || contains(templates,pilot_ship) || (external && level=="ferry"),"Unknown pilot ship");
     const auto directory=assets_/"levels";
-    const auto doc=level_doc(directory,level);
+    const auto doc=level_doc(directory,ids_,level);
     Deployment d;
-    d.scene=describe(directory,doc);
+    d.scene=describe(doc);
+    configure(d.scene,d.spec,settings);
     require(d.scene.available,d.scene.reason);
     std::map<std::string,Template> ships;
-    for (const auto& id:templates) ships.emplace(id,ship_template(assets_,id));
-    if (external) ships.emplace(pilot_ship,ship_template(assets_,pilot_ship));
-    if (level=="tutorial") {
-        practice(d,doc,ships.at(pilot_ship.empty()?"flight":pilot_ship),ships.at("flight"));
-        return d;
+    for (const auto& id:types_) ships.emplace(id,ship_template(assets_,id));
+    if (!pilot_ship.empty()) {
+        require(d.scene.allow_ship_selection && (!external || d.scene.allow_personal_ships),"Ship selection disabled");
+        if (external) ships.emplace(pilot_ship,ship_template(assets_,pilot_ship));
+        require(ships.at(pilot_ship).info.selectable,"Ship cannot be selected");
     }
-    d.spec.mode=Mode::Rail;
     if (d.scene.coverage_s>86400. && d.scene.count==1) d.spec.window_s=3600.;
-    d.spec.rail_path=rail_path(directory,doc);
-    d.spec.rail_sha256=doc.at("sha256").string();
-    require(d.spec.rail_sha256.size()==64 && doc.at("axes").string()=="ECLIPJ2000" &&
-            doc.at("source").string()=="rail","Invalid Rail level identity");
-    orbits(d,doc,pilot_ship,ships);
-    if (level=="stress-burn") {
-        const auto& bench=doc.at("benchmark");
-        const auto& burn=bench.at("burn");
-        require(bench.at("kind").string()=="fleet_burn" && d.ships.size()==1000,"Invalid fleet scenario");
-        d.fleet={burn.at("at_s").numeric(),burn.at("duration_s").numeric(),burn.at("thrust_n").numeric(),
-                 bench.at("stop_s").numeric()};
+    if (d.scene.states) explicit_states(d,doc,pilot_ship,default_ship_,ships);
+    else orbits(d,doc,pilot_ship,default_ship_,ships);
+    d.scene.pilot_ship=d.ships.at(d.pilot).id;
+    if (d.spec.mode==Mode::Rail) {
+        d.primaries.insert(parents_.begin(),parents_.end());
+        d.primaries.emplace(central_body_,"");
+        d.central_body=central_body_;
     }
     return d;
 }

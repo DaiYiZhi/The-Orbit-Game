@@ -1,0 +1,228 @@
+extends ColorRect
+## Settings are local to the player. Only send options with the catalog and load
+## requests, so preview/commit never change a running world's ephemeris.
+const UNITS := [86400.,3600.,1.]
+const FILE := "user://orbit_game_levels.json"
+var game
+var options := {"rail_dir":"","levels":{}}
+var file_path := FILE
+var folder := LineEdit.new()
+var track := LineEdit.new()
+var duration := LineEdit.new()
+var units := OptionButton.new()
+var summary: Label
+var heading: Label
+var save: Button
+var error: Label
+var level: Dictionary
+var picker := FileDialog.new()
+
+
+func setup(owner_mod) -> void:
+	game=owner_mod
+	if game.api._testing:
+		file_path="user://orbit_game_test_levels_%s.json"%OS.get_process_id()
+	options=read_options()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	color=Color("#03070cc4")
+	hide()
+	var ui=game.ui
+	var center:=CenterContainer.new()
+	add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel:=PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",ui.style(ui.PANEL,ui.EDGE,24))
+	panel.custom_minimum_size.x=680
+	center.add_child(panel)
+	var box:=VBoxContainer.new()
+	box.add_theme_constant_override("separation",9)
+	panel.add_child(box)
+	var title=ui.row(box)
+	heading=ui.expand(ui.label(title,"",ui.TEXT,20))
+	heading.clip_text=true
+	ui.button(title,"×",hide)
+	ui.divider(box)
+	ui.label(box,"通用星历目录",ui.TEXT,16)
+	_path_row(box,folder,"按关卡 JSON 中的文件名查找外部星历",true)
+	ui.divider(box)
+	ui.label(box,"本关星历文件",ui.TEXT,16)
+	_path_row(box,track,"留空使用关卡默认值，或指定 .trk 文件",false)
+	summary=ui.label(box,"",ui.CYAN,14)
+	summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	summary.custom_minimum_size.y=48
+	var row=ui.row(box)
+	ui.label(row,"模拟时长")
+	duration.placeholder_text="留空沿用默认时长"
+	row.add_child(ui.expand(duration))
+	for unit in ["天","小时","秒"]:
+		units.add_item(unit)
+	row.add_child(units)
+	ui.button(row,"重置本关",_reset)
+	error=ui.label(box,"",ui.AMBER,14)
+	error.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	error.custom_minimum_size.y=25
+	var buttons=ui.row(box,12)
+	var config=ui.label(buttons,"仅保存到本机",ui.DIM,13)
+	config.tooltip_text=ProjectSettings.globalize_path(file_path)
+	ui.expand(config)
+	ui.button(buttons,"取消",hide)
+	save=ui.button(buttons,"保存并刷新",_save,true)
+	add_child(picker)
+	picker.access=FileDialog.ACCESS_FILESYSTEM
+	picker.dir_selected.connect(func(path):folder.text=path;_describe())
+	picker.file_selected.connect(func(path):track.text=path;_describe())
+	for line in [folder,track,duration]:
+		line.text_changed.connect(func(_s):_describe())
+		line.text_submitted.connect(func(_s):_save())
+	units.item_selected.connect(func(_index):_describe())
+
+
+func read_options() -> Dictionary:
+	var value:={"rail_dir":"","levels":{}}
+	if not FileAccess.file_exists(file_path):
+		return value
+	var data=JSON.parse_string(FileAccess.get_file_as_string(file_path))
+	if not data is Dictionary:
+		return value
+	var directory=str(data.get("rail_dir",""))
+	if directory.is_absolute_path():
+		value.rail_dir=directory
+	if data.get("levels") is Dictionary:
+		for id in data.levels:
+			var source=data.levels[id]
+			if not source is Dictionary:
+				continue
+			var entry:={}
+			var path:=str(source.get("rail_path",""))
+			if path.is_absolute_path():
+				entry.rail_path=path
+				entry.sha256=str(source.get("sha256",""))
+			var seconds:=str(source.get("duration_s","")).to_float()
+			if is_finite(seconds) and seconds>0.:
+				entry.duration_s=seconds
+			if not entry.is_empty():
+				value.levels[id]=entry
+	return value
+
+
+func _path_row(box:Control,line:LineEdit,hint:String,directory:bool) -> void:
+	var row=game.ui.row(box)
+	line.placeholder_text=hint
+	line.clear_button_enabled=true
+	row.add_child(game.ui.expand(line))
+	game.ui.button(row,"浏览…",func():
+		picker.clear_filters()
+		picker.title="选择星历目录" if directory else "选择星历文件"
+		picker.file_mode=FileDialog.FILE_MODE_OPEN_DIR if directory else FileDialog.FILE_MODE_OPEN_FILE
+		if not directory:
+			picker.add_filter("*.trk","Hermite v2 星历")
+		var start:=folder.text if directory or line.text=="" else line.text.get_base_dir()
+		if not start.is_empty() and DirAccess.dir_exists_absolute(start):
+			picker.current_dir=start
+		picker.popup_centered_clamped(Vector2i(860,550)))
+
+
+func open(scene:Dictionary) -> void:
+	if scene.is_empty() or game.menu.busy:
+		return
+	level=scene
+	heading.text=scene.title+"  /  星历与时长"
+	folder.text=options.rail_dir
+	var saved:Dictionary=options.levels.get(scene.id,{})
+	track.text=saved.get("rail_path","")
+	var seconds:=float(saved.get("duration_s",0.))
+	units.select(0 if seconds==0. or fmod(seconds,86400.)==0. else (1 if fmod(seconds,3600.)==0. else 2))
+	duration.text=String.num(seconds/UNITS[units.selected],9) if seconds>0. else ""
+	_describe()
+	show()
+	duration.grab_focus()
+	duration.select_all()
+
+
+func _reset() -> void:
+	track.clear()
+	duration.clear()
+	units.select(0)
+	_describe()
+
+
+static func interval(seconds:float) -> String:
+	if seconds<=0.:
+		return "不限时"
+	return String.num(seconds/86400.,5).trim_suffix(".0")+" 天" if seconds>=86400. else String.num(seconds,6).trim_suffix(".0")+" 秒"
+
+
+func _describe() -> void:
+	var selected:=track.text.strip_edges()
+	var directory:=folder.text.strip_edges()
+	var coverage:=float(level.get("default_coverage_s",0.))
+	var file:=str(level.get("default_rail",""))
+	var note:="默认星历  "+file if file!="" else "本关默认使用局部初态"
+	var issue:=""
+	if directory!="" and (not directory.is_absolute_path() or not DirAccess.dir_exists_absolute(directory)):
+		issue="通用目录不存在，请重新选择或清空目录。"
+	if selected!="":
+		var input:=FileAccess.open(selected,FileAccess.READ) if selected.is_absolute_path() and selected.get_extension()=="trk" else null
+		if not input:
+			issue="请指定可读取的 .trk 星历文件。"
+		else:
+			var magic:=input.get_buffer(8).get_string_from_ascii()
+			var size:=input.get_32()
+			var header=null
+			if magic in ["TOG_TRK2","CDE2TRK2"] and size>0 and size<=4194304:
+				header=JSON.parse_string(input.get_buffer(size).get_string_from_utf8())
+			input.close()
+			if not header is Dictionary or not str(header.get("t_end_seconds","")).is_valid_float():
+				issue="无法读取 Hermite v2 星历头。"
+			else:
+				coverage=float(header.t_end_seconds)
+				note="%s   ·   %s   ·   %d 个天体"%[selected.get_file(),header.get("epoch",""),int(header.get("body_count",0))]
+	if duration.text.strip_edges()!="":
+		var seconds:=duration.text.to_float()*float(UNITS[units.selected])
+		if not duration.text.strip_edges().is_valid_float() or not is_finite(seconds) or seconds<=0.:
+			issue="模拟时长须为正数，留空可恢复默认。"
+		elif coverage>0. and seconds>coverage:
+			issue="模拟时长不能超过星历覆盖范围。"
+	summary.text=note+"\n可用范围  "+interval(coverage)+"    ·    达到设定时长后自动暂停"
+	if issue=="" and level.has("contact_pair"):
+		error.text="本关保持局部自由漂移，星历只提供天体背景。"
+	else:
+		error.text=issue
+	save.disabled=issue!=""
+
+
+func _save() -> void:
+	_describe()
+	if save.disabled or game.menu.busy:
+		return
+	var candidate:=options.duplicate(true)
+	candidate.rail_dir=folder.text.strip_edges()
+	var entry:={}
+	var path:=track.text.strip_edges()
+	if path!="":
+		entry.rail_path=path
+		entry.sha256=FileAccess.get_sha256(path)
+		if entry.sha256.length()!=64:
+			error.text="无法计算文件摘要，请检查文件是否可读。"
+			return
+	if duration.text.strip_edges()!="":
+		entry.duration_s=duration.text.to_float()*float(UNITS[units.selected])
+	if entry.is_empty():
+		candidate.levels.erase(level.id)
+	else:
+		candidate.levels[level.id]=entry
+	var temporary:=file_path+".tmp"
+	var output:=FileAccess.open(temporary,FileAccess.WRITE)
+	if not output:
+		error.text="无法写入本地设置。"
+		return
+	output.store_string(JSON.stringify(candidate,"  ",true,true)+"\n")
+	output.flush()
+	var status:=output.get_error()
+	output.close()
+	if status!=OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),ProjectSettings.globalize_path(file_path))!=OK:
+		error.text="保存失败，之前的设置仍保留。"
+		return
+	options=candidate
+	hide()
+	game.catalog()

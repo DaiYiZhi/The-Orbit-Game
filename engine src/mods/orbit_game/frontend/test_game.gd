@@ -15,6 +15,11 @@ func run(api) -> void:
 	host.reply.connect(_reply)
 	host.event_received.connect(_event)
 	deadline = Time.get_ticks_msec()+85000
+	if OS.get_environment("ORBIT_GAME_TEST_TRANSFER")=="1":
+		var passed:bool=await _interplanetary()
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.settings.file_path))
+		host.finish_test(passed,"Interplanetary transfer and level settings passed" if passed else reason)
+		return
 	var ok: bool = await _suite()
 	host.finish_test(ok,"Game catalog, classic cockpit, flight, drafts, prediction and execution passed" if ok else reason)
 
@@ -75,6 +80,102 @@ func _capture(suffix: String) -> bool:
 func _mass() -> float:
 	var i := int(host.body(game.pilot).idx)
 	return float(host.header.mass_kg[i])
+
+
+func _interplanetary() -> bool:
+	if not await _settle("catalog"):
+		return false
+	var menu=game.menu
+	var panel=game.settings
+	var id:=OS.get_environment("ORBIT_GAME_TEST_LEVEL")
+	if id.is_empty():
+		id="expedition"
+	for i in menu.scenes.size():
+		if menu.scenes[i].id==id:
+			menu.choose(i)
+	if not _check(menu.scenes[menu.index].id==id,"Missing interplanetary level"):
+		return false
+	var file:=ProjectSettings.globalize_path("user://星历 测试/expedition-2026-05-22.trk")
+	menu.level_options.pressed.emit()
+	panel.picker.dir_selected.emit(file.get_base_dir())
+	panel.units.select(0)
+	panel.duration.text="7301"
+	panel._describe()
+	if not _check(panel.save.disabled,"Out-of-coverage duration accepted"):
+		return false
+	panel.duration.text="365"
+	panel.save.pressed.emit()
+	if not await _settle("catalog after setting directory") or not _check(not menu.start.disabled,
+			"JSON default file was not found in selected folder"):
+		return false
+	menu.level_options.pressed.emit()
+	panel.folder.clear()
+	panel.picker.file_selected.emit(file)
+	if not await _capture("settings"):
+		return false
+	panel.save.pressed.emit()
+	if not await _settle("explicit Rail") or not _check(panel.read_options()==panel.options and
+			panel.options.levels[id].duration_s==365.*86400. and panel.options.rail_dir.is_empty() and
+			not menu.start.disabled,"File and duration settings did not persist"):
+		return false
+	if not await _capture("level"):
+		return false
+	menu.start.pressed.emit()
+	if not await _settle("interplanetary launch") or not _check(game.level.get("level")==id and
+			game.end_time()==365.*86400. and game.level.coverage_s==7300.*86400.,"Wrong level duration"):
+		return false
+	var expected:=OS.get_environment("ORBIT_GAME_TEST_DEFAULT_SHIP")
+	if not _check((expected=="" or host.body(game.pilot).tags.ship_type==expected) and
+			host.body(game.pilot).tags.ship_type==menu.scenes[menu.index].pilot_ship and
+			not game.ui.model.hull_for(game.pilot).is_empty(),"Wrong default ship or missing model"):
+		return false
+	print("ORBIT_TRANSFER level=",game.level.level," ship=",host.body(game.pilot).tags.ship_type)
+	game.show_editor()
+	var route=game.editor.journey
+	var target:String=route.destination.get_item_metadata(route.destination.selected)
+	var initial:=_mass()
+	if not _check(target=="venus" and route.days.text.to_float()==140. and
+			route.altitude.text.to_float()==300. and not route.capture.button_pressed,
+			"Transfer defaults did not come from the configured level"):
+		return false
+	if not await _request(game.preview_plan("journey"),"Earth to Venus"):
+		return false
+	var before:Dictionary=game.preview
+	if not _check(host.time_s==0. and _mass()==initial and before.has("token") and
+			before.encounters[-1].id==target and before.end_s<=game.end_time(),"Invalid preview or changed world"):
+		return false
+	if not await _capture("transfer") or not await _request(game.confirm_plan(),"confirm flyby"):
+		return false
+	game._arrival.pressed.emit()
+	while game._cruise and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not await _settle("arrival"):
+		return false
+	var r:=game.ui.feed.displacement(game.pilot,target) as PackedFloat64Array
+	var h:=sqrt(r[0]*r[0]+r[1]*r[1]+r[2]*r[2])-float(host.body(target).r)
+	print("ORBIT_TRANSFER days=",host.time_s/86400.," altitude_m=",h," mass_kg=",_mass(),
+			" preview_kg=",before.mass_after_kg," rail_s=",game.level.coverage_s," limit_s=",game.end_time())
+	if not _check(absf(host.time_s-before.end_s)<1.e-6 and absf(_mass()-before.mass_after_kg)<1.e-6
+			and absf(h-300000.)<500. and game.reference==target,"Live Venus flyby disagrees with preview"):
+		return false
+	if not await _capture("arrival") or not await _request(game.return_menu(),"return from Venus"):
+		return false
+	menu.level_options.pressed.emit()
+	panel.units.select(2)
+	panel.duration.text="0.225"
+	panel.save.pressed.emit()
+	if not await _settle("shortened transfer session"):
+		return false
+	menu.start.pressed.emit()
+	if not await _settle("reopen expedition"):
+		return false
+	game._toggle()
+	while (not game.at_limit() or not host.paused) and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not await _settle("automatic pause"):
+		return false
+	print("ORBIT_TRANSFER paused=",host.paused," at_s=",host.time_s)
+	return _check(host.paused and absf(host.time_s-.225)<1.e-9,"Custom time limit was exceeded")
 
 
 func _fleet() -> bool:

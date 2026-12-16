@@ -72,7 +72,7 @@ cmake -E copy_directory sdk/template/frontend "$VIEWER/frontend/mods/breeze/fron
 
 - **菜单可用但不能定向**　检查是否启用了 `--backend attitude`、是否接管了支持力矩的飞船，以及是否已经离开预测回看。分舱船需要配套的引擎和新版姿态控制器。
 - **面板加载失败**　检查前端清单的 `requires`，再确认所需后端也在本次启动列表中。显式选择模块会替代默认组合。
-- **远航关卡不可用**　仓库附有单日示例轨迹。长时段任务需要另行准备匹配的星历并设置 `ORBIT_RAIL_DIR`，文件名和覆盖时间见[关卡数据](../docs/game.md#关卡数据)。
+- **远航关卡不可用**　仓库附有单日示例轨迹。长时段任务请在主菜单“星历与时长”选择匹配的文件或目录。文件名和覆盖时间见[关卡数据](../docs/game.md#关卡数据)。
 - **程序找不到动态库**　确认使用同一平台、编译器、C++ 运行库和 [SDK 版本锁](orbit_game/sdk.lock.json)。只加载可信的本地原生库和前端脚本。
 
 在 The Orbit Game 的组合源码树中，控制面板和实验台位于 `engine src/viewer/frontend/mods/`，Breeze 面板位于 `engine src/viewer/examples/breeze/frontend/`。导出到 OrbitEngine 时按上述独立仓库目录放置。

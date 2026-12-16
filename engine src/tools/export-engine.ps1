@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [ValidateSet('OrbitEngine','OrbitViewer')][string]$Project='OrbitEngine',
     [switch]$WorkingTree,
+    [string]$CommitSubject,
     [string]$PublishVerifiedTree
 )
 $ErrorActionPreference='Stop'
@@ -43,13 +44,10 @@ try {
         # the reviewed one-day example and the assets the application installs.
         $assets=@('examples/levels/flight-day1.trk','resources/bodies/earth/albedo.jpg',
             'resources/bodies/moon/albedo.jpg')
-        $catalog=(Invoke-EngineGit @('show',($inputTree+':engine src/mods/orbit_game/levels.json'))) -join "`n" | ConvertFrom-Json
-        foreach ($file in $catalog.scenes) {
-            if ($file -cnotmatch '^[a-z0-9-]+\.json$') {throw "Unexpected scene path: $file"}
-            $assets+='examples/levels/'+$file
-        }
-        foreach ($ship in @('flight','ferry','ferry-twin')) {
-            $assets+=@("resources/ships/$ship/ship.json","resources/ships/$ship/model.glb")
+        $catalog=(Invoke-EngineGit @('show',($inputTree+':engine src/mods/orbit_game/ships.json'))) -join "`n" | ConvertFrom-Json
+        foreach ($ship in $catalog.shared_models) {
+            if ($ship -cnotmatch '^[a-zA-Z0-9_-]+$') {throw "Unexpected model ID: $ship"}
+            $assets+="resources/ships/$ship/model.glb"
         }
         $inputs+=$assets
     }
@@ -152,11 +150,10 @@ if ($PublishVerifiedTree) {
     # Only the dedicated branch is advanced. Its history has no game parent.
     $ref='refs/heads/orbit-engine'
     $marker='standalone.json'
-    $subject='Support variable-inertia rotation and ship the complete optional Mod sources'
+    $subject=if ($CommitSubject) { $CommitSubject } else { "Sync $Project sources from the verified export" }
     if ($Project -eq 'OrbitViewer') {
         $ref='refs/heads/orbit-viewer'
         $marker='viewer.json'
-        $subject='Build OrbitViewer as a standalone Godot client for orbit.sandbox.v1'
     }
     if (@(Invoke-EngineGit @('worktree','list','--porcelain')) -contains "branch $ref") {
         throw 'Do not advance a checked-out export branch'

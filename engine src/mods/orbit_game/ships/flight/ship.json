@@ -1,0 +1,12 @@
+{
+  "schema":"the_orbit_game.ship-type.v2", "id":"flight", "name":"标准航天器",
+  "visual":{"model_path":"model.glb"},
+  "hull":{"collision":{"kind":"sphere.v1","center_m":[0,0,0],"radius_m":5}},
+  "mass":{"model":"fixed_inertia.v1","dry_mass_kg":4000,"fuel_mass_kg":8000,
+          "inertia_kg_m2":[120000,120000,120000,0,0,0]},
+  "systems":{
+    "drive":{"kind":"main_engine.v1","isp_s":1200,"thrust_n":120000},
+    "control":{"kind":"torque.v1","max_rate_deg_s":[30,30,30],"max_torque_nm":[0,0,0]}
+  },
+  "port":{"id":"A1","position_m":[0,0,-14.8],"radius_m":0.15,"docking_radius_m":14.5}
+}

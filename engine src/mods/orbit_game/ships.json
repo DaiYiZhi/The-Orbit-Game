@@ -1,0 +1,6 @@
+{
+  "schema":"orbit_game.ships.v1",
+  "default":"flight",
+  "shared_models":["flight","ferry","ferry-twin"],
+  "types":["flight","ferry","ferry-twin","tug"]
+}
