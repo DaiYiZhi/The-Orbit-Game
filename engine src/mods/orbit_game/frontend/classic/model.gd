@@ -514,6 +514,10 @@ func reply(packet:Dictionary) -> void:
 	if pending.is_empty():
 		return
 	var id:String=pending.id
+	if steering.resume_after_stop:
+		steering.resume_after_stop=false
+		if packet.ok and game.api.paused and not game.at_limit() and game._clock_request=="" and game._pending=="":
+			game._clock_request=game.api.send("runtime_timing",{"paused":false})
 	if packet.ok:
 		if not pending.q.is_empty():
 			targets[id]=pending.q

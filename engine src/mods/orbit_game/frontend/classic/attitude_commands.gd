@@ -2,6 +2,7 @@ extends RefCounted
 ## One in-flight command and the most recent unsent intent per vessel.
 ## In live flight the Viewer grants frame credit just before snapshot.emit().
 var request:=""
+var resume_after_stop:=false
 var _sent:Dictionary={}
 var _waiting:Dictionary={}
 
@@ -25,8 +26,16 @@ func dispatch(api,after_frame:=false) -> bool:
 	if cmd.revision!=api.header.metadata_revision:
 		return true
 	var verb:="stop" if cmd.q.is_empty() else "hold"
+	# A new live frame can already be pending while the Viewer is drawing
+	# the previous one. A timing command is accepted with outstanding credit.
+	# Serialize stop behind it, so no further tick can race the release.
+	if verb=="stop" and not api.paused and api.until_s<=0.:
+		if api.send("runtime_timing",{"paused":true})=="":
+			return false
+		resume_after_stop=true
 	request=api.mod_command("attitude",verb,id,cmd.q)
 	if request=="":
+		resume_after_stop=false
 		return false
 	cmd.frame=api.header.frame_sequence
 	_sent=cmd

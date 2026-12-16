@@ -3,6 +3,7 @@
 #include <orbit/host.hpp>
 #include "mission.hpp"
 #include <variant>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -35,6 +36,7 @@ struct Sample {
     // A fleet proposal changes more than the controlled vessel.
     std::vector<std::pair<std::string,orbit::Row>> fleet_context{};
     bool has_baseline=true;
+    std::vector<std::pair<std::string,double>> watched_masses{};
 };
 
 enum class Avoidance { Surfaces, All, Off };
@@ -55,6 +57,24 @@ struct Journey {
     orbit_planner::SearchOptions search{};
     Avoidance avoidance=default_avoidance;
     orbit_planner::AssistOptions assists{};
+    std::map<std::string,orbit_planner::AssistOptions> departure_options{};
+};
+
+// Selection is independent of the pilot. Each member keeps its own hardware,
+// departure primary, maneuver nodes and absolute departure/arrival epochs.
+struct MemberFlight {
+    orbit::Handle body;
+    std::string error;
+    double departure_s{},arrival_s{},delta_v_m_s{},fuel_kg{},remaining_kg{},altitude_m{};
+    std::vector<Node> nodes;
+    std::vector<std::string> via;
+};
+struct FormationReview {
+    std::string token,target;
+    double altitude_m{};
+    bool capture{};
+    Avoidance avoidance{};
+    std::vector<MemberFlight> flights;
 };
 
 struct Meeting {
@@ -132,6 +152,8 @@ struct SearchStatus {
     std::size_t rejected_budget{},rejected_contact{},rejected_geometry{},rejected_correction{};
     std::optional<MeetingWindow> window{};
     std::size_t omitted_ships{};
+    std::size_t members{},completed{};
+    bool checking_contacts{};
 };
 
 struct Status {
@@ -180,11 +202,16 @@ public:
                         double clearance_m, double flight_s, const Meeting& settings={});
     Proposal abort(orbit::Host&, const Craft&, double boundary_s);
     std::string start_search(const orbit::Host&,const Craft&,SearchTask);
+    std::string start_formation(const orbit::Host&,std::vector<Craft>,Journey);
+    const FormationReview& formation_review(const orbit::Host&,const std::string& id);
+    void confirm_formation(orbit::Host&,const std::string& id,const std::string& token,
+                           bool confirmed,const std::vector<std::string>& selected);
     std::string review_cell(const orbit::Host&,const std::string& id,std::size_t index);
     SearchStatus poll_search(const orbit::Host&,const std::string& id,bool stop);
     Proposal select(const orbit::Host&,const std::string& id,std::size_t index);
     Status confirm(orbit::Host&, const Craft&, const std::string& token, bool confirmed);
     Status status(const orbit::Host&, const Craft&) const;
+    std::map<std::string,std::vector<Node>> watched_nodes(const Craft&,double now,double end) const;
     std::set<double> cruise_stops(const orbit::Host&,double end_s) const;
     double next_cruise_stop(const orbit::Host&,double target) const;
     void invalidate();

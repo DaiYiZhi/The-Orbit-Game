@@ -559,6 +559,9 @@ func _fleet_steering() -> bool:
 	game._toggle()
 	while host.time_s<.1 and Time.get_ticks_msec()<deadline:
 		await get_tree().process_frame
+	# Hold the Viewer past the next 50 ms publication. The controller
+	# release still has to succeed without a rejected command.
+	host.snapshot.connect(func():OS.delay_msec(95),CONNECT_ONE_SHOT)
 	m.stop_hold()
 	if not await _settle("fleet release") or not _check(not host.paused and
 			not m.targets.has(m.pilot) and host.status("attitude")[0]==0.,"Fleet release was lost"):
@@ -1116,6 +1119,8 @@ func _suite() -> bool:
 	if personal!="" and not await _personal(personal):
 		return false
 	if not await _docking() or not await _fleet():
+		return false
+	if not await preload("res://mods/orbit_game/frontend/test_formation.gd").new().run(self):
 		return false
 	if OS.get_environment("ORBIT_GAME_TEST_TOUR")=="1" and not await _tour():
 		return false

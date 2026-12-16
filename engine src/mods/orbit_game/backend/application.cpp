@@ -263,6 +263,15 @@ string trajectory_fields(const Craft& c,const std::vector<Sample>& samples,bool 
         return data+"}";
     };
     result+=",\"reference_states\":"+references(&Sample::context);
+    if (!samples.empty() && !samples.front().watched_masses.empty()) {
+        result+=",\"watched_masses_kg\":{";
+        const auto& members=samples.front().watched_masses;
+        for (size_t i=0;i<members.size();++i) {
+            if (i) result+=',';
+            result+=q(members[i].first)+":"+list(samples,[&](const Sample& s){return n(s.watched_masses.at(i).second);});
+        }
+        result+='}';
+    }
     if (!samples.empty() && !samples.front().fleet_context.empty())
         result+=",\"draft_states\":"+references(&Sample::fleet_context);
     return result;
@@ -295,6 +304,8 @@ string progress_json(const SearchStatus& s) {
         ",\"timed_out\":"+(s.timed_out?"true":"false")+",\"elapsed_s\":"+n(s.elapsed_s)+
         ",\"examined\":"+std::to_string(s.examined)+",\"attempted\":"+std::to_string(s.attempted)+
         ",\"omitted_ships\":"+std::to_string(s.omitted_ships)+
+        ",\"members\":"+std::to_string(s.members)+",\"completed\":"+std::to_string(s.completed)+
+        ",\"checking_contacts\":"+(s.checking_contacts?"true":"false")+
         (s.window ? ",\"window\":"+window_json(*s.window) : "")+
         ",\"rejected\":{\"budget\":"+std::to_string(s.rejected_budget)+",\"contacts\":"+std::to_string(s.rejected_contact)+
         ",\"geometry\":"+std::to_string(s.rejected_geometry)+",\"correction\":"+std::to_string(s.rejected_correction)+"}"+
@@ -526,30 +537,56 @@ class Game final:public Application {
                 const auto it=current.primaries.find(id);
                 return it==current.primaries.end() ? current.central_body : it->second;
             };
-            assists.center=parent(j.target)==craft.primary ? craft.primary : current.central_body;
-            for (const auto& b:host.specification())
-                if (host.fixed_mass(b.id) && b.radius_m>0. && b.gravity_mass_kg>0. &&
-                    parent(b.id)==assists.center && b.id!=j.target && b.id!=assists.center)
-                    assists.bodies.push_back(b.id);
-            if (j.auto_via && assists.bodies.empty()) {
-                if (assists.minimum) throw std::invalid_argument("No intermediate bodies available");
-                assists.maximum=0;
-            }
+            std::vector<string> allowed;
             if (j.auto_via && args.object.count("assist_bodies")) {
                 const auto& selected=args.at("assist_bodies");
                 require(selected.kind=='a' && !selected.array.empty());
-                std::vector<string> allowed;
-                for (const auto& item:selected.array) {
-                    const auto& id=item.string();
-                    if (std::find(assists.bodies.begin(),assists.bodies.end(),id)==assists.bodies.end())
-                        throw std::invalid_argument("No intermediate bodies available");
-                    allowed.push_back(id);
-                }
-                assists.bodies=std::move(allowed);
+                for (const auto& item:selected.array) allowed.push_back(item.string());
             }
+            const auto bodies=host.specification();
+            const auto options_for=[&](const string& primary) {
+                auto options=assists;
+                options.center=parent(j.target)==primary ? primary : current.central_body;
+                for (const auto& b:bodies)
+                    if (b.radius_m>0. && b.gravity_mass_kg>0. && host.fixed_mass(b.id) &&
+                        parent(b.id)==options.center && b.id!=j.target && b.id!=options.center)
+                        options.bodies.push_back(b.id);
+                if (!allowed.empty()) {
+                    std::vector<string> subset;
+                    for (const auto& id:allowed)
+                        if (std::find(options.bodies.begin(),options.bodies.end(),id)!=options.bodies.end())
+                            subset.push_back(id);
+                    if (!args.object.count("members") && subset.size()!=allowed.size())
+                        throw std::invalid_argument("No intermediate bodies available");
+                    options.bodies=std::move(subset);
+                }
+                if (j.auto_via && options.bodies.empty() && !options.minimum) options.maximum=0;
+                return options;
+            };
             const auto& via=args.at("via");
             require(via.kind=='a' && via.array.size()<=6 && (!j.auto_via || via.array.empty()));
             for (const auto& body:via.array) j.via.push_back(body.string());
+            if (args.object.count("members")) {
+                const auto& requested=args.at("members");
+                require(flag("background") && requested.kind=='a' && !requested.array.empty() &&
+                        requested.array.size()<=current.ships.size());
+                std::vector<Craft> members;
+                for (const auto& item:requested.array) {
+                    const auto& id=item.at("id").string();
+                    const auto& ship=current.ships.at(id);
+                    const auto handle=host.handle(id);
+                    require(handle.generation==item.at("generation").numeric());
+                    const auto& primary=current.primaries.at(id);
+                    if (!j.departure_options.count(primary)) j.departure_options.emplace(primary,options_for(primary));
+                    members.push_back({handle,primary,ship.dry_kg,ship.isp_s,ship.thrust_n});
+                }
+                require(members.front().body.id==craft.body.id);
+                job=planner->start_formation(host,std::move(members),std::move(j));
+                return {};
+            }
+            assists=options_for(craft.primary);
+            if (j.auto_via && assists.bodies.empty() && assists.minimum)
+                throw std::invalid_argument("No intermediate bodies available");
             if (flag("background")) {
                 job=planner->start_search(host,craft,std::move(j));
                 return {};
@@ -624,13 +661,13 @@ class Game final:public Application {
         return {"{\"time_s\":"+n(progress.time_s)+",\"finished\":"+(done?"true":"false")+"}",{}};
     }
 
-    AppResult forecast_page(const Status* flight=nullptr) {
+    AppResult forecast_page(const Status* flight=nullptr,const string& watched="") {
         require(bool(prediction));
         auto page=prediction->next();
         const bool more=!prediction->done();
         string out="{\"cursor\":"+std::to_string(forecast_serial)+",\"progress\":"+n(prediction->progress())+
                    ",\"more\":"+(more?"true":"false");
-        if (flight) out+=",\"nodes\":"+nodes_json(flight->nodes,0.);
+        if (flight) out+=",\"nodes\":"+nodes_json(flight->nodes,0.)+watched;
         if (!page.empty()) out+=","+trajectory_fields(forecast_craft,page,false);
         if (!more) prediction.reset();
         return {out+"}",{}};
@@ -871,6 +908,37 @@ class Game final:public Application {
             sky_cursor.reset();
             return {"{}",{}};
         }
+        if (verb=="formation.review" || verb=="formation.detail") {
+            const auto& group=planner->formation_review(host,args.at("search_id").string());
+            if (verb=="formation.detail") {
+                const auto& id=args.at("body_id").string();
+                const auto it=std::find_if(group.flights.begin(),group.flights.end(),
+                    [&](const auto& row){return row.body.id==id;});
+                require(it!=group.flights.end() && it->error.empty());
+                return {"{\"body_id\":"+q(id)+",\"nodes\":"+nodes_json(it->nodes,0.)+
+                    ",\"via\":"+list(it->via,q)+"}",{}};
+            }
+            auto rows=list(group.flights,[&](const MemberFlight& row){
+                string data="{\"body_id\":"+q(row.body.id);
+                if (!row.error.empty()) return data+",\"reason\":"+q(planning_error("journey",row.error).error)+"}";
+                return data+",\"departure_s\":"+n(row.departure_s)+",\"arrival_s\":"+n(row.arrival_s)+
+                    ",\"delta_v_m_s\":"+n(row.delta_v_m_s)+",\"fuel_kg\":"+n(row.fuel_kg)+
+                    ",\"remaining_kg\":"+n(row.remaining_kg)+",\"altitude_m\":"+n(row.altitude_m)+"}";
+            });
+            return {"{\"token\":"+q(group.token)+",\"target\":"+q(group.target)+
+                    ",\"altitude_m\":"+n(group.altitude_m)+",\"contact_mode\":"+q(avoidance_name(group.avoidance))+
+                    ",\"capture\":"+(group.capture?"true":"false")+",\"flights\":"+rows+"}",{}};
+        }
+        if (verb=="formation.commit") {
+            const auto& ids=args.at("approved");
+            require(ids.kind=='a');
+            std::vector<string> approved;
+            for (const auto& item:ids.array) approved.push_back(item.string());
+            planner->confirm_formation(host,args.at("search_id").string(),args.at("token").string(),
+                                       args.at("confirmed").kind=='t',approved);
+            prediction.reset();
+            return {"{\"approved\":"+list(approved,q)+"}",{}};
+        }
         if (verb=="commit") {
             const auto s=planner->confirm(host,pending,args.at("token").string(),args.at("confirmed").kind=='t');
             prediction.reset();
@@ -938,10 +1006,23 @@ class Game final:public Application {
                 sky_cursor.reset();
                 const auto flight=planner->status(host,c);
                 const bool adaptive=args.object.count("adaptive") && args.at("adaptive").kind=='t';
-                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96),flight.nodes,adaptive);
+                auto edges=flight.nodes;
+                string watched=",\"watched_impulses\":{";
+                bool first=true;
+                for (const auto& [other,nodes]:planner->watched_nodes(c,host.time_s(),host.time_s()+span)) {
+                    edges.insert(edges.end(),nodes.begin(),nodes.end());
+                    std::vector<Node> impulses;
+                    for (const auto& node:nodes) if (node.duration_s==0.) impulses.push_back(node);
+                    if (impulses.empty()) continue;
+                    if (!first) watched+=',';
+                    first=false;
+                    watched+=q(other)+":"+nodes_json(impulses,0.);
+                }
+                watched+='}';
+                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96),edges,adaptive);
                 forecast_craft=c;
                 ++forecast_serial;
-                return forecast_page(&flight);
+                return forecast_page(&flight,watched);
             }
             return {"{"+trajectory_fields(c,forecast(host,c,span),false)+"}",{}};
         }
@@ -965,7 +1046,10 @@ class Game final:public Application {
     }
 
     AppResult planning_error(const string& mode,const string& message) {
-            if (message=="Search stopped") return {{},"已停止搜索，尚无通过复核的方案。"};
+            if (message=="Already at target primary") return {{},"该船已经以目的地为主星。"};
+            if (message=="Finish or cancel the previous trajectory") return {{},"该船已有未执行的机动，已保留原计划。"};
+            if (message=="Invalid craft parameters") return {{},"该船的推进系统或质量参数不支持远航。"};
+            if (message=="Search stopped") return {{},"已停止搜索，未提交任何新机动。"};
             if (message=="Jolt is required for maneuver previews") return {{},"机动复核需要 Jolt 接触服务。"};
             if (message=="Invalid search settings") return {{},"请检查圈数范围、方向、密度、并行航线数和返回数量。"};
             if (message=="Invalid assist settings") return {{},"请检查借力次数范围、最低飞掠高度和搜索宽度。"};
@@ -1026,7 +1110,8 @@ public:
             if (verb=="load") return {{},"关卡或船型无效，请检查星历完整性和初始间距。"};
             if (verb=="preview") return {{},host.contacts_enabled()?
                 "预览未通过，请检查轨迹接触、推力、燃料、可达性和时间范围。":"机动预览需要 Jolt 接触服务。"};
-            if (verb=="commit" || verb.rfind("search.",0)==0) return {{},"状态已变化，请重新预览并确认当前计划。"};
+            if (verb=="commit" || verb.rfind("search.",0)==0 || verb.rfind("formation.",0)==0)
+                return {{},"状态已变化，请重新预览并确认当前计划。"};
             if (verb=="step") return {{},"无法推进，请检查剩余时间、控制输入和星历范围。"};
             if (verb=="forecast" || verb=="forecast.next") {
                 prediction.reset();
@@ -1048,7 +1133,8 @@ public:
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
         if (current.scene.id.empty() || rig) return false;
         if (command=="runtime_timing" || command=="clock.advance") return true;
-        if (command=="app.query") return verb=="search.poll" || verb=="forecast" || verb=="forecast.next" ||
+        if (command=="app.query") return verb=="search.poll" || verb=="formation.detail" ||
+            verb=="forecast" || verb=="forecast.next" ||
             verb=="forecast.cancel" || verb=="ephemeris" || verb=="sky.paths";
         if (command=="clock.step") return !current.scene.duration_s;
         return command=="mod.command" && (verb=="status" ||

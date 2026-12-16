@@ -14,12 +14,16 @@ string(JSON planner_ext GET "${game_lock}" extensions 1)
 if(NOT ext_count EQUAL 2 OR NOT constraint_ext STREQUAL "orbit_constraints" OR NOT planner_ext STREQUAL "orbit_planner")
     message(FATAL_ERROR "Unsupported game extension set")
 endif()
-if(NOT required_sdk STREQUAL PROJECT_VERSION OR NOT required_api STREQUAL supplied_api)
-    message(FATAL_ERROR "Official game, Orbit SDK and application API versions must match sdk.lock.json")
+if(NOT required_sdk STREQUAL orbit_engine_VERSION OR NOT required_api STREQUAL supplied_api)
+    message(FATAL_ERROR "Orbit SDK and application API must match sdk.lock.json")
 endif()
-if(NOT game_version STREQUAL PROJECT_VERSION OR
-   NOT mod_version STREQUAL "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}")
-    message(FATAL_ERROR "Application release and three-part Mod version must match the game project")
+# The combined project is versioned by the engine. A game-only update can
+# still use the same exact SDK as the previous application release.
+string(REGEX REPLACE "[.][0-9]+$" "" game_semver "${game_version}")
+if(NOT game_version MATCHES "^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$" OR
+   NOT mod_version STREQUAL game_semver OR
+   (PROJECT_NAME STREQUAL "orbit_game_plugin" AND NOT game_version STREQUAL PROJECT_VERSION))
+    message(FATAL_ERROR "Application release and three-part Mod version must agree")
 endif()
 foreach(extension IN ITEMS "${constraint_ext}" "${planner_ext}")
     add_subdirectory("${game_dir}/../${extension}" "${CMAKE_CURRENT_BINARY_DIR}/${extension}")

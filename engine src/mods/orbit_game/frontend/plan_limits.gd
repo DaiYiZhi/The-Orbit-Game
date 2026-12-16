@@ -56,7 +56,7 @@ func refresh() -> void:
 	remaining.text="余油 %.2f kg   ·   当前 Δv %.2f m/s\n本次可用 %.2f m/s"%[total-dry,ve*log(total/dry),maxf(0.,limit)]
 
 
-func arguments() -> Dictionary:
+func arguments(per_ship:=false) -> Dictionary:
 	var args:={"objective":KEYS[objective.selected]}
 	for field in [budget,reserve]:
 		var value:String=field.text.strip_edges()
@@ -67,7 +67,7 @@ func arguments() -> Dictionary:
 			return {}
 		args["budget_m_s" if field==budget else "reserve_kg"]=value.to_float()
 	var ship:Dictionary=game.api.body(game.pilot)
-	if not ship.is_empty() and args.has("reserve_kg"):
+	if not per_ship and not ship.is_empty() and args.has("reserve_kg"):
 		var fuel:=float(game.api.header.mass_kg[ship.idx])-float(ship.tags.dry_kg)
 		if args.reserve_kg>fuel:
 			game.problem("保留燃料超过本船剩余的 %.3f kg。"%fuel)

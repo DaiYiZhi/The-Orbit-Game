@@ -464,6 +464,10 @@ func _adopt() -> void:
 
 func refresh(review: Dictionary, busy: bool) -> void:
 	var armed := not review.is_empty()
+	var grouped:bool=mode.selected==4 and journey.formation.button_pressed
+	if mode.selected==4:
+		submit.text="复核选中飞船" if grouped else "搜索并复核"
+	stop_search.text="取消编队搜索" if grouped else "停止搜索并保留已复核方案"
 	stop_search.visible=game.searching
 	stop_search.disabled=game.stopping
 	search_progress.visible=game.searching or not game.choices.is_empty()
@@ -475,7 +479,7 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	plot_button.disabled=busy or not game.api.paused or target.selected<0 or game.pilot.is_empty()
 	automatic.disabled=plot_button.disabled
 	plot_button.text="返回牛排图" if not game.window_id.is_empty() else "交会牛排图"
-	submit.disabled = busy or not game.api.paused or game.pilot.is_empty() or game.at_limit() or (meeting.visible and target.selected<0)
+	submit.disabled = busy or not game.api.paused or (not grouped and game.pilot.is_empty()) or game.at_limit() or (meeting.visible and target.selected<0)
 	if visible and meeting.visible:
 		_meeting_readout()
 	if visible and transfer.visible:
@@ -483,6 +487,8 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	if visible and journey.visible:
 		journey.describe()
 		journey.limits.refresh()
+		if grouped:
+			journey.limits.remaining.text="每艘船按自己的载荷、比冲与余油独立核算。"
 		submit.disabled=submit.disabled or journey.unavailable_reason()!=""
 	fit.disabled = submit.disabled or kind.selected == 1 or game.draft.size() > 8
 	result.visible = armed or not game.last_error.is_empty() or game._verb=="preview" and not game._pending.is_empty() and not game.searching

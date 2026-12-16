@@ -13,6 +13,7 @@ var sky=field.sky
 var menu=preload("res://mods/orbit_game/frontend/classic/menu.gd").new()
 var console=preload("res://mods/orbit_game/frontend/classic/console.gd").new()
 var roster=preload("res://mods/orbit_game/frontend/classic/roster.gd").new()
+var comparison=preload("res://mods/orbit_game/frontend/classic/fleet_comparison.gd").new()
 var chart_readout=preload("res://mods/orbit_game/frontend/classic/ship_performance.gd").new()
 var stack:=VBoxContainer.new()
 var tools:=VBoxContainer.new()
@@ -140,6 +141,7 @@ func _ready() -> void:
 	expand(button(views,"定位 F",locate_selection))
 	span_button=button(navigation,"预测周期",period_dialog)
 	route_button=button(navigation,"机动路线",game.read_history)
+	button(navigation,"多船对比",func():comparison.open())
 	route_button.tooltip_text="暂停后查看已确认的点火、关机和耗油，或显示剩余航线。"
 	sky_button=button(navigation,"星体轨迹",sky_dialog)
 	sky_button.tooltip_text="按星体设置显示的圈数、时长和星历采样密度。"
@@ -205,6 +207,9 @@ func _ready() -> void:
 	roster.setup(self)
 	frost(roster,12,true)
 	roster.hide()
+	add_child(comparison)
+	comparison.setup(self)
+	frost(comparison,12,true)
 	add_child(console)
 	console.ui=self
 	console.pro.visibility_changed.connect(_pro_layout)
@@ -491,6 +496,7 @@ func enter(id:String, trial:=false) -> void:
 
 
 func arrive() -> void:
+	comparison.reset()
 	step_unit.select(0)
 	step_field.text="10"
 	rate.text=str(game.api.time_scale)
@@ -557,6 +563,7 @@ func arrive() -> void:
 
 
 func close_session() -> void:
+	comparison.reset()
 	field.cancel_pointer()
 	field.near.visible=false
 	field.span=0.
@@ -616,10 +623,33 @@ func selection_changed() -> void:
 	var members:Dictionary=model.fleet_selection.members
 	model.selected="" if members.is_empty() else members.keys().back()
 	model.review.selection_track=model.selected
+	_update_fleet_context()
 	model.refresh_track()
 	console.next_update=0
 	update_values()
 	field.refresh()
+
+
+func _update_fleet_context() -> void:
+	if game._formation_selection>=0 and game._formation_selection!=model.fleet_selection.revision:
+		game.invalidate()
+	if game.editor.journey.formation.button_pressed:
+		game.editor.journey.refresh_destinations()
+	if game.editor.visible and game.editor.mode.selected==4:
+		game._refresh()
+
+
+func open_formation() -> void:
+	if model.fleet_selection.members.is_empty() or game.dock.visible or not game.api.paused or game._pending!="":
+		notify("请先暂停，并选择要转移的飞船。")
+		return
+	roster.hide()
+	comparison.hide()
+	set_layer("plan",true)
+	game.editor.mode.select(4)
+	game.editor._mode(4)
+	game.editor.journey.formation.button_pressed=true
+	game._refresh()
 
 
 func action(kind:String,id:String) -> void:
@@ -657,7 +687,7 @@ func action(kind:String,id:String) -> void:
 	elif kind=="pilot":
 		if game.dock.visible or (id!="" and not model.controllable.has(id)):
 			return
-		if not game._pending.is_empty() and game._verb=="commit":
+		if not game._pending.is_empty() and game._verb in ["commit","formation.commit"]:
 			notify("正在确认当前飞船的计划，请稍后接管。")
 			return
 		if id!=model.pilot:
@@ -680,6 +710,7 @@ func action(kind:String,id:String) -> void:
 		model.fleet_selection.select([id])
 		model.selected=id
 		model.review.selection_track=id if feed.slots.has(id) else ""
+		_update_fleet_context()
 		# Auxiliary control panels must stay bound to the controlled vessel.
 	elif kind=="track":
 		if model.review.watched.has(id):
@@ -709,6 +740,7 @@ func action(kind:String,id:String) -> void:
 func toggle_list() -> void:
 	roster.visible=not roster.visible
 	if roster.visible:
+		comparison.hide()
 		roster.refresh()
 
 
@@ -1066,7 +1098,7 @@ func update_values() -> void:
 	_updating=true
 	var at:float=model.review.time()
 	var live:=not is_finite(at)
-	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise
+	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise or model.steering.resume_after_stop
 	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
 	status.text="%s   T + %.2f s"%["暂停" if game.api.paused else "运行",feed.clock]
 	if game._cruise:
@@ -1077,13 +1109,13 @@ func update_values() -> void:
 		status.tooltip_text="目标倍率 %s×   ·   实际约 %.2f×"%[str(game.api.time_scale),game.actual_rate]
 	else:
 		status.tooltip_text="目标倍率 %s×"%str(game.api.time_scale)
-	pause.text="暂停" if game._cruise or not game.api.paused else "继续"
+	pause.text="暂停" if game._cruise or model.steering.resume_after_stop or not game.api.paused else "继续"
 	if not rate.has_focus() and game._clock_request=="":
 		rate.text=str(game.api.time_scale)
 	rate.editable=not busy and not game.dock.visible and not game.at_limit()
 	if game.at_limit():
 		status.text="模拟结束   T + %.3f s"%feed.clock
-	pause.disabled=(busy and not game._cruise) or game.dock.visible or game.at_limit()
+	pause.disabled=(busy and not game._cruise and not model.steering.resume_after_stop) or game.dock.visible or game.at_limit()
 	forward.disabled=busy or not game.api.paused or game.at_limit()
 	step_field.editable=not forward.disabled
 	step_unit.disabled=forward.disabled
@@ -1102,6 +1134,7 @@ func update_values() -> void:
 	read_line.text=readout(model.selected,model.reference)
 	console.context(feed.order,model.selected,model.pilot,model.reference,model.primary(model.selected))
 	roster.update_details()
+	comparison.refresh()
 	if chart_readout.visible:
 		_performance()
 		chart_readout.update()
@@ -1302,6 +1335,7 @@ func step_forward() -> void:
 func in_game() -> void:
 	if not game._pending.is_empty():
 		return
+	model.steering.resume_after_stop=false
 	paused_before=game.api.paused or game._cruise
 	if game._cruise:
 		game._stop_seek()
@@ -1389,6 +1423,8 @@ func _unhandled_key_input(e:InputEvent) -> void:
 				pass
 			elif roster.visible:
 				roster.hide()
+			elif comparison.visible:
+				comparison.hide()
 			elif is_finite(model.review.time()):
 				current()
 			else:

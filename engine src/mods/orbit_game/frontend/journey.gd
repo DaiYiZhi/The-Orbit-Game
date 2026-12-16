@@ -4,6 +4,8 @@ extends VBoxContainer
 const Ui = preload("res://styles/widgets.gd")
 var game
 var destination: OptionButton
+var formation:CheckButton
+var group_note:Label
 var stops: LineEdit
 var days: LineEdit
 var altitude: LineEdit
@@ -71,6 +73,9 @@ func _toggle(text: String, start := false, parent:Control=null) -> CheckButton:
 func _changed(_value = null) -> void:
 	if loading:
 		return
+	if formation.button_pressed:
+		optimize.set_pressed_no_signal(true)
+	optimize.disabled=formation.button_pressed
 	stops.editable=not auto_via.button_pressed
 	assist_range.visible=auto_via.button_pressed
 	var powered:=propulsion.selected>0
@@ -102,6 +107,10 @@ func _changed(_value = null) -> void:
 func setup(owner_mod) -> void:
 	game=owner_mod
 	add_theme_constant_override("separation",6)
+	formation=_toggle("应用到选中飞船")
+	formation.toggled.connect(func(_on):refresh_destinations())
+	group_note=Ui.label(self,"",Ui.AMBER,13)
+	group_note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	destination=OptionButton.new()
 	destination.fit_to_longest_item=false
 	destination.clip_text=true
@@ -252,6 +261,8 @@ func _full_window() -> void:
 
 
 func unavailable_reason() -> String:
+	if formation.button_pressed and game.ui.model.fleet_selection.members.is_empty():
+		return "请先在名册或星图中选择飞船。"
 	if game.level.get("rail","")=="":
 		return "请在主菜单「星历与时长」为本关选择 .trk 星历。"
 	if _primary=="" or game.api.body(_primary).is_empty():
@@ -264,6 +275,9 @@ func unavailable_reason() -> String:
 
 
 func describe() -> void:
+	formation.text="应用到选中飞船  ·  %d 艘"%game.ui.model.fleet_selection.members.size()
+	group_note.visible=formation.button_pressed
+	group_note.text="各船独立选窗和计算用油，每船保留一条可行航线。下方预算逐船应用，确认前可检查失败原因。"
 	var reason:=unavailable_reason()
 	if reason!="":
 		info.text=reason
@@ -279,7 +293,10 @@ func describe() -> void:
 		mode+=" · 途中修正"
 	advanced_button.text="途经站与修正   ·   "+mode+"  ▾"
 	info.text="可用 %.3f 天  ·  目标半径 %.1f km"%[_remaining(),float(body.r)/1000.]
-	if propulsion.selected>0:
+	if formation.button_pressed:
+		info.text+="\n按各船起点求解，预计出发与抵达时间可能不同。"
+		torch_readout.text="每艘船独立检查额定推力和可用燃料。"
+	elif propulsion.selected>0:
 		_torch_info(id)
 	elif estimate>0.:
 		info.text+="\n两体半椭圆参考 %.1f 天"%estimate
@@ -354,30 +371,58 @@ func _estimate_dv(target:Dictionary) -> float:
 	return dv
 
 
-func populate() -> void:
-	loading=true
-	_destination_defaults=false
-	advanced.hide()
+func anchor() -> String:
+	if formation.button_pressed:
+		var ids:Array=game.ui.model.fleet_selection.members.keys()
+		return "" if ids.is_empty() else ids.front()
+	return game.pilot
+
+
+func refresh_destinations() -> void:
+	var previous:String=destination.get_item_metadata(destination.selected) if destination.selected>=0 else ""
+	_destinations(previous)
+	describe()
+
+
+func _destinations(previous:String) -> void:
 	available.clear()
 	destination.clear()
-	_primary=str(game.api.body(game.pilot).get("tags",{}).get("primary",""))
+	var ship:=anchor()
+	_primary=str(game.api.body(ship).get("tags",{}).get("primary",""))
 	var preset:Dictionary=game.level.get("transfer",{})
-	var preferred:String=preset.get("target","")
+	var preferred:String=previous if previous!="" else preset.get("target","")
+	var mixed:=false
+	if formation.button_pressed:
+		for member in game.ui.model.fleet_selection.members:
+			if game.ui.model.primary(member)!=_primary:
+				mixed=true
+				break
 	var choice:=-1
 	var nearest:=INF
 	for b in game.api.bodies:
 		var id:=str(b.body_id)
-		if b.tags.get("dynamic",false) or id==_primary or id=="sun" or float(b.m)<=0. or float(b.r)<=0.:
+		if b.tags.get("dynamic",false) or (id==_primary and not mixed) or id=="sun" or float(b.m)<=0. or float(b.r)<=0.:
 			continue
 		available[id]=true
 		var label_text:=str(Names.NAMES.get(id,b.id))
 		destination.add_item(label_text if label_text==id else label_text+" · "+id)
 		destination.set_item_metadata(destination.item_count-1,id)
-		var distance:float=game.relative(game.pilot,id).length() if game.pilot!="" else INF
+		var distance:float=game.relative(ship,id).length() if ship!="" and id!=_primary else INF
 		if choice<0 or id==preferred or distance<nearest:
 			choice=destination.item_count-1
 			nearest=-1. if id==preferred else distance
 	destination.select(choice)
+
+
+func populate() -> void:
+	loading=true
+	formation.set_pressed_no_signal(false)
+	_destination_defaults=false
+	advanced.hide()
+	_destinations("")
+	var preset:Dictionary=game.level.get("transfer",{})
+	var preferred:String=preset.get("target","")
+	var choice:=destination.selected
 	has_preset=available.has(preferred)
 	var selected_id:String=destination.get_item_metadata(choice) if choice>=0 else ""
 	_defaults=preset if has_preset else {
@@ -437,7 +482,7 @@ func arguments() -> Dictionary:
 				game.problem("途经天体不可用或超过六站。")
 				return {}
 			via.append(id)
-	var args:Dictionary=limits.arguments()
+	var args:Dictionary=limits.arguments(formation.button_pressed)
 	if args.is_empty():
 		return {}
 	var controls:Dictionary=search.arguments()
@@ -472,10 +517,10 @@ func arguments() -> Dictionary:
 			if drive.is_empty() or drive[0]<=0.:
 				game.problem("请填写正的推力或加速度。")
 				return {}
-			var own:Dictionary=game.api.body(game.pilot)
+			var own:Dictionary=game.api.body(anchor())
 			var mass:=float(game.api.header.mass_kg[own.idx])
 			var initial_force:float=drive[0] if propulsion.selected==2 else drive[0]*mass
-			if initial_force>float(own.tags.thrust_n):
+			if not formation.button_pressed and initial_force>float(own.tags.thrust_n):
 				game.problem("点火推力超过本船额定值 %.3f N。"%float(own.tags.thrust_n))
 				return {}
 			args["thrust_n" if propulsion.selected==2 else "acceleration_m_s2"]=drive[0]

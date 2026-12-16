@@ -67,6 +67,28 @@ static func row(m,id:String,ref:String) -> PackedFloat64Array:
 	return result
 
 
+static func mass_at(m,id:String):
+	var body:Dictionary=m.feed.bodies.get(id,{})
+	if body.is_empty():
+		return null
+	var t:float=m.review.time()
+	if not is_finite(t):
+		return float(m.game.api.header.mass_kg[int(body.idx)])
+	# Mass samples are right limits. Never borrow a live balance or
+	# interpolate across an impulse when inspecting the incoming side.
+	var index:int=m.times.bsearch(t)
+	if index>=m.times.size() or m.times[index]!=t or m.review.side!="right":
+		return null
+	if id==m.pilot and (m.review.branch=="draft" or (m.review.branch=="base" and m.review.draft.is_empty())):
+		if index<m.forecast_fuel.size():
+			return float(body.tags.dry_kg)+float(m.forecast_fuel[index])
+	elif m.review.branch=="base" and m.review.draft.is_empty():
+		var masses:PackedFloat64Array=m.feed.tracks.get(id,{}).get("mass_kg",PackedFloat64Array())
+		if index<masses.size():
+			return masses[index]
+	return null
+
+
 static func read(m,id:String,origin:String,primary:String) -> Dictionary:
 	var feed=m.feed
 	if not m.known(id) or (origin!="" and not m.known(origin)) or (primary!="" and not feed.slots.has(primary)):
@@ -79,16 +101,10 @@ static func read(m,id:String,origin:String,primary:String) -> Dictionary:
 	var item:={"body_id":id,"state":{"position_m":Array(state.slice(0,3)),"velocity_m_s":Array(state.slice(3,6))},
 			"mass":{},"energy":{},"elements":{},"attitude":{},"issues":[]}
 	var b:Dictionary=feed.bodies.get(id,{})
-	var mass=null
+	var mass=mass_at(m,id)
 	if not b.is_empty():
-		if not predicted:
-			mass=float(m.game.api.header.mass_kg[int(b.idx)])
 		if m.is_ship(id):
 			var dry:=float(b.tags.dry_kg)
-			if predicted and id==m.pilot and (m.review.branch=="draft" or (m.review.branch=="base" and m.review.draft.is_empty())):
-				var index:int=m.times.find(t)
-				if index>=0 and index<m.forecast_fuel.size():
-					mass=dry+float(m.forecast_fuel[index])
 			item.mass={"dry_kg":dry,"fuel_kg":maxf(0.,mass-dry) if mass!=null else null}
 			if not predicted:
 				var pose:Dictionary=m.attitude(id)

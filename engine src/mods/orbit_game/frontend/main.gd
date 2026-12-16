@@ -34,6 +34,8 @@ var _viewport_mode: ProcessMode
 var _viewport_visible: bool
 var _title: String
 var editor = Editor.new()
+var formation=preload("res://mods/orbit_game/frontend/formation_review.gd").new()
+var _formation_selection:=-1
 var dock = preload("res://mods/orbit_game/frontend/docking.gd").new()
 var arrival_time := 0.
 var _cruise := false
@@ -105,6 +107,8 @@ func mount(host) -> void:
 	ui.plan.add_child(editor)
 	editor.setup(self)
 	editor.hide()
+	ui.add_child(formation)
+	formation.setup(self)
 	ui.add_child(window_plot)
 	window_plot.setup(self)
 	_arrival=ui.button(ui.nav.get_child(0),"推进至到达时刻",_toggle_cruise,true)
@@ -297,6 +301,7 @@ func problem(text: String) -> String:
 
 
 func _failed() -> void:
+	ui.model.steering.resume_after_stop=false
 	_cruise=false
 	problem("仿真已暂停。请检查星历范围、控制输入与物体状态。")
 
@@ -340,6 +345,9 @@ func return_menu() -> String:
 
 func _reply(packet: Dictionary) -> void:
 	ui.model.reply(packet)
+	if formation.request!="" and formation.request==packet.request_id:
+		formation.receive(packet)
+		return
 	if sky_paths.request!="" and packet.request_id==sky_paths.request:
 		sky_paths.receive(packet)
 		return
@@ -362,13 +370,22 @@ func _reply(packet: Dictionary) -> void:
 			window_plot.reset()
 		if searching or _verb=="search.select":
 			_clear_search()
-		if _verb == "commit":
+		if _verb in ["commit","formation.commit","formation.review"]:
 			invalidate()
 		var reason := str(result.get("error",packet.get("error","后端未接受此操作。")))
 		problem("操作失败  ·  " + reason)
 		_refresh()
 		return
 	match _verb:
+		"formation.review":
+			if _sent_version==_edit_version and _formation_selection==ui.model.fleet_selection.revision and api.paused:
+				formation.present(_search_id,result)
+				inform("编队复核完成。确认前不会安排机动。")
+			else:
+				invalidate()
+				problem("选择或实况已变化，请重新复核。")
+		"formation.commit":
+			formation.committed(result)
 		"dock.arm","dock.release":
 			dock.receive(result.dock)
 			inform("已分离，步进查看相对运动。" if _verb=="dock.release" else "已更新锁定许可。")
@@ -500,6 +517,9 @@ func _select_arrival() -> void:
 
 
 func _toggle() -> void:
+	if ui.model.steering.resume_after_stop:
+		ui.model.steering.resume_after_stop=false
+		return
 	if _cruise:
 		_stop_seek()
 		return
@@ -644,6 +664,9 @@ func _stamp() -> Dictionary:
 
 func invalidate() -> void:
 	_edit_version += 1
+	_formation_selection=-1
+	if _verb!="formation.commit" or _pending=="":
+		formation.reset()
 	window_id=""
 	window_plot.reset()
 	if searching:
@@ -702,6 +725,7 @@ func _target(for_prediction:=false,anchor:="") -> Dictionary:
 	var ids:Array=[m.partner,m.reference,m.selected]+m.review.watched.keys()
 	if for_prediction:
 		ids.append_array(m.fleet_selection.members.keys())
+		ids.append_array(ui.comparison.ids)
 	var seen:Dictionary={}
 	for id in ids:
 		if id!=anchor and m.is_ship(id) and not seen.has(id):
@@ -725,11 +749,28 @@ func stop_search() -> void:
 	if searching:
 		stopping=true
 		_search_next=0
-		search_text="正在结束搜索，保留已复核方案…"
+		search_text="正在停止整队搜索…" if _formation_selection>=0 else "正在结束搜索，保留已复核方案…"
 		editor.stop_search.disabled=true
 
 
 func _search_progress(data:Dictionary) -> void:
+	if data.get("members",0)>0:
+		search_text="编队复核 %d / %d 艘  ·  可行 %d 艘  ·  %.1f s"%[
+			int(data.completed),int(data.members),int(data.reviewed),data.elapsed_s]
+		if data.checking_contacts:
+			search_text+="\n正在合并航线并检查接触…"
+		if not data.done:
+			_pending="waiting-search"
+			_search_next=Time.get_ticks_msec()+(30 if stopping else 180)
+		else:
+			searching=false
+			if _sent_version!=_edit_version or _formation_selection!=ui.model.fleet_selection.revision or not api.paused or stopping or data.stopped:
+				invalidate()
+				inform("编队搜索已取消，未安排新的机动。")
+			else:
+				_send("formation.review",{"search_id":_search_id})
+		_refresh()
+		return
 	search_text="%.1f s   ·   初筛 %d   ·   尝试 %d   ·   通过 %d"%[
 		data.elapsed_s,int(data.examined),int(data.attempted),int(data.reviewed)]
 	if int(data.get("workers",1))>1:
@@ -825,7 +866,9 @@ func review_window_cell(index:int) -> String:
 
 
 func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:=false) -> String:
-	if not _pending.is_empty() or not api.ready_state or not api.paused or api.body(pilot).is_empty():
+	var grouped:bool=mode=="journey" and editor.journey.formation.button_pressed
+	var anchor:String=editor.journey.anchor() if grouped else pilot
+	if not _pending.is_empty() or not api.ready_state or not api.paused or api.body(anchor).is_empty():
 		return problem("请等待当前操作结束，并在暂停时选择飞船。")
 	invalidate()
 	if mode == "fleet":
@@ -842,7 +885,7 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:
 	var delay := float(editor.delay.text.to_float())
 	if not is_finite(delay) or delay < .05 or not editor.delay.text.is_valid_float():
 		return problem("生效延迟不得小于 0.05 秒。")
-	var args := _target()
+	var args := _target(false,anchor)
 	preview_mode = mode
 	args.mode = mode
 	args.effective_s = float(api.time_s)+delay
@@ -854,6 +897,16 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:
 			if mission.is_empty():
 				return ""
 			args.merge(mission)
+			if grouped:
+				var fleet=ui.model.fleet_selection
+				if fleet.members.is_empty():
+					return problem("请在名册或星图选中要转移的飞船。")
+				_formation_selection=fleet.revision
+				args.members=[]
+				for id in fleet.members:
+					args.members.append({"id":id,"generation":int(api.body(id).generation)})
+				args.erase("watch")
+				args.optimize=true
 		"manual","fit":
 			if not editor.flush():
 				return ""
@@ -997,7 +1050,7 @@ func forecast(route_end:=0.) -> String:
 		args.intervals=maxi(256,ceili(span/86400.)) if sky_only else _sample_count(span)
 	_forecast_cancel=false
 	_forecast_data={"times":PackedFloat64Array(),"fuel":[],"paths":{},"clipped":horizon>span,
-		"nodes":[],"basis":_stamp(),"route":route_end>0.,"sky_only":sky_only,"all":args.all}
+		"nodes":[],"impulses":{},"basis":_stamp(),"route":route_end>0.,"sky_only":sky_only,"all":args.all}
 	_verb="forecast"
 	_sent_version=_edit_version
 	_pending=api.send("app.query",{"verb":"ephemeris" if sky_only else "forecast","args":args})
@@ -1026,6 +1079,7 @@ func _receive_forecast(result:Dictionary) -> void:
 		return
 	if result.has("nodes"):
 		_forecast_data.nodes=result.nodes
+		_forecast_data.impulses=result.get("watched_impulses",{})
 	if result.has("times_s"):
 		var times:Array=result.times_s
 		_forecast_data.times.append_array(PackedFloat64Array(times))
@@ -1038,6 +1092,10 @@ func _receive_forecast(result:Dictionary) -> void:
 				_forecast_data.paths[id]={"a":PackedFloat64Array(),"stride":7,
 					"trajectory_id":ui.model.instance,"snapshot_id":ui.model.instance}
 			var track:Dictionary=_forecast_data.paths[id]
+			if result.get("watched_masses_kg",{}).has(id):
+				if not track.has("mass_kg"):
+					track.mass_kg=PackedFloat64Array()
+				track.mass_kg.append_array(PackedFloat64Array(result.watched_masses_kg[id]))
 			for i in times.size():
 				track.a.append(times[i])
 				track.a.append_array(PackedFloat64Array(rows[id][i]))
@@ -1050,6 +1108,9 @@ func _receive_forecast(result:Dictionary) -> void:
 		inform("预测中  %.2f%%   ·   点击底部「停止预测」可取消"%(100.*float(result.progress)))
 		return
 	var model=ui.model
+	for id in _forecast_data.impulses:
+		if _forecast_data.paths.has(id):
+			model.feed.Sampling.split_impulses(_forecast_data.paths[id],_forecast_data.impulses[id],0.)
 	if _forecast_data.paths.has(pilot):
 		var center_id:String=model.primary(pilot)
 		if _forecast_data.paths.has(center_id):

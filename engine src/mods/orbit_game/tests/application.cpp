@@ -273,6 +273,108 @@ void steering(const Path& root) {
         CHECK(std::abs(live.angular_velocity_rad_s[first][j]-branch.angular_velocity_rad_s[first][j])<1.e-9);
 }
 
+Json wait_for_group(Session& s,const std::string& job) {
+    for (int i=0;i<1500;++i) {
+        auto status=s.run("search.poll","{\"mode\":\"journey\",\"search_id\":\""+job+"\"}");
+        if (status.at("done").kind=='t') {
+            CHECK(status.at("members").numeric()==status.at("completed").numeric());
+            return s.run("formation.review","{\"search_id\":\""+job+"\"}");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    throw std::runtime_error("Timed out waiting for formation");
+}
+
+void formation_transfer(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    s.run("load",R"({"level":"solar"})");
+    auto prior=impulse;
+    prior.replace(prior.find("SC-01"),5,"SC-03");
+    s.run("commit",confirmation(s.run("preview",prior)));
+    const std::string args=R"({"body_id":"SC-03","generation":1,"mode":"journey","effective_s":2,)"
+        R"("target_id":"moon","via":[],"flight_s":65000,"altitude_m":100000,"optimize":true,)"
+        R"("background":true,"members":[{"id":"SC-03","generation":1},{"id":"SC-04","generation":1},)"
+        R"({"id":"SC-05","generation":1}]})";
+    auto duplicate=args;
+    duplicate.replace(duplicate.find("SC-05"),5,"SC-04");
+    s.rejected("preview",duplicate);
+    auto stale=args;
+    stale[stale.rfind(":1}")+1]='2';
+    s.rejected("preview",stale);
+    const auto before=s.host.state();
+    const auto job=s.run("preview",args).at("search_id").string();
+    const auto review=wait_for_group(s,job);
+    const auto& rows=review.at("flights").array;
+    CHECK(rows.size()==3 && !rows[0].at("reason").string().empty() && review.at("target").string()=="moon");
+    std::vector<double> arrivals;
+    for (size_t i=1;i<3;++i) {
+        if (rows[i].object.count("reason")) throw std::runtime_error(rows[i].at("reason").string());
+        arrivals.push_back(rows[i].at("arrival_s").numeric());
+        CHECK(rows[i].at("fuel_kg").numeric()>0. && rows[i].at("remaining_kg").numeric()>0.);
+        CHECK(std::abs(rows[i].at("altitude_m").numeric()-100000.)<500.);
+        const auto detail=s.run("formation.detail","{\"search_id\":\""+job+"\",\"body_id\":\""+rows[i].at("body_id").string()+"\"}");
+        CHECK(detail.at("nodes").array[0].at("at_s").numeric()==rows[i].at("departure_s").numeric());
+    }
+    CHECK(rows[1].at("delta_v_m_s").numeric()!=rows[2].at("delta_v_m_s").numeric());
+    CHECK(before.rows==s.host.state().rows && before.mass_kg==s.host.state().mass_kg &&
+          before.revision==s.host.revision() && s.host.time_s()==0.);
+    const auto request="{\"search_id\":\""+job+"\",\"token\":\""+review.at("token").string()+"\",";
+    s.rejected("formation.commit",request+R"("confirmed":false,"approved":["SC-04","SC-05"]})");
+    s.rejected("formation.commit",request+R"("confirmed":true,"approved":["SC-03","SC-05"]})");
+    s.rejected("formation.commit",request+R"("confirmed":true,"approved":["SC-04"]})");
+    const auto accept=request+R"("confirmed":true,"approved":["SC-04","SC-05"]})";
+    s.run("formation.commit",accept);
+    s.rejected("formation.commit",accept);
+    CHECK(s.host.time_s()==0. && before.mass_kg==s.host.state().mass_kg && s.host.revision()==before.revision+1);
+    for (auto id:{"SC-03","SC-04","SC-05"})
+        CHECK(s.run("status","{\"generation\":1,\"body_id\":\""+std::string(id)+"\"}").at("active").kind=='t');
+    CHECK(s.run("status",R"({"generation":1,"body_id":"SC-01"})").at("nodes").array.empty());
+    std::sort(arrivals.begin(),arrivals.end());
+    for (const auto time:arrivals) {
+        s.run("step","{\"duration_s\":"+std::to_string(time-s.host.time_s())+"}");
+        const auto live=s.host.state();
+        const auto index=[&](const std::string& id) {
+            return std::size_t(std::find(live.ids.begin(),live.ids.end(),id)-live.ids.begin());
+        };
+        const auto moon=index("moon");
+        for (const auto& row:rows) if (!row.object.count("reason") && row.at("arrival_s").numeric()==time) {
+            const auto& ship=live.rows.at(index(row.at("body_id").string()));
+            const auto& center=live.rows.at(moon);
+            const double distance=std::hypot(ship[0]-center[0],ship[1]-center[1],ship[2]-center[2]);
+            const double altitude=distance-s.host.specification().at(moon).radius_m;
+            std::cout<<"Moon transfer "<<row.at("body_id").string()<<" t="<<time<<" altitude_m="<<altitude<<"\n";
+            CHECK(std::abs(altitude-100000.)<500.);
+        }
+    }
+    s.run("step",R"({"duration_s":0.01})");
+    CHECK(s.mass("SC-01")==12000. && s.mass("SC-03")<12000.);
+    for (size_t i=1;i<3;++i)
+        CHECK(std::abs(12000.-s.mass(rows[i].at("body_id").string())-rows[i].at("fuel_kg").numeric())<1.e-7);
+
+    s.run("load",ferry);
+    const std::string pair=R"({"body_id":"SC-01","generation":1,"mode":"journey","effective_s":2,)"
+        R"("target_id":"moon","via":[],"flight_s":65000,"altitude_m":100000,"optimize":true,)"
+        R"("background":true,"contact_mode":"all","members":[{"id":"SC-01","generation":1},{"id":"SC-02","generation":1}])";
+    const auto denied=s.run("preview",pair+R"(,"reserve_kg":20000})").at("search_id").string();
+    const auto failed=wait_for_group(s,denied);
+    CHECK(failed.at("token").string().empty() && failed.at("flights").array.size()==2);
+    for (const auto& row:failed.at("flights").array) CHECK(!row.at("reason").string().empty());
+    const auto interrupted=s.run("preview",pair+"}").at("search_id").string();
+    const auto stop_args="{\"mode\":\"journey\",\"search_id\":\""+interrupted+"\"}";
+    CHECK(s.run("search.stop",stop_args).at("stopped").kind=='t');
+    s.rejected("formation.review",stop_args);
+    CHECK(s.host.events().empty() && s.host.time_s()==0.);
+    const auto full=s.run("preview",pair+"}").at("search_id").string();
+    const auto checked=wait_for_group(s,full);
+    CHECK(checked.at("contact_mode").string()=="all" && !checked.at("token").string().empty());
+    CHECK(s.host.time_s()==0. && s.host.events().empty());
+    s.run("step",R"({"duration_s":0.1})");
+    s.rejected("formation.commit","{\"search_id\":\""+full+"\",\"token\":\""+checked.at("token").string()+
+        R"(","confirmed":true,"approved":["SC-01","SC-02"]})");
+}
+
 void fleet_clock(const Path& root) {
     WorldSpec defaults;
     defaults.contacts=true;
@@ -438,6 +540,7 @@ int main(int argc,char** argv) {
         journey_scope(root);
         docking_exercise(root);
         steering(root);
+        formation_transfer(root);
         fleet_clock(root);
         application(root);
     } catch (const std::exception& error) {

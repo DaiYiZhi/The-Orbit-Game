@@ -20,7 +20,7 @@ func present(chart) -> void:
 	hide()
 	var model = chart.model
 	var f = model.feed
-	var fleet:bool=model.fleet_selection.members.size()>32
+	var fleet:bool=model.fleet_selection.members.size()>32 or model.review.compared.size()>32
 	if (not enabled and not fleet) or not model.local() or model.plot.rotating or chart.close_pair() or not f.metric:
 		count = 0
 		_stamp.clear()
@@ -35,7 +35,7 @@ func present(chart) -> void:
 		return
 	var level:=floori(log(maxf(chart.span,1.e-12)/maxf(chart.size.y,1.))/log(2.))
 	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),
-		model.fleet_selection.revision,enabled,model.engagement,model.partner,model.plot.focus_ship,level]
+		model.fleet_selection.revision,model.review.comparison_revision,enabled,model.engagement,model.partner,model.plot.focus_ship,level]
 	if key!=_stamp:
 		_stamp = key
 		rebuild(model,parent,pow(2.,level))
@@ -76,26 +76,29 @@ func _line_arrays(model, parent: String,tolerance:float) -> Array:
 			continue
 		if not model.is_ship(id) or model.review.watched.has(id) or id==model.review.selection_track:
 			continue
-		if model.fleet_selection.members.has(id):
+		if model.fleet_selection.members.has(id) or model.review.compared.has(id):
 			if not model.review.context_ship(model,id):
 				continue
 		elif not enabled or model.primary(id)!=parent:
 			continue
 		var track: Dictionary = f.tracks[id]
 		var b: PackedFloat64Array = track.a
-		if b.size()!=a.size() or track.stride!=7 or not track.get("gaps",[]).is_empty():
+		if b.size()<a.size() or track.stride!=7 or not track.get("gaps",[]).is_empty():
 			continue
 		var before := positions.size()
 		var first_index := indices.size()
 		var remaining:=budget
 		var prev:=Vector3.ZERO
 		var tangent:=Vector3.ZERO
+		var ref:=0
 		for i in range(0,b.size(),7):
-			if a[i]!=b[i]:
+			if i>0 and b[i]>b[i-7]:
+				ref+=7
+			if ref>=a.size() or a[ref]!=b[i]:
 				indices.resize(first_index)
 				break
-			var point:=Vector3((b[i+1]-a[i+1])*scale_m,(b[i+2]-a[i+2])*scale_m,(b[i+3]-a[i+3])*scale_m)
-			var velocity:=Vector3((b[i+4]-a[i+4])*scale_m,(b[i+5]-a[i+5])*scale_m,(b[i+6]-a[i+6])*scale_m)
+			var point:=Vector3((b[i+1]-a[ref+1])*scale_m,(b[i+2]-a[ref+2])*scale_m,(b[i+3]-a[ref+3])*scale_m)
+			var velocity:=Vector3((b[i+4]-a[ref+4])*scale_m,(b[i+5]-a[ref+5])*scale_m,(b[i+6]-a[ref+6])*scale_m)
 			if i>0 and b[i]>b[i-7]:
 				var dt:=b[i]-b[i-7]
 				# For a cubic Hermite arc the largest second derivative is

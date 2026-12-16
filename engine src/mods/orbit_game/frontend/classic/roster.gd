@@ -32,6 +32,8 @@ var _range_anchor:=""
 var _group_key:=""
 var _remove_group:=false
 var frame_button:Button
+var compare_button:Button
+var transfer_button:Button
 var save_button:Button
 var delete_button:Button
 var recall_button:Button
@@ -80,6 +82,9 @@ func setup(parent) -> void:
 		hide()
 		ui.game.forecast(),true)
 	_build_groups(box)
+	var actions=ui.row(box,4)
+	compare_button=ui.expand(ui.button(actions,"对比所选",func():ui.comparison.pin()))
+	transfer_button=ui.expand(ui.button(actions,"编队远航",ui.open_formation,true))
 	box.add_child(tree)
 	pages = ui.row(box)
 	prev_button = ui.button(pages,"上一页",func():
@@ -338,6 +343,7 @@ func update_details() -> void:
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
 	var fleet=model.fleet_selection
 	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,fleet.revision,
+		ui.game.api.paused,ui.game._pending,
 		model.review.watched.keys(),model.review.time() if is_finite(model.review.time()) else -INF,
 		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
 	if model.fleet and stamp==last_update:
@@ -345,6 +351,8 @@ func update_details() -> void:
 	last_update = stamp
 	selection_count.text="已选 %d 艘"%fleet.members.size()
 	frame_button.disabled=fleet.members.is_empty()
+	compare_button.disabled=fleet.members.is_empty()
+	transfer_button.disabled=fleet.members.is_empty() or ui.game.dock.visible or not ui.game.api.paused or ui.game._pending!=""
 	save_button.disabled=fleet.members.is_empty()
 	changing = true
 	for key in entries:
