@@ -2,11 +2,11 @@
 
 0.7 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
 
-[OrbitViewer](viewer/README.md) 现为独立客户端。游戏工作区只在 [组合构建](integration.cmake) 中装配引擎、Viewer 与游戏。独立 OrbitEngine 及其 SDK 不包含 Godot 脚本、启动器、面板或实验台。分目录运行请从 Viewer 使用 `--engine <引擎根目录>`。
+[OrbitViewer](viewer/README.md) 现为独立客户端。游戏工作区只在 [组合构建](integration.cmake) 中装配引擎、Viewer 与游戏。独立 OrbitEngine 收录[全部 Mod 源码](mods/README.md)，默认原生 SDK 不带界面脚本、桌面启动器或游戏资源。分目录运行请从 Viewer 使用 `--engine <引擎根目录>`。
 
-P11–P13 新增[独立源码树与双向构建](docs/independent.md)、[外部 SDK 与模板](docs/sdk.md)、[控制器检查器](sdk_check/README.md)和[有限质量全 N 体实验](science/README.md)。独立版本默认提供实验台，完全排除官方游戏和关卡资源。SDK 的 C++ 共享库 SONAME 更新到 3，应用接口为 0x00060001。请重编以前的 C++ 调用方和官方游戏包。控制器 C ABI v1 保持不变。
+P11–P13 新增[独立源码树与双向构建](docs/independent.md)、[外部 SDK 与模板](docs/sdk.md)、[控制器检查器](sdk_check/README.md)和[有限质量全 N 体实验](science/README.md)。独立 Viewer 默认提供实验台，轨道飞行应用按需编译和安装。SDK 的 C++ 共享库 SONAME 更新到 3，应用接口为 0x00060001。请重编以前的 C++ 调用方和官方游戏包。控制器 C ABI v1 保持不变。
 
-P14 的[近距双体约束](mods/orbit_constraints/README.md)和 P15 的[转移与借力规划](mods/orbit_planner/README.md)是可通过公开 SDK 单独编译的库，官方应用在游戏侧链接它们。P16 在全 N 体世界提供可选的 AVX2、多线程、CUDA 与 FP64 OpenCL 引力实现，默认保留 REBOUND 参考路径。可关闭 `ORBIT_BUILD_GPU`。P17 提供[独立游戏包与版本锁定](mods/orbit_game/README.md)。独立引擎源码导出不包含这三个游戏目录。
+P14 的[近距双体约束](mods/orbit_constraints/README.md)和 P15 的[转移与借力规划](mods/orbit_planner/README.md)是可通过公开 SDK 单独编译的库，官方应用在游戏侧链接它们。P16 在全 N 体世界提供可选的 AVX2、多线程、CUDA 与 FP64 OpenCL 引力实现，默认保留 REBOUND 参考路径。可关闭 `ORBIT_BUILD_GPU`。P17 提供[独立游戏包与版本锁定](mods/orbit_game/README.md)。独立引擎源码附带这三个目录及构建游戏需要的示例资源。
 
 本目录取代[早期设计](../docs/physics-engine-extraction.md)中关于 Python SDK 的选型。P0–P9 提供物理、宿主、协议和桌面环境。P10 将飞行玩法作为可选的 [orbit_game](mods/orbit_game/mod.json) 应用加载。Python 仅用于旧版对照与维护打包。原游戏继续使用原运行路径，根目录的游戏构建和测试不包含本工程。
 

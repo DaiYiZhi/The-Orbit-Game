@@ -19,7 +19,7 @@ cmake --install build --prefix "$PWD/staged"
 
 进入模板的 `breeze_host` 测试后，程序先检查清单和二进制摘要，再加载插件。它对 2 kg 物体沿 X 轴施加 4 N 的力，半秒后从检查点创建分支。主世界停止施力，分支继续。到第 1 秒，主世界的位置为 0.75 m，分支为 1 m。测试还检查速度和分支控制器状态。直接运行 `breeze_smoke` 时只需传入 `mods/breeze` 包目录。
 
-SDK 的模板只生成后端。配套界面示例位于 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer/tree/main/examples/breeze)。普通 CMake 安装不会移除旧目录中已有的文件。
+SDK 的模板只生成后端。独立 OrbitEngine 源码树在 `sdk/template/frontend/` 附带可选面板，使用方式见 [Mod 指南](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.md)。同一示例也位于 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer/tree/main/examples/breeze)。普通 CMake 安装不会移除旧目录中已有的文件。
 
 ## 在已有 CMake 工程接入
 

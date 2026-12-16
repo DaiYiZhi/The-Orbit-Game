@@ -36,9 +36,24 @@ try {
         Invoke-EngineGit @('add','--','engine src')
         $inputTree=Invoke-EngineGit @('write-tree')
     }
-    $entries=Invoke-EngineGit @('-c','core.quotePath=false','ls-tree','-r',$inputTree,'--',
-        'engine src','third_party/rebound/src','third_party/rebound/LICENSE',
+    $inputs=@('engine src','third_party/rebound/src','third_party/rebound/LICENSE',
         'third_party/jolt/Jolt','third_party/jolt/LICENSE','src/native/jolt_consumer','.gitattributes')
+    if ($Project -eq 'OrbitEngine') {
+        # Mirror the game source package's sibling data directory. Export only
+        # the reviewed one-day example and the assets the application installs.
+        $assets=@('examples/levels/flight-day1.trk','resources/bodies/earth/albedo.jpg',
+            'resources/bodies/moon/albedo.jpg')
+        $catalog=(Invoke-EngineGit @('show',($inputTree+':engine src/mods/orbit_game/levels.json'))) -join "`n" | ConvertFrom-Json
+        foreach ($file in $catalog.scenes) {
+            if ($file -cnotmatch '^[a-z0-9-]+\.json$') {throw "Unexpected scene path: $file"}
+            $assets+='examples/levels/'+$file
+        }
+        foreach ($ship in @('flight','ferry','ferry-twin')) {
+            $assets+=@("resources/ships/$ship/ship.json","resources/ships/$ship/model.glb")
+        }
+        $inputs+=$assets
+    }
+    $entries=Invoke-EngineGit (@('-c','core.quotePath=false','ls-tree','-r',$inputTree,'--')+$inputs)
     $paths=@{}
     foreach($entry in $entries) {
         if ($entry -notmatch '^([0-9]+) blob ([0-9a-f]+)\t(.+)$') { throw "Unexpected tree entry $entry" }
@@ -53,6 +68,14 @@ try {
             } else { continue }
         } elseif ($name -match '^engine src/distribution/(.+)$') {
             $dest=$Matches[1]
+        } elseif ($name -match '^engine src/viewer/frontend/(mods/(?:workbench|sunlight|attitude|propulsion)/frontend/.+)$') {
+            $dest=$Matches[1]
+        } elseif ($name -match '^engine src/viewer/examples/breeze/(frontend/.+)$') {
+            $dest='sdk/template/'+$Matches[1]
+        } elseif ($name -match '^engine src/(mods/(?:README\.md|(?:orbit_game|orbit_constraints|orbit_planner)/.+)|docs/game\.md)$') {
+            $dest=$Matches[1]
+        } elseif ($name -cin $assets) {
+            $dest='mods/data/'+$name
         } elseif ($name -match '^engine src/(.+)$') {
             $dest=$Matches[1]
             if ($dest -notmatch '^(CMakeLists\.txt|(?:examples|extensions|host|include|native|platform|server|sdk|sdk_check|science)/.+|mods/(?:example\.hpp|(?:sunlight|attitude|propulsion)/(?:mod\.json|mod\.cpp))|docs/(?:host|sdk)\.md|tools/(?:archive_support|sdk_bundle)\.py|benchmarks/(?:replay|mod_fleet)\.cpp|tests/(?:geometry|host|loader|nbody|platform|propulsion|protocol|rotation|world)\.cpp)$') { continue }
@@ -61,11 +84,13 @@ try {
         } elseif ($name -match '^(third_party/(?:rebound|jolt)/|\.gitattributes$)') {
             $dest=$name
         } else {continue}
-        if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)(frontend|viewer|launcher)/|\.(gd|gdshader|tscn|godot|pck)$') {
-            throw "Client file in native tree: $dest"
+        if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)(frontend|viewer|launcher)/|\.(gd|gdshader|tscn|godot|pck)$' -and
+            $dest -notmatch '^(mods/(orbit_game|workbench|sunlight|attitude|propulsion)|sdk/template)/frontend/[^:]+\.(gd|gdshader|tscn|json)$') {
+            throw "Client file outside a Mod: $dest"
         }
         if ($mode -notin @('100644','100755') -or $dest -match '[\x00-\x1f\\:]|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)' -or
-            $dest -match '\.(dll|exe|so|zip|trk|bsp|pyc|o|obj)$|(^|/)(\.godot|CMakeFiles|node_modules|__pycache__)/' -or
+            ($dest -match '\.trk$' -and $dest -cne 'mods/data/examples/levels/flight-day1.trk') -or
+            $dest -match '\.(dll|exe|so|zip|bsp|pyc|o|obj|part)$|(^|/)(\.godot|CMakeFiles|node_modules|__pycache__)/' -or
             $paths.ContainsKey($dest)) { throw "Unsupported, unsafe or duplicate export entry: $dest" }
         $paths[$dest]="$mode $hash" + [char]9 + $dest
     }
@@ -77,6 +102,17 @@ try {
         $required=@('CMakeLists.txt','README.md','viewer.json','launcher/main.cpp','launcher/json.hpp',
             'frontend/project.godot','frontend/host.gd','frontend/kinematics.gd','frontend/view/viewport.gd',
             'examples/breeze/frontend/main.gd','tools/viewer_bundle.py','tests/codec.gd')
+    } else {
+        $required+=@('mods/README.md','docs/game.md','mods/orbit_game/mod.json','mods/orbit_game/sdk.lock.json',
+            'mods/orbit_game/CMakeLists.txt','mods/orbit_game/backend/application.cpp',
+            'mods/orbit_constraints/CMakeLists.txt','mods/orbit_planner/CMakeLists.txt',
+            'mods/data/resources/bodies/README.md','sdk/template/mod.json','sdk/template/mod.cpp',
+            'sdk/template/frontend/mod.json','sdk/template/frontend/main.gd')
+        foreach ($id in @('sunlight','attitude','propulsion','workbench','orbit_game')) {
+            $required+=@("mods/$id/frontend/mod.json","mods/$id/frontend/main.gd")
+            if ($id -notin @('workbench','orbit_game')) { $required+=@("mods/$id/mod.json","mods/$id/mod.cpp") }
+        }
+        foreach ($asset in $assets) { $required+='mods/data/'+$asset }
     }
     foreach ($key in $required) {
         if (!$paths.ContainsKey($key)) {throw "Incomplete export: $key"}
@@ -116,7 +152,7 @@ if ($PublishVerifiedTree) {
     # Only the dedicated branch is advanced. Its history has no game parent.
     $ref='refs/heads/orbit-engine'
     $marker='standalone.json'
-    $subject='Separate the native OrbitEngine and developer SDK from desktop rendering'
+    $subject='Support variable-inertia rotation and ship the complete optional Mod sources'
     if ($Project -eq 'OrbitViewer') {
         $ref='refs/heads/orbit-viewer'
         $marker='viewer.json'
