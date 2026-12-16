@@ -146,8 +146,7 @@ void finite_mass() {
 // x(t) = 100 + 6t + t^3, y(t) = 20 - 2t. SHA-256 pins header and FP64 bytes.
 struct RailFixture {
     std::string path;
-    explicit RailFixture(bool si) {
-        const std::string length = si ? "m" : "km";
+    explicit RailFixture(const std::string& length) {
         const std::string header =
             R"({"schema":"the_orbit_game.trajectory_rails.v2","version":2,"frame_count":3,"body_count":1,)"
             R"("sample_dt_seconds":2,"t_start_seconds":0,"t_end_seconds":3,"duration_seconds":3,)"
@@ -177,7 +176,7 @@ struct RailFixture {
 };
 
 void rail() {
-    const RailFixture si(true), km(false);
+    const RailFixture si("m"), km("km"), cm("cm"), unknown("ft");
     WorldSpec spec;
     spec.mode = Mode::Rail;
     spec.rail_path = si.path;
@@ -212,7 +211,28 @@ void rail() {
     rejects([&] { World invalid(spec); }, "Rail accepted an incorrect digest");
     spec.rail_path = km.path;
     spec.rail_sha256 = "4b4b7b71bbfa473c2dd40754c0f652d10a6ae5f33b16281ffda7b5c433797eec";
-    rejects([&] { World invalid(spec); }, "Rail accepted a non-SI file with a valid digest");
+    for (const double factor:{1000.,.01}) {
+        if (factor==.01) {
+            spec.rail_path=cm.path;
+            spec.rail_sha256.clear();
+        }
+        World scaled(spec);
+        scaled.advance_to(3.);
+        close_to(scaled.specification().front().radius_m,factor,1.e-12,"Rail radius conversion");
+        const auto frames=scaled.sample({0.,1.,2.5,2.5,3.});
+        for (size_t i=0;i<frames.size();++i) {
+            const auto t=std::array<double,5>{0.,1.,2.5,2.5,3.}[i];
+            const Row raw{100.+6.*t+t*t*t,20.-2.*t,0.,6.+3.*t*t,-2.,0.};
+            for (int j=0;j<6;++j) close_to(frames[i][0][j],raw[j]*factor,1.e-9,"Rail SI conversion");
+        }
+        auto relative=spec;
+        relative.origin=Origin{0.,{100.*factor,20.*factor,0.},{6.*factor,-2.*factor,0.}};
+        World offset(relative);
+        offset.advance_to(2.5);
+        close_to(offset.state().rows[0][0],15.625*factor,1.e-9,"Rail origin conversion");
+    }
+    spec.rail_path=unknown.path;
+    rejects([&] { World invalid(spec); }, "Rail accepted an unsupported length unit");
 }
 } // namespace
 

@@ -257,11 +257,45 @@ static func _append(group: Dictionary, t: float, xyz: PackedFloat64Array) -> voi
 	group.times.append(t)
 
 
+## A display request returns each Rail body and its reference on exactly
+## the same grid. Subtract in FP64 directly instead of sorting the same
+## knots twice and binary-searching every point of a long trajectory.
+static func _sky_segment(base:Dictionary,id:String,since:float) -> Dictionary:
+	if base.has("sample_at") or base.has("supports") or not base.track.get("sky_path",false):
+		return {}
+	if not base.frame.is_empty() or (not base.origin.is_empty() and not base.origin.get("sky_path",false)):
+		return {}
+	var a:PackedFloat64Array=base.track.a
+	var b:PackedFloat64Array=base.origin.get("a",PackedFloat64Array())
+	if a.size()<14 or a.size()%7 or a[0]<since or (not b.is_empty() and a.size()!=b.size()):
+		return {}
+	var times:=PackedFloat64Array()
+	var xyz:=PackedFloat64Array()
+	times.resize(a.size()/7)
+	xyz.resize(times.size()*3)
+	for i in times.size():
+		var at:=i*7
+		times[i]=a[at]
+		if not b.is_empty() and b[at]!=a[at]:
+			return {}
+		for k in 3:
+			xyz[3*i+k]=(a[at+1+k]-(0. if b.is_empty() else b[at+1+k]))*base.scale
+	base.id=id
+	base.branch="base"
+	base.times=times
+	base.xyz=xyz
+	return base
+
+
 static func segments(tracks: Dictionary, id: String, ref: String, scale: float, since: float,
 		frame := PackedFloat64Array(), projection := {}) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var base := projection if not projection.is_empty() else _basis(tracks,id,ref,scale,frame)
 	if base.is_empty():
+		return result
+	var sky:=_sky_segment(base,id,since)
+	if not sky.is_empty():
+		result.append(sky)
 		return result
 	var track: Dictionary = base.track
 	var origin: Dictionary = base.origin
@@ -287,7 +321,7 @@ static func segments(tracks: Dictionary, id: String, ref: String, scale: float, 
 	base.branch = "base"
 	var group := {}
 	var steps := 1
-	if times.size() > 1 and track.stride == 7 and origin.get("stride",7) == 7:
+	if times.size() > 1 and not track.get("sky_path",false) and track.stride == 7 and origin.get("stride",7) == 7:
 		steps = clampi(ceili(240.0/times.size()),1,12)
 	for i in range(1,times.size()):
 		var start: float = times[i-1]
@@ -389,8 +423,22 @@ static func display_group(group: Dictionary, shift: PackedFloat64Array, now: flo
 			if short and stop<times[first]:
 				prefix.append(next)
 				stamps.append(stop)
-	prefix.append_array(points.slice(first))
-	stamps.append_array(times.slice(first))
+	# Refine visible Rail chords at the current zoom. Drawing and picking
+	# share the same additional Hermite vertices and their true timestamps.
+	if group.track.get("sky_path",false) and live.length_squared()<16.*extent*extent:
+		var tolerance:=extent*.45/maxf(1.,height)
+		prefix.append(points[first])
+		stamps.append(times[first])
+		for i in range(first+1,times.size()):
+			var a:=points[i-1]
+			var b:=points[i]
+			if a.distance_squared_to(b)>tolerance*tolerance*4. and minf(a.length_squared(),b.length_squared())<16.*extent*extent:
+				_refine_head(group,prefix,stamps,times[i-1],times[i],a,b,tolerance,0)
+			prefix.append(b)
+			stamps.append(times[i])
+	else:
+		prefix.append_array(points.slice(first))
+		stamps.append_array(times.slice(first))
 	part.display = prefix
 	part.times = stamps
 	group.clip = part
@@ -403,7 +451,7 @@ static func _refine_head(group: Dictionary, points: PackedVector3Array, times: P
 	if depth >= 5 or mid<=ta or mid>=tb:
 		return
 	var p := _point(group,mid,"right")
-	if p.distance_to((a+b)*.5) <= tolerance:
+	if not p.is_finite() or p.distance_to((a+b)*.5) <= tolerance:
 		return
 	_refine_head(group,points,times,ta,mid,a,p,tolerance,depth+1)
 	points.append(p)

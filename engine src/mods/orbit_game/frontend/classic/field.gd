@@ -94,13 +94,14 @@ func _ready() -> void:
 	cube.turned.connect(func(i,angle): external(); camera = Basis(camera[1-i],angle)*camera; refresh())
 	guide_switch.focus_mode = Control.FOCUS_NONE
 	set_guides(1)
-	guide_switch.tooltip_text = "默认只看数值积分预测。可额外显示全部或关注对象的瞬时二体椭圆作对照。"
+	guide_switch.tooltip_text = "飞船的瞬时二体椭圆仅用于对照。星体轨迹直接取自星历。"
 	guide_switch.pressed.connect(cycle_guides)
 	guide_switch.hide()
 	integrated_switch.focus_mode = Control.FOCUS_NONE
-	integrated_switch.tooltip_text = "显示以当前主星为参考的积分预测。关注只保留勾选、选中或接管的轨迹。"
+	integrated_switch.tooltip_text = "在已预测的轨迹中切换全部或关注对象。要同时计算整支船队，请在预测周期里选全部飞船和星体。"
 	integrated_switch.pressed.connect(func():
 		set_context(not near.context_paths.enabled)
+		model.refresh_track()
 		refresh())
 	set_context(true)
 	integrated_switch.hide()
@@ -108,12 +109,14 @@ func _ready() -> void:
 
 func set_context(enabled: bool) -> void:
 	near.context_paths.enabled = enabled
-	integrated_switch.text = "积分轨迹 · "+("全部" if enabled else "关注")
+	if model:
+		model.review.show_sky=enabled
+	integrated_switch.text = "未来轨迹 · "+("全部" if enabled else "关注")
 
 
 func set_guides(index: int) -> void:
 	near.guides.display = index
-	guide_switch.text = "瞬时椭圆 · "+["全部","关注","关"][index]
+	guide_switch.text = "船轨估计 · "+["全部","关注","关"][index]
 
 
 func cycle_guides() -> void:
@@ -317,9 +320,7 @@ func refresh() -> void:
 		return
 	var ready: bool = model.feed.ready
 	guide_switch.visible = ready and show_guide_switch and model.local() and not model.plot.rotating
-	integrated_switch.visible = guide_switch.visible and model.world_ids.has(model.reference)
-	if integrated_switch.visible and near.context_paths.enabled:
-		integrated_switch.text = "积分轨迹 · "+("已订阅" if model.fleet else "全部")
+	integrated_switch.visible = ready and show_guide_switch and model.local()
 	var port: bool = model.port_view and model.pair_ready()
 	near.model = model
 	near.visible = ready

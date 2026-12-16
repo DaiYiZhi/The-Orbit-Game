@@ -59,7 +59,7 @@ static func orbit(state:PackedFloat64Array,mu:float,mass) -> Dictionary:
 static func row(m,id:String,ref:String) -> PackedFloat64Array:
 	var t:float=m.review.time()
 	if is_finite(t):
-		var data:Dictionary=m.review.tracks_for(m.feed,m.review.branch,ref)
+		var data:Dictionary=m.review.tracks_for(m.feed,m.review.branch,ref,id,t)
 		data=Sampling.with_point(data,id,m.feed.lagrange.points)
 		return Sampling.relative(data,id,ref,t,m.review.side,1.,m.feed.inertial_shift)
 	var result:PackedFloat64Array=m.feed.displacement(id,ref)

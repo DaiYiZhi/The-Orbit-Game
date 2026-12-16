@@ -138,6 +138,19 @@ int spice_id(const Json& row) {
 }
 } // namespace
 
+bool RailData::sample_si(double t) const noexcept {
+    if (metres==1.) return source->sample(t);
+    // A Rail cache hit returns its existing buffer. Never scale that buffer
+    // twice when IAS15 asks for the same epoch on successive iterations.
+    source->invalidate();
+    if (!source->sample(t)) return false;
+    for (auto& x:source->states) {
+        x*=metres;
+        if (!std::isfinite(x)) return false;
+    }
+    return true;
+}
+
 RailData load_rail(const WorldSpec& spec) {
     Reader file(spec.rail_path);
     const auto before=file.info();
@@ -151,9 +164,14 @@ RailData load_rail(const WorldSpec& spec) {
     file.consume(header.data(),header.size());
     const Metadata meta(header);
     const auto& units=meta.json.at("units");
-    if (units.at("position").string()!="m" ||
-        (units.object.count("radius") && units.at("radius").string()!="m"))
-        throw std::invalid_argument("Rail input must be SI");
+    const auto scale=[](const std::string& unit) {
+        if (unit=="m") return 1.;
+        if (unit=="cm") return .01;
+        if (unit=="km") return 1000.;
+        throw std::invalid_argument("Unknown Rail length unit");
+    };
+    const double metres=scale(units.at("position").string());
+    const double radius_scale=units.object.count("radius")?scale(units.at("radius").string()):metres;
     const size_t offset=sizeof(prefix)+length;
     if (meta.bodies>INT32_MAX || meta.frames>(std::numeric_limits<size_t>::max()-offset)/48/meta.bodies ||
         static_cast<uint64_t>(before.st_size)!=offset+meta.bodies*meta.frames*48)
@@ -164,11 +182,12 @@ RailData load_rail(const WorldSpec& spec) {
     for (size_t left=6*meta.frames*meta.bodies; left;) {
         const auto n=std::min(block.size(),left);
         file.consume(block.data(),n*sizeof(double));
-        for (size_t j=0;j<n;++j) if (!std::isfinite(block[j]))
+        for (size_t j=0;j<n;++j) if (!std::isfinite(block[j]*metres))
             throw std::invalid_argument("Non-finite Rail state");
         left-=n;
     }
     RailData result;
+    result.metres=metres;
     result.digest=file.digest();
     if (!spec.rail_sha256.empty() && result.digest!=spec.rail_sha256)
         throw std::invalid_argument("Rail SHA-256 mismatch");
@@ -192,7 +211,7 @@ RailData load_rail(const WorldSpec& spec) {
         const int id=spice_id(row);
         // A barycentre proxy has no second surface when the body is present.
         const bool proxy=id>=1 && id<=9 && targets.count(100*id+99);
-        if (!proxy && row.object.count("radius")) body.radius_m=row.at("radius").numeric();
+        if (!proxy && row.object.count("radius")) body.radius_m=row.at("radius").numeric()*radius_scale;
         result.bodies.push_back(std::move(body));
     }
     InertialFrame frame;
@@ -200,6 +219,8 @@ RailData load_rail(const WorldSpec& spec) {
         Row values;
         std::copy_n(spec.origin->position_ssb_m.begin(),3,values.begin());
         std::copy_n(spec.origin->velocity_ssb_m_s.begin(),3,values.begin()+3);
+        // Rebase in the native knot units before Hermite interpolation.
+        for (auto& x:values) x/=metres;
         frame=InertialFrame(spec.origin->epoch_s,values.data());
     }
     if (!unchanged(before,file.info())) throw std::runtime_error("Rail changed during validation");

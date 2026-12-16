@@ -176,13 +176,18 @@ func _describe() -> void:
 				issue="无法读取 Hermite v2 星历头。"
 			else:
 				coverage=float(header.t_end_seconds)
-				note="%s   ·   %s   ·   %d 个天体"%[selected.get_file(),header.get("epoch",""),int(header.get("body_count",0))]
+				var unit:Dictionary=header.get("units",{}) if header.get("units") is Dictionary else {}
+				var position:=str(unit.get("position",""))
+				var radius:=str(unit.get("radius",position))
+				if position not in ["cm","m","km"] or radius not in ["cm","m","km"] or unit.get("velocity")!=position+"/s" or unit.get("time")!="s" or unit.get("mass")!="kg":
+					issue="星历单位不匹配。请检查位置、速度、半径、秒和千克。"
+				note="%s   ·   %s   ·   %d 个天体\n位置 %s   ·   速度 %s   ·   半径 %s   →   物理计算 m / s"%[selected.get_file(),header.get("epoch",""),int(header.get("body_count",0)),position,unit.get("velocity",""),radius]
 	if duration.text.strip_edges()!="":
 		var seconds:=duration.text.to_float()*float(UNITS[units.selected])
 		if not duration.text.strip_edges().is_valid_float() or not is_finite(seconds) or seconds<=0.:
 			issue="模拟时长须为正数，留空可恢复默认。"
 		elif coverage>0. and seconds>coverage:
-			issue="模拟时长不能超过星历覆盖范围。"
+			issue="所选星历只覆盖 %s，请缩短模拟时长或更换文件。"%interval(coverage)
 	summary.text=note+"\n可用范围  "+interval(coverage)+"    ·    达到设定时长后自动暂停"
 	if issue=="" and level.has("contact_pair"):
 		error.text="本关保持局部自由漂移，星历只提供天体背景。"

@@ -1,6 +1,7 @@
 {
   "extends": "journey.json",
   "id": "expedition",
+  "allow_personal_ships": true,
   "title": "深空远航 · 自动借力规划",
   "summary": "选择目的地、时间与燃料约束，自动搜索途经站或自行编排行程。",
   "transfer": {"target":"venus","days":140,"altitude_km":300,"capture":false,"optimize":true},

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <orbit/host.hpp>
+#include "mission.hpp"
+#include <variant>
+#include <set>
 #include <utility>
 
 namespace orbit_game {
@@ -12,6 +15,7 @@ struct Craft {
     std::string primary;
     double dry_mass_kg{}, isp_s{}, max_thrust_n{};
     std::vector<std::string> watched{};
+    bool watch_all=false;
 };
 
 struct Node {
@@ -19,6 +23,7 @@ struct Node {
     double at_s{}, duration_s{};  // absolute epoch, zero duration means impulse
     orbit::Vec3 vector{};         // inertial delta-v (m/s), or continuous force (N)
     orbit::Frame frame = orbit::Frame::Inertial;
+    double end_thrust_n=-1.;      // Optional linear throttle ramp for a powered leg.
 };
 
 struct Sample {
@@ -29,6 +34,7 @@ struct Sample {
     std::vector<std::pair<std::string,orbit::Row>> context{};
     // A fleet proposal changes more than the controlled vessel.
     std::vector<std::pair<std::string,orbit::Row>> fleet_context{};
+    bool has_baseline=true;
 };
 
 struct Journey {
@@ -38,7 +44,29 @@ struct Journey {
     bool optimize=true, capture=true, finite=false, auto_via=false;
     orbit::WorldSpec background{};
     double coverage_s{};
+    double min_flight_s{}, max_flight_s{}, wait_s=-1., max_dv_m_s=-1., reserve_kg{};
+    bool earliest{};
+    double correction_fraction{};
+    bool torch{};
+    double burn_duration_s{}, brake_duration_s{}, thrust_n{}, acceleration_m_s2{};
+    orbit_planner::SearchOptions search{};
 };
+
+struct Meeting {
+    double departure_s{}, min_flight_s{}, max_dv_m_s=-1., reserve_kg{}, cutoff_s{};
+    bool earliest{}, match_velocity=true;
+    orbit::Vec3 velocity_m_s{};
+    double wait_s{};
+    bool finite{};
+    orbit_planner::SearchOptions search{};
+};
+
+struct RendezvousTask {
+    Meeting settings;
+    std::string target;
+    double clearance{}, duration{};
+};
+using SearchTask=std::variant<Journey,RendezvousTask>;
 
 struct Encounter {
     std::string id;
@@ -56,6 +84,26 @@ struct Proposal {
     std::vector<Sample> samples;
     std::vector<Encounter> encounters;
     std::size_t candidates{};
+    double minimum_estimate{}, earliest_estimate{}, available_dv{}, clearance_m{}, velocity_error_m_s{};
+    std::size_t affordable{};
+    bool limited_baseline{};
+    bool torch{};
+    double boost_end_s{}, brake_start_s{}, boost_n{}, brake_n{}, turn_rad{};
+    std::string method;
+    std::vector<orbit_planner::Branch> branches;
+};
+
+struct Choice {
+    double departure{},arrival{},dv{},fuel{};
+    std::string method;
+    std::vector<orbit_planner::Branch> branches;
+};
+struct SearchStatus {
+    bool done{}, stopped{}, timed_out{};
+    std::size_t examined{},attempted{},reviewed{};
+    double elapsed_s{};
+    std::string error;
+    std::vector<Choice> choices;
 };
 
 struct Status {
@@ -69,6 +117,19 @@ struct Status {
 std::vector<Sample> forecast(const orbit::Host&, const Craft&, double horizon_s,
                              std::size_t intervals = 96);
 
+// The cursor owns exactly one fork for all pages and all selected bodies.
+class Forecast {
+public:
+    Forecast(const orbit::Host&,const Craft&,double horizon_s,std::size_t intervals);
+    ~Forecast();
+    std::vector<Sample> next();
+    bool done() const;
+    double progress() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 // One single-writer planner per authenticated session. Issuing another preview
 // invalidates the preceding token. The live world is modified only by confirm.
 class Planner {
@@ -79,7 +140,7 @@ public:
     Planner& operator=(const Planner&) = delete;
 
     Proposal manual(orbit::Host&, const Craft&, std::vector<Node> nodes,
-                    double boundary_s, double horizon_s);
+                    double boundary_s, double horizon_s, double coverage_end_s=0.);
     Proposal fit(orbit::Host&, const Craft&, std::vector<Node> ideal,
                  double boundary_s, double horizon_s);
     Proposal fleet(orbit::Host&, const Craft& pilot, const std::vector<Craft>& ships,
@@ -87,10 +148,15 @@ public:
     Proposal transfer(orbit::Host&, const Craft&, double target_altitude_m, double departure_s);
     Proposal journey(orbit::Host&, const Craft&, const Journey&);
     Proposal rendezvous(orbit::Host&, const Craft&, const orbit::Handle& target,
-                        double clearance_m, double flight_s);
+                        double clearance_m, double flight_s, const Meeting& settings={});
     Proposal abort(orbit::Host&, const Craft&, double boundary_s);
+    std::string start_search(const orbit::Host&,const Craft&,SearchTask);
+    SearchStatus poll_search(const orbit::Host&,const std::string& id,bool stop);
+    Proposal select(const orbit::Host&,const std::string& id,std::size_t index);
     Status confirm(orbit::Host&, const Craft&, const std::string& token, bool confirmed);
     Status status(const orbit::Host&, const Craft&) const;
+    std::set<double> cruise_stops(const orbit::Host&,double end_s) const;
+    double next_cruise_stop(const orbit::Host&,double target) const;
     void invalidate();
 
 private:

@@ -1,6 +1,6 @@
 {
   "schema": "orbit.standalone.v1",
-  "engine": "0.7.0",
+  "engine": "0.8.0",
   "controller_abi": 1,
   "application_api": 393217,
   "components": ["engine","host","sdk","science"],

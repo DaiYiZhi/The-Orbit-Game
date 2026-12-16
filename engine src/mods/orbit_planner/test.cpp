@@ -1,4 +1,6 @@
 #include "mission.hpp"
+#include "relative.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -25,6 +27,48 @@ int main() {
             near(arc.arrive[1],0.);
         }
         rejects([]{lambert({1.,0.,0.},{2.,0.,0.},{0.,0.,1.},3.,1.);});
+        // Circular orbits provide exact solutions for arbitrary full turns.
+        for (std::size_t turns:{1u,2u,7u}) {
+            LambertOptions options;
+            options.min_revs=turns;
+            options.max_revs=turns;
+            options.retrograde=true;
+            const auto secs=(2.*turns+.5)*pi;
+            const auto arcs=solve_lambert({1.,0.,0.},{0.,1.,0.},{0.,0.,1.},secs,1.,options);
+            const auto circle=std::find_if(arcs.begin(),arcs.end(),[](const auto& a){
+                return std::abs(a.leave[0])<1.e-8 && std::abs(a.leave[1]-1.)<1.e-8;
+            });
+            if (circle==arcs.end() || !circle->branch.prograde || circle->branch.revolutions!=turns)
+                throw std::runtime_error("Missing circular multi-revolution branch");
+            near(circle->arrive[0],-1.);
+            near(circle->minimum_radius_m,1.);
+            near(circle->branch.sweep_rad,secs);
+            near(circle->residual_s,0.);
+            if (std::count_if(arcs.begin(),arcs.end(),[](const auto& x){return x.branch.prograde;})!=2)
+                throw std::runtime_error("Missing second root");
+            if (!solve_lambert({1.,0.,0.},{0.,1.,0.},{0.,0.,1.},.1,1.,options).empty())
+                throw std::runtime_error("Impossible winding accepted");
+            options.minimum_radius_m=1.01;
+            if (!solve_lambert({1.,0.,0.},{0.,1.,0.},{0.,0.,1.},secs,1.,options).empty())
+                throw std::runtime_error("Periapsis floor ignored");
+        }
+        const auto half=lambert({1.,0.,0.},{-1.,0.,0.},{0.,0.,1.},pi,1.);
+        near(half.leave[1],1.);
+        near(half.arrive[1],-1.);
+        LambertOptions reverse;
+        reverse.prograde=false;
+        reverse.retrograde=true;
+        const auto retro=solve_lambert({1.,0.,0.},{0.,-1.,0.},{0.,0.,1.},pi/2.,1.,reverse);
+        if (retro.size()!=1 || retro[0].branch.prograde) throw std::runtime_error("Wrong orbit direction");
+        near(retro.front().leave[1],-1.);
+        const Row craft{1.,0.,0.,0.,1.,0.},target{0.,1.,0.,-1.,0.,0.};
+        const auto times=phasing_times(craft,target,1.,0.,4.*pi);
+        if (times.empty()) throw std::runtime_error("Missing phasing dates");
+        near(times.front(),1.5*pi);
+        const auto seeds=meeting_seeds({craft,target,craft,craft,{},{},1.,4.*pi},{});
+        if (std::none_of(seeds.begin(),seeds.end(),[](const auto& s){
+            return s.kind==SeedKind::Phasing && s.branch.revolutions==2;
+        })) throw std::runtime_error("Missing same-point phasing ellipse");
         Matrix a{};
         for (int i=0;i<6;++i) a[i][5-i]=i+1.;
         const auto v=correction(a,{1.,4.,9.,16.,25.,36.});

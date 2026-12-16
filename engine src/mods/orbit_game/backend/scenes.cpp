@@ -128,10 +128,11 @@ void inspect_rail(SceneInfo& scene,const Path& path) {
     const the_orbit_game_rail::Metadata meta(header);
     const auto& data=meta.json;
     const auto& units=data.at("units");
+    const auto unit=text(units,"radius",units.at("position").string());
     require(data.at("frame").string()=="ECLIPJ2000" && data.at("observer").string()=="SSB" &&
-            data.at("abcorr").string()=="NONE" && units.at("position").string()=="m" &&
-            (!has(units,"radius") || units.at("radius").string()=="m") && meta.start<=0. && meta.end>0.,
-            "星历须为 SI 单位、ECLIPJ2000、SSB，且覆盖 T+0。");
+            data.at("abcorr").string()=="NONE" && (unit=="m" || unit=="cm" || unit=="km") &&
+            meta.start<=0. && meta.end>0.,
+            "星历须为 ECLIPJ2000、SSB，长度单位 m、cm 或 km，且覆盖 T+0。");
     const auto bytes=std::filesystem::file_size(path);
     require(meta.frames<=(bytes-12-length)/48/meta.bodies &&
             bytes==12+length+48*meta.frames*meta.bodies,"星历文件长度与采样数不符。");
@@ -168,7 +169,15 @@ SceneInfo describe(const Json& doc) {
         const auto& t=doc.at("transfer");
         scene.transfer={t.at("target").string(),t.at("days").numeric(),t.at("altitude_km").numeric(),
                         flag(t,"capture"),flag(t,"optimize",true)};
-        require(scene.count==1 && scene.transfer.days>0. && scene.transfer.altitude_km>0. &&
+        if (flag(t,"torch")) {
+            scene.transfer.torch=true;
+            scene.transfer.boost_days=t.at("boost_days").numeric();
+            scene.transfer.brake_days=t.at("brake_days").numeric();
+            require(scene.transfer.boost_days>0. && scene.transfer.brake_days>0. &&
+                    scene.transfer.boost_days+scene.transfer.brake_days<=scene.transfer.days,
+                    "Invalid continuous transfer duration");
+        }
+        require(scene.transfer.days>0. && scene.transfer.altitude_km>0. &&
                 !scene.transfer.target.empty(),"Invalid transfer defaults");
     }
     if (has(doc,"rendezvous")) {
@@ -686,7 +695,11 @@ void Scenes::configure(SceneInfo& scene,WorldSpec& spec,const FlightSettings& se
             scene.rail=selected.file.filename().u8string();
             spec.rail_sha256=selected.sha256;
             // Standard filenames keep the published digest across levels.
-            if (pins_.count(scene.rail)) spec.rail_sha256=pins_.at(scene.rail);
+            if (pins_.count(scene.rail)) {
+                require(selected.sha256.empty() || selected.sha256==pins_.at(scene.rail),
+                        "所选星历与同名标准文件的 SHA-256 不符。自制星历请使用独立文件名并重新选择。");
+                spec.rail_sha256=pins_.at(scene.rail);
+            }
         } else {
             const auto name=std::filesystem::u8path(scene.rail);
             spec.rail_path=directory/name;
@@ -788,7 +801,7 @@ Deployment Scenes::deploy(const std::string& level,const std::string& pilot_ship
         if (external) ships.emplace(pilot_ship,ship_template(assets_,pilot_ship));
         require(ships.at(pilot_ship).info.selectable,"Ship cannot be selected");
     }
-    if (d.scene.coverage_s>86400. && d.scene.count==1) d.spec.window_s=3600.;
+    if (d.spec.mode==Mode::Rail && d.scene.coverage_s>86400.) d.spec.window_s=21600.;
     if (d.scene.states) explicit_states(d,doc,pilot_ship,default_ship_,ships);
     else orbits(d,doc,pilot_ship,default_ship_,ships);
     d.scene.pilot_ship=d.ships.at(d.pilot).id;

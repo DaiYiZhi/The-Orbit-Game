@@ -55,7 +55,7 @@ def bundle(args):
             raise ValueError("Select a clean standalone viewer")
         viewer_files(stage,args.viewer,args.target,args.resources)
         put(args.viewer/"share/orbit_viewer/START-HERE.txt",stage/"START-HERE.txt")
-    package("OrbitViewer-0.7.0-"+args.target+"-x86_64",args.target,args.output,
+    package("OrbitViewer-0.8.0-"+args.target+"-x86_64",args.target,args.output,
             prepare,root,args.viewer,args.resources)
 
 

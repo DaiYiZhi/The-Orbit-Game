@@ -15,6 +15,8 @@ struct RailData {
     std::vector<BodySpec> bodies;
     std::string digest;
     double start{}, end{}, dt{};
+    double metres=1.;
+    bool sample_si(double t) const noexcept;
 };
 RailData load_rail(const WorldSpec&);
 
@@ -38,6 +40,7 @@ public:
     // Before commit, sample() exposes the pending window for contact review.
     // Rollback restores both the saved solver and the previous accepted window.
     std::vector<double> advance(double target, const RotationWindow* rotation = nullptr);
+    bool rail_clearance(const std::vector<BodySpec>& bodies) const;
     void commit() noexcept;
     void rollback(const std::vector<char>& saved, const std::vector<std::array<double,16>>& rows);
     std::vector<Row> state() const;

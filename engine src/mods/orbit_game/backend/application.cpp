@@ -68,7 +68,8 @@ string metadata(const SceneInfo& s) {
         ",\"allow_personal_ships\":"+boolean(s.allow_personal_ships);
     const auto& t=s.transfer;
     if (!t.target.empty()) result+=",\"transfer\":{\"target\":"+q(t.target)+",\"days\":"+n(t.days)+
-        ",\"altitude_km\":"+n(t.altitude_km)+",\"capture\":"+boolean(t.capture)+",\"optimize\":"+boolean(t.optimize)+"}";
+        ",\"altitude_km\":"+n(t.altitude_km)+",\"capture\":"+boolean(t.capture)+",\"optimize\":"+boolean(t.optimize)+
+        ",\"torch\":"+boolean(t.torch)+",\"boost_days\":"+n(t.boost_days)+",\"brake_days\":"+n(t.brake_days)+"}";
     if (s.rendezvous.max_gap_m>0.) result+=",\"rendezvous\":{\"max_gap_m\":"+n(s.rendezvous.max_gap_m)+
         ",\"max_speed_m_s\":"+n(s.rendezvous.max_speed_m_s)+"}";
     const auto& f=s.fleet;
@@ -175,6 +176,10 @@ std::vector<Node> parse_nodes(const Json& nodes,double boundary) {
         require(offset>=0.);
         node.at_s=boundary+offset;
         if (item.object.count("duration_s")) node.duration_s=item.at("duration_s").numeric();
+        if (item.object.count("end_thrust_n")) {
+            node.end_thrust_n=item.at("end_thrust_n").numeric();
+            require(node.end_thrust_n>=0. && node.duration_s>0.);
+        }
         require((kind=="impulse" && node.duration_s==0.) || (kind=="burn" && node.duration_s>0.));
         const auto& vec=item.at("vector");
         require(vec.kind=='a' && vec.array.size()==3);
@@ -194,6 +199,7 @@ string nodes_json(const std::vector<Node>& nodes,double origin) {
             ",\"at_s\":"+n(node.at_s-origin)+",\"duration_s\":"+n(node.duration_s)+
             ",\"frame\":"+q(node.frame==Frame::RTN?"RTN":node.frame==Frame::VNB?"VNB":
                             node.frame==Frame::Body?"body":"inertial")+
+            (node.end_thrust_n>=0.?",\"end_thrust_n\":"+n(node.end_thrust_n):"")+
             ",\"vector\":"+list(node.vector,n)+"}";
     });
 }
@@ -202,13 +208,22 @@ string nodes_json(const std::vector<Node>& nodes,double origin) {
 // primary-relative points remain available alongside the absolute SI states.
 string trajectory_fields(const Craft& c,const std::vector<Sample>& samples,bool draft,bool fitted=false) {
     auto path=[&](const char* kind,Row Sample::*row,Row Sample::*primary){
-        const auto points=list(samples,[&](const Sample& s){
+        std::vector<Sample> prefix;
+        const bool clipped=row==&Sample::baseline && !samples.empty() && !samples.back().has_baseline;
+        if (clipped) {
+            for (const auto& s:samples) {
+                if (!s.has_baseline) break;
+                prefix.push_back(s);
+            }
+        }
+        const auto& source=clipped?prefix:samples;
+        const auto points=list(source,[&](const Sample& s){
             Vec3 xyz;
             for (int j=0;j<3;++j) xyz[j]=(s.*row)[j]-(s.*primary)[j];
             return list(xyz,n);
         });
         return "{\"id\":"+q(c.body.id)+",\"origin\":"+q(c.primary)+",\"kind\":"+q(kind)+
-            ",\"points_m\":"+points+",\"states\":"+list(samples,[&](const Sample& s){return list(s.*row,n);})+"}";
+            ",\"points_m\":"+points+",\"states\":"+list(source,[&](const Sample& s){return list(s.*row,n);})+"}";
     };
     string result="\"tracks\":[";
     if (draft) result+=path("base",&Sample::baseline,&Sample::baseline_primary)+",";
@@ -234,6 +249,26 @@ string trajectory_fields(const Craft& c,const std::vector<Sample>& samples,bool 
         result+=",\"draft_states\":"+references(&Sample::fleet_context);
     return result;
 }
+string branches_json(const std::vector<orbit_planner::Branch>& branches) {
+    return list(branches,[](const auto& b) {
+        using orbit_planner::Root;
+        return "{\"revolutions\":"+std::to_string(b.revolutions)+",\"prograde\":"+(b.prograde?"true":"false")+
+            ",\"long_way\":"+(b.long_way?"true":"false")+",\"root\":"+
+            q(b.root==Root::Left?"left":b.root==Root::Right?"right":b.root==Root::Tangent?"tangent":"single")+"}";
+    });
+}
+
+string progress_json(const SearchStatus& s) {
+    return "{\"done\":"+string(s.done?"true":"false")+",\"stopped\":"+(s.stopped?"true":"false")+
+        ",\"timed_out\":"+(s.timed_out?"true":"false")+",\"elapsed_s\":"+n(s.elapsed_s)+
+        ",\"examined\":"+std::to_string(s.examined)+",\"attempted\":"+std::to_string(s.attempted)+
+        ",\"reviewed\":"+std::to_string(s.reviewed)+",\"choices\":"+list(s.choices,[](const Choice& c) {
+            return "{\"departure_s\":"+n(c.departure)+",\"arrival_s\":"+n(c.arrival)+
+                ",\"delta_v_m_s\":"+n(c.dv)+",\"fuel_kg\":"+n(c.fuel)+",\"method\":"+q(c.method)+
+                ",\"branches\":"+branches_json(c.branches)+"}";
+        })+"}";
+}
+
 string preview_json(const Craft& c,const Proposal& p) {
     const auto encounters=list(p.encounters,[](const Encounter& e){
         return "{\"id\":"+q(e.id)+",\"time_s\":"+n(e.time_s)+",\"altitude_m\":"+n(e.altitude_m)+
@@ -245,7 +280,15 @@ string preview_json(const Craft& c,const Proposal& p) {
         ",\"remaining_kg\":"+n(p.remaining_kg)+
         ",\"delta_v_m_s\":"+n(p.delta_v_m_s)+",\"miss_m\":"+n(p.miss_m)+
         ",\"relative_speed_m_s\":"+n(p.relative_speed_m_s)+",\"altitude_m\":"+n(p.altitude_m)+
+        ",\"clearance_m\":"+n(p.clearance_m)+",\"velocity_error_m_s\":"+n(p.velocity_error_m_s)+
+        ",\"minimum_estimate_m_s\":"+n(p.minimum_estimate)+",\"earliest_estimate_s\":"+n(p.earliest_estimate)+
+        ",\"available_dv_m_s\":"+n(p.available_dv)+",\"affordable\":"+n(p.affordable)+
+        ",\"limited_baseline\":"+(p.limited_baseline?"true":"false")+
+        ",\"torch\":"+(p.torch?"true":"false")+",\"boost_end_s\":"+n(p.boost_end_s)+
+        ",\"brake_start_s\":"+n(p.brake_start_s)+",\"boost_n\":"+n(p.boost_n)+
+        ",\"brake_n\":"+n(p.brake_n)+",\"turn_rad\":"+n(p.turn_rad)+
         ",\"encounters\":"+encounters+",\"candidates\":"+n(p.candidates)+
+        ",\"method\":"+q(p.method)+",\"branches\":"+branches_json(p.branches)+
         ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+","+trajectory_fields(c,p.samples,true,p.kind=="fit")+"}";
 }
 
@@ -271,9 +314,17 @@ class Game final:public Application {
     Scenes scenes;
     Deployment current;
     std::unique_ptr<Planner> planner;
+    std::unique_ptr<Forecast> prediction;
+    std::unique_ptr<World> sky;
+    struct SkyCursor {
+        double start{},end{};
+        size_t intervals{},index{};
+    };
+    std::optional<SkyCursor> sky_cursor;
+    Craft forecast_craft;
+    std::uint64_t forecast_serial{};
     Craft pending;
     double effective{};
-    bool fleet_pending=false, fleet_active=false;
     std::optional<Rig> rig;
 
     AppResult replace(Host& host,Deployment next) {
@@ -294,11 +345,13 @@ class Game final:public Application {
             ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+
             (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
+        prediction.reset();
+        sky.reset();
+        sky_cursor.reset();
         host=std::move(staged);
         current=std::move(next);
         rig=std::move(local);
         planner=std::move(fresh);
-        fleet_pending=fleet_active=false;
         pending={};
         return {std::move(result),{},true};
     }
@@ -336,11 +389,50 @@ class Game final:public Application {
         return {result,{}};
     }
 
-    Proposal preview(Host& host,const Craft& craft,const Json& args) {
+    Proposal preview(Host& host,const Craft& craft,const Json& args,string& job) {
         const auto& mode=args.at("mode").string();
         const auto start=args.at("effective_s").numeric();
+        const auto number=[&](const char* key,double fallback=0.) {
+            if (!args.object.count(key)) return fallback;
+            const auto value=args.at(key).numeric();
+            require(value>=0. && std::isfinite(value));
+            return value;
+        };
+        const auto flag=[&](const char* key,bool fallback=false) {
+            if (!args.object.count(key)) return fallback;
+            const auto kind=args.at(key).kind;
+            require(kind=='t' || kind=='f');
+            return kind=='t';
+        };
+        const auto objective=args.object.count("objective")?args.at("objective").string():"min_dv";
+        require(objective=="min_dv" || objective=="earliest");
+        const auto controls=[&] {
+            orbit_planner::SearchOptions options;
+            auto count=[&](const char* key,double fallback){
+                const auto v=number(key,fallback);
+                require(std::floor(v)==v && v<=9007199254740991.);
+                return static_cast<std::size_t>(v);
+            };
+            auto& arcs=options.arcs;
+            arcs.min_revs=count("min_revs",0);
+            if (args.object.count("max_revs")) arcs.max_revs=count("max_revs",0);
+            arcs.prograde=flag("prograde",true);
+            arcs.retrograde=flag("retrograde");
+            arcs.both_roots=flag("both_roots",true);
+            options.min_altitude_m=number("min_altitude_m");
+            options.density=count("density",1);
+            options.results=count("results",1);
+            options.continuous=flag("continuous");
+            options.budget_s=number("compute_s",mode=="journey"?70.:20.);
+            if (!(arcs.prograde || arcs.retrograde) || (arcs.max_revs && *arcs.max_revs<arcs.min_revs) ||
+                !options.density || options.density>9007199254740991ULL/128 || !options.results)
+                throw std::invalid_argument("Invalid search settings");
+            return options;
+        };
         if (mode=="journey") {
-            require(!current.scene.transfer.target.empty() && current.ships.size()==1 && host.passive());
+            if (current.spec.mode!=Mode::Rail || current.spec.rail_sha256.empty())
+                throw std::invalid_argument("Missing transfer Rail");
+            if (!host.passive()) throw std::invalid_argument("Active flight controls");
             Journey j;
             j.background=current.spec;
             j.coverage_s=current.scene.end_s();
@@ -348,18 +440,30 @@ class Game final:public Application {
             j.departure_s=start;
             j.flight_s=args.at("flight_s").numeric();
             j.altitude_m=args.at("altitude_m").numeric();
-            const auto flag=[&](const char* k) {
-                const char v=args.at(k).kind;
-                require(v=='t' || v=='f');
-                return v=='t';
-            };
+            j.min_flight_s=number("min_flight_s");
+            j.max_flight_s=number("max_flight_s");
+            j.wait_s=number("wait_s",-1.);
+            j.max_dv_m_s=number("budget_m_s",-1.);
+            j.reserve_kg=number("reserve_kg");
+            j.earliest=objective=="earliest";
+            j.correction_fraction=number("correction_fraction");
+            j.torch=flag("torch");
+            j.burn_duration_s=number("burn_duration_s");
+            j.brake_duration_s=number("brake_duration_s");
+            j.thrust_n=number("thrust_n");
+            j.acceleration_m_s2=number("acceleration_m_s2");
             j.capture=flag("capture");
             j.finite=flag("finite");
             j.optimize=flag("optimize");
             j.auto_via=flag("auto_via");
+            j.search=controls();
             const auto& via=args.at("via");
             require(via.kind=='a' && via.array.size()<=6 && (!j.auto_via || via.array.empty()));
             for (const auto& body:via.array) j.via.push_back(body.string());
+            if (flag("background")) {
+                job=planner->start_search(host,craft,std::move(j));
+                return {};
+            }
             return planner->journey(host,craft,j);
         }
         if (mode=="fleet") {
@@ -371,23 +475,290 @@ class Game final:public Application {
             return planner->fleet(host,craft,ships,f.delay,f.duration,f.thrust,f.stop);
         }
         if (mode=="abort") return planner->abort(host,craft,start);
-        if (mode=="circularize") return planner->transfer(host,craft,args.at("altitude_m").numeric(),start);
+        if (mode=="circularize") {
+            const auto cap=number("budget_m_s",-1.), reserve=number("reserve_kg");
+            auto result=planner->transfer(host,craft,args.at("altitude_m").numeric(),start);
+            if ((cap>=0. && result.delta_v_m_s>cap+1.e-6) || result.remaining_kg<reserve-1.e-7)
+                throw std::invalid_argument("Circular transfer exceeds budget");
+            return result;
+        }
         if (mode=="rendezvous") {
             const auto& id=args.at("target_id").string();
-            require(current.primaries.at(id)==craft.primary);
-            return planner->rendezvous(host,craft,host.handle(id),args.at("clearance_m").numeric(),
-                                       args.at("flight_s").numeric());
+            if (id==craft.body.id || !current.ships.count(id) || current.primaries.at(id)!=craft.primary)
+                throw std::invalid_argument("Invalid meeting target");
+            Meeting meet;
+            meet.departure_s=start;
+            meet.min_flight_s=number("min_flight_s");
+            meet.wait_s=number("wait_s");
+            meet.finite=flag("finite");
+            meet.search=controls();
+            meet.max_dv_m_s=number("budget_m_s",-1.);
+            meet.reserve_kg=number("reserve_kg");
+            meet.cutoff_s=current.scene.end_s();
+            meet.match_velocity=flag("match_velocity",true);
+            meet.earliest=objective=="earliest";
+            if (args.object.count("velocity_m_s")) {
+                const auto& v=args.at("velocity_m_s");
+                require(v.kind=='a' && v.array.size()==3);
+                for (int axis=0;axis<3;++axis) meet.velocity_m_s[axis]=v.array[axis].numeric();
+            }
+            const double clearance=args.at("clearance_m").numeric(),duration=args.at("flight_s").numeric();
+            if (flag("background")) {
+                job=planner->start_search(host,craft,RendezvousTask{meet,id,clearance,duration});
+                return {};
+            }
+            return planner->rendezvous(host,craft,host.handle(id),clearance,duration,meet);
         }
         const auto horizon=args.at("horizon_s").numeric();
         auto nodes=parse_nodes(args.at("nodes"),start);
         if (mode=="fit") return planner->fit(host,craft,std::move(nodes),start,horizon);
         require(mode=="manual");
-        return planner->manual(host,craft,std::move(nodes),start,horizon);
+        return planner->manual(host,craft,std::move(nodes),start,horizon,current.scene.end_s());
+    }
+
+    AppResult advance(Host& host,double end,double seek=0.) {
+        const double limit=current.scene.end_s();
+        if (limit>0.) end=std::min(end,limit);
+        require(std::isfinite(end) && end>=host.time_s());
+        planner->invalidate();
+        prediction.reset();
+        sky_cursor.reset();
+        // The clock is shared. Preserve published comparison points and
+        // mandatory coasting boundaries for every confirmed flight.
+        if (seek>host.time_s() && host.passive()) {
+            // Publish between the same substeps that the preview took. A
+            // fast machine can finish several substeps in one display frame.
+            while (host.time_s()<end) {
+                const auto stop=planner->next_cruise_stop(host,seek);
+                if (!(stop>host.time_s())) break;
+                host.coast_to(stop);
+            }
+            end=std::max(end,host.time_s());
+        } else {
+            for (double t:planner->cruise_stops(host,end))
+                if (t<end) host.coast_to(t);
+        }
+        auto progress=host.coast_to(end);
+        const bool done=progress.coverage_end || (limit>0. && progress.time_s>=limit);
+        return {"{\"time_s\":"+n(progress.time_s)+",\"finished\":"+(done?"true":"false")+"}",{}};
+    }
+
+    AppResult forecast_page() {
+        require(bool(prediction));
+        auto page=prediction->next();
+        const bool more=!prediction->done();
+        string out="{\"cursor\":"+std::to_string(forecast_serial)+",\"progress\":"+n(prediction->progress())+
+                   ",\"more\":"+(more?"true":"false");
+        if (!page.empty()) out+=","+trajectory_fields(forecast_craft,page,false);
+        if (!more) prediction.reset();
+        return {out+"}",{}};
+    }
+
+    static size_t segments(const Json& args,size_t fallback) {
+        if (!args.object.count("intervals")) return fallback;
+        const auto count=args.at("intervals").numeric();
+        require(count>=1. && count==std::floor(count) && count<=9007199254740991.);
+        return static_cast<size_t>(count);
+    }
+
+    World& sky_world() {
+        require(current.spec.mode==Mode::Rail);
+        if (!sky) {
+            // No overlay particles. One accepted interval exposes the entire
+            // verified Hermite map without integrating a fleet or fitting conics.
+            auto spec=current.spec;
+            spec.contacts=false;
+            spec.window_s=current.scene.coverage_s;
+            auto world=std::make_unique<World>(spec);
+            world->advance_to(current.scene.coverage_s);
+            sky=std::move(world);
+        }
+        return *sky;
+    }
+
+    // The period inferred from an instantaneous state is a step-size hint.
+    // Locate the requested angular travel in the actual body/parent Rail.
+    static double orbit_end(World& source,size_t body,size_t parent,double start,
+                            double limit,double turns) {
+        const auto initial=source.sample({start}).front();
+        const auto specs=source.specification();
+        const auto mu=6.67430e-11*(specs[body].gravity_mass_kg+specs[parent].gravity_mass_kg);
+        const auto difference=[&](size_t k){return initial[body][k]-initial[parent][k];};
+        const auto radius=std::hypot(difference(0),difference(1),difference(2));
+        const auto speed=std::hypot(difference(3),difference(4),difference(5));
+        if (!(radius>0. && mu>0.)) return limit;
+        const auto inverse=2./radius-speed*speed/mu;
+        if (!(inverse>0.)) return limit;
+        const auto period=2.*std::acos(-1.)/std::sqrt(mu*inverse*inverse*inverse);
+        if (!(period>0. && std::isfinite(period))) return limit;
+        const auto direction=[&](double t) {
+            const auto rows=source.sample({t}).front();
+            Vec3 r{};
+            for (int k=0;k<3;++k) r[k]=rows[body][k]-rows[parent][k];
+            const double distance=std::hypot(r[0],r[1],r[2]);
+            require(distance>0.);
+            for (double& x:r) x/=distance;
+            return r;
+        };
+        const auto angle=[](Vec3 u,Vec3 v) {
+            return std::atan2(std::hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]),
+                              u[0]*v[0]+u[1]*v[1]+u[2]*v[2]);
+        };
+        const auto goal=turns*2.*std::acos(-1.);
+        auto prior=direction(start);
+        double swept=0.,t=start;
+        while (t<limit) {
+            double next=std::min(limit,t+period/48.);
+            require(next>t);
+            auto current=direction(next);
+            auto delta=angle(prior,current);
+            while (delta>.25) {
+                next=t+.5*(next-t);
+                require(next>t);
+                current=direction(next);
+                delta=angle(prior,current);
+            }
+            if (swept+delta>=goal) {
+                double lo=t,hi=next;
+                for (int i=0;i<40;++i) {
+                    const double mid=lo+.5*(hi-lo);
+                    if (mid==lo || mid==hi) break;
+                    if (swept+angle(prior,direction(mid))<goal) lo=mid;
+                    else hi=mid;
+                }
+                return hi;
+            }
+            swept+=delta;
+            prior=current;
+            t=next;
+        }
+        return limit;
+    }
+
+    // Stateless display pages can be abandoned or replaced independently of
+    // prediction cursors. The reference bodies share the target's epochs,
+    // even when their own displayed curves end earlier.
+    AppResult sky_paths(const Json& args) {
+        auto& source=sky_world();
+        const auto ids=source.state().ids;
+        const auto& paths=args.at("paths");
+        const auto& refs=args.at("references");
+        const double start=args.at("start_s").numeric();
+        require(std::isfinite(start) && start>=0. && start<current.scene.end_s() &&
+                paths.kind=='a' && !paths.array.empty() && paths.array.size()<=ids.size() &&
+                refs.kind=='a' && refs.array.size()<=3);
+        auto index=[&](const string& id) {
+            const auto it=std::find(ids.begin(),ids.end(),id);
+            require(it!=ids.end());
+            return static_cast<size_t>(it-ids.begin());
+        };
+        std::vector<size_t> references;
+        for (const auto& ref:refs.array) references.push_back(index(ref.string()));
+        size_t remaining=18000/(1+references.size());
+        string data="{\"paths\":[";
+        bool comma=false;
+        for (const auto& path:paths.array) {
+            if (!remaining) break;
+            const auto& id=path.at("id").string();
+            const auto slot=index(id);
+            const auto span=path.at("horizon_s").numeric();
+            auto end=std::min(start+span,current.scene.end_s());
+            const auto count=segments(path,1);
+            const auto offset=path.at("offset").numeric();
+            if (path.object.count("turns") && offset==0.) {
+                const auto turns=path.at("turns").numeric();
+                require(std::isfinite(turns) && turns>0.);
+                const auto parent=current.primaries.find(id);
+                const auto& center=parent==current.primaries.end()?current.central_body:parent->second;
+                require(center!=id);
+                end=orbit_end(source,slot,index(center),start,current.scene.end_s(),turns);
+            } else if (path.object.count("end_s")) {
+                end=std::min(path.at("end_s").numeric(),current.scene.end_s());
+            }
+            require(std::isfinite(span) && end>start && start+(end-start)/count>start &&
+                    offset>=0. && offset==std::floor(offset) && offset<=count);
+            const auto first=static_cast<size_t>(offset);
+            const auto stop=std::min(first+remaining,count+1);
+            std::vector<size_t> slots{slot};
+            for (auto ref:references)
+                if (std::find(slots.begin(),slots.end(),ref)==slots.end()) slots.push_back(ref);
+            std::vector<string> columns(slots.size());
+            // Keep temporary World::sample storage bounded for large catalogs.
+            const size_t batch=std::max<size_t>(1,20000/ids.size());
+            for (auto i=first;i<stop;) {
+                std::vector<double> times;
+                for (;i<stop && times.size()<batch;++i)
+                    times.push_back(i==count ? end : start+(end-start)*(double(i)/count));
+                const auto frames=source.sample(times);
+                for (size_t k=0;k<slots.size();++k) {
+                    auto& column=columns[k];
+                    for (size_t f=0;f<frames.size();++f) {
+                        if (!column.empty()) column+=',';
+                        column+=n(times[f]);
+                        for (const auto x:frames[f][slots[k]]) column+=','+n(x);
+                    }
+                }
+            }
+            if (comma) data+=',';
+            comma=true;
+            data+="{\"id\":"+q(id)+",\"next\":"+std::to_string(stop)+",\"end_s\":"+n(end)+",\"states\":{";
+            for (size_t k=0;k<slots.size();++k) {
+                if (k) data+=',';
+                data+=q(ids[slots[k]])+":["+columns[k]+"]";
+            }
+            data+="}}";
+            remaining-=stop-first;
+        }
+        return {data+"]}",{}};
+    }
+
+    AppResult ephemeris(const Host& host,const Json& args,bool continuation=false) {
+        sky_world();
+        const auto ids=sky->state().ids;
+        const auto batch=20000/std::max<size_t>(1,ids.size());
+        require(batch>1);
+        SkyCursor automatic;
+        const bool paged=continuation || (args.object.count("paged") && args.at("paged").kind=='t');
+        if (!continuation) {
+            const auto start=host.time_s(),span=args.at("horizon_s").numeric();
+            const auto end=std::min(start+span,current.scene.end_s());
+            require(end>start && span>0. && std::isfinite(span));
+            automatic={start,end,std::min<size_t>(256,batch-1),0};
+            if (paged) {
+                automatic.intervals=segments(args,automatic.intervals);
+                require(start+(end-start)/automatic.intervals>start);
+                prediction.reset();
+                sky_cursor=automatic;
+                ++forecast_serial;
+            }
+        }
+        auto& cursor=paged ? sky_cursor.value() : automatic;
+        require(cursor.start==host.time_s());
+        std::vector<double> times;
+        while (cursor.index<=cursor.intervals && times.size()<batch) {
+            const auto i=cursor.index++;
+            times.push_back(i==cursor.intervals ? cursor.end :
+                cursor.start+(cursor.end-cursor.start)*(double(i)/cursor.intervals));
+        }
+        const auto frames=sky->sample(times);
+        const bool more=cursor.index<=cursor.intervals;
+        string data="{\"cursor\":"+std::to_string(forecast_serial)+",\"more\":"+(more?"true":"false")+
+            ",\"progress\":"+n(double(cursor.index-1)/cursor.intervals)+",\"times_s\":"+list(times,n)+",\"reference_states\":{";
+        for (size_t i=0;i<ids.size();++i) {
+            if (i) data+=',';
+            data+=q(ids[i])+":"+list(frames,[&](const auto& frame){ return list(frame.at(i),n); });
+        }
+        if (paged && !more) sky_cursor.reset();
+        return {data+"}}",{}};
     }
 
     AppResult process(Host& host,const string& verb,const Json& args,bool paused) {
         require(args.kind=='o');
         if (verb=="catalog") return {catalog(scenes,context.defaults.contacts,flight_settings(args)),{}};
+        if (verb=="clock.advance") {
+            require(!paused && !current.scene.id.empty() && !rig);
+            return advance(host,args.at("until_s").numeric(),args.at("seek_s").numeric());
+        }
         require(paused);
         if (verb=="menu") return replace(host,{});
         if (verb=="load") {
@@ -405,20 +776,40 @@ class Game final:public Application {
         if (rig) return dock(host,verb,args);
         if (verb=="step") {
             const double duration=args.at("duration_s").numeric();
-            const auto large=fleet_active?std::max(120.,current.scene.fleet.stop-host.time_s()):120.;
-            const auto bound=host.passive()?(current.ships.size()>512?large:86400.):60.;
             const double end=host.time_s()+duration;
-            require(duration>0. && duration<=bound && end>host.time_s());
-            require(!current.scene.end_s() || end<=current.scene.end_s());
-            planner->invalidate();
-            host.coast_to(end);
-            return {"{\"time_s\":"+n(host.time_s())+"}",{}};
+            require(duration>0. && end>host.time_s() && std::isfinite(end));
+            return advance(host,end);
+        }
+        if (verb=="sky.paths") return sky_paths(args);
+        if (verb=="ephemeris") return ephemeris(host,args);
+        if (verb=="forecast.next" || verb=="forecast.cancel") {
+            require(args.at("cursor").numeric()==double(forecast_serial));
+            if (verb=="forecast.next") return sky_cursor ? ephemeris(host,args,true) : forecast_page();
+            prediction.reset();
+            sky_cursor.reset();
+            return {"{}",{}};
         }
         if (verb=="commit") {
             const auto s=planner->confirm(host,pending,args.at("token").string(),args.at("confirmed").kind=='t');
-            fleet_active=fleet_pending;
+            prediction.reset();
             return {"{\"body_id\":"+q(pending.body.id)+",\"revision\":"+n(s.revision)+
                 ",\"plan_id\":"+q(s.plan_id)+",\"effective_s\":"+n(effective)+"}",{}};
+        }
+        if (verb=="search.poll" || verb=="search.stop") {
+            const auto s=planner->poll_search(host,args.at("search_id").string(),verb=="search.stop");
+            if (!s.error.empty()) return planning_error(args.at("mode").string(),s.error);
+            return {progress_json(s),{}};
+        }
+        if (verb=="search.select") {
+            const auto index=args.at("index").numeric();
+            require(index>=0. && index<=9007199254740991. && std::floor(index)==index);
+            auto plan=planner->select(host,args.at("search_id").string(),static_cast<size_t>(index));
+            if (current.scene.end_s() && plan.end_s>current.scene.end_s()) {
+                planner->invalidate();
+                return {{},"计划超出本关模拟时长。"};
+            }
+            effective=plan.boundary_s;
+            return {preview_json(pending,plan),{}};
         }
         const auto& id=args.at("body_id").string();
         const auto& ship=current.ships.at(id);
@@ -426,7 +817,7 @@ class Game final:public Application {
         require(c.body.generation==args.at("generation").numeric());
         if (args.object.count("watch")) {
             const auto& watched=args.at("watch");
-            require(watched.kind=='a' && watched.array.size()<=16);
+            require(watched.kind=='a');
             for (const auto& item:watched.array) {
                 const auto& other=item.string();
                 if (current.ships.count(other)) c.watched.push_back(other);
@@ -439,27 +830,90 @@ class Game final:public Application {
                 ",\"consumed_kg\":"+n(s.consumed_kg)+",\"nodes\":"+nodes_json(s.nodes,0.)+"}",{}};
         }
         if (verb=="forecast") {
-            require(!current.scene.end_s() || host.time_s()+args.at("horizon_s").numeric()<=current.scene.end_s());
-            return {"{"+trajectory_fields(c,forecast(host,c,args.at("horizon_s").numeric()),false)+"}",{}};
+            auto span=args.at("horizon_s").numeric();
+            require(span>0. && std::isfinite(span));
+            if (current.scene.end_s()>0.) span=std::min(span,current.scene.end_s()-host.time_s());
+            c.watch_all=args.object.count("all") && args.at("all").kind=='t';
+            if (!c.watch_all)
+                for (const auto& body:host.specification())
+                    if (!current.ships.count(body.id)) c.watched.push_back(body.id);
+            if (args.object.count("paged") && args.at("paged").kind=='t') {
+                sky_cursor.reset();
+                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96));
+                forecast_craft=c;
+                ++forecast_serial;
+                return forecast_page();
+            }
+            return {"{"+trajectory_fields(c,forecast(host,c,span),false)+"}",{}};
         }
         require(verb=="preview");
         planner->invalidate();
         Proposal plan;
-        try {plan=preview(host,c,args);}
+        string job;
+        try {plan=preview(host,c,args,job);}
         catch (const std::exception& e) {
-            if (args.at("mode").string()!="journey") throw;
-            if (string(e.what())=="Preview time budget exceeded")
-                return {{},"远航复核超出时间预算。可缩短飞行时间或减少途经站。"};
-            return {{},"未找到通过复核的航线。请检查目标、途经顺序、星历时长、推进剂和控制器。"};
+            planner->invalidate();
+            return planning_error(args.at("mode").string(),e.what());
         }
+        pending=c;
+        if (!job.empty()) return {"{\"search_id\":"+q(job)+"}",{}};
         if (current.scene.end_s() && plan.end_s>current.scene.end_s()) {
             planner->invalidate();
             return {{},"计划超出本关模拟时长，请缩短计划或在主菜单调整时长。"};
         }
-        fleet_pending=args.at("mode").string()=="fleet";
-        pending=c;
         effective=plan.boundary_s;
         return {preview_json(c,plan),{}};
+    }
+
+    AppResult planning_error(const string& mode,const string& message) {
+            if (message=="Search stopped") return {{},"已停止搜索，尚无通过复核的方案。"};
+            if (message=="Jolt is required for maneuver previews") return {{},"机动复核需要 Jolt 接触服务。"};
+            if (message=="Invalid search settings") return {{},"请检查圈数范围、方向、精度和返回数量。"};
+            if (message=="Reviewed winding changed") return {{},"修正后的实际绕行与候选分支不一致。请改变出发时刻或放宽圈数范围。"};
+            if (message=="Meeting periapsis too low" || message=="Reviewed periapsis too low")
+                return {{},"候选未达到最低近地点高度，请检查转移中心及高度设置。"};
+            if (message=="Powered meeting did not converge" || message=="Finite burns overlap or exceed the allowed interval" ||
+                message=="Insufficient time or fuel for finite thrust")
+                return {{},"按额定推力无法完成这次交会。请延长在途时间或调整推力与燃料。"};
+            if (message=="No Lambert branches") return {{},"当前窗口没有满足圈数、方向和近地点要求的解。可放宽约束或延长飞行时间。"};
+            if (message=="Torch exceeds rated thrust") return {{},"所需推力超过额定值。请延长航程或加速、制动时间，或降低设定推力。"};
+            if (message=="Torch exceeds budget") return {{},"持续推进所需的燃料或 Δv 超出预算。请检查比冲、燃料储备和推力设置。"};
+            if (message=="Torch outside coverage") return {{},"火炬航程超出可用时间，请检查航程上限、模拟终点与星历覆盖。"};
+            if (message=="Invalid torch durations" || message=="Invalid torch profile")
+                return {{},"请检查火炬参数。加速与制动时长均须大于零，合计不能超过总航程。"};
+            if (message=="Torch requires direct flight") return {{},"火炬模式仅支持直达，不能与借力、脉冲拟合或中途脉冲同时使用。"};
+            if (message=="Torch acceleration range") return {{},"该加速度所需的质量比过大，请降低加速度或缩短航程。"};
+            if (message=="Torch correction did not converge" || message=="Torch direction is singular")
+                return {{},"火炬航线未收敛。可调整推力、起飞相位、航程或提高到达高度。"};
+            if (mode=="manual" && message=="Insufficient propellant") return {{},"持续燃烧会耗尽推进剂。请缩短点火时长或降低推力。"};
+            if (mode=="manual" && message=="Preview time budget exceeded") return {{},"长烧复核超时，请缩短预览跨度或分段规划。"};
+            if (message=="Circular transfer exceeds budget") return {{},"转移至目标圆轨道所需的 Δv 或燃料超出预算。"};
+            if (mode!="journey" && mode!="rendezvous") return {{},"预览未通过，请检查推力、燃料、轨迹接触与时间范围。"};
+            if (message=="Preview time budget exceeded") return {{},"预算耗尽，尚无通过复核的方案。可增加计算秒数或填 0 不限时。"};
+            if (message.find("Jolt detected contact")!=string::npos || message=="Meeting starts in contact")
+                return {{},"轨迹与物体发生接触。请调整净距、到达高度或出发时刻。"};
+            if (message=="Invalid fuel reserve") return {{},"保留燃料过多，没有足够的可用推进剂。"};
+            if (message.rfind("Transfer budget: ",0)==0 || message.rfind("Meeting budget: ",0)==0)
+                return {{},"估算最低 Δv / 可用上限（m/s） "+message.substr(message.find(": ")+2)+
+                            "。请调整预算、保留燃料或时间窗口。"};
+            if (message.find("exceeds budget")!=string::npos || message.find("Insufficient transfer mass")!=string::npos ||
+                message=="Insufficient propellant") return {{},"修正或捕获后的总 Δv 超出可用预算。可尝试飞掠、改变窗口或选用更大余量的船。"};
+            if (mode=="rendezvous") {
+                if (message=="Invalid meeting target") return {{},"请选择同一主星下的另一艘动态飞船。"};
+                if (message=="Invalid meeting window") return {{},"交会时间超出可用范围。请检查点火延迟与剩余时长。"};
+                return {{},"近距交会未收敛。请检查目标距离、净距和末速，或扩大交会时间范围。"};
+            }
+            if (message=="Active flight controls") return {{},"请先解除姿态保持、持续跟踪和光压等活动控制，再搜索航线。"};
+            if (message=="Missing transfer Rail") return {{},"请在主菜单「星历与时长」为本关选择包含出发天体和目的地的 .trk 星历。"};
+            if (message=="Missing or repeated body on route" || message=="No intermediate bodies available")
+                return {{},"请检查途经天体是否存在、是否连续重复，或关闭自动选站后尝试直达。"};
+            if (message.find("Missing transfer")!=string::npos || message=="Target has no surface")
+                return {{},"星历中缺少可用目标、质量或天体表面半径。请检查所选星历。"};
+            if (message.find("window")!=string::npos || message.find("coverage")!=string::npos)
+                return {{},"没有落在剩余模拟时长内的可行窗口。确认出发等待和在途时间之和未越过终点。"};
+            if (message.find("Finish or cancel")!=string::npos) return {{},"当前驾驶的飞船仍有未执行的机动，请等待完成或先确认终止。"};
+            if (message.find("Reviewed")!=string::npos) return {{},"已找到候选，但实况分支的近拱点或捕获速度不满足要求。请启用中途修正或更换窗口。"};
+            return {{},"候选航线未能收敛。请尝试其他出发日期、飞行时间或直达飞掠。"};
     }
 
 public:
@@ -472,8 +926,12 @@ public:
             if (verb=="load") return {{},"关卡或船型无效，请检查星历完整性和初始间距。"};
             if (verb=="preview") return {{},host.contacts_enabled()?
                 "预览未通过，请检查轨迹接触、推力、燃料、可达性和时间范围。":"机动预览需要 Jolt 接触服务。"};
-            if (verb=="commit") return {{},"请重新预览并确认当前计划。"};
-            if (verb=="step") return {{},"请检查星历范围。控制器工作时最多步进 60 秒，大型船队最多 120 秒。"};
+            if (verb=="commit" || verb.rfind("search.",0)==0) return {{},"状态已变化，请重新预览并确认当前计划。"};
+            if (verb=="step") return {{},"无法推进，请检查剩余时间、控制输入和星历范围。"};
+            if (verb=="forecast" || verb=="forecast.next") {
+                prediction.reset();
+                return {{},"预测中断，请检查当前状态、星历范围和采样间隔。"};
+            }
             return {{},"无法执行操作，请核对当前场景和指令。"};
         }
     }
@@ -489,7 +947,9 @@ public:
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
         if (current.scene.id.empty() || rig) return false;
-        if (command=="runtime_timing") return true;
+        if (command=="runtime_timing" || command=="clock.advance") return true;
+        if (command=="app.query") return verb=="search.poll" || verb=="forecast" || verb=="forecast.next" ||
+            verb=="forecast.cancel" || verb=="ephemeris" || verb=="sky.paths";
         if (command=="clock.step") return !current.scene.duration_s;
         return command=="mod.command" && (verb=="status" ||
             ((mod=="attitude" || mod=="sunlight") && current.ships.count(id)));

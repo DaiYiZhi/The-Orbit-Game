@@ -255,7 +255,7 @@ struct Kernel::Impl {
         if (!k.failure && k.direct && !k.accumulate_gravity(*simulation))
             k.failure="Direct gravity failed: singularity, non-finite state or unavailable accelerator";
         auto* background=k.rail.source.get();
-        if (!k.failure && background && (!background->sample(simulation->t) ||
+        if (!k.failure && background && (!k.rail.sample_si(simulation->t) ||
             !rail_gravity(simulation->particles,0,simulation->N,*background)))
             k.failure="Invalid Rail gravity or epoch";
         if (!k.failure) {
@@ -311,7 +311,7 @@ struct Kernel::Impl {
 
     void read_rail(double t, Row* rows) const {
         if (!rail.source) return;
-        if (!rail.source->sample(t)) throw std::invalid_argument("Rail time outside coverage");
+        if (!rail.sample_si(t)) throw std::invalid_argument("Rail time outside coverage");
         for (size_t i=0;i<rail.bodies.size();++i)
             std::copy_n(rail.source->states.data()+6*i,6,rows[i].begin());
     }
@@ -334,7 +334,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
         throw std::invalid_argument("Explicit IAS15 global mode requires an N-body world");
     if (rail) {
         impl_->rail=load_rail(spec);
-        if (!impl_->rail.source->sample(time_s)) throw std::invalid_argument("Epoch outside Rail coverage");
+        if (!impl_->rail.sample_si(time_s)) throw std::invalid_argument("Epoch outside Rail coverage");
     } else if (spec.mode!=Mode::NBody || !spec.rail_path.empty() || !spec.rail_sha256.empty() || spec.origin) {
         throw std::invalid_argument("Unexpected Rail parameters for self-gravitating simulation");
     }
@@ -463,6 +463,155 @@ std::vector<double> Kernel::advance(double target,const RotationWindow* rotation
     for (const auto& step:staged.steps) ends.push_back(step.end);
     impl_->pending.emplace(std::move(staged));
     return ends;
+}
+
+// A twice-differentiable curve stays within max|a| * h²/8 of its
+// chord. Split at IAS15 endpoints and Rail knots, just like the Jolt grid.
+// This broad phase may discard only windows with no possible contacts.
+bool Kernel::rail_clearance(const std::vector<BodySpec>& bodies) const {
+    const auto& rail=impl_->rail;
+    const auto fixed=rail.bodies.size();
+    const auto count=impl_->sim->N;
+    if (!impl_->pending || !rail.source || fixed+count!=bodies.size()) return false;
+    const auto length=[](const Vec& a){return std::hypot(a[0],a[1],a[2]);};
+    const auto dot=[](Vec a,Vec b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
+    std::vector<double> radii(bodies.size());
+    for (size_t i=0;i<bodies.size();++i) {
+        const auto& body=bodies[i];
+        if (body.radius_m==0.) continue;
+        double arm=length(body.shape_center_m);
+        // The COM for every load lies between the base COM and load position.
+        for (const auto& stage:body.mass_stages) {
+            for (const auto& center:{stage.center_m,stage.load_position_m}) {
+                Vec v{};
+                for (int k=0;k<3;++k) v[k]=body.shape_center_m[k]-center[k];
+                arm=std::max(arm,length(v));
+            }
+        }
+        radii[i]=(body.radius_m+arm)*1.00001;
+    }
+    struct Chord {
+        size_t slot;
+        Vec first,last;
+        double radius,acceleration,low,high;
+    };
+    std::vector<Chord> spans;
+    spans.reserve(bodies.size());
+    std::vector<double> acceleration(count),padding(count);
+    for (const auto& step:impl_->pending->steps) {
+        if (step.rows.size()!=count || !(step.end>step.begin && step.dt>0.)) return false;
+        const double u=(step.end-step.begin)/step.dt;
+        for (size_t i=0;i<count;++i) {
+            const auto& d=step.rows[i];
+            Vec acc{},jump{};
+            double magnitude=1.;
+            for (int k=0;k<3;++k) {
+                // Include any jump between the dense polynomial and its
+                // separately stored, compensated endpoint.
+                double sum=0.,a=0.;
+                for (int j=6;j>=0;--j) {
+                    const double b=d[15+3*j+k];
+                    a=a*u+std::abs(b);
+                    sum=sum*u+b/((j+2.)*(j+3.));
+                }
+                acc[k]=std::abs(d[6+k])+a*u;
+                const double x=d[k]+(((sum*u+d[6+k]/2.)*step.dt*u+d[3+k])*step.dt*u-d[9+k]);
+                jump[k]=std::abs(d[9+k])+std::abs(x-d[36+k]);
+                magnitude+=std::abs(d[k])+std::abs(d[36+k])+std::abs(d[3+k])*step.dt+
+                           acc[k]*step.dt*step.dt;
+            }
+            acceleration[i]=length(acc);
+            padding[i]=2.*length(jump)+1.e-11*magnitude+1.;
+            if (!std::isfinite(acceleration[i]+padding[i])) return false;
+        }
+        for (double t=step.begin;t<step.end;) {
+            the_orbit_game_rail::Interval interval;
+            if (!rail.source->interval(t,interval)) return false;
+            const auto knot=rail.start+interval.left*rail.dt;
+            const auto end=std::min(step.end,knot+interval.h);
+            if (!(end>t)) return false;
+            const double factor=(end-t)*(end-t)/8.;
+            spans.clear();
+            auto append=[&](size_t i,Vec first,Vec last,double extra,double acc) {
+                const double radius=radii[i]+extra;
+                const double width=radius+factor*acc;
+                const auto low=std::min(first[0],last[0])-width;
+                const auto high=std::max(first[0],last[0])+width;
+                if (!std::isfinite(low) || !std::isfinite(high) ||
+                    !finite_row(first.data(),3) || !finite_row(last.data(),3)) return false;
+                spans.push_back({i,first,last,radius,acc,low,high});
+                return true;
+            };
+            for (size_t i=0;i<count;++i) {
+                if (radii[fixed+i]==0.) continue;
+                Row a{},b{};
+                step.sample(i,t,a.data());
+                step.sample(i,end,b.data());
+                if (!append(fixed+i,{a[0],a[1],a[2]},{b[0],b[1],b[2]},padding[i],acceleration[i])) return false;
+            }
+            // Evaluate each prescribed surface once per interval for the fleet.
+            for (size_t i=0;i<fixed;++i) {
+                if (radii[i]==0.) continue;
+                Row a{},b{};
+                auto q=interval;
+                q.u=0.;
+                if (!rail.source->selected(q,i,a.data())) return false;
+                q.u=1.;
+                if (!rail.source->selected(q,i,b.data())) return false;
+                Vec first{},last{},curvature{};
+                double magnitude=1.;
+                for (int k=0;k<3;++k) {
+                    double c[4],v;
+                    const double h=interval.h;
+                    the_orbit_game_rail::coefficients(a[k],b[k],a[k+3],b[k+3],h,c);
+                    curvature[k]=(2.*std::abs(c[2])+6.*std::abs(c[3]))*rail.metres/(h*h);
+                    the_orbit_game_rail::component(c,interval.u,h,first[k],v);
+                    the_orbit_game_rail::component(c,(end-knot)/h,h,last[k],v);
+                    first[k]*=rail.metres;
+                    last[k]*=rail.metres;
+                    for (double value:c) magnitude+=std::abs(value)*rail.metres;
+                }
+                if (!append(i,first,last,1.e-11*magnitude,length(curvature))) return false;
+            }
+            // Sweep expanded intervals. Rail surfaces share one kinematic
+            // owner and never collide with one another.
+            std::sort(spans.begin(),spans.end(),[](const Chord& a,const Chord& b){return a.low<b.low;});
+            for (size_t i=0;i<spans.size();++i) {
+                const auto& a=spans[i];
+                for (size_t j=i+1;j<spans.size() && spans[j].low<=a.high;++j) {
+                    const auto& b=spans[j];
+                    if (a.slot<fixed && b.slot<fixed) continue;
+                    Vec p{},delta{};
+                    for (int k=0;k<3;++k) {
+                        p[k]=a.first[k]-b.first[k];
+                        delta[k]=a.last[k]-b.last[k]-p[k];
+                    }
+                    const double sq=dot(delta,delta);
+                    if (!std::isfinite(sq)) return false;
+                    const double f=sq>0. ? std::clamp(-dot(p,delta)/sq,0.,1.) : 0.;
+                    for (int k=0;k<3;++k) p[k]+=f*delta[k];
+                    const double distance=length(p);
+                    const double radius=a.radius+b.radius;
+                    if (distance>radius+factor*(a.acceleration+b.acceleration)) continue;
+                    if (a.slot<fixed || b.slot<fixed) return false;
+                    // Nearby co-orbiting ships share the same polynomial time
+                    // basis. Bound their relative curvature before falling back.
+                    const auto& x=step.rows[a.slot-fixed];
+                    const auto& y=step.rows[b.slot-fixed];
+                    Vec relative{};
+                    for (int k=0;k<3;++k) {
+                        double v=0.;
+                        for (int l=6;l>=0;--l)
+                            v=v*u+std::abs(x[15+3*l+k]-y[15+3*l+k]);
+                        relative[k]=std::abs(x[6+k]-y[6+k])+v*u;
+                    }
+                    if (!(distance>radius+factor*length(relative))) return false;
+                }
+            }
+            t=end;
+        }
+    }
+    return true;
 }
 
 void Kernel::commit() noexcept {

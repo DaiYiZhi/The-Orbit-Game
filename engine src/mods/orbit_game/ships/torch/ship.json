@@ -1,0 +1,16 @@
+{
+  "schema": "the_orbit_game.ship-type.v2",
+  "id": "torch",
+  "name": "长明 · 火炬试验船",
+  "visual": {"model_path": "model.glb", "asset_id": "ferry-twin"},
+  "hull": {"collision": {"kind": "sphere.v1", "center_m": [0,0,0], "radius_m": 10}},
+  "mass": {
+    "model": "fixed_inertia.v1", "dry_mass_kg": 4000, "fuel_mass_kg": 8000,
+    "inertia_kg_m2": [192000,192000,72000,0,0,0]
+  },
+  "systems": {
+    "drive": {"kind": "main_engine.v1", "thrust_n": 150000, "isp_s": 5000000},
+    "control": {"kind": "torque.v1", "max_torque_nm": [20000,20000,8000],
+                "max_rate_deg_s": [30,30,45], "delay_s": 0}
+  }
+}

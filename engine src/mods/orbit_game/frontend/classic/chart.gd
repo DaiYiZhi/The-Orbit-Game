@@ -247,7 +247,7 @@ func sample_point(id: String, time: float, edge: String, branch: String) -> Vect
 		if not model.plot.rotating:
 			return Sampling.translated(q,[],1.,reference_shift)
 		return track_position(Vector3(q[0],q[1],q[2]))
-	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch,model.reference),id,model.reference,time,edge,
+	var sample := Sampling.relative(model.review.tracks_for(model.feed,branch,model.reference,id,time),id,model.reference,time,edge,
 			1. if draft else model.feed.scale,model.feed.inertial_shift)
 	if sample.is_empty():
 		return Vector3.INF
@@ -431,38 +431,10 @@ func close_pair() -> bool:
 	return pair_only or (frame_pair and model.pair_ready() and span<=minf(100000.,pair_extent()*4.))
 
 
-func live_guides() -> void:
-	# Context only. A moon's orbit is relative to its planet, independent of
-	# the selected display reference or the extent of the numerical forecast.
-	var f = model.feed
-	if guides.display==guides.Display.OFF or not f.metric or close_pair() or model.plot.rotating:
-		return
-	for key in worlds:
-		var watched: bool = model.review.watched.has(key)
-		if guides.display==guides.Display.FOCUS and not watched and model.selected!=key:
-			continue
-		if not watched and (key=="moon" or span<1e9):
-			continue
-		var parent := orbit_parent(key)
-		if not worlds.has(parent):
-			continue
-		var mass := float(f.bodies[parent].get("m",0))+float(f.bodies[key].get("m",0))
-		var gm: float = float(f.info.get("G",0))*mass*pow(f.scale,3)
-		if not is_finite(gm) or gm<=0.:
-			continue
-		var r: Vector3 = f.display_relative(key,parent)
-		var v: Vector3 = f.display_relative(key,parent,true)
-		if not r.is_zero_approx() and not r.cross(v).is_zero_approx() and span>r.length()*.02 and span<r.length()*1200:
-			var ring := preload("res://mods/orbit_game/frontend/classic/solar.gd").ellipse(r,v,gm,worlds[parent].p)
-			if not ring.is_empty():
-				path(ring.points,Vector3.ZERO,Color("#77b4cf") if watched else PATH,false,1.7)
-
-
 func draw_paths() -> void:
 	curves.clear_surfaces()
 	pick_paths.clear()
 	drawing = false
-	live_guides()
 	var plot = model.plot
 	if not plot.active() and model.feed.replay.is_empty():
 		model.orbit_window.sync(model.feed)

@@ -172,6 +172,8 @@ class Session {
     std::uint64_t frame = 0, event_cursor = 0, published_events = 0;
     std::size_t receipt_bytes=0;
     bool pending = false, paused = true;
+    double time_scale=1., until_s=0., work_s=.05;
+    std::uint64_t query_sequence=0;
     Clock::time_point ack_by{}, next_tick{};
 
     std::string stamp() const {
@@ -206,9 +208,34 @@ class Session {
                     ",\"bodies\":" + roster + "}");
     }
 
-    void timing() {
-        socket.text("{\"type\":\"runtime_timing\"" + stamp() + ",\"time_scale\":1,\"paused\":" +
-                    (paused ? "true}" : "false}"));
+    void timing(bool failed=false) {
+        socket.text("{\"type\":\"runtime_timing\"" + stamp() + ",\"time_scale\":"+num(time_scale)+
+                    ",\"until_s\":"+num(until_s)+",\"paused\":"+(paused ? "true" : "false")+
+                    (failed ? ",\"error\":\"step_failed\"}" : "}"));
+    }
+
+    bool advance_clock() {
+        // Adapt the work per publication, never the requested multiplier.
+        // Slow integration must still leave the client opportunities to pause.
+        const auto begin=host.time_s();
+        const auto span=until_s>0. ? until_s-begin : time_scale/20.;
+        const auto dt=std::min(span,work_s);
+        const auto target=until_s>0. && dt==span ? until_s : begin+dt;
+        require(std::isfinite(target) && target>begin,"Clock resolution exhausted");
+        const auto start=Clock::now();
+        bool finished;
+        if (app && app->permits("clock.advance",{},{},{})) {
+            const auto result=app->request(host,"clock.advance","{\"args\":{\"until_s\":"+num(target)+
+                                           ",\"seek_s\":"+num(until_s)+"}}",false);
+            require(result.error.empty() && !result.replaced,"Application clock failed");
+            finished=JsonParser(result.json).parse().at("finished").kind=='t';
+        } else {
+            finished=(until_s==0. && time_scale==1. && dt==.05 ?
+                      host.step_ticks(1) : host.coast_to(target)).coverage_end;
+        }
+        const double elapsed=std::chrono::duration<double>(Clock::now()-start).count();
+        work_s=std::max(.05,(host.time_s()-begin)*std::clamp(.025/std::max(1.e-6,elapsed),.2,4.));
+        return finished || (until_s>0. && host.time_s()>=until_s);
     }
 
     void events() {
@@ -323,19 +350,36 @@ class Session {
         if (app && name!="app.command" && name!="subscribe" && name!="mod.command")
             require(app->permits(name,{},{},{}),"Application owns this command");
         if (name == "runtime_timing") {
-            const auto flag = input.at("paused").kind;
-            require(flag == 't' || flag == 'f', "Expected pause flag");
-            require(!input.object.count("time_scale") || input.at("time_scale").numeric() == 1., "Only 1x");
-            paused = flag == 't';
-            next_tick = Clock::now()+50ms;
+            const bool set_pause=input.object.count("paused");
+            const bool seek=input.object.count("until_s");
+            require(set_pause || seek || input.object.count("time_scale"),"Empty clock command");
+            const auto scale=input.object.count("time_scale") ? input.at("time_scale").numeric() : time_scale;
+            require(std::isfinite(scale) && scale>0.,"Invalid scale");
+            const auto flag=set_pause ? input.at("paused").kind : (paused ? 't' : 'f');
+            require(flag=='t' || flag=='f',"Expected pause flag");
+            double end=0.;
+            if (seek) {
+                end=input.at("until_s").numeric();
+                require(paused && !pending && std::isfinite(end) && end>host.time_s(),"Invalid clock target");
+            }
+            until_s=end;
+            time_scale=scale;
+            paused=!seek && flag=='t';
+            work_s=.05;
+            next_tick=Clock::now()+(seek ? 0ms : 50ms);
             return {};
         }
         require(!pending, "Acknowledge the previous frame");
         if (name == "subscribe") return subscribe(input);
         if (app && name=="app.command") {
-            auto result=app->request(host,identifier(input.at("verb")),raw,paused);
+            const auto& verb=identifier(input.at("verb"));
+            require(verb!="clock.advance","Internal clock operation");
+            auto result=app->request(host,verb,raw,paused);
             if (!result.error.empty()) throw AppError{std::move(result.error)};
             if (result.replaced) {
+                until_s=0.;
+                time_scale=1.;
+                work_s=.05;
                 catalog.clear();
                 for (const auto& spec:host.specification()) catalog.emplace(spec.id,spec);
                 topics.clear();
@@ -412,6 +456,24 @@ class Session {
             socket.text(prefix + stamp() + ",\"ok\":false,\"error\":" + quote(code) + "}");
         };
         if (input.at("stream_instance_id").string() != instance) return reject("stale_session");
+        // Read-only pages use a monotonic cursor, independent of the durable
+        // action receipts. Never retain a fleet's entire trajectory in receipts.
+        if (name=="app.query") {
+            try {
+                const auto seq=integer(input.at("query_sequence"));
+                const auto& verb=identifier(input.at("verb"));
+                require(app && !pending && seq>query_sequence && request=="query-"+std::to_string(seq) &&
+                        integer(input.at("metadata_revision"))==topology &&
+                        app->permits(name,{},verb,{}),"Invalid query");
+                query_sequence=seq;
+                auto result=app->request(host,verb,raw,paused);
+                if (!result.error.empty()) return reject(result.error.c_str());
+                require(!result.replaced && result.json.size()+1024<local::max_response,"Invalid query response");
+                socket.text(prefix+stamp()+",\"ok\":true,\"result\":"+result.json+"}");
+            } catch (const std::exception&) { return reject("query_rejected"); }
+            return;
+        }
+        if (request.rfind("query-",0)==0) return reject("request_conflict");
         const auto hash = fingerprint(raw);
         if (auto found = receipts.find(request); found != receipts.end()) {
             if (found->second.hash != hash) return reject("request_conflict");
@@ -440,7 +502,7 @@ class Session {
         receipt_bytes+=reply.size();
         socket.text(reply);
         events();
-        if (ok && name == "runtime_timing") timing();
+        if (ok && name=="runtime_timing") timing();
         if (changed) publish(previous != topology);
     }
 
@@ -460,22 +522,23 @@ public:
             if (pending && now >= ack_by) return socket.close(1008);
             if (!pending && !paused && now >= next_tick) {
                 try {
-                    if (host.step_ticks(1).coverage_end) {
+                    if (advance_clock()) {
                         paused=true;
+                        until_s=0.;
                         timing();
                     }
                 } catch (const std::exception&) {
                     // Retain the committed prefix and the session so the
                     // caller can revoke an invalid input and resume.
                     paused=true;
-                    socket.text("{\"type\":\"runtime_timing\""+stamp()+
-                                ",\"time_scale\":1,\"paused\":true,\"error\":\"step_failed\"}");
+                    until_s=0.;
+                    timing(true);
                 }
                 ++frame;
                 events();
                 publish(false);
                 // A stalled peer consumes no new simulation time or unbounded queue.
-                next_tick = std::max(next_tick+50ms, Clock::now());
+                next_tick = until_s>0. ? Clock::now() : std::max(next_tick+50ms, Clock::now());
                 continue;
             }
             const auto deadline = pending ? ack_by : (paused ? now+60s : next_tick);

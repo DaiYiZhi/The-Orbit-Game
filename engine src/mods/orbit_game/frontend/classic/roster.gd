@@ -54,6 +54,16 @@ func setup(parent) -> void:
 			refresh())
 	ui.button(order,"惯性系",func(): ui.action("reference",""))
 	ui.button(order,"上个视角",ui.field.previous_view)
+	var future:HBoxContainer=ui.row(box)
+	ui.expand(ui.label(future,"勾选「线」可多选物体",ui.DIM,13))
+	ui.button(future,"一起预测",func():
+		if not ui.game.api.paused or ui.game.dock.visible or not ui.game._pending.is_empty():
+			ui.notify("请在自由飞行中先暂停，等待当前请求结束。")
+			return
+		ui.game.forecast_all=false
+		ui.game.forecast_sky_only=false
+		hide()
+		ui.game.forecast(),true)
 	box.add_child(tree)
 	pages = ui.row(box)
 	prev_button = ui.button(pages,"上一页",func():

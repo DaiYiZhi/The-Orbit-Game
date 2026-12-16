@@ -15,11 +15,39 @@ ROOT=Path(__file__).resolve().parents[1]
 def prepare(stage, args):
     native_files(stage,args,False)
     viewer_files(stage,args.viewer,args.target,args.resources)
-    if (args.sdk/"mods/orbit_game/mod.json").exists():
-        if not (stage/"frontend/mods/orbit_game/frontend/main.gd").is_file():
-            raise ValueError("Install both sides of the game Mod before packaging")
+    if not args.viewer_only:
+        game = stage/"mods/orbit_game"
+        interface = stage/"frontend/mods/orbit_game/frontend"
+        linked = json.loads((game/"linked-extensions.json").read_text(encoding="utf-8"))
+        package = json.loads((game/"mod.json").read_text(encoding="utf-8"))
+        if (linked.get("linkage") != "static" or
+                set(linked.get("extensions", [])) != {"orbit_constraints", "orbit_planner"} or
+                linked["backend"] != package["backend"][args.target+"-x86_64"] or
+                not (game/linked["backend"]).is_file()):
+            raise ValueError("Missing or incompatible OrbitGame backend and extensions")
+        for part in ("orbit_constraints/orbit_constraints.cpp", "orbit_constraints/orbit_constraints.hpp",
+                     "orbit_planner/planner.cpp", "orbit_planner/torch.cpp", "orbit_planner/mission.hpp",
+                     "orbit_planner/lambert.cpp", "orbit_planner/relative.cpp", "orbit_planner/relative.hpp"):
+            if not (game/"extensions"/part).is_file():
+                raise ValueError(f"Missing static extension source {part}")
+        for script in ("main.gd", "editor.gd", "journey.gd", "plan_limits.gd", "docking.gd",
+                       "level_settings.gd", "classic/flight.gd", "search_options.gd",
+                       "classic/sky_paths.gd", "classic/sky_dialog.gd"):
+            if not (interface/script).is_file():
+                raise ValueError(f"Missing OrbitGame frontend file {script}")
+        for table, key in (("levels", "scenes"), ("ships", "types")):
+            directory = game/"assets"/table
+            manifest = json.loads((directory/"index.json").read_text(encoding="utf-8"))
+            for name in manifest[key]:
+                source = directory/name if table == "levels" else directory/name/"ship.json"
+                if not source.is_file():
+                    raise ValueError(f"Missing game resource {name}")
+                if table == "ships":
+                    visual = json.loads(source.read_text(encoding="utf-8"))["visual"]
+                    if not (interface/"ships"/visual.get("asset_id", name)/visual["model_path"]).is_file():
+                        raise ValueError(f"Missing ship model {name}")
         lock=json.loads((args.sdk/"mods/orbit_game/sdk.lock.json").read_text(encoding="utf-8"))
-        if lock["engine"]!="0.7.0" or lock["viewer_protocol"]!=json.loads((stage/"viewer.json").read_text())["protocol"]:
+        if lock["engine"]!="0.8.0" or lock["viewer_protocol"]!=json.loads((stage/"viewer.json").read_text())["protocol"]:
             raise ValueError("Game SDK or viewer protocol mismatch")
         put(ROOT/"profile.json",stage/"profile.json")
         put(ROOT/"docs/game.md",stage/"manual/game.md")
@@ -32,6 +60,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target",choices=("linux","windows"),required=True)
     parser.add_argument("--sdk-only",action="store_true",help="Build just the native SDK")
+    parser.add_argument("--viewer-only",action="store_true",help="Explicitly compose a desktop without OrbitGame")
     parser.add_argument("--resources",type=Path)
     parser.add_argument("--viewer",type=Path,help="Defaults to the same installation as --sdk")
     for key in ("sdk","toolroot","output"):
@@ -42,7 +71,7 @@ def main():
     if not args.resources:
         parser.error("Provide --resources for a desktop package")
     args.viewer=args.viewer or args.sdk
-    package("Orbit-0.7.0-"+args.target+"-x86_64",args.target,args.output,
+    package("Orbit-0.8.0-"+args.target+"-x86_64",args.target,args.output,
             lambda stage: prepare(stage,args),ROOT.parent,args.viewer,args.sdk,args.toolroot,args.resources)
 
 

@@ -1,8 +1,8 @@
-# Orbit 0.7 · 原生桌面与 Godot 前端
+# Orbit 0.8 · 原生桌面与 Godot 前端
 
 ## 直接运行
 
-把对应系统的本地验证包完整解压。Windows x86-64 双击 `orbit.exe`，Linux x86-64 在解压目录运行 `./orbit`。便携包包含 Godot 4.6.1、中文字体、原生服务、REBOUND、Jolt 接触程序和动态插件。Windows 不需要 WSL，普通用户不需要安装 Python、Node、编译器或编辑器。需要带 OpenGL 3.3 或兼容图形驱动的桌面，Linux 还需要系统 glibc、图形与音频基础库。此版本未签名，供本地验证。
+把对应系统的桌面包完整解压。Windows x86-64 双击 `orbit.exe`，Linux x86-64 在解压目录运行 `./orbit`。便携包包含 Godot 4.6.1、中文字体、原生服务、REBOUND、Jolt 接触程序和动态插件。Windows 不需要 WSL，普通用户不需要安装 Python、Node、编译器或编辑器。需要带 OpenGL 3.3 或兼容图形驱动的桌面，Linux 还需要系统 glibc、图形与音频基础库。此版本未签名，请核对发布页校验值。
 
 启动器从自己的实际位置找文件。它用私有管道读取后端启动信息，只把回环端口、认证密钥与已选择的前端 ID 传给本次创建的 Godot 进程。退出窗口会回收同一批子进程。默认使用系统分配的端口，独立于原游戏的 Operator。不要把服务的就绪行复制到外部日志。
 
@@ -66,5 +66,5 @@ Windows 端使用 [MinGW 工具链](../platform/mingw-x86_64.cmake)、系统 BCr
 - 开发 SDK 可通过 `-DORBIT_GODOT_EXECUTABLE=...` 安装指定平台的 Godot 到 bin。用 `-DORBIT_BUILD_GAME=OFF` 排除官方飞行应用和资源，默认打开实验台。再关闭 `ORBIT_BUILD_VIEWER` 可完全去掉桌面入口。只要数值核心时关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。
 - Linux 的 `ctest` 包含 [desktop 测试](../tests/desktop.cmake)，要有受管 Linux Godot 4.6。自动覆盖缺包、零包、三个面板分别加载、仅后端、实验台、完整组合、1 AU 附近间距 2 m 的投影拾取、真实命令和界面重载。
 - Windows 的 [test_platform.exe](../tests/platform.cpp) 需与已安装 DLL 位于同一目录，传入 mods 路径和 JoltConsumer.exe 路径。使用一次性测试安装。在 Wine 下先验证二体解析解、Unicode 路径 Rail、插件、回滚与 Jolt，再运行包内 `orbit.exe --headless --self-test`。Wine 不能代替真实 Windows 的驱动、桌面窗口和权限环境。
-- [本地便携打包工具](../tools/desktop_bundle.py) 接受 `--sdk`、`--target linux|windows`、`--resources`、`--toolroot`、`--output`。resources 放 Godot 官方 4.6.1 stable 对应 ZIP 及 LICENSE.txt、COPYRIGHT.txt。脚本校验 ZIP 的固定 SHA-512。toolroot 指向 Linux 编译环境前缀或 MinGW 的 usr 根。要求 Debian 的 Noto CJK 字体和许可证、patchelf 以及 Python 3.11。它使用独立临时副本，不改构建或现有安装。新目录解压复验后再交给本地用户。该工具不生成根项目的源码发行版，也不对外发布。
+- [本地便携打包工具](../tools/desktop_bundle.py) 接受 `--sdk`、`--target linux|windows`、`--resources`、`--toolroot`、`--output`。默认校验完整游戏，包括后端、前端、两个静态扩展、清单中的关卡与船型资源。明确打包无游戏桌面时才传 `--viewer-only`。resources 放 Godot 官方 4.6.1 stable 对应 ZIP 及 LICENSE.txt、COPYRIGHT.txt。脚本校验 ZIP 的固定 SHA-512。toolroot 指向 Linux 编译环境前缀或 MinGW 的 usr 根。要求 Debian 的 Noto CJK 字体和许可证、patchelf 以及 Python 3.11。它使用独立临时副本，不改构建或现有安装。新目录解压复验后再交给本地用户。该工具不生成根项目的源码发行版，也不对外发布。
 - 继续执行[三种后端 mod 验证流程](mod-validation.md)和原项目的完整根验收。便携包与原游戏使用独立的进程和状态，不需要终止原有 Operator。

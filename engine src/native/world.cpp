@@ -270,6 +270,8 @@ struct World::Impl {
         const auto& p=active();
         const auto width=p.layout.bodies.size();
         if (!jolt || width<2 || width==p.layout.rails) return;
+        if (p.layout.rails && stop-begin>10. && overlaps.empty() &&
+            p.kernel->rail_clearance(p.layout.bodies)) return;
         grid.push_back(begin);
         p.layout.geometry.add_edges(begin,stop,grid,&angular);
         const auto from=std::upper_bound(p.schedule.edges.begin(),p.schedule.edges.end(),begin);

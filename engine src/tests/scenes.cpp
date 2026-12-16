@@ -88,7 +88,7 @@ void check_deployment(Deployment d) {
 void check_scenes(const std::filesystem::path& assets) {
     Scenes scenes(assets);
     const auto catalog=scenes.list();
-    check(catalog.size()==11 && scenes.ships().size()>=3,"Unexpected scenario catalog");
+    check(catalog.size()==12 && scenes.ships().size()>=4,"Unexpected scenario catalog");
     rejects([&]{ scenes.deploy("../solar"); });
     rejects([&]{ scenes.deploy("solar","../flight"); });
     for (const auto& entry:catalog) {
@@ -98,13 +98,14 @@ void check_scenes(const std::filesystem::path& assets) {
             check(d.rig && d.bodies.size()==2 && !entry.allow_ship_selection,"Invalid contact level");
             continue;
         }
-        if (id=="journey" || id=="expedition" || id=="jovian") {
+        if (!entry.transfer.target.empty()) {
             if (!entry.available) {
                 check(!entry.reason.empty(),"Missing optional Rail diagnostic");
                 rejects([&]{ scenes.deploy(id); });
             } else {
                 const auto mission=scenes.deploy(id);
-                check(mission.ships.size()==1 && mission.spec.rail_sha256.size()==64,"Invalid long Rail");
+                check(mission.ships.size()==static_cast<std::size_t>(entry.count) &&
+                      mission.ships.count(mission.pilot) && mission.spec.rail_sha256.size()==64,"Invalid long Rail");
                 World world(mission.spec,mission.bodies);
                 check(world.step_ticks().time_s==.05,"Long Rail first step failed");
                 std::cout<<"PASS "<<id<<" "<<mission.scene.coverage_s<<" s, "<<world.state().ids.size()<<" bodies\n";

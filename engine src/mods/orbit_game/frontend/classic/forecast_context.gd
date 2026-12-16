@@ -30,7 +30,7 @@ func present(chart) -> void:
 	if not chart.worlds.has(parent) or not f.tracks.has(parent):
 		return
 	var sphere: Dictionary = chart.worlds[parent]
-	if chart.span<.08*sphere.r or chart.span>120.*sphere.r:
+	if not model.game.forecast_all and (chart.span<.08*sphere.r or chart.span>120.*sphere.r):
 		return
 	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),model.engagement,model.partner,model.plot.focus_ship]
 	if key!=_stamp:

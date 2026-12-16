@@ -132,9 +132,12 @@ static func project(t: float, side: String, source: Dictionary, frame: Dictionar
 	return components(Sampling._relative(frame,t,side,true),p)
 
 
-func projection(model, id: String, branch: String) -> Dictionary:
+func projection(model, id: String, branch: String, at:=NAN) -> Dictionary:
 	var f = model.feed
-	var tracks: Dictionary = model.review.tracks_for(f,"base",anchor)
+	var tracks: Dictionary = model.review.tracks_for(f,"base",anchor,id if branch=="base" else "",at)
+	if rotating and not tracks.has(primary) and f.tracks.has(primary):
+		tracks=tracks.duplicate()
+		tracks[primary]=f.tracks[primary]
 	var source := {}
 	if branch in ["draft","ideal"]:
 		# Draft tracks are in metres. Use the original P and C as common
@@ -170,7 +173,7 @@ func projection(model, id: String, branch: String) -> Dictionary:
 
 
 func sample(model, id: String, t: float, side: String, branch: String) -> PackedFloat64Array:
-	var basis := projection(model,id,branch)
+	var basis := projection(model,id,branch,t)
 	if basis.is_empty():
 		return PackedFloat64Array()
 	return basis.sample_at.call(t,side)

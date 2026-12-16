@@ -226,6 +226,21 @@ void application(const Path& root) {
     CHECK(!s.app->permits("mod.command","propulsion","confirm","SC-01"));
     CHECK(s.app->permits("mod.command","attitude","hold","SC-01"));
     const auto old_handle=s.host.handle("SC-01");
+    // Display paths own separate horizons, with synchronous reference rows.
+    CHECK(s.app->permits("app.query","","sky.paths",""));
+    const auto sky=s.run("sky.paths",R"({"start_s":0,"references":["earth"],"paths":[)"
+        R"({"id":"moon","horizon_s":43200,"intervals":768,"offset":0},)"
+        R"({"id":"mars","horizon_s":999999,"intervals":384,"offset":0}]})");
+    const auto& curves=sky.at("paths").array;
+    CHECK(curves.size()==2 && curves[0].at("end_s").numeric()==43200.);
+    CHECK(curves[1].at("end_s").numeric()==86400.);
+    const auto& moon=curves[0].at("states").at("moon").array;
+    const auto& earth=curves[0].at("states").at("earth").array;
+    CHECK(moon.size()==769*7 && moon.size()==earth.size());
+    for (size_t i=0;i<moon.size();i+=7) CHECK(moon[i].numeric()==earth[i].numeric());
+    CHECK(curves[1].at("states").at("mars").array.size()==385*7);
+    CHECK(s.host.time_s()==0. && s.host.handle("SC-01").world==old_handle.world);
+    s.rejected("sky.paths",R"({"start_s":0,"references":[],"paths":[{"id":"moon","horizon_s":5,"intervals":0,"offset":0}]})");
     s.rejected("load",R"({"level":"ferry","pilot_ship":"flight","custom_ship":)"
                       R"({"dry_kg":-1,"fuel_kg":1500,"isp_s":400,"thrust_n":30000,"radius_m":3}})");
     CHECK(s.host.handle("SC-01").world==old_handle.world);

@@ -10,6 +10,7 @@ var fixed_branch := "base"
 var fixed_side := "left"
 var watched := {}
 var selection_track := ""
+var show_sky:=true
 var groups := []
 var draft := {}
 var ideal := {}
@@ -135,6 +136,22 @@ func _visible_ids() -> Array:
 	return ids
 
 
+func _predicted_ids(model) -> Array:
+	var ids:=_visible_ids()
+	if show_sky:
+		for id in model.world_ids:
+			if (model.feed.tracks.has(id) or model.feed.sky_paths.has(id)) and not ids.has(id):
+				ids.append(id)
+	if show_sky and model.game.forecast_all and not model.times.is_empty():
+		# The context mesh draws unselected ships around the current primary.
+		# Use the regular time-aware path for other systems and references.
+		var context:bool=model.world_ids.has(model.reference) and not model.plot.active()
+		for id in model.ship_ids:
+			if model.feed.tracks.has(id) and (not context or model.primary(id)!=model.reference) and not ids.has(id):
+				ids.append(id)
+	return ids
+
+
 func rebuild(model) -> void:
 	path_revision += 1
 	groups.clear()
@@ -142,7 +159,7 @@ func rebuild(model) -> void:
 	var ref: String = model.reference
 	var plot = model.get("plot")
 	if plot and plot.active():
-		var ids := _visible_ids()
+		var ids := _predicted_ids(model)
 		for id in [model.pilot,model.partner,model.analysis_ship()]:
 			if id!="" and id!=plot.anchor and not ids.has(id):
 				ids.append(id)
@@ -151,11 +168,14 @@ func rebuild(model) -> void:
 				add_relative(model,id,"base")
 	else:
 		var tracks := tracks_for(feed,"base",ref)
-		for id in _visible_ids():
+		for id in _predicted_ids(model):
 			if not feed.slots.has(id):
 				continue
-			_history(id,ref,feed.lagrange.points)
-			add_path(tracks,id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
+			if watched.has(id) or selection_track==id:
+				_history(id,ref,feed.lagrange.points)
+			if id!=ref:
+				add_path(tracks_for(feed,"base",ref,id) if feed.sky_paths.has(id) else tracks,
+					id,ref,feed.scale,feed.display_clock,"base",feed.inertial_shift)
 	_add_draft(model)
 
 
@@ -213,8 +233,23 @@ func add_path(tracks: Dictionary, id: String, ref: String, scale: float, since: 
 		groups.append(part)
 
 
-func tracks_for(feed, path: String, ref := "") -> Dictionary:
+func tracks_for(feed, path: String, ref := "", subject := "", at:=NAN) -> Dictionary:
 	var tracks: Dictionary = ideal if path=="ideal" else draft if path=="draft" else feed.tracks
+	# Use the same-time reference samples delivered with each curve. A
+	# shorter reference path must not cut off a planet's displayed orbit.
+	if path=="base" and feed.sky_paths.has(subject):
+		var bundle:Dictionary=feed.sky_paths[subject]
+		var samples:PackedFloat64Array=bundle[subject].a
+		if is_finite(at) and (at<samples[0] or at>samples[-7]):
+			# The shared prediction can outlive the chosen display length.
+			return Sampling.with_point(tracks,ref,feed.lagrange.points)
+		if ref=="" or bundle.has(ref) or (feed.lagrange.points.has(ref) and bundle.has(feed.lagrange.points[ref].a) and bundle.has(feed.lagrange.points[ref].b)):
+			tracks=bundle
+		elif tracks.has(ref) and not feed.sky_paths.has(ref):
+			var pair:Dictionary={}
+			pair[subject]=bundle[subject]
+			pair[ref]=tracks[ref]
+			tracks=pair
 	return Sampling.with_point(tracks,ref,feed.lagrange.points)
 
 
@@ -231,7 +266,8 @@ func sample_scene(model, path: String, t: float, shift := PackedFloat64Array([0.
 		if model.get("plot") and model.plot.active():
 			a = model.plot.sample(model,id,t,side,path)
 		else:
-			a = Sampling.relative(tracks,id,ref,t,side,factor,feed.inertial_shift)
+			var source:=tracks_for(feed,path,ref,id,t) if feed.sky_paths.has(id) else tracks
+			a = Sampling.relative(source,id,ref,t,side,factor,feed.inertial_shift)
 		if a.is_empty():
 			continue
 		var row := {"p":Sampling.translated(a,[],1.,shift)}
@@ -248,7 +284,7 @@ func relative(model, first: String, second: String, path: String) -> Dictionary:
 			return {}
 		var p: Vector3 = feed.relative(first,second)
 		return {"p":p,"v":feed.relative(first,second,true)} if p.is_finite() else {}
-	var tracks := Sampling.with_point(tracks_for(feed,path,second),first,feed.lagrange.points)
+	var tracks := Sampling.with_point(tracks_for(feed,path,second,first,time()),first,feed.lagrange.points)
 	var scale: float = 1. if path in ["ideal","draft"] else feed.scale
 	var a := Sampling.relative(tracks,first,second,time(),side,scale,feed.inertial_shift)
 	if a.is_empty():

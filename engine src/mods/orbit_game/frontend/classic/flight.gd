@@ -38,7 +38,11 @@ var quick:Button
 var forward:Button
 var predict:Button
 var span_button:Button
+var sky_button:Button
 var step_field:LineEdit
+var step_unit:=OptionButton.new()
+var rate:=LineEdit.new()
+const TIME_UNITS:=[1.,3600.,86400.]
 var slider:=HSlider.new()
 var instant:=LineEdit.new()
 var branch:=OptionButton.new()
@@ -132,6 +136,9 @@ func _ready() -> void:
 	expand(button(views,"全景 H",func():field.go_to("all")))
 	expand(button(views,"定位 F",field.locate))
 	span_button=button(navigation,"预测周期",period_dialog)
+	sky_button=button(navigation,"星体轨迹",sky_dialog)
+	sky_button.tooltip_text="按星体设置显示的圈数、时长和星历采样密度。"
+	sky_button.visibility_changed.connect(nav.reset_size)
 	navigation.add_child(field.integrated_switch)
 	navigation.add_child(field.guide_switch)
 	layer_button(navigation,["performance","本船性能",CYAN])
@@ -313,13 +320,26 @@ func build_reference() -> void:
 
 func build_clock(footer:HBoxContainer) -> void:
 	pause=button(footer,"继续",game._toggle,true)
+	rate.custom_minimum_size.x=94.
+	rate.text="1"
+	rate.alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	rate.tooltip_text="时间倍率，输入正数后按回车。支持 3600、1e6、0.5 等数值。"
+	rate.text_submitted.connect(func(_text):rate.release_focus())
+	rate.focus_exited.connect(apply_rate)
+	footer.add_child(rate)
+	label(footer,"×",CYAN,16)
+	footer.add_child(VSeparator.new())
 	step_field=LineEdit.new()
-	step_field.custom_minimum_size.x=77.
+	step_field.custom_minimum_size.x=99.
 	step_field.text="10"
-	step_field.tooltip_text="步进秒数"
+	step_field.tooltip_text="步进跨度。大跨度将持续推进至目标时刻，可随时暂停。"
 	step_field.text_submitted.connect(func(_text):step_forward())
 	footer.add_child(step_field)
-	forward=button(footer,"步进 s",step_forward)
+	for text in ["秒","小时","天"]:
+		step_unit.add_item(text)
+	step_unit.focus_mode=Control.FOCUS_NONE
+	footer.add_child(step_unit)
+	forward=button(footer,"步进",step_forward)
 	expand(slider)
 	footer.add_child(slider)
 	slider.step=.001
@@ -335,6 +355,16 @@ func build_clock(footer:HBoxContainer) -> void:
 	footer.add_child(branch)
 	button(footer,"返回当前",current)
 	predict=button(footer,"预测",game.forecast)
+	predict.tooltip_text="预测名册中勾选的物体。点击「预测周期」调整跨度、对象和采样密度。"
+
+
+func apply_rate() -> void:
+	var value:=rate.text.strip_edges().trim_suffix("×")
+	if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float()<=0.:
+		rate.text=str(game.api.time_scale)
+		notify("倍率须为大于零的有限数值。")
+	elif value.to_float()!=game.api.time_scale:
+		game.change_rate(value.to_float())
 
 
 func canvas_for(pixels: Vector2i) -> Vector2i:
@@ -454,6 +484,9 @@ func enter(id:String, trial:=false) -> void:
 
 
 func arrive() -> void:
+	step_unit.select(0)
+	step_field.text="10"
+	rate.text=str(game.api.time_scale)
 	model=Model.new()
 	feed=model.feed
 	model.notice.connect(notify)
@@ -485,7 +518,7 @@ func arrive() -> void:
 	field.track_pair=false
 	field.near.frame_pair=false
 	field.follow_origin=""
-	field.set_guides(1)
+	field.set_guides(2)
 	field.set_context(true)
 	field.home()
 	if game.level.get("view")=="pair":
@@ -576,16 +609,26 @@ func action(kind:String,id:String) -> void:
 		if id==model.pilot:
 			notify("请另选一个比较对象。")
 			return
+		if id!=model.partner and game.editor.mode.selected==2:
+			game.invalidate()
 		model.partner=id
 		_set_selected(dock_target,id)
 		field.external()
+		if game.editor.mode.selected==2:
+			game.editor.target.select(-1)
 		if model.is_ship(id):
 			model._watch(id)
 			_set_selected(game.editor.target,id)
+		game._refresh()
 	elif kind=="pilot":
 		if game.dock.visible or (id!="" and not model.controllable.has(id)):
 			return
+		if not game._pending.is_empty() and game._verb=="commit":
+			notify("正在确认当前飞船的计划，请稍后接管。")
+			return
 		if id!=model.pilot:
+			if game._cruise:
+				game._stop_seek()
 			field.external()
 			model.tracked.clear()
 			if id==model.partner:
@@ -601,7 +644,7 @@ func action(kind:String,id:String) -> void:
 			update_layers()
 	elif kind=="select":
 		model.selected=id
-		model.review.selection_track=id if model.is_ship(id) else ""
+		model.review.selection_track=id if feed.slots.has(id) else ""
 		# Auxiliary control panels must stay bound to the controlled vessel.
 	elif kind=="track":
 		if model.review.watched.has(id):
@@ -750,11 +793,13 @@ func open_quick() -> void:
 		return
 	roster.hide()
 	set_layer("plan",true)
-	var mode:=4 if not game.editor.mode.is_item_disabled(4) else (2 if model.pair_ready() else 1)
+	var prefer_route:bool=game.editor.journey.has_preset or game.editor.mode.selected==4
+	var mode:=4 if prefer_route else (2 if model.pair_ready() and not game.editor.mode.is_item_disabled(2) else 1)
+	if mode==2:
+		game.editor.target.select(-1)
+		_set_selected(game.editor.target,model.partner)
 	game.editor.mode.select(mode)
 	game.editor._mode(mode)
-	if mode==2:
-		_set_selected(game.editor.target,model.partner)
 
 
 func pair_view() -> void:
@@ -932,6 +977,10 @@ func notify(text:String) -> void:
 func _process(_delta:float) -> void:
 	if toast.visible and Time.get_ticks_msec()>until:
 		toast.hide()
+	if is_instance_valid(sky_button) and sky_button.visible and game.api.paused:
+		var progress:String=game.sky_paths.status()
+		sky_button.text="星体轨迹" if progress=="" else "星体轨迹 · "+("重试" if game.sky_paths.failed else "加载中")
+		sky_button.tooltip_text=progress if progress!="" else "按星体设置显示的圈数、时长和星历采样密度。"
 	if feed.ready and feed.motion.advance(Time.get_ticks_usec()):
 		field.refresh()
 
@@ -985,15 +1034,32 @@ func update_values() -> void:
 	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise
 	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
 	status.text="%s   T + %.2f s"%["暂停" if game.api.paused else "运行",feed.clock]
-	pause.text="继续" if game.api.paused else "暂停"
+	if game._cruise:
+		status.text="推进中   T + %.3f 天"%[feed.clock/86400.]
+		status.tooltip_text="目标 T + %.3f s"%game._cruise_until
+	elif not game.api.paused and game.actual_rate>0.:
+		status.text="%.2f×   T + %.2f s"%[game.actual_rate,feed.clock]
+		status.tooltip_text="目标倍率 %s×   ·   实际约 %.2f×"%[str(game.api.time_scale),game.actual_rate]
+	else:
+		status.tooltip_text="目标倍率 %s×"%str(game.api.time_scale)
+	pause.text="暂停" if game._cruise or not game.api.paused else "继续"
+	if not rate.has_focus() and game._clock_request=="":
+		rate.text=str(game.api.time_scale)
+	rate.editable=not busy and not game.dock.visible and not game.at_limit()
 	if game.at_limit():
 		status.text="模拟结束   T + %.3f s"%feed.clock
-	pause.disabled=busy or game.dock.visible or game.at_limit()
+	pause.disabled=(busy and not game._cruise) or game.dock.visible or game.at_limit()
 	forward.disabled=busy or not game.api.paused or game.at_limit()
+	step_field.editable=not forward.disabled
+	step_unit.disabled=forward.disabled
 	manual.disabled=busy or model.pilot=="" or game.dock.visible or game.at_limit()
 	quick.disabled=manual.disabled
-	predict.disabled=manual.disabled or not game.api.paused
-	span_button.disabled=predict.disabled
+	var forecasting:bool=game.forecasting()
+	predict.text="停止预测" if forecasting else "预测"
+	predict.disabled=not forecasting and (busy or not game.api.paused or game.dock.visible or game.at_limit())
+	span_button.disabled=busy or not game.api.paused or game.dock.visible or game.at_limit()
+	sky_button.visible=game.level.get("rail","")!="" and not game.dock.visible
+	sky_button.disabled=busy or not game.api.paused or game.at_limit()
 	role_line.text="驾驶  %s      选中  %s      目标  %s      原点  %s"%[model.pilot if model.pilot else "—",
 		display_name(model.selected),display_name(model.partner) if model.partner else "—",origin]
 	read_line.text=readout(model.selected,model.reference)
@@ -1075,6 +1141,9 @@ func setup_prediction() -> void:
 		slider.set_value_no_signal(0.)
 	else:
 		slider.max_value=model.horizon
+		if game.preview.get("limited_baseline",false) and not model.review.draft.is_empty():
+			branch.set_item_text(0,"点火前")
+			branch.select(branch.item_count-1)
 	current()
 
 
@@ -1099,41 +1168,90 @@ func cursor_changed() -> void:
 	field.refresh()
 
 
+func sky_dialog() -> void:
+	var box=preload("res://mods/orbit_game/frontend/classic/sky_dialog.gd").new()
+	add_child(box)
+	box.open(self)
+
+
 func period_dialog() -> void:
 	var box:=AcceptDialog.new()
 	add_child(box)
-	box.title="预测周期"
+	box.title="未来轨迹"
 	box.ok_button_text="预测"
+	box.dialog_hide_on_ok=false
 	var body:=VBoxContainer.new()
+	body.add_theme_constant_override("separation",10)
 	box.add_child(body)
-	label(body,"跨度（秒）   ·   当前上限 %.2f s"%game.max_horizon())
+	var left:float=game.max_horizon()
+	label(body,"预测周期     "+("剩余 %.6f 天"%(left/86400.) if is_finite(left) else "不限模拟时长"),CYAN,16)
+	var line:=row(body)
 	var amount:=LineEdit.new()
-	body.add_child(amount)
-	amount.text=game.editor.horizon.text
+	line.add_child(expand(amount))
+	var units:=OptionButton.new()
+	for text in ["秒","小时","天"]:
+		units.add_item(text)
+	line.add_child(units)
+	var seconds:float=game.forecast_seconds if game.forecast_seconds>0. else game.editor.horizon.text.to_float()*game.editor.time_scale()
+	units.select(2 if seconds>=86400. else (1 if seconds>=3600. else 0))
+	amount.text=String.num(seconds/TIME_UNITS[units.selected],12)
+	amount.tooltip_text="输入正数或科学计数法。超出模拟终点时自动截断。"
+	if is_finite(left):
+		button(line,"到终点",func():
+			units.select(0)
+			amount.text=String.num(left,12))
+	label(body,"预测对象",TEXT,15)
+	var scope:=OptionButton.new()
+	scope.add_item("名册勾选的对象、驾驶船和当前目标")
+	scope.add_item("全部飞船和星体")
+	scope.add_item("仅星体  ·  直接读取星历")
+	scope.set_item_disabled(2,game.level.get("rail","")=="")
+	scope.select(2 if game.forecast_sky_only else (1 if game.forecast_all else 0))
+	body.add_child(scope)
+	var density:=row(body)
+	label(density,"采样段数")
+	var intervals:=LineEdit.new()
+	intervals.placeholder_text="留空自动"
+	intervals.text=str(game.forecast_intervals) if game.forecast_intervals>0 else ""
+	density.add_child(expand(intervals))
+	var tip:=label(body,"这里设置共同预测时间轴。背景星体可在「星体轨迹」中分别设置圈数、显示时长与密度。Tab 名册的「线」列可多选。",DIM,14)
+	tip.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size.x=390
 	box.canceled.connect(box.queue_free)
 	box.confirmed.connect(func():
-		if amount.text.is_valid_float() and amount.text.to_float()>0 and amount.text.to_float()<=game.max_horizon():
-			game.editor.horizon.text=amount.text
-			game.editor.default_span=false
-			game.forecast()
-		else:
-			notify("请输入有效的预测跨度。")
+		var span:float=amount.text.to_float()*TIME_UNITS[units.selected]
+		if not amount.text.is_valid_float() or not is_finite(span) or span<=0.:
+			tip.text="请输入大于零的有限时间跨度。"
+			return
+		var value:=intervals.text.strip_edges()
+		if value!="" and (not value.is_valid_int() or value.to_int()<1):
+			tip.text="采样段数请填写正整数或留空。"
+			return
+		game.forecast_seconds=span
+		game.forecast_intervals=value.to_int()
+		game.forecast_all=scope.selected==1
+		game.forecast_sky_only=scope.selected==2
+		game.forecast()
 		box.queue_free())
-	box.popup_centered(Vector2i(370,160))
+	box.popup_centered(Vector2i(450,335))
 
 
 func step_forward() -> void:
+	if forward.disabled:
+		return
 	if step_field.text.is_valid_float():
-		game.step_seconds(step_field.text.to_float())
+		step_field.release_focus()
+		game.step_seconds(step_field.text.to_float()*TIME_UNITS[step_unit.selected])
 	else:
-		notify("请输入步进秒数。")
+		notify("请输入步进时长。")
 
 
 func in_game() -> void:
 	if not game._pending.is_empty():
 		return
-	game._cruise=false
-	paused_before=game.api.paused
+	paused_before=game.api.paused or game._cruise
+	if game._cruise:
+		game._stop_seek()
 	if not paused_before:
 		game._toggle()
 	popup_menu.popup_centered()

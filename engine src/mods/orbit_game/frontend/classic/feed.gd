@@ -30,6 +30,7 @@ var display_clock: float:
 		return clock if motion.samples.is_empty() else motion.clock
 var timing := {}
 var tracks := {}
+var sky_paths:Dictionary={}
 var forecast_revision := 0
 var window := {}
 # Event-side knots belong to display tracks. FT3 deltas extend only the

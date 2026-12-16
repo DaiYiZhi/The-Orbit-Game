@@ -22,6 +22,8 @@ var selected := ""
 var time_s := 0.
 var ready_state := false
 var paused := true
+var time_scale := 1.
+var until_s := 0.
 var commands: Array = []
 var mods: Array = []
 var failures := 0
@@ -237,6 +239,9 @@ func send(command: String, fields: Dictionary={}) -> String:
 		request.metadata_revision = _revision
 	request.merge({"type":"command","command":command,"request_id":"front-%d"%_sequence,
 		"stream_instance_id":_session},true)
+	if command=="app.query":
+		request.query_sequence=_sequence
+		request.request_id="query-%d"%_sequence
 	_pending.append(request)
 	return request.request_id
 
@@ -322,6 +327,8 @@ func _message(data: Dictionary) -> bool:
 					disable_frontend(id)
 					break
 		if not _application.is_empty():
+			time_scale=1.
+			until_s=0.
 			_statuses.clear()
 			_pending.clear()
 		if not selected.is_empty() and (not _roster.has(selected) or not _application.is_empty()):
@@ -337,9 +344,11 @@ func _message(data: Dictionary) -> bool:
 			_event_cursor+=1
 			event_received.emit(data.event)
 		"runtime_timing":
-			if not data.get("paused") is bool:
+			if not data.get("paused") is bool or not Kinematics.finite_number(data.get("time_scale",1.)) or float(data.get("time_scale",1.))<=0.:
 				return false
 			paused=data.paused
+			time_scale=data.get("time_scale",1.)
+			until_s=data.get("until_s",0.)
 			timing_changed.emit()
 			if data.has("error"):
 				step_failed.emit()

@@ -18,13 +18,24 @@ if(NOT required_sdk VERSION_EQUAL PROJECT_VERSION OR NOT required_api STREQUAL s
 endif()
 foreach(extension IN ITEMS "${constraint_ext}" "${planner_ext}")
     add_subdirectory("${game_dir}/../${extension}" "${CMAKE_CURRENT_BINARY_DIR}/${extension}")
+    get_target_property(library_type "${extension}" TYPE)
+    if(NOT library_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "OrbitGame requires the static extension ${extension}")
+    endif()
+    # Keep the standalone C++ extension sources discoverable in both the
+    # desktop install and the Mod ZIP. No additional plugin loader is needed.
+    install(DIRECTORY "${game_dir}/../${extension}/"
+        DESTINATION "mods/orbit_game/extensions/${extension}" COMPONENT Game
+        FILES_MATCHING PATTERN "CMakeLists.txt" PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "README.md"
+        PATTERN "CMakeFiles" EXCLUDE PATTERN "build" EXCLUDE)
 endforeach()
 set(game_dest "mods/orbit_game/backend/${orbit_platform}")
 set(game_assets "${mods_dir}/orbit_game/assets")
 add_library(game_logic STATIC "${game_dir}/backend/scenes.cpp" "${game_dir}/backend/plans.cpp")
 target_include_directories(game_logic PUBLIC "${game_dir}/backend" "${jolt_headers}")
 target_include_directories(game_logic PRIVATE "${propulsion_headers}")
-target_link_libraries(game_logic PUBLIC orbit::host orbit_planner orbit_constraints ${orbit_crypto})
+find_package(Threads REQUIRED)
+target_link_libraries(game_logic PUBLIC orbit::host ${planner_ext} ${constraint_ext} ${orbit_crypto} Threads::Threads)
 if(ORBIT_BUILD_DIAGNOSTICS AND NOT WIN32)
     add_executable(test_journey "${game_dir}/../orbit_planner/exercise.cpp")
     target_link_libraries(test_journey PRIVATE game_logic)
@@ -83,6 +94,10 @@ foreach(kind IN LISTS shared_models)
     install(FILES "${ORBIT_ENGINE_SOURCE_ROOT}/resources/ships/${kind}/model.glb" DESTINATION "frontend/mods/orbit_game/frontend/ships/${kind}" COMPONENT Game)
 endforeach()
 install(TARGETS orbit_game LIBRARY DESTINATION "${game_dest}" COMPONENT Game)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/linked-extensions-$<CONFIG>.json"
+    CONTENT "{\n  \"backend\": \"backend/${orbit_platform}/$<TARGET_FILE_NAME:orbit_game>\",\n  \"linkage\": \"static\",\n  \"extensions\": [\"${constraint_ext}\", \"${planner_ext}\"]\n}\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/linked-extensions-$<CONFIG>.json"
+    DESTINATION mods/orbit_game RENAME linked-extensions.json COMPONENT Game)
 install(FILES "${game_dir}/mod.json" "${game_dir}/sdk.lock.json" DESTINATION mods/orbit_game COMPONENT Game)
 install(DIRECTORY "${game_assets}" DESTINATION mods/orbit_game COMPONENT Game)
 install(DIRECTORY "${game_dir}/frontend" DESTINATION frontend/mods/orbit_game COMPONENT Game)

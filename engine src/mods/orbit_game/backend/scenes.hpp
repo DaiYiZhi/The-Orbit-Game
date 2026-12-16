@@ -42,6 +42,8 @@ struct SceneInfo {
         std::string target;
         double days{}, altitude_km{};
         bool capture{}, optimize{};
+        bool torch{};
+        double boost_days{},brake_days{};
     } transfer;
     struct Rendezvous { double max_gap_m{}, max_speed_m_s{}; } rendezvous;
     struct Fleet { double delay{}, duration{}, thrust{}, stop{}; } fleet;

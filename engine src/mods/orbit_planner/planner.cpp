@@ -1,9 +1,13 @@
 // Initial guesses use two-body arcs. All endpoint residuals come from public
 // SDK Rail worlds. The application makes the separate authoritative review.
 #include "mission.hpp"
+#include "relative.hpp"
+#include <tuple>
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <limits>
+#include <queue>
 #include <set>
 #include <stdexcept>
 
@@ -49,36 +53,6 @@ Vec3 escape(Vec3 r,Vec3 excess,double mu) {
 }
 } // namespace
 
-Arc lambert(Vec3 a, Vec3 b, Vec3 normal,double seconds,double mu) {
-    const double r=length(a),s=length(b),c=dot(a,b)/(r*s);
-    check(seconds>0. && mu>0. && std::abs(c)<1.-1.e-12 && length(normal)>0.,"Singular Lambert transfer");
-    const double A=std::copysign(std::sqrt(r*s*(1.+c)),dot(cross(a,b),normal));
-    auto evaluate=[&](double z,double& y) {
-        double C=.5-z/24.+z*z/720.,S=1./6.-z/120.+z*z/5040.;
-        if (std::abs(z)>=1.e-5) {
-            const double w=std::sqrt(std::abs(z));
-            if (z<0.) { C=(1.-std::cosh(w))/z; S=(w-std::sinh(w))/(w*z); }
-            else { C=2.*std::pow(std::sin(w/2.),2)/z; S=(w-std::sin(w))/(w*z); }
-        }
-        y=r+s+A*(z*S-1.)/std::sqrt(C);
-        return y>0. ? (std::pow(y/C,1.5)*S+A*std::sqrt(y))/std::sqrt(mu) : 0.;
-    };
-    double lo=-4.,hi=4.*pi*pi,y=0.,time=0.;
-    while (evaluate(lo,y)>seconds) {
-        lo*=2.;
-        check(lo>=-16384.,"Unbounded Lambert time");
-    }
-    for (int i=0;i<72;++i) {
-        const double mid=(lo+hi)*.5;
-        time=evaluate(mid,y);
-        if (std::abs(time-seconds)<1.e-10) break;
-        if (time<seconds) lo=mid; else hi=mid;
-    }
-    check(y>0. && std::abs(time-seconds)<=std::max(1.e-5,seconds*1.e-10),"Lambert did not converge");
-    const double g=A*std::sqrt(y/mu);
-    return {mul(sub(b,mul(a,1.-y/r)),1./g),mul(sub(mul(b,1.-y/s),a),1./g)};
-}
-
 Row correction(Matrix matrix, Row residual, int n) {
     check(n>=1 && n<=6,"Invalid differential correction size");
     for (int j=0; j<n; ++j) {
@@ -106,12 +80,20 @@ struct Leg {
     std::string id;
     double at{};
     Vec3 incoming{}, outgoing{};
+    Branch branch{};
 };
 struct Route {
     double departure{}, cost{};
     Vec3 initial{};
     std::vector<Leg> legs;
 };
+using RouteKey=std::vector<std::tuple<std::string,std::size_t,bool,bool,Root>>;
+RouteKey signature(const Route& route) {
+    RouteKey ids;
+    for (const auto& leg:route.legs) ids.emplace_back(leg.id,leg.branch.revolutions,leg.branch.prograde,
+                                                    leg.branch.long_way,leg.branch.root);
+    return ids;
+}
 
 // Incoming Kepler hyperbola. Orient the deflection toward the outgoing
 // Lambert excess for flybys. The integrated trajectory determines the turn.
@@ -147,7 +129,14 @@ struct Search {
     std::unique_ptr<orbit::World> ephemeris;
     std::string center;
     std::size_t examined{};
-    double horizon{};
+    double horizon{}, allowance{}, minimum=std::numeric_limits<double>::infinity();
+    double earliest=std::numeric_limits<double>::infinity();
+    std::size_t affordable{};
+    // Each correction iteration starts at the same undisturbed state.
+    double probe_epoch{};
+    Row probe_initial{};
+    std::size_t settled{};
+    double probe_mass{};
     explicit Search(const Request& r,const std::function<void()>& timer)
         : req(r), budget(timer), spec(r.environment) {
         check(spec.mode==orbit::Mode::Rail && !spec.rail_sha256.empty(),"Expected a pinned Rail");
@@ -157,6 +146,18 @@ struct Search {
               r.exhaust>0. && std::isfinite(r.exhaust) && r.thrust>0. && std::isfinite(r.thrust) &&
               r.dry>0. && r.craft.inertial_mass_kg>r.dry &&
               r.craft.gravity_mass_kg==0.,"Invalid transfer request");
+        check(std::isfinite(r.min_flight) && std::isfinite(r.max_flight) && std::isfinite(r.wait) &&
+              r.min_flight>=0. && r.max_flight>=r.min_flight && (r.wait>=0. || r.wait==-1.) &&
+              (!r.max_flight || r.min_flight>=600.) &&
+              (r.correction_fraction==0. || (r.correction_fraction>=.1 && r.correction_fraction<=.95)),
+              "Invalid transfer window");
+        check(std::isfinite(r.max_dv) && (r.max_dv>=0. || r.max_dv==-1.) && std::isfinite(r.reserve) &&
+              r.reserve>=0. && r.dry+r.reserve<r.craft.inertial_mass_kg,"Invalid fuel reserve");
+        allowance=r.exhaust*std::log(r.craft.inertial_mass_kg/(r.dry+r.reserve));
+        if (r.max_dv>=0.) allowance=std::min(allowance,r.max_dv);
+        probe_epoch=r.now;
+        probe_initial=row(r.craft.position_m,r.craft.velocity_m_s);
+        probe_mass=r.craft.inertial_mass_kg;
         spec.initial_time_s=r.now;
         spec.contacts=false;
         spec.window_s=r.coverage+1.;
@@ -169,6 +170,7 @@ struct Search {
                          (r.origin=="earth" && (r.target=="moon" || !ids.count("sun")));
         center=local ? r.origin : "sun";
         check(ids.count(center) && mu(center)>0. && mu(r.origin)>0. && mu(r.target)>0.,"Missing transfer masses");
+        check(bodies.at(ids.at(r.target)).radius_m>0.,"Target has no surface");
         spec.window_s=4.*day;
     }
     double mu(const std::string& id) const { return G*bodies.at(ids.at(id)).gravity_mass_kg; }
@@ -203,87 +205,190 @@ struct Search {
         return result;
     }
 
-    Route score(const std::vector<std::string>& path, const Row& parking, double departure,
-                double duration,double shift) const {
-        Route route;
-        route.departure=departure;
+    // A partial path only influences the next leg through its incoming
+    // excess velocity. Retain the best prefixes per arrival branch instead
+    // of constructing a Cartesian product over all flybys and revolutions.
+    std::vector<Route> score(const std::vector<std::string>& path, const Row& parking, double departure,
+                             double duration,double shift) const {
+        std::vector<Route> previous;
         double now=departure;
         auto state=center==req.origin ? parking : at(req.origin,departure);
+        auto settings=req.search.arcs;
+        settings.minimum_radius_m=bodies.at(ids.at(center)).radius_m+
+            std::max(req.search.min_altitude_m,req.craft.radius_m);
         for (std::size_t i=0;i<path.size();++i) {
             const auto& id=path[i];
             const double fraction=(i+1.)/path.size();
             const double t=departure+duration*(fraction+shift*fraction*(1.-fraction));
             const auto target=at(id,t);
-            const auto arc=lambert(pos(state),pos(target),cross(pos(state),vel(state)),t-now,mu(center));
-            auto delta=sub(arc.leave,vel(state));
-            if (i==0) {
-                if (center!=req.origin) delta=sub(escape(pos(parking),delta,mu(req.origin)),vel(parking));
-                route.initial=delta;
-                route.cost=length(delta);
-                const auto v=add(vel(parking),delta);
-                // A descending injection must not enter the primary before departure.
-                if (dot(pos(parking),v)<0.) {
-                    const auto r=pos(parking),h=cross(r,v);
-                    const double g=mu(req.origin);
-                    const double ecc=length(sub(mul(cross(v,h),1./g),unit(r)));
-                    check(dot(h,h)/g/(1.+ecc)>radius(req.origin)-req.altitude+req.craft.radius_m,
-                          "Injection intersects primary");
+            auto arcs=solve_lambert(pos(state),pos(target),cross(pos(state),vel(state)),t-now,mu(center),settings,budget);
+            std::vector<Route> next;
+            for (const auto& arc:arcs) {
+                budget();
+                const auto delta=sub(arc.leave,vel(state));
+                const Leg leg{id,t,sub(arc.arrive,vel(target)),{},arc.branch};
+                if (!i) {
+                    Route route;
+                    route.departure=departure;
+                    try {
+                        route.initial=center==req.origin ? delta :
+                            sub(escape(pos(parking),delta,mu(req.origin)),vel(parking));
+                        if (center!=req.origin) {
+                            const auto v=add(vel(parking),route.initial);
+                            const auto r=pos(parking);
+                            const double floor=bodies.at(ids.at(req.origin)).radius_m+req.craft.radius_m;
+                            if (dot(r,v)<0. && periapsis(r,v,mu(req.origin))<=floor) continue;
+                        }
+                    } catch (const std::invalid_argument&) { continue; }
+                    route.cost=length(route.initial);
+                    route.legs.push_back(leg);
+                    next.push_back(std::move(route));
+                    continue;
                 }
-            } else {
-                auto& previous=route.legs.back();
-                previous.outgoing=delta;
-                const auto vin=length(previous.incoming),vout=length(delta);
-                const auto turn=std::acos(std::clamp(dot(unit(previous.incoming),unit(delta)),-1.,1.));
-                const double available=2.*std::asin(1./(1.+radius(previous.id)*vin*vin/mu(previous.id)));
-                route.cost+=std::hypot(vout-vin,2.*vin*std::sin(std::abs(turn-available)/2.));
+                std::vector<std::pair<double,std::size_t>> costs;
+                for (std::size_t p=0;p<previous.size();++p) {
+                    if ((p&255)==0) budget();
+                    const auto& last=previous[p].legs.back();
+                    const auto vin=length(last.incoming),vout=length(delta);
+                    if (std::min(vin,vout)<1.e-12) continue;
+                    const auto turn=std::acos(std::clamp(dot(unit(last.incoming),unit(delta)),-1.,1.));
+                    const auto allowed=2.*std::asin(1./(1.+radius(last.id)*vin*vin/mu(last.id)));
+                    costs.emplace_back(previous[p].cost+std::hypot(vout-vin,2.*vin*std::sin(std::abs(turn-allowed)/2.)),p);
+                }
+                const auto keep=std::min(costs.size(),req.search.results);
+                std::partial_sort(costs.begin(),costs.begin()+keep,costs.end());
+                for (std::size_t p=0;p<keep;++p) {
+                    auto route=previous[costs[p].second];
+                    route.legs.back().outgoing=delta;
+                    route.cost=costs[p].first;
+                    route.legs.push_back(leg);
+                    next.push_back(std::move(route));
+                }
             }
-            route.legs.push_back({id,t,sub(arc.arrive,vel(target)),{}});
+            if (next.empty()) return {};
+            previous=std::move(next);
             state=target;
             now=t;
         }
         if (req.capture) {
             const double vc=std::sqrt(mu(req.target)/radius(req.target));
-            route.cost+=std::hypot(length(route.legs.back().incoming),std::sqrt(2.)*vc)-vc;
+            for (auto& route:previous)
+                route.cost+=std::hypot(length(route.legs.back().incoming),std::sqrt(2.)*vc)-vc;
         }
-        return route;
+        return previous;
     }
 
     std::vector<Route> candidates() {
         const auto paths_to_try=paths();
         auto pilot=req.craft;
-        orbit::World parking_world(spec,{pilot});
-        const auto current=parking_world.state().rows;
+        pilot.inertia_kg_m2.reset();
+        pilot.mass_stages.clear();
+        pilot.angular_velocity_rad_s={};
+        orbit::World parking(spec,{pilot});
+        const auto current=parking.state().rows;
         const auto local=relative(current.back(),current.at(ids.at(req.origin)));
         const double axis=1./(2./length(pos(local))-dot(vel(local),vel(local))/mu(req.origin));
         check(axis>0. && std::isfinite(axis),"Expected a bound parking orbit");
-        const double period=std::min(12.*day,2.*pi*std::sqrt(axis*axis*axis/mu(req.origin)));
-        std::vector<Route> options;
-        const int phases=req.optimize ? 64 : 0;
-        for (int phase=0;phase<=phases;++phase) {
-            budget();
-            const double departure=req.departure+(req.finite ? std::min(600.,.1*period) : 0.)+
-                                   (phases ? period*phase/phases : 0.);
-            if (departure+.75*req.flight>horizon) break;
-            parking_world.advance_to(departure);
-            const auto states=parking_world.state().rows;
-            const auto parking=relative(states.back(),states.at(ids.at(req.origin)));
-            for (const auto& path:paths_to_try) {
-                const int spread=req.optimize && path.size()>1 ? 2 : 0;
-                for (int shift=-spread;shift<=spread;++shift) {
-                    const int limit=req.optimize ? 2 : 0;
-                    for (int span=-limit;span<=limit;++span) {
-                        const double duration=req.flight*(1.+.08*span);
-                        if (departure+duration>horizon) continue;
-                        ++examined;
-                        try {
-                            options.push_back(score(path,parking,departure,duration,shift*.32));
-                        } catch (const std::invalid_argument&) {}
+        const double period=2.*pi*std::sqrt(axis*axis*axis/mu(req.origin));
+        const double wait=req.optimize ? (req.wait<0. ? period : req.wait) : 0.;
+        const double first=req.departure+(req.finite ? std::min({600.,.1*period,wait}) : 0.);
+        const bool range=req.optimize && req.max_flight>0.;
+        const double low=range ? req.min_flight : std::max(600.,req.flight*(req.optimize ? .84 : 1.));
+        const double high=range ? req.max_flight : req.flight*(req.optimize?1.16:1.);
+        const double latest=std::min(horizon-low,req.departure+wait);
+        check(first<=latest && low>=600.,"No transfer windows within coverage");
+        const bool multi=paths_to_try.size()>1;
+        // A launch date changes planetary phase. Within each date, scan a
+        // parking revolution too. Integrate the parking trajectory only once.
+        const double span=latest-first;
+        const auto density=req.search.density;
+        check(density>0 && density<=9007199254740991ULL/128 && req.search.results>0,"Invalid search density");
+        const auto dates=span<=period ? std::size_t(0) : static_cast<std::size_t>(
+            std::ceil(std::min((multi?16.:48.)*density,span/period)));
+        const std::size_t phases=span==0. ? 0 : density*(dates ? (multi?8:24) : 64);
+        const std::size_t bins=density*(range ? (multi?14:48) : (req.optimize?4:0));
+        auto better=[&](const Route& a,const Route& b){
+            const double at=a.legs.back().at,bt=b.legs.back().at;
+            if (req.earliest && at!=bt) return at<bt;
+            return a.cost!=b.cost ? a.cost<b.cost : at<bt;
+        };
+        // Keep a bounded list per route, so a dense grid cannot evict all
+        // dates of a different flyby sequence before numerical correction.
+        using Heap=std::priority_queue<Route,std::vector<Route>,decltype(better)>;
+        std::map<RouteKey,Heap> heaps;
+        const double width=std::min(period,dates ? span/(dates+1.) : span);
+        for (std::size_t date=0;date<=dates;++date) {
+            const double start=first+(dates?(span-width)*double(date)/dates:0.);
+            for (std::size_t phase=0;phase<=phases;++phase) {
+                budget();
+                const double departure=std::min(latest,start+(phases?width*phase/phases:0.));
+                if (departure<parking.time_s() || (date && !phase && departure-parking.time_s()<1.e-7)) continue;
+                while (parking.time_s()<departure) {
+                    budget();
+                    const auto next=std::min(departure,parking.time_s()+4.*day);
+                    check(parking.advance_to(next).time_s==next,"Transfer outside Rail coverage");
+                }
+                const auto states=parking.state().rows;
+                const auto parked=relative(states.back(),states.at(ids.at(req.origin)));
+                const double upper=std::min(high,horizon-departure);
+                if (upper<low) continue;
+                std::set<double> durations;
+                if (range) {
+                    for (std::size_t i=0;i<=bins;++i) { if ((i&255)==0) budget(); durations.insert(low+(upper-low)*i/bins); }
+                    // Also sample short times in a window spanning years.
+                    if (upper>4.*low)
+                        for (std::size_t i=1;i<bins/2;++i) {
+                            if ((i&255)==0) budget();
+                            durations.insert(low*std::pow(upper/low,2.*i/bins));
+                        }
+                    if (req.flight>=low && req.flight<=upper) durations.insert(req.flight);
+                } else {
+                    for (std::size_t i=0;i<=bins;++i) {
+                        if ((i&255)==0) budget();
+                        durations.insert(req.flight*(bins ? .84+.32*i/bins : 1.));
+                    }
+                }
+                for (size_t index=0;index<paths_to_try.size();++index) {
+                    const auto& path=paths_to_try[index];
+                    const int spread=req.optimize && path.size()>1 ? 2 : 0;
+                    for (int shift=-spread;shift<=spread;++shift) {
+                        for (double duration:durations) {
+                            if (duration<600. || departure+duration>horizon) continue;
+                            budget();
+                            try {
+                                auto routes=score(path,parked,departure,duration,shift*.32);
+                                for (auto& route:routes) {
+                                    ++examined;
+                                    if (!std::isfinite(route.cost)) continue;
+                                    minimum=std::min(minimum,route.cost);
+                                    if (route.cost>allowance) continue;
+                                    earliest=std::min(earliest,route.legs.back().at);
+                                    ++affordable;
+                                    auto& heap=heaps.try_emplace(signature(route),better).first->second;
+                                    const auto keep=std::max<std::size_t>(128*density,req.search.results);
+                                    if (req.search.continuous || heap.size()<keep || better(route,heap.top())) {
+                                        heap.push(std::move(route));
+                                        if (!req.search.continuous && heap.size()>keep) heap.pop();
+                                    }
+                                }
+                                if (req.progress) req.progress(examined,0);
+                            } catch (const std::invalid_argument&) {}
+                        }
                     }
                 }
             }
         }
-        std::stable_sort(options.begin(),options.end(),[](const auto& a,const auto& b){return a.cost<b.cost;});
-        check(!options.empty(),"No transfer windows within coverage");
+        std::vector<Route> options;
+        for (auto& [key,heap]:heaps) while (!heap.empty()) {
+            if ((options.size()&255)==0) budget();
+            options.push_back(heap.top());
+            heap.pop();
+        }
+        if (options.empty() && std::isfinite(minimum))
+            throw std::invalid_argument("Transfer budget: "+std::to_string(std::llround(minimum))+
+                    " / "+std::to_string(std::llround(allowance)));
+        std::stable_sort(options.begin(),options.end(),better);
+        check(!options.empty(),"No Lambert branches");
         return options;
     }
 
@@ -296,7 +401,7 @@ struct Search {
         if (!req.finite) return {at,0.,dv};
         const double dt=used*req.exhaust/(req.thrust*(1.-1.e-8));
         const double center=x<.001 ? .5+x*(1./12.-x*x/720.) : 1./fraction-1./x;
-        const double start=at-(brake ? 1. : center)*dt;
+        const double start=brake ? at-dt : std::max(req.departure,at-center*dt);
         const double duration=(brake ? at : start+dt)-start;
         check(start>=req.departure && duration>0. && (!brake || start+duration<=at),
               "Cannot fit finite departure or insertion in this window");
@@ -320,9 +425,14 @@ struct Search {
             b.inertia_kg_m2.reset();
             b.angular_velocity_rad_s={};
             b.shape_center_m={};
+            b.position_m=pos(probe_initial);
+            b.velocity_m_s=vel(probe_initial);
+            b.inertial_mass_kg=probe_mass;
+            b.epoch_s=probe_epoch;
             ships.push_back(b);
             double mass=b.inertial_mass_kg;
-            for (const auto& command:commands) {
+            for (std::size_t k=settled;k<commands.size();++k) {
+                const auto& command=commands[k];
                 if (command.duration_s==0.) {
                     mass*=std::exp(-length(command.vector)/req.exhaust);
                     inputs.emplace_back(orbit::Impulse{b.id,command.time_s,command.vector,mass});
@@ -339,9 +449,15 @@ struct Search {
                 }
             }
         }
-        orbit::World world(spec,std::move(ships));
+        auto policy=spec;
+        policy.initial_time_s=probe_epoch;
+        orbit::World world(policy,std::move(ships));
         world.schedule_many(inputs);
-        check(world.advance_to(t).time_s==t,"Transfer outside Rail coverage");
+        while (world.time_s()<t) {
+            budget();
+            const auto stop=std::min(t,world.time_s()+policy.window_s);
+            check(stop>world.time_s() && world.advance_to(stop).time_s==stop,"Transfer outside Rail coverage");
+        }
         const auto state=world.state();
         std::vector<Row> result;
         for (std::size_t i=0;i<batch.size();++i)
@@ -388,11 +504,28 @@ struct Search {
         throw std::invalid_argument("Encounter differential correction failed");
     }
 
-    Solution shoot(const Route& route) const {
+    Solution shoot(const Route& route,const DepartureState& state_at) {
         Solution result;
+        result.center=center;
         result.candidates=examined;
+        result.minimum_estimate=minimum;
+        result.earliest_estimate=earliest;
+        result.affordable=affordable;
+        result.available_dv=allowance;
         double mass=req.craft.inertial_mass_kg;
         double leave=route.departure;
+        probe_epoch=req.now;
+        probe_initial=row(req.craft.position_m,req.craft.velocity_m_s);
+        probe_mass=mass;
+        settled=0;
+        if (state_at && leave-req.now>day) {
+            // Do not integrate months of parking orbits on every Jacobian
+            // evaluation. Preserve room for the entire finite injection.
+            const double lead=req.finite ? mass*req.exhaust/req.thrust+1. : 0.;
+            const double epoch=std::max(req.now,leave-lead);
+            probe_initial=state_at(epoch,{},route.legs.back().at);
+            probe_epoch=epoch;
+        }
         Row x=row(route.initial);
         for (std::size_t i=0;i<route.legs.size();++i) {
             const auto& leg=route.legs[i];
@@ -405,11 +538,28 @@ struct Search {
                 leave=last+.2*(leg.at-last);
                 const auto state=propagate({result.commands},leave,center).front();
                 const auto target=at(leg.id,leg.at);
-                const auto arc=lambert(pos(state),pos(target),cross(pos(state),vel(state)),
-                                       leg.at-leave,mu(center));
-                x=row(sub(arc.leave,vel(state)));
+                const auto reference=at(route.legs[i-1].id,route.legs[i-1].at);
+                auto policy=req.search.arcs;
+                policy.min_revs=0;
+                policy.max_revs=leg.branch.revolutions;
+                policy.retrograde=!leg.branch.prograde;
+                policy.prograde=leg.branch.prograde;
+                policy.minimum_radius_m=bodies.at(ids.at(center)).radius_m+
+                    std::max(req.search.min_altitude_m,req.craft.radius_m);
+                // The post-flyby coast may have consumed part of a turn.
+                const auto arcs=solve_lambert(pos(state),pos(target),cross(pos(reference),vel(reference)),
+                                              leg.at-leave,mu(center),policy,budget);
+                check(!arcs.empty(),"No post-flyby Lambert branch");
+                const auto nearest=std::min_element(arcs.begin(),arcs.end(),[&](const Arc& a,const Arc& b){
+                    const auto rank=[&](const Arc& arc){
+                        return std::make_tuple(length(sub(sub(arc.arrive,vel(target)),leg.incoming)),
+                            arc.branch.root!=leg.branch.root);
+                    };
+                    return rank(a)<rank(b);
+                });
+                x=row(sub(nearest->leave,vel(state)));
             }
-            const double span=leg.at-leave;
+            double span=leg.at-leave;
             const Approach approach(leg,g,r);
             const auto make=[&](Row dv) {
                 double remaining=mass;
@@ -420,6 +570,27 @@ struct Search {
             };
             // Aim upstream first. This avoids sending a center-directed
             // Lambert guess through a near singularity during differentiation.
+            if (state_at && route.legs.size()==1 && req.correction_fraction>0. && span>10.*day) {
+                // First target the incoming asymptote. Re-anchor the final
+                // correction on the actual coast from the original snapshot.
+                const double lead=std::min(.04*span,10.*day);
+                const auto goal=approach.upstream(lead);
+                refine(leg,leg.at-lead,span,x,3,std::max(1000.,lead),make,
+                       [&](Row s){return row(sub(pos(s),goal));});
+                auto injection=action(leave,pos(x),mass);
+                result.commands.push_back(injection);
+                leave+=span*req.correction_fraction;
+                const auto epoch=leave-(req.finite ? mass*req.exhaust/req.thrust+1. : 0.);
+                check(epoch>injection.time_s+injection.duration_s,"Overlapping midcourse correction");
+                probe_initial=state_at(epoch,result.commands,leg.at);
+                probe_epoch=epoch;
+                probe_mass=mass;
+                settled=result.commands.size();
+                span=leg.at-leave;
+                // A nonzero seed also works with powered actions, whose
+                // direction and mass curve are undefined for a zero vector.
+                x=row(mul(unit(leg.incoming),.01));
+            }
             for (double lead : {std::min(.08*span,2.*day),std::min(.03*span,3600.)}) {
                 const auto goal=approach.upstream(lead);
                 refine(leg,leg.at-lead,span,x,3,std::max(20.,.2*lead),make,
@@ -443,6 +614,8 @@ struct Search {
                 }
             }
             auto departure=action(leave,pos(x),mass);
+            if (!i && !settled && req.wait>=0.)
+                check(departure.time_s<=req.departure+req.wait,"Departure outside requested window");
             check(departure.time_s>=req.departure &&
                   (!i || departure.time_s>=route.legs[i-1].at+.1*(leg.at-route.legs[i-1].at)) &&
                   departure.time_s+departure.duration_s<leg.at,"Burn overlaps the encounter");
@@ -452,34 +625,48 @@ struct Search {
                 check(arrival.time_s>=departure.time_s+departure.duration_s,"Overlapping arrival");
                 result.commands.push_back(arrival);
             }
-            result.visits.push_back({leg.id,leg.at,r,std::min(span*.04,7200.)});
+            result.visits.push_back({leg.id,leg.at,r,std::min(span*.04,7200.),leg.branch});
         }
+        const double dv=req.exhaust*std::log(req.craft.inertial_mass_kg/mass);
+        check(dv<=allowance+1.e-7 && mass>=req.dry+req.reserve-1.e-7,"Corrected route exceeds budget");
         return result;
     }
 };
 } // namespace
 
-Solution solve(const Request& request,const std::function<void()>& budget) {
+Solution solve(const Request& request,const std::function<void()>& budget,
+               const DepartureState& state_at,const Review& review) {
+    if (request.torch) return solve_torch(request,budget,review);
     Search search(request,budget);
     const auto options=search.candidates();
-    std::size_t tries=0;
-    std::string reason;
+    std::size_t accepted=0,tries=0;
+    std::optional<Solution> first;
+    std::string reason,review_error;
     // Keep distinct flyby paths in the short list before retrying nearby
     // dates of the cheapest path.
-    std::set<std::vector<std::string>> tried;
+    std::set<RouteKey> tried;
     std::set<std::size_t> done;
     for (int pass=0;pass<2;++pass) {
-        for (std::size_t i=0;i<options.size() && tries<4;++i) {
+        for (std::size_t i=0;i<options.size();++i) {
             const auto& route=options[i];
-            std::vector<std::string> ids;
-            for (const auto& leg:route.legs) ids.push_back(leg.id);
-            if (pass==0 && !tried.insert(ids).second) continue;
+            if (pass==0 && !tried.insert(signature(route)).second) continue;
             if (!done.insert(i).second) continue;
+            budget();
             ++tries;
-            try { return search.shoot(route); }
-            catch (const std::invalid_argument& e) { reason=e.what(); }
+            if (request.progress) request.progress(search.examined,tries);
+            Solution candidate;
+            try { candidate=search.shoot(route,state_at); }
+            catch (const std::invalid_argument& e) { reason=e.what(); continue; }
+            if (review) {
+                try { review(candidate); }
+                catch (const std::invalid_argument& e) { review_error=e.what(); continue; }
+            }
+            if (!first) first=candidate;
+            if (++accepted>=request.search.results && !request.search.continuous) return *first;
         }
     }
+    if (first) return *first;
+    if (!review_error.empty()) throw std::invalid_argument(review_error);
     throw std::invalid_argument("No converged trajectory in the search budget: "+reason);
 }
 } // namespace orbit_planner

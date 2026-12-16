@@ -15,6 +15,11 @@ func run(api) -> void:
 	host.reply.connect(_reply)
 	host.event_received.connect(_event)
 	deadline = Time.get_ticks_msec()+85000
+	var scenario:=OS.get_environment("ORBIT_GAME_TEST_SCENARIO")
+	if scenario!="":
+		var verified:bool=await _scenario(scenario)
+		host.finish_test(verified,scenario+" passed" if verified else reason)
+		return
 	if OS.get_environment("ORBIT_GAME_TEST_TRANSFER")=="1":
 		var passed:bool=await _interplanetary()
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.settings.file_path))
@@ -25,7 +30,7 @@ func run(api) -> void:
 
 
 func _reply(packet: Dictionary) -> void:
-	if packet.get("command") == "app.command":
+	if packet.get("command") in ["app.command","app.query"]:
 		receipts += 1
 		if not packet.get("ok",false) and reason.is_empty():
 			reason = waiting_for+" rejected: "+str(packet.get("error","unknown"))
@@ -49,7 +54,7 @@ func _settle(stage: String) -> bool:
 		await get_tree().process_frame
 		if not _check(host.failures == 0,stage+" command failure"):
 			return false
-		if host.ready_state and host.idle() and host.bodies.size()*6 == host.rows.size():
+		if host.ready_state and host.idle() and not game.searching and not game._cruise and game._pending.is_empty() and host.bodies.size()*6 == host.rows.size():
 			frames += 1
 			if frames >= 3:
 				return _check(game.last_error.is_empty(),stage+" error")
@@ -80,6 +85,147 @@ func _capture(suffix: String) -> bool:
 func _mass() -> float:
 	var i := int(host.body(game.pilot).idx)
 	return float(host.header.mass_kg[i])
+
+
+func _scenario(scenario:String) -> bool:
+	if not await _settle("scenario catalog"):
+		return false
+	var level:="expedition"
+	if scenario.begins_with("torch"):
+		level="torch"
+	elif scenario=="meeting":
+		level="solar"
+	elif scenario=="sky":
+		level="ferry"
+		var file:=OS.get_environment("ORBIT_RAIL_DIR").path_join("expedition-2026-05-22.trk")
+		game.settings.options.levels[level]={"rail_path":file,"sha256":FileAccess.get_sha256(file),"duration_s":7000.*86400.}
+	if not await _request(game.load_level(level),scenario+" load"):
+		return false
+	var ui=game.ui
+	var m=ui.model
+	if scenario=="sky":
+		if not _check(game.level.count==2 and ui.sky_button.visible and not game.editor.mode.is_item_disabled(4),
+				"Missing multi-ship Rail controls"):
+			return false
+		for body in ["moon","mars"]:
+			ui.action("select",body)
+			ui.sky_button.pressed.emit()
+			var dialog=ui.get_child(-1)
+			if not _check(dialog is AcceptDialog and dialog.selected_id==body,"Wrong orbit settings target"):
+				return false
+			dialog._preset(8192 if body=="moon" else 768)
+			dialog.frame.button_pressed=true
+			if not await _capture(body+"-options"):
+				return false
+			if not _check(dialog.get_ok_button().visible and not dialog.get_ok_button().disabled and
+					dialog.get_ok_button().get_global_rect().end.y<=dialog.size.y,"Sky apply control inaccessible"):
+				return false
+			dialog.get_ok_button().pressed.emit()
+			if not await _settle(body+" orbit") or not _check(not game.sky_paths.failed and
+					m.sky_tracks.has(body) and m.reference==m.parent_body(body),"Missing body track or reference"):
+				return false
+			var data:PackedFloat64Array=m.sky_tracks[body].a
+			var days:=data[-7]/86400.
+			var count:=data.size()/7-1
+			var expected:=27.32 if body=="moon" else 687.
+			if not _check(absf(days-expected)<expected*.05 and count==(8192 if body=="moon" else 768),
+					"Incorrect duration or density for "+body):
+				return false
+			var paths:Array=m.review.groups.filter(func(g):return g.id==body and g.branch=="base")
+			if not _check(paths.size()==1 and paths[0].times.size()==count+1,"Truncated display "+body):
+				return false
+			print("ORBIT_SKY id=",body," days=",days," segments=",count," ref=",m.reference)
+			ui.field.span=ui.field.goal
+			ui.field.refresh()
+			if not await _capture(body+"-orbit"):
+				return false
+		game.forecast_seconds=90000.
+		game.forecast_intervals=200
+		game.forecast_all=true
+		if not await _request(game.forecast(),"multi-body day forecast") or not _check(
+				m.times[-1]==90000. and m.feed.tracks.has("SC-02") and m.review.groups.any(
+					func(g):return g.id=="mars" and g.branch=="base" and g.times[-1]>680.*86400.),
+				"Fleet forecast replaced long planet track"):
+			return false
+		ui.rate.text="1e6"
+		ui.apply_rate()
+		if not await _settle("rate") or not _check(host.paused and host.time_scale==1.e6,"Custom rate rejected"):
+			return false
+		ui.step_unit.select(2)
+		ui.step_field.text="2"
+		ui.step_forward()
+		return await _settle("long step") and _check(host.time_s==172800. and host.paused,"Two-day step missed target")
+	if scenario=="meeting":
+		game.show_editor()
+		var ed=game.editor
+		ed.mode.select(2)
+		ed._mode(2)
+		ed.search.first.text="1"
+		ed.search.last.text="2"
+		ed.search.results.text="2"
+		ed.scan.button_pressed=true
+		ed.earliest_time.text="5800"
+		ed.flight_time.text="12400"
+		ed.wait_time.text="0"
+		if not await _request(game.preview_plan("rendezvous"),"multi-rev rendezvous"):
+			return false
+		if not _check(game.choices.size()==2 and game.preview.branches[0].revolutions>=1,"Missing multi-rev choices"):
+			return false
+		var prior:String=game.preview.token
+		ed.alternatives.select(1)
+		ed.alternatives.item_selected.emit(1)
+		if not await _settle("switch candidate") or not _check(game.preview.token!=prior and
+				game.preview.delta_v_m_s>=game.choices[0].delta_v_m_s and host.time_s==0.,"Stale choice"):
+			return false
+		print("ORBIT_MEET turns=",game.preview.branches[0].revolutions," dv=",game.preview.delta_v_m_s,
+			" error_m=",game.preview.miss_m," velocity_error=",game.preview.velocity_error_m_s)
+		if not await _capture("multirev"):
+			return false
+		var plan:Dictionary=game.preview
+		if not await _request(game.confirm_plan(),"multi-rev commit"):
+			return false
+		game._arrival.pressed.emit()
+		if not await _settle("multi-rev live"):
+			return false
+		var target:String=ed.target.get_item_metadata(ed.target.selected)
+		var clearance:float=game.relative(game.pilot,target).length()-host.body(game.pilot).r-host.body(target).r
+		print("ORBIT_MEET live clearance=",clearance," relative_m_s=",game.relative(game.pilot,target,true).length())
+		return _check(absf(clearance-plan.clearance_m)<.05 and game.relative(game.pilot,target,true).length()<.001
+				and host.time_s==plan.end_s and absf(_mass()-plan.mass_after_kg)<1.e-6,"Live rendezvous mismatch")
+	game.show_editor()
+	var route=game.editor.journey
+	route.search.results.text="1"
+	if scenario=="uranus":
+		for i in route.destination.item_count:
+			if route.destination.get_item_metadata(i)=="uranus_barycenter":
+				route.destination.select(i)
+				route.destination.item_selected.emit(i)
+		route.maximum.text="7000"
+	elif scenario in ["torch-force","torch-accel"]:
+		var drive:=2 if scenario=="torch-force" else 3
+		route.propulsion.select(drive)
+		route.propulsion.item_selected.emit(drive)
+		route.days.text="65"
+	elif scenario!="torch":
+		return _check(false,"Unknown mission")
+	if not await _request(game.preview_plan("journey"),scenario+" proposal"):
+		return false
+	var plan:Dictionary=game.preview
+	if not _check(plan.encounters[-1].id=="uranus_barycenter" and plan.torch==scenario.begins_with("torch")
+			and host.time_s==0. and plan.remaining_kg>0.,scenario+" preview mismatch"):
+		return false
+	print("ORBIT_OUTER ",scenario," days=",plan.end_s/86400.," dv=",plan.delta_v_m_s," miss_m=",plan.miss_m)
+	if not await _capture(scenario+"-plan") or not await _request(game.confirm_plan(),scenario+" commit"):
+		return false
+	game._arrival.pressed.emit()
+	if not await _settle(scenario+" execution"):
+		return false
+	var position:PackedFloat64Array=ui.feed.displacement(game.pilot,"uranus_barycenter")
+	var radius:=sqrt(position[0]**2+position[1]**2+position[2]**2)
+	var error:=absf(radius-float(host.body("uranus_barycenter").r)-float(plan.altitude_m))
+	print("ORBIT_OUTER live error_m=",error," mass=",_mass()," expected=",plan.mass_after_kg)
+	return _check(error<500. and absf(_mass()-plan.mass_after_kg)<1.e-6 and host.time_s==plan.end_s,
+			"Uranus arrival disagrees with review")
 
 
 func _interplanetary() -> bool:
@@ -206,7 +352,7 @@ func _fleet() -> bool:
 	game.fleet_step.pressed.emit()
 	if not await _settle("fleet cutoff"):
 		return false
-	if not _check(game.fleet_active.is_empty() and host.time_s==304. and
+	if not _check(host.paused and game.fleet_active.is_empty() and host.time_s==304. and
 			absf(game.fleet_consumed-expected)<1.e-5,"Incorrect total fleet consumption"):
 		return false
 	print("ORBIT_FLEET 1000 starts and stops, t=304, consumed_kg=",game.fleet_consumed)
@@ -416,8 +562,13 @@ func _desktop() -> bool:
 			return false
 		if not await _request(game.step_seconds(.2),"ferry turn"):
 			return false
-		if not _check(m.vec(m.attitude(m.pilot).omega).length()>.000001 and game.max_horizon()==60.
-				and game.editor.horizon.text=="60","Ferry steering or controller forecast limit failed"):
+		if not _check(m.vec(m.attitude(m.pilot).omega).length()>.000001 and
+				game.max_horizon()==game.end_time()-host.time_s and game.editor.horizon.text=="300",
+				"Ferry steering changed the available forecast span"):
+			return false
+		game.editor.horizon.text="65"
+		if not await _request(game.forecast(),"controlled forecast beyond one minute") or not _check(
+				absf(m.times[-1]-host.time_s-65.)<1.e-8 and host.time_s==.2,"Controlled prediction changed live time or was truncated"):
 			return false
 		if not await _capture("ferry-turn"):
 			return false

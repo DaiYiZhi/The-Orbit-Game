@@ -3,6 +3,8 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
+#include <chrono>
 
 namespace {
 using namespace orbit;
@@ -195,6 +197,37 @@ void rendezvous() {
     CHECK(h.events(0,"contact.begin").empty());
 }
 
+void search_authorization() {
+    auto target=ship("target");
+    target.position_m={30.,0.,0.};
+    Host h(contacts(),{ship(),target});
+    const auto c=craft(h);
+    Planner p;
+    RendezvousTask task{{},"target",2.,30.};
+    task.settings.min_flight_s=15.;
+    task.settings.search.results=2;
+    const auto id=p.start_search(h,c,task);
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    SearchStatus status;
+    do {
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        status=p.poll_search(h,id,false);
+    } while (!status.done && std::chrono::steady_clock::now()<until);
+    CHECK(status.done && status.choices.size()==2 && status.choices[0].dv<=status.choices[1].dv);
+    CHECK(!p.status(h,c).active && h.time_s()==0. && h.events().empty());
+    const auto first=p.select(h,id,0);
+    const auto second=p.select(h,id,1);
+    rejects([&]{p.confirm(h,c,first.token,true);});
+    rejects([&]{p.confirm(h,c,second.token,false);});
+    p.confirm(h,c,second.token,true);
+    rejects([&]{p.select(h,id,0);});
+    CHECK(p.status(h,c).active && h.time_s()==0.);
+    const auto stale=p.start_search(h,c,task);
+    h.step_ticks();
+    rejects([&]{p.poll_search(h,stale,false);});
+    rejects([&]{p.select(h,stale,0);});
+}
+
 void fitting() {
     Host h(contacts(),{ship()});
     const auto c=craft(h);
@@ -244,6 +277,7 @@ int main() {
         contact_rejection();
         transfer();
         rendezvous();
+        search_authorization();
         fitting();
     } catch (const std::exception& error) {
         std::cerr << "Flight plan checks failed: " << error.what() << '\n';

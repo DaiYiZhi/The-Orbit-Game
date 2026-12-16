@@ -104,6 +104,13 @@ try {
         $required+=@('mods/README.md','docs/game.md','mods/orbit_game/mod.json','mods/orbit_game/sdk.lock.json',
             'mods/orbit_game/CMakeLists.txt','mods/orbit_game/backend/application.cpp',
             'mods/orbit_constraints/CMakeLists.txt','mods/orbit_planner/CMakeLists.txt',
+            'mods/orbit_constraints/orbit_constraints.cpp','mods/orbit_constraints/orbit_constraints.hpp',
+            'mods/orbit_planner/planner.cpp','mods/orbit_planner/torch.cpp','mods/orbit_planner/mission.hpp',
+            'mods/orbit_planner/lambert.cpp','mods/orbit_planner/relative.cpp','mods/orbit_planner/relative.hpp',
+            'mods/orbit_game/frontend/search_options.gd',
+            'mods/orbit_game/frontend/classic/sky_paths.gd','mods/orbit_game/frontend/classic/sky_dialog.gd',
+            'mods/orbit_game/frontend/plan_limits.gd','mods/orbit_game/frontend/journey.gd',
+            'mods/orbit_game/levels.json','mods/orbit_game/ships.json',
             'mods/data/resources/bodies/README.md','sdk/template/mod.json','sdk/template/mod.cpp',
             'sdk/template/frontend/mod.json','sdk/template/frontend/main.gd')
         foreach ($id in @('sunlight','attitude','propulsion','workbench','orbit_game')) {
@@ -111,6 +118,9 @@ try {
             if ($id -notin @('workbench','orbit_game')) { $required+=@("mods/$id/mod.json","mods/$id/mod.cpp") }
         }
         foreach ($asset in $assets) { $required+='mods/data/'+$asset }
+        $scenes=(Invoke-EngineGit @('show',($inputTree+':engine src/mods/orbit_game/levels.json'))) -join "`n" | ConvertFrom-Json
+        foreach($level in $scenes.scenes) { $required+="mods/orbit_game/levels/$level" }
+        foreach($kind in $catalog.types) { $required+="mods/orbit_game/ships/$kind/ship.json" }
     }
     foreach ($key in $required) {
         if (!$paths.ContainsKey($key)) {throw "Incomplete export: $key"}

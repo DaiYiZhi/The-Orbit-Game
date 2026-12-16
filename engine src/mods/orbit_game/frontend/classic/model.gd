@@ -105,16 +105,8 @@ func analysis_ship() -> String:
 
 
 func _watch(id: String) -> void:
-	if fleet and is_ship(id) and not review.watched.has(id):
-		var dynamic := []
-		for key in review.watched:
-			if is_ship(key):
-				dynamic.append(key)
-		if dynamic.size()>=16:
-			var dropped: String = dynamic[1] if dynamic[0]==pilot else dynamic[0]
-			review.watched.erase(dropped)
-			notice.emit("最多关注 16 艘船，已取消 "+dropped+" 的轨迹")
-	review.watched[id] = true
+	if id!="":
+		review.watched[id]=true
 
 
 func primary(id: String) -> String:
@@ -189,6 +181,7 @@ var tracked: Dictionary = {}
 var pending := {}
 var last_track := -INF
 var times := PackedFloat64Array()
+var sky_tracks:Dictionary={}
 var forecast_fuel: Array = []
 var branch_kind := ""
 var mesh_cache := {}
@@ -281,7 +274,7 @@ func sync() -> void:
 	var h:Dictionary=api.header
 	feed.clock=api.time_s
 	feed.rows=api.rows
-	feed.timing={"paused":api.paused}
+	feed.timing={"paused":api.paused,"time_scale":api.time_scale}
 	feed.frame={"frame_sequence":h.frame_sequence,"origin_revision":h.origin_revision,
 		"context_revision":h.context_revision,"attitudes":{},"centers":{},"pilot":pilot,"target":partner}
 	for id in ship_ids:
@@ -291,8 +284,8 @@ func sync() -> void:
 			"omega":h.angular_velocity_rad_s[i]}
 		feed.frame.centers[id]=h.centers_m[i]
 	feed.frame.proximity=ports()
-	if not api.paused:
-		feed.motion.add(feed.clock,feed.rows,feed.frame,1.,Time.get_ticks_usec())
+	if not api.paused and api.until_s<=0.:
+		feed.motion.add(feed.clock,feed.rows,feed.frame,api.time_scale,Time.get_ticks_usec())
 	else:
 		feed.motion.clear()
 	if feed.clock>last_history:
@@ -365,10 +358,22 @@ func clear_prediction() -> void:
 	review.draft={}
 	review.ideal={}
 	review.nodes=[]
-	feed.tracks={}
+	feed.tracks=sky_tracks
 	feed.forecast_revision+=1
 	times=PackedFloat64Array()
 	forecast_fuel=[]
+	refresh_track()
+
+
+func bind_sky(paths:Dictionary) -> void:
+	var fresh:Dictionary={}
+	for id in paths:
+		fresh[id]=paths[id][id]
+	sky_tracks=fresh
+	feed.sky_paths=paths
+	if times.is_empty():
+		feed.tracks=sky_tracks
+	feed.forecast_revision+=1
 	refresh_track()
 
 
@@ -380,7 +385,8 @@ func bind_prediction(packet:Dictionary) -> void:
 		shared[id]=track(packet.reference_states[id])
 	for path in packet.tracks:
 		var data:=shared.duplicate()
-		data[path.id]=track(path.states)
+		if not path.states.is_empty():
+			data[path.id]=track(path.states)
 		match path.kind:
 			"base": feed.tracks=data
 			"draft":
@@ -396,10 +402,10 @@ func bind_prediction(packet:Dictionary) -> void:
 	refresh_track()
 
 
-func track(states:Array) -> Dictionary:
+func track(states:Array,epochs:Array=[]) -> Dictionary:
 	var data:=PackedFloat64Array()
 	for i in states.size():
-		data.append(times[i])
+		data.append(times[i] if epochs.is_empty() else epochs[i])
 		data.append_array(PackedFloat64Array(states[i]))
 	return {"a":data,"stride":7,"trajectory_id":instance,"snapshot_id":instance}
 

@@ -33,7 +33,7 @@ KIN1 保持小端 24 字节前缀。前 8 字节是 `TOG_KIN1`，其后依次是
 {"type":"kinematic_received","stream_instance_id":"<session>","frame_sequence":1}
 ```
 
-每次只保留一帧未确认数据。未收到正确回执时，服务暂停推进并拒绝修改物理世界的请求，仍可处理暂停命令。回执等待时间为 6 秒。实时模式按 1 倍速、每步 50 ms 调度，慢客户端会限制推进速率。所有物理时间均为相对秒。
+每次只保留一帧未确认数据。未收到正确回执时，服务暂停推进并拒绝修改物理世界的请求，仍可处理暂停命令。回执等待时间为 6 秒。实时模式按 50 ms 发布节奏和目标倍率调度，慢客户端与计算开销会限制实际速率。所有物理时间均为相对秒。
 
 以下请求应依次发送，每条完成后等待并确认返回的 KIN1。删除时使用实际返回的代际。
 
@@ -48,7 +48,7 @@ KIN1 保持小端 24 字节前缀。前 8 字节是 `TOG_KIN1`，其后依次是
 | `body.spawn` | `body.id` 必需。可选 `position_m`、`velocity_m_s`、`gravity_mass_kg`、`inertial_mass_kg`、`radius_m`、`shape_center_m`、`orientation_xyzw`、`angular_velocity_rad_s` 和 `inertia_kg_m2`。惯量顺序为 xx、yy、zz、xy、xz、yz。接受力矩需显式惯量 |
 | `body.remove` | `body` 包含 `id` 和 `generation` |
 | `clock.step` | 仅暂停时可用，`ticks` 为 1 至 200 的整数 |
-| `runtime_timing` | 布尔值 `paused`。成功后返回 `runtime_timing` 消息，无额外命令帧 |
+| `runtime_timing` | 可单独发送 `paused` 或正有限数 `time_scale`。暂停时可发 `until_s` 以分段推进至指定仿真时刻，到时自动暂停，期间可再次发暂停命令。返回 `paused`、`time_scale` 和 `until_s`，无目标时后者为 0 |
 | `subscribe` | 版本号 `version`、完整的 `topics` 数组和可选的 `angular` 布尔值。配置成功后，下一条状态帧起采用新的订阅 |
 | `mod.command` | `mod_id`、`verb`、包含 `id` 和 `generation` 的 `body` 以及最多 64 项的数值数组 `args`。结果在 `command_ack.result` |
 | `mod.disable` | `mod_id`，仅当启动方显式授权时生效 |
@@ -60,6 +60,8 @@ KIN1 保持小端 24 字节前缀。前 8 字节是 `TOG_KIN1`，其后依次是
 这是可信本机实验接口。原生包以服务进程权限执行。无访问控制的远端转发、任意第三方脚本和网页不应取得会话密钥。
 
 ## 应用会话
+
+支持分批读取的应用可用 `app.query` 返回只读数据。请求必须带当前目录版本、递增的正整数 `query_sequence` 和对应的 `request_id`（如 `query-1`）。该前缀专用于只读请求。应用需明确允许查询的 `verb`。查询仅回复 `command_ack`，不会追加物理帧或占用修改命令的回执空间。重复或过期序号会被拒绝。官方应用的 `forecast` 和 `ephemeris` 支持 `paged=true`。当 `more=true` 时用 `forecast.next` 与返回的 `cursor` 取下一批，或用 `forecast.cancel` 丢弃分支。计算中可能只返回 `progress` 与游标信息。
 
 `init.application` 为空字符串或当前应用 ID。存在应用时，每条命令都必须带当前 `metadata_revision`。应用命令格式示例见下方。处理时保留请求号、帧信用和回执去重。累计回执达到 64 MiB 后也会拒绝新命令。前端应保持会话有界。
 

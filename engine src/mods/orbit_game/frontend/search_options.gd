@@ -1,0 +1,151 @@
+extends VBoxContainer
+## Shared by transfer and rendezvous. The UI owns no solver defaults keyed by scene.
+const Ui=preload("res://styles/widgets.gd")
+var game
+var panel:=VBoxContainer.new()
+var geometric:=VBoxContainer.new()
+var forward:=CheckBox.new()
+var backward:=CheckBox.new()
+var dual:=CheckBox.new()
+var continuous:=CheckBox.new()
+var first:LineEdit
+var last:LineEdit
+var altitude:LineEdit
+var density:LineEdit
+var results:LineEdit
+var budget:LineEdit
+var opener:Button
+var is_meeting:=false
+var powered:=false
+
+
+func setup(owner_mod,meeting:bool) -> void:
+	game=owner_mod
+	is_meeting=meeting
+	opener=Ui.button(self,"",func():panel.visible=not panel.visible)
+	add_child(panel)
+	panel.hide()
+	panel.add_theme_constant_override("separation",6)
+	panel.add_child(geometric)
+	var fields:=Ui.fields(geometric,"额外完整圈数   /   最少、最多",[0,""],["0 表示允许直接转移","留空按每一段的时间和几何条件自动推算"])
+	first=fields[0]
+	last=fields[1]
+	last.placeholder_text="自动"
+	var directions:=Ui.row(geometric)
+	forward.text="顺行"
+	backward.text="逆行"
+	directions.add_child(forward)
+	directions.add_child(backward)
+	dual.text="搜索多圈的两个分支"
+	dual.tooltip_text="关闭时保留飞行时间曲线右支。零圈和相切解只有一个分支。"
+	geometric.add_child(dual)
+	altitude=Ui.fields(geometric,"最低近地点高度   /   km",[0],["相对转移中心天体表面。0 仍避开天体表面。"])[0]
+	var note:=Ui.label(geometric,"圈数按每段初始转移弧计算。顺行以出发轨道的角动量为准。",Ui.MUTED,13)
+	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var counts:=Ui.fields(panel,"搜索密度倍数   /   返回方案数",[1,3],["增加出发和飞行时间采样，正整数","保留已复核的前 N 个不同方案"])
+	density=counts[0]
+	results=counts[1]
+	budget=Ui.fields(panel,"计算预算   /   现实秒，0 不限时",[0],["到时保留已通过复核的结果"])[0]
+	continuous.text="找到足够方案后继续择优"
+	continuous.tooltip_text="继续复核候选，直到搜索完毕、用尽预算或手动停止。"
+	panel.add_child(continuous)
+	for field in [first,last,altitude,density,results,budget]:
+		field.text_changed.connect(changed)
+	for field in [forward,backward,dual,continuous]:
+		field.toggled.connect(changed)
+	restore({})
+
+
+func set_powered(value:bool) -> void:
+	powered=value
+	geometric.visible=not powered
+	caption()
+
+
+func caption() -> void:
+	var turns:="火炬直达" if powered else "%s–%s 圈"%[first.text,last.text if last.text!="" else "自动"]
+	opener.text="搜索设置   ·   %s   /   %s 案   ▾"%[turns,results.text]
+
+
+func changed(_value=null) -> void:
+	caption()
+	game.invalidate()
+
+
+func arguments() -> Dictionary:
+	var data:={}
+	var counts:={"density":density,"results":results}
+	if not powered:
+		counts.min_revs=first
+		if last.text.strip_edges()!="":
+			counts.max_revs=last
+	for key in counts:
+		var text:String=counts[key].text.strip_edges()
+		var minimum:=0 if key in ["min_revs","max_revs"] else 1
+		if not text.is_valid_int() or text.to_int()<minimum or text.to_int()>9007199254740991:
+			game.problem("圈数须为非负整数。密度和方案数须为正整数。")
+			return {}
+		data[key]=text.to_int()
+	if not powered:
+		if data.has("max_revs") and data.max_revs<data.min_revs:
+			game.problem("最大圈数须不小于最小圈数。")
+			return {}
+		if not forward.button_pressed and not backward.button_pressed:
+			game.problem("请至少选择一个转移方向。")
+			return {}
+		if not altitude.text.is_valid_float() or altitude.text.to_float()<0. or not is_finite(altitude.text.to_float()*1000.):
+			game.problem("请填写非负的最低近地点高度。")
+			return {}
+		data.min_altitude_m=altitude.text.to_float()*1000.
+		data.prograde=forward.button_pressed
+		data.retrograde=backward.button_pressed
+		data.both_roots=dual.button_pressed
+	if not budget.text.is_valid_float() or not is_finite(budget.text.to_float()) or budget.text.to_float()<0.:
+		game.problem("计算预算须为非负秒数，填 0 可取消时限。")
+		return {}
+	data.compute_s=budget.text.to_float()
+	data.continuous=continuous.button_pressed
+	return data
+
+
+func restore(data:Dictionary) -> void:
+	first.text=str(int(data.get("min_revs",0)))
+	last.text=str(int(data.max_revs)) if data.has("max_revs") else ""
+	density.text=str(int(data.get("density",1)))
+	results.text=str(int(data.get("results",3)))
+	budget.text=str(data.get("compute_s",20 if is_meeting else 70))
+	altitude.text=str(float(data.get("min_altitude_m",0.))*.001)
+	forward.set_pressed_no_signal(data.get("prograde",true))
+	backward.set_pressed_no_signal(data.get("retrograde",false))
+	dual.set_pressed_no_signal(data.get("both_roots",true))
+	continuous.set_pressed_no_signal(data.get("continuous",false))
+	caption()
+
+
+static func valid(data:Dictionary) -> bool:
+	for key in ["min_revs","max_revs","density","results","min_altitude_m","compute_s","delay_s"]:
+		if not data.has(key):
+			continue
+		var value=data[key]
+		if not (value is int or value is float) or not is_finite(value) or value<0.:
+			return false
+		if key in ["min_revs","max_revs","density","results"] and (value!=floor(value) or value>9007199254740991):
+			return false
+		if key in ["density","results"] and value<1:
+			return false
+	for key in ["prograde","retrograde","both_roots","continuous"]:
+		if data.has(key) and not data[key] is bool:
+			return false
+	return data.get("max_revs",INF)>=data.get("min_revs",0) and (data.get("prograde",true) or data.get("retrograde",false))
+
+
+static func describe(plan:Dictionary) -> String:
+	var method:String=plan.get("method","")
+	var names:={"local":"近距修正","hill":"CW 相对运动","phasing":"调相","lambert":"Lambert","torch":"火炬直达"}
+	var parts:=PackedStringArray()
+	for b in plan.get("branches",[]):
+		var branch:String={"left":"左支","right":"右支","tangent":"相切"}.get(b.root,"")
+		var sense:="顺" if b.prograde else "逆"
+		var side:="长弧" if b.long_way else "短弧"
+		parts.append("%d 圈 %s行"%[int(b.revolutions),sense] if method=="phasing" else "%d 圈 %s行%s %s"%[int(b.revolutions),sense,side,branch])
+	return str(names.get(method,method))+("   ·   "+" → ".join(parts) if not parts.is_empty() else "")

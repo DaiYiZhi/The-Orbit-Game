@@ -2,7 +2,10 @@
   "schema": "the_orbit_game.flight-levels.v1",
   "central_body": "sun",
   "parents": {"moon":"earth","io":"jupiter","europa":"jupiter","ganymede":"jupiter",
-              "callisto":"jupiter","titan":"saturn","charon":"pluto"},
+              "callisto":"jupiter","titan":"saturn","charon":"pluto",
+              "phobos":"mars","deimos":"mars","mimas":"saturn","enceladus":"saturn",
+              "tethys":"saturn","dione":"saturn","rhea":"saturn","iapetus":"saturn",
+              "nix":"pluto","hydra":"pluto"},
   "scenes": ["solar.json", "tutorial.json", "docking.json", "jupiter.json", "neptune.json", "ferry.json",
-             "journey.json", "expedition.json", "jovian.json", "stress.json", "stress-burn.json"]
+             "journey.json", "expedition.json", "torch.json", "jovian.json", "stress.json", "stress-burn.json"]
 }

@@ -1,0 +1,14 @@
+{
+  "extends": "expedition.json",
+  "id": "torch",
+  "title": "火炬远航 · 持续推进",
+  "summary": "从地球高轨出发。长明号使用虚构的高比冲主机。选择固定航程或由推力、加速度求翻转时刻。",
+  "ship_type": "torch",
+  "allow_personal_ships": true,
+  "altitude_range_km": [150000,150000],
+  "transfer": {
+    "target": "uranus_barycenter", "days": 40, "altitude_km": 150000,
+    "capture": true, "optimize": true, "torch": true, "boost_days": 18, "brake_days": 18
+  },
+  "goals": ["先复核 18 天加速、4 天滑行、18 天制动的直达航线。","比较固定推力与近似恒加速度下的抵达时间。"]
+}
