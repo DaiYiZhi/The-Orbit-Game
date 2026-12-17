@@ -1,134 +1,187 @@
-extends MeshInstance3D
-## Passive context for local deployments. The interactive paths, picking and
-## clock live in the regular flight chart. No fitting or orbit propagation.
-var enabled := true
-var count := 0
-var _stamp := []
-var _epoch := 0.
-var _material := ShaderMaterial.new()
-
+extends Node3D
+## A small interactive set stays on the chart. Background batches contain
+## geometry only and cannot change which tracks or samples are available.
+const Lines=preload("res://mods/orbit_game/frontend/classic/forecast_lines.gd")
+const Sampling=preload("res://mods/orbit_game/frontend/classic/sampling.gd")
+const MAX_WORKERS:=4
+const UPLOAD_USEC:=2000
+var enabled:=true
+var count:=0
+var _stamp:Array=[]
+var _epoch:=0.
+var _material:=ShaderMaterial.new()
+var _generation:=0
+var _queued:Array=[]
+var _active:Array=[]
+var _pieces:Array[MeshInstance3D]=[]
+var _retired:Array[MeshInstance3D]=[]
+var _shown:=false
+var _warm:=false
 
 func _ready() -> void:
-	mesh = ArrayMesh.new()
-	_material.shader = preload("res://mods/orbit_game/frontend/classic/forecast_context.gdshader")
-	material_override = _material
-	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_material.shader=preload("res://mods/orbit_game/frontend/classic/forecast_context.gdshader")
+	set_process(false)
 	hide()
 
+func _exit_tree() -> void:
+	_queued.clear()
+	for job in _active:
+		WorkerThreadPool.wait_for_task_completion(job.task_id)
+	_active.clear()
+
+func building() -> bool:
+	return not _active.is_empty() or not _queued.is_empty()
+
+func _reset() -> void:
+	_generation+=1
+	_queued.clear()
+	_stamp.clear()
+	count=0
+	for part in _pieces:
+		part.hide()
+		_retired.append(part)
+	_pieces.clear()
+	set_process(building() or not _retired.is_empty())
+
+func _submit() -> void:
+	while _active.size()<MAX_WORKERS and not _queued.is_empty():
+		var job:Lines=_queued.pop_front()
+		job.task_id=WorkerThreadPool.add_task(job.build,false,"Fleet trajectories")
+		_active.append(job)
+	set_process(building() or not _retired.is_empty())
+
+func _piece(arrays:Array) -> MeshInstance3D:
+	# Keep per-batch bounds. A camera near Earth should not submit all
+	# distant systems just because they share the same time axis.
+	var part:=MeshInstance3D.new() if _retired.is_empty() else _retired.pop_back() as MeshInstance3D
+	if not part.is_inside_tree():
+		part.material_override=_material
+		part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(part)
+	var geometry:=ArrayMesh.new()
+	geometry.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
+	part.mesh=geometry
+	_pieces.append(part)
+	part.show()
+	return part
+
+func warm_up() -> void:
+	if _warm or not _pieces.is_empty():
+		return
+	# Prime the actual line shader during level load using a clipped segment.
+	_warm=true
+	var a:=[]
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX]=PackedVector3Array([Vector3(0.,0.,-2.),Vector3(.01,0.,-2.)])
+	a[Mesh.ARRAY_TEX_UV]=PackedVector2Array([Vector2(-1.,0.),Vector2(-1.,0.)])
+	a[Mesh.ARRAY_INDEX]=PackedInt32Array([0,1])
+	_material.set_shader_parameter("window",Vector2.ZERO)
+	_piece(a)
+	show()
+	RenderingServer.frame_post_draw.connect(_warmed,CONNECT_ONE_SHOT)
+
+func _warmed() -> void:
+	if _stamp.is_empty() and count==0:
+		hide()
+		_reset()
+
+func _upload(job:Lines) -> void:
+	if job.generation!=_generation or job.arrays.is_empty():
+		return
+	_piece(job.arrays)
+	count+=job.count
+	if _shown and count==job.count:
+		show()
+		var view:=get_viewport() as SubViewport
+		if view:
+			view.render_target_update_mode=SubViewport.UPDATE_ONCE
+
+func _process(_dt:float) -> void:
+	var deadline:=Time.get_ticks_usec()+UPLOAD_USEC
+	for i in range(_active.size()-1,-1,-1):
+		var job:Lines=_active[i]
+		if WorkerThreadPool.is_task_completed(job.task_id):
+			WorkerThreadPool.wait_for_task_completion(job.task_id)
+			_active.remove_at(i)
+			_upload(job)
+			if Time.get_ticks_usec()>=deadline:
+				break
+	_submit()
+	if _shown and count>0 and not building() and get_viewport() is SubViewport:
+		get_viewport().render_target_update_mode=SubViewport.UPDATE_ONCE
+	# Retire buffers incrementally. Releasing the entire previous day's
+	# fleet in the same frame as the new forecast can stall the driver.
+	for i in mini(3,_retired.size()):
+		if Time.get_ticks_usec()>=deadline or not _queued.is_empty():
+			break
+		var old:MeshInstance3D=_retired.pop_back()
+		old.mesh=null
+		old.queue_free()
 
 func present(chart) -> void:
-	hide()
-	var model = chart.model
-	var f = model.feed
+	var model=chart.model
+	var f=model.feed
 	var review=model.review
-	var fleet:bool=review.requested.size()>32
-	if not review.show_future or (not enabled and not fleet) or not model.local() or model.plot.active() or chart.close_pair() or not f.metric:
-		count = 0
-		_stamp.clear()
+	_shown=false
+	if not review.show_future or not review.bulk_paths() or not model.local() or not f.metric or f.tracks.is_empty():
+		if not _stamp.is_empty():
+			_reset()
+		hide()
+		if model.fleet:
+			warm_up()
 		return
-	if not f.replay.is_empty() or not model.review.event_frame.is_empty() or f.tracks.is_empty():
+	if chart.close_pair() or not f.replay.is_empty() or not review.event_frame.is_empty():
+		hide()
 		return
-	var parent: String = model.reference
-	if not chart.worlds.has(parent) or not f.tracks.has(parent):
+	var plot=model.plot
+	if plot.active() and not plot.valid:
+		hide()
 		return
-	var sphere: Dictionary = chart.worlds[parent]
-	if not fleet and not review.all_ships:
-		count=0
-		_stamp.clear()
-		return
+	var rotating:bool=plot.active() and plot.rotating
+	var parent:String=plot.anchor if plot.active() else model.reference
+	var primary:String=plot.primary if rotating else ""
 	var level:=floori(log(maxf(chart.span,1.e-12)/maxf(chart.size.y,1.))/log(2.))
-	var key := [model.instance,f.forecast_revision,parent,model.selected,review.line_revision,
-		enabled,review.all_ships,
-		model.engagement,model.partner,model.pilot,model.plot.focus_ship,level]
+	var key:=[model.instance,f.forecast_revision,parent,primary,model.selected,review.line_revision,
+		enabled,review.all_ships,model.engagement,model.partner,model.pilot,plot.focus_ship,level]
+	_shown=true
 	if key!=_stamp:
-		_stamp = key
-		rebuild(model,parent,pow(2.,level))
-	if count==0:
-		return
-	var now: float = f.display_clock
-	var end: float = INF if model.engagement else model.orbit_window.end
+		_reset()
+		_stamp=key
+		_epoch=f.display_clock
+		rebuild(model,parent,primary,pow(2.,level))
+	var now:float=f.display_clock
+	var end:float=INF if model.engagement or plot.active() else model.orbit_window.end
 	_material.set_shader_parameter("window",Vector2(now-_epoch,end-_epoch if is_finite(end) else 1.e12))
-	transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*chart.unit_scale),chart.camera_position(sphere.p))
-	show()
+	var frame:Basis=plot.axes if rotating else Basis.IDENTITY
+	transform=Transform3D(frame.scaled(Vector3.ONE*chart.unit_scale),chart.camera_position(chart.reference_point))
+	visible=count>0
 
-
-func rebuild(model, parent: String, tolerance:float) -> void:
-	mesh.clear_surfaces()
-	var arrays := _line_arrays(model,parent,tolerance)
-	if not arrays.is_empty():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES,arrays)
-
-
-func _line_arrays(model, parent: String,tolerance:float) -> Array:
-	var f = model.feed
-	var origin: Dictionary = f.tracks[parent]
-	var a: PackedFloat64Array = origin.a
-	count = 0
-	if a.size()<14 or a.size()%7 or origin.stride!=7 or not origin.get("gaps",[]).is_empty():
-		return []
-	_epoch = f.display_clock
-	var positions := PackedVector3Array()
-	var times := PackedVector2Array()
-	var indices := PackedInt32Array()
-	# Local FT2 delivers a shared time grid. Never guess a missing reference,
-	# join two event sides, repeat an arc or borrow samples from another run.
-	var scale_m: float = f.scale
-	var subject: String = model.analysis_ship() if model.engagement else ""
+func rebuild(model,parent:String,primary:String,tolerance:float) -> void:
+	var f=model.feed
+	var tracks:=Sampling.with_point(f.tracks,parent,f.lagrange.points)
+	if (parent!="" and not tracks.has(parent)) or (primary!="" and not tracks.has(primary)):
+		return
+	var origin:Dictionary=tracks.get(parent,{})
+	var center:Dictionary=tracks.get(primary,{})
 	var budget:=maxi(1,300000/maxi(1,f.tracks.size()))
+	var batch:=maxi(12000,ceili(float(model.times.size())*f.tracks.size()/128.))
+	var total:=0
+	var job:Lines
 	for id in f.tracks:
-		if model.engagement and (id==model.partner or id==subject):
+		if id==parent or not model.ships.has(id) or not model.review.context_ship(model,id):
 			continue
-		if not model.is_ship(id) or not model.review.context_ship(model,id):
+		var track:Dictionary=f.tracks[id]
+		if track.stride!=7 or track.a.size()<14:
 			continue
-		var track: Dictionary = f.tracks[id]
-		var b: PackedFloat64Array = track.a
-		if b.size()<a.size() or track.stride!=7 or not track.get("gaps",[]).is_empty():
-			continue
-		var before := positions.size()
-		var first_index := indices.size()
-		var remaining:=budget
-		var prev:=Vector3.ZERO
-		var tangent:=Vector3.ZERO
-		var ref:=0
-		for i in range(0,b.size(),7):
-			if i>0 and b[i]>b[i-7]:
-				ref+=7
-			if ref>=a.size() or a[ref]!=b[i]:
-				indices.resize(first_index)
-				break
-			var point:=Vector3((b[i+1]-a[ref+1])*scale_m,(b[i+2]-a[ref+2])*scale_m,(b[i+3]-a[ref+3])*scale_m)
-			var velocity:=Vector3((b[i+4]-a[ref+4])*scale_m,(b[i+5]-a[ref+5])*scale_m,(b[i+6]-a[ref+6])*scale_m)
-			if i>0 and b[i]>b[i-7]:
-				var dt:=b[i]-b[i-7]
-				# For a cubic Hermite arc the largest second derivative is
-				# bounded by its two endpoint values. Chord error falls as 1/n².
-				var chord:=point-prev
-				var bend:=maxf((6.*chord-dt*(4.*tangent+2.*velocity)).length(),
-					(-6.*chord+dt*(2.*tangent+4.*velocity)).length())
-				var steps:=clampi(ceili(sqrt(bend/(8.*tolerance))),1,mini(16,remaining+1))
-				for j in range(1,steps):
-					var u:=float(j)/steps
-					indices.append(positions.size()-1)
-					indices.append(positions.size())
-					positions.append(prev+chord*u*u*(3.-2.*u)+dt*u*(1.-u)*((1.-u)*tangent-u*velocity))
-					times.append(Vector2(b[i-7]-_epoch+dt*u,0.))
-				remaining-=steps-1
-				indices.append(positions.size()-1)
-				indices.append(positions.size())
-			positions.append(point)
-			times.append(Vector2(b[i]-_epoch,0.))
-			prev=point
-			tangent=velocity
-		if indices.size()==first_index:
-			positions.resize(before)
-			times.resize(before)
-			continue
-		count += 1
-	if indices.is_empty():
-		return []
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = positions
-	arrays[Mesh.ARRAY_TEX_UV] = times
-	arrays[Mesh.ARRAY_INDEX] = indices
-	return arrays
+		if job==null or total>=batch:
+			job=Lines.new(origin,center,f.scale,_epoch,tolerance,budget,_generation)
+			_queued.append(job)
+			total=0
+		job.tracks.append(track)
+		total+=track.a.size()/7
+	if _queued.size()==1 and total<=2048:
+		_queued.clear()
+		job.build()
+		_upload(job)
+	else:
+		_submit()

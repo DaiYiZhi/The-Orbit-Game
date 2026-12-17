@@ -58,7 +58,8 @@ def native_files(stage, args, sdk_only):
         put(ROOT/"platform/mingw-x86_64.cmake",stage/"platform/mingw-x86_64.cmake")
     for name in ("orbit_server","JoltConsumer"):
         put(sdk/"bin"/(name+suffix), stage/"bin"/(name+suffix))
-    copy_files(sdk/"mods",stage/"mods")
+    exclude=("orbit_game",) if getattr(args, "viewer_only", False) else ()
+    copy_files(sdk/"mods",stage/"mods",exclude=exclude)
     for name in ("rebound","jolt"):
         copy_files(sdk/"share/orbit_engine"/name,stage/"share/orbit_engine"/name)
     if sdk_only:

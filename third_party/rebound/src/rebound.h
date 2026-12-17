@@ -811,6 +811,16 @@ DLLEXPORT void reb_simulation_steps(struct reb_simulation* const r, unsigned int
 DLLEXPORT enum REB_STATUS reb_simulation_integrate(struct reb_simulation* const r, double tmax);
 // CDE2 isolated Rail IAS15 integration; supervisor owns signals (P5).
 DLLEXPORT enum REB_STATUS reb_simulation_integrate_independent(struct reb_simulation* const r, double tmax);
+#ifdef ORBIT_EMBEDDED_IAS15
+// Optional, thread-local adapter for independent external-field particles.
+// The callback must finish all ranges before returning the three maxima.
+struct reb_ias15_pass;
+typedef void (*reb_ias15_correct_range)(const struct reb_ias15_pass*, int first, int end,
+                                        void (*accelerate)(void*,double), void*, double* maxima);
+typedef void (*reb_ias15_dispatch)(struct reb_simulation*, const struct reb_ias15_pass*,
+                                  reb_ias15_correct_range, double* maxima);
+DLLEXPORT void reb_ias15_set_dispatch(const struct reb_simulation*, reb_ias15_dispatch);
+#endif
 // Synchronize simulation if safe_mode is turned off by integrator to get physical coordinates.
 DLLEXPORT void reb_simulation_synchronize(struct reb_simulation* r);
 

@@ -1,6 +1,7 @@
 #include "plans.hpp"
 #include "formation_transfer.hpp"
 #include "trajectory_sampling.hpp"
+#include "burn_interval.hpp"
 #include "propulsion.hpp"
 #include "mission.hpp"
 #include "relative.hpp"
@@ -193,7 +194,7 @@ struct Trial {
     std::vector<std::size_t> context;
     std::set<double> other_stops;
 
-    Trial(const Host& h, const Craft& c) : host(h), craft(c), session_revision(h.revision()) {
+    Trial(const Host& h, const Craft& c) : host(h), craft(c), session_revision(h.revision()), passive(h.passive()) {
         verify(host,c.body);
         capture(h);
     }
@@ -533,18 +534,11 @@ std::vector<Node> powered(const Craft& craft, double initial_mass, const std::ve
         double start=std::max(boundary,kick.at_s-center*duration);
         if (start+duration>end) start=end-duration;
         require(start>=previous,"Finite burns overlap or exceed the allowed interval");
-        double stop=std::min(end,start+duration);
-        // Round the interval outward before computing thrust to avoid an
-        // above-rating request at large absolute epochs.
-        if (stop-start<duration) {
-            if (stop<end) stop=std::nextafter(stop,end);
-            else if (start>previous) start=std::nextafter(start,previous);
-        }
-        require(stop>start && start+(stop-start)<=end,"Unrepresentable finite burn");
-        const auto thrust=scale(unit(kick.vector),loss*ve/(stop-start));
+        const auto interval=orbit_planner::burn_interval(start,duration,previous,end);
+        const auto thrust=scale(unit(kick.vector),loss*ve/interval.duration);
         require(norm(thrust)<=craft.max_thrust_n,"Insufficient thrust for this interval");
-        burns.push_back({kick.id,start,stop-start,thrust});
-        previous=start+(stop-start);
+        burns.push_back({kick.id,interval.start,interval.duration,thrust});
+        previous=interval.start+interval.duration;
         available-=loss;
     }
     return burns;
@@ -630,98 +624,6 @@ void validate_ship(const Craft& c, const Trial& trial, double boundary) {
 
 } // namespace
 
-struct Forecast::Impl {
-    Craft craft;
-    Trial trial;
-    double end, slice;
-    std::size_t intervals, index=0;
-    // Merge the compared ships' confirmed boundaries with the requested grid.
-    // Keep continuous-burn endpoints even on a sparse, multi-year forecast.
-    std::set<double> boundaries;
-    std::optional<TrajectorySampling> spacing;
-    std::size_t extra{};
-    double next_sample=std::numeric_limits<double>::infinity();
-    Host world;
-    Impl(const Host& h,const Craft& c,double seconds,std::size_t n,const std::vector<Node>& scheduled,bool adaptive)
-        : craft(c),trial(h,craft),end(trial.now()+seconds),slice(h.passive()?120.:.25),
-          intervals(n),world(trial.branch(end)) {
-        require(n>0 && trial.now()+seconds/n>trial.now(),"Unrepresentable forecast sampling interval");
-        if (adaptive) {
-            spacing.emplace(trial.bodies,trial.pilot,trial.context);
-            extra=std::min<std::size_t>(8192,500000/(trial.context.size()+1));
-        }
-        for (const auto& node:scheduled)
-            for (double time:{node.at_s,node.at_s+node.duration_s})
-                if (time>trial.now() && time<end) boundaries.insert(time);
-    }
-};
-
-Forecast::Forecast(const Host& host,const Craft& c,double seconds,std::size_t intervals,
-                   const std::vector<Node>& scheduled,bool adaptive)
-    :impl_(std::make_unique<Impl>(host,c,seconds,intervals,scheduled,adaptive)) {}
-Forecast::~Forecast()=default;
-bool Forecast::done() const { return impl_->index>impl_->intervals; }
-double Forecast::progress() const {
-    const auto& p=*impl_;
-    return (p.world.time_s()-p.trial.now())/(p.end-p.trial.now());
-}
-
-std::vector<Sample> Forecast::next() {
-    auto& p=*impl_;
-    const auto& trial=p.trial;
-    require(trial.now()==trial.host.time_s() && trial.session_revision==trial.host.revision(),
-            "Stale forecast");
-    verify(trial.host,p.craft.body);
-    const auto deadline=Clock::now()+std::chrono::milliseconds(180);
-    // Keep JSON pages well below one frame. A page can also carry progress
-    // alone when even one sample spans many physical integration windows.
-    const auto rows=std::max<std::size_t>(1,20000/(trial.context.size()+3));
-    std::vector<Sample> samples;
-    while (!done() && samples.size()<rows) {
-        const auto tick=p.index==p.intervals ? p.end :
-            trial.now()+(p.end-trial.now())*(double(p.index)/p.intervals);
-        const double edge=p.boundaries.empty() ? p.end : *p.boundaries.begin();
-        // Prefer an actual maneuver over a drawing tick a few ulps away.
-        const bool merged=p.index>0 && p.index<p.intervals && !p.boundaries.empty() &&
-                          std::abs(edge-tick)<1.e-7;
-        const auto fixed=merged ? edge : std::min(tick,edge);
-        const bool insert=p.next_sample<fixed-1.e-7;
-        const auto t=insert ? p.next_sample : fixed;
-        while (p.world.time_s()<t) {
-            const auto start=Clock::now();
-            const auto before=p.world.time_s();
-            const double next=std::min(t,before+p.slice);
-            require(next>before && p.world.advance_to(next).time_s==next,"Forecast outside coverage");
-            const double dt=std::chrono::duration<double>(Clock::now()-start).count();
-            p.slice=std::max(.05,(next-before)*std::clamp(.04/std::max(dt,1.e-6),.2,4.));
-            if (Clock::now()>=deadline && next<t) return samples;
-        }
-        const auto state=p.world.state();
-        samples.push_back(trial.read(state,state));
-        for (auto i:trial.context)
-            if (trial.bodies[i].gravity_mass_kg==0.)
-                samples.back().watched_masses.emplace_back(state.ids[i],state.mass_kg[i]);
-        if (insert) --p.extra;
-        else {
-            p.boundaries.erase(t);
-            if (merged || t==tick) ++p.index;
-        }
-        p.next_sample=p.extra ? p.spacing->next(state) : std::numeric_limits<double>::infinity();
-        if (Clock::now()>=deadline) break;
-    }
-    return samples;
-}
-
-std::vector<Sample> forecast(const Host& host, const Craft& c, double horizon_s, std::size_t intervals) {
-    Forecast cursor(host,c,horizon_s,intervals);
-    std::vector<Sample> result;
-    while (!cursor.done()) {
-        auto page=cursor.next();
-        result.insert(result.end(),std::make_move_iterator(page.begin()),std::make_move_iterator(page.end()));
-    }
-    return result;
-}
-
 struct Planner::Impl {
     Ledgers accepted;
     std::optional<Pending> pending;
@@ -788,7 +690,25 @@ struct Planner::Impl {
         const auto& craft = trial.craft;
         const auto boundary = goal.boundary, end = goal.end;
         require(end>=boundary,"The preview must include its effective boundary");
+        std::set<double> times{trial.now(),boundary,end};
+        Proposal out;
+        const auto collect=[&](const auto& nodes,std::vector<Node>& impulses) {
+            for (const auto& node:nodes) {
+                if (node.duration_s || node.at_s<=trial.now() || node.at_s>end) continue;
+                times.insert(node.at_s);
+                impulses.push_back(node);
+            }
+        };
+        collect(ledger.nodes,out.base_impulses);
         ledger.revise(craft,suffix,boundary,end);
+        collect(ledger.nodes,out.draft_impulses);
+        if (ideal) collect(ideal->nodes,out.ideal_impulses);
+        for (auto i:trial.context) {
+            const auto& id=trial.initial.ids[i];
+            const auto it=accepted.lower_bound({craft.body.world,id,0});
+            if (it!=accepted.end() && std::get<0>(it->first)==craft.body.world && std::get<1>(it->first)==id)
+                collect(it->second->nodes,out.reference_impulses[id]);
+        }
         // The candidate uses the same roster and input history as correction.
         const bool long_manual=goal.kind=="manual" && end-trial.now()>43200.;
         const bool torch=goal.route && goal.route->boost_end_s>0.;
@@ -797,7 +717,6 @@ struct Planner::Impl {
         if (!limit_display) baseline.emplace(coast_display ? std::move(*coast_display) : trial.branch(end,true));
         auto candidate = trial.branch(end);
         trial.schedule(candidate,boundary,ledger);
-        std::set<double> times{trial.now(),boundary,end};
         std::map<double,Vec3> approach;
         std::optional<Host> impulse;
         if (ideal) {
@@ -818,7 +737,6 @@ struct Planner::Impl {
         // A user node can be a few ulps from a displayed grid value.
         // Drop the optional drawing sample, never the physical boundary.
         add_grid(times,trial.now(),end,points);
-        Proposal out;
         out.kind=goal.kind;
         out.avoidance=trial.avoidance;
         out.plan_id=ledger.id;
@@ -1124,6 +1042,7 @@ std::string Planner::start_formation(const Host& host,std::vector<Craft> ships,J
                         if (old!=accepted.end()) local.impl_->accepted.emplace(key(craft.body),old->second);
                         SearchJob search;
                         search.parent_stop=&job->stop;
+                        search.epoch=job->epoch;
                         search.horizon=route.coverage_s;
                         local.impl_->reporting=&search;
                         try { local.journey(single,craft,mission); }
@@ -1190,7 +1109,7 @@ std::string Planner::start_formation(const Host& host,std::vector<Craft> ships,J
     return impl_->job->id;
 }
 
-const FormationReview& Planner::formation_review(const Host& host,const std::string& id) {
+const FormationReview& Planner::formation_review(const Host& host,const std::string& id,bool issue) {
     require(impl_->job && impl_->job->formation,"Missing formation search");
     auto& job=*impl_->job;
     job.validate(host,id);
@@ -1198,8 +1117,9 @@ const FormationReview& Planner::formation_review(const Host& host,const std::str
     require(job.status.done && !job.status.stopped && job.status.error.empty() && host.contacts_enabled() && host.passive(),
             "Formation not ready");
     auto& group=*job.formation;
-    if (group.review.token.empty() && job.status.reviewed) {
-        const auto now=Clock::now();
+    const auto now=Clock::now();
+    if (!group.review.token.empty()) require(now<group.deadline,"Review expired");
+    else if (issue && job.status.reviewed) {
         require(now<=job.start+std::chrono::duration<double>(job.status.elapsed_s+120.),"Review expired");
         group.deadline=now+std::chrono::seconds(120);
         group.review.token=random_id();
@@ -1210,7 +1130,7 @@ const FormationReview& Planner::formation_review(const Host& host,const std::str
 void Planner::confirm_formation(Host& host,const std::string& id,const std::string& token,
                                 bool confirmed,const std::vector<std::string>& selected) {
     require(confirmed && !selected.empty() && !token.empty(),"Explicit confirmation required");
-    const auto& review=formation_review(host,id);
+    const auto& review=formation_review(host,id,false);
     auto& group=*impl_->job->formation;
     require(review.token==token && Clock::now()<group.deadline,"Stale formation preview");
     auto replacement=impl_->accepted;
@@ -1323,7 +1243,7 @@ Proposal Planner::fleet(Host& h, const Craft& pilot, const std::vector<Craft>& s
     const auto selected=batch.ledgers.find(key(pilot.body));
     require(selected!=batch.ledgers.end(),"Pilot missing from fleet");
     const auto ledger=selected->second;
-    auto baseline=trial.branch(stop);
+    auto baseline=trial.branch(stop,true);
     auto candidate=trial.branch(stop);
     candidate.schedule_many(channel,batch.inputs);
     Proposal out;
@@ -1389,7 +1309,7 @@ Proposal Planner::fit(Host& h, const Craft& c, std::vector<Node> ideal, double b
     // mass-weighted centroid and require the same endpoint verification.
     if (ideal.size()>=2) {
         const auto endpoint=[&](const Ledger& proposal) {
-            auto fork=trial.branch(end);
+            auto fork=trial.branch(end,true);
             trial.schedule(fork,boundary,proposal);
             return trial.advance(fork,end).rows.at(trial.pilot);
         };
@@ -1442,7 +1362,7 @@ Proposal Planner::transfer(Host& h, const Craft& c, double altitude, double depa
     require(trial.primary!=trial.pilot && mu>0 && planet.radius_m>0 && std::isfinite(altitude) &&
             altitude>trial.bodies.at(trial.pilot).radius_m,"Invalid transfer orbit");
     const double goal=planet.radius_m+altitude;
-    auto coast=trial.branch(departure);
+    auto coast=trial.branch(departure,true);
     coast.replace_channel_at(coast.handle(c.body.id),channel,departure,{});
     const auto before=trial.advance(coast,departure);
     const Relative initial(before.rows[trial.pilot],before.rows[trial.primary]);
@@ -1450,7 +1370,7 @@ Proposal Planner::transfer(Host& h, const Craft& c, double altitude, double depa
     require(r0>planet.radius_m && std::abs(goal-r0)>1.,"Start and destination must be distinct orbits");
     const double axis=(r0+goal)/2.;
     const double end=departure+std::acos(-1.)*std::sqrt(axis*axis*axis/mu);
-    auto outbound=trial.branch(end);
+    auto outbound=trial.branch(end,true);
     const double speed=std::sqrt(mu*(2./r0-1./axis));
     const auto injection=sub(scale(initial.tangent(),speed),initial.velocity);
     std::vector<Node> nodes{{"",departure,0.,injection}};
@@ -1526,6 +1446,7 @@ Proposal Planner::journey(Host& h,const Craft& c,const Journey& path) {
     request.search=path.search;
     request.assists=path.assists;
     request.replay=[&](double epoch,const orbit_planner::Solution& route,const orbit_planner::Checkpoint& poll){
+        if (epoch==trial.now() && route.commands.empty()) return initial;
         Trial local=trial;
         local.poll=poll;
         auto branch=local.branch(epoch,true);

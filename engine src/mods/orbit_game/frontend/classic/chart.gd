@@ -668,7 +668,7 @@ func present(state, axes: Basis, height_m: float, pan: Vector2, anchor_id: Strin
 	if port:
 		unit_scale = UNIT/3.0
 		pivot = self_point
-		eye = view*model.vec(model.feed.bodies[model.pilot].tags.port.position_m)*unit_scale
+		eye = view*model.port_arm(model.pilot,true)*unit_scale
 		var port_fov := clampf(64.0/port_zoom,12,105)
 		pixels = size.y*.5/tan(deg_to_rad(port_fov*.5))
 	# Extend the same lens under the HUD. Offset the near plane so the

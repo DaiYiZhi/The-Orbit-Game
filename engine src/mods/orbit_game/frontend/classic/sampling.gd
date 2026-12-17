@@ -326,13 +326,12 @@ static func _append(group: Dictionary, t: float, xyz: PackedFloat64Array) -> voi
 	group.times.append(t)
 
 
-## A display request returns each Rail body and its reference on exactly
-## the same grid. Subtract in FP64 directly instead of sorting the same
-## knots twice and binary-searching every point of a long trajectory.
-static func _sky_segment(base:Dictionary,id:String,since:float) -> Dictionary:
-	if base.has("sample_at") or base.has("supports") or not base.track.get("sky_path",false):
+## Synchronized state columns can skip sorting, merging and binary searches.
+## Keep the general path for gaps, jumps and independent reference timelines.
+static func _shared_segment(base:Dictionary,id:String,since:float) -> Dictionary:
+	if base.has("sample_at") or base.has("supports") or base.has("origin_scale") or not base.frame.is_empty():
 		return {}
-	if not base.frame.is_empty() or (not base.origin.is_empty() and not base.origin.get("sky_path",false)):
+	if base.track.get("stride",0)!=7 or base.origin.get("stride",7)!=7 or base.track.has("gaps") or base.origin.has("gaps"):
 		return {}
 	var a:PackedFloat64Array=base.track.a
 	var b:PackedFloat64Array=base.origin.get("a",PackedFloat64Array())
@@ -340,19 +339,23 @@ static func _sky_segment(base:Dictionary,id:String,since:float) -> Dictionary:
 		return {}
 	var times:=PackedFloat64Array()
 	var xyz:=PackedFloat64Array()
+	var velocity:=PackedFloat64Array()
 	times.resize(a.size()/7)
 	xyz.resize(times.size()*3)
+	velocity.resize(xyz.size())
 	for i in times.size():
 		var at:=i*7
 		times[i]=a[at]
-		if not b.is_empty() and b[at]!=a[at]:
+		if not is_finite(a[at]) or (at and a[at]<=a[at-7]) or (not b.is_empty() and b[at]!=a[at]):
 			return {}
 		for k in 3:
 			xyz[3*i+k]=(a[at+1+k]-(0. if b.is_empty() else b[at+1+k]))*base.scale
+			velocity[3*i+k]=(a[at+4+k]-(0. if b.is_empty() else b[at+4+k]))*base.scale
 	base.id=id
 	base.branch="base"
 	base.times=times
 	base.xyz=xyz
+	base.velocity=velocity
 	return base
 
 
@@ -362,7 +365,7 @@ static func segments(tracks: Dictionary, id: String, ref: String, scale: float, 
 	var base := projection if not projection.is_empty() else _basis(tracks,id,ref,scale,frame)
 	if base.is_empty():
 		return result
-	var sky:=_sky_segment(base,id,since)
+	var sky:=_shared_segment(base,id,since)
 	if not sky.is_empty():
 		result.append(sky)
 		return result
@@ -478,7 +481,7 @@ static func display_group(group: Dictionary, shift: PackedFloat64Array, now: flo
 	var first := times.bsearch(now,false)
 	var prefix := PackedVector3Array([live])
 	var stamps := PackedFloat64Array([now])
-	if live.distance_squared_to(center) < 16.*extent*extent:
+	if live.is_finite() and live.distance_squared_to(center) < 16.*extent*extent:
 		# At ship scale, the first 20 s knot can be kilometres behind the
 		# eye. Keep a small visible neighborhood, then subdivide just that
 		# arc using a bounded chord-error test at the focal plane.
@@ -489,6 +492,8 @@ static func display_group(group: Dictionary, shift: PackedFloat64Array, now: flo
 		if short:
 			stop = lerpf(now,stop,extent/chord)
 			next = _point(group,stop,"right")
+			if not next.is_finite():
+				stop=now
 		if stop>now:
 			if group.track.get("stride",4) == 7 or group.origin.get("stride",4) == 7:
 				_refine_head(group,prefix,stamps,now,stop,live,next,tolerance,0)
@@ -515,6 +520,10 @@ static func _curve(group:Dictionary,tolerance:float,shift:PackedFloat64Array,cen
 	var times:PackedFloat64Array=group.times
 	var raw:PackedFloat64Array=group.xyz
 	var result:={"level":level,"origin":origin,"times":PackedFloat64Array(),"xyz":PackedFloat64Array()}
+	if group.has("velocity"):
+		_shared_curve(result,times,raw,group.velocity,pow(2.,level),extent*6.)
+		group.curve=result
+		return result
 	var a:=raw.slice(0,3)
 	_append(result,times[0],a)
 	var limit:=pow(2.,level)
@@ -530,6 +539,61 @@ static func _curve(group:Dictionary,tolerance:float,shift:PackedFloat64Array,cen
 		a=b
 	group.curve=result
 	return result
+
+
+## For a cubic Hermite segment, the maximum norm of the second derivative
+## occurs at an endpoint. Chord error on n equal pieces is at most M/(8 n²).
+static func _shared_curve(out:Dictionary,t:PackedFloat64Array,x:PackedFloat64Array,v:PackedFloat64Array,
+		tolerance:float,radius:float) -> void:
+	var extra:=8192
+	var origin:PackedFloat64Array=out.origin
+	var points:=PackedFloat64Array()
+	var knots:=PackedFloat64Array()
+	var last:=0
+	for i in range(1,t.size()):
+		var j:=3*i
+		var dt:=t[i]-t[i-1]
+		var outside:=false
+		var a:=0.
+		var b:=0.
+		for k in range(j,j+3):
+			var u:=v[k-3]*dt
+			var w:=v[k]*dt
+			var left:=x[k-3]-origin[k-j]
+			var right:=x[k]-origin[k-j]
+			if minf(minf(left,right),minf(left+u/3.,right-w/3.))>radius or maxf(maxf(left,right),maxf(left+u/3.,right-w/3.))< -radius:
+				outside=true
+				break
+			var chord:=6.*(x[k]-x[k-3])
+			var d0:=chord-4.*u-2.*w
+			var d1:=-chord+2.*u+4.*w
+			a+=d0*d0
+			b+=d1*d1
+		if outside or maxf(a,b)<=64.*tolerance*tolerance:
+			continue
+		var steps:=clampi(ceili(sqrt(sqrt(maxf(a,b))/(8.*tolerance))),1,mini(256,extra+1))
+		if steps<=1:
+			continue
+		if i>last:
+			points.append_array(x.slice(last*3,j))
+			knots.append_array(t.slice(last,i))
+		last=i
+		for step in range(1,steps):
+			var u:=float(step)/steps
+			knots.append(t[i-1]+u*dt)
+			for k in range(j,j+3):
+				points.append(x[k-3]+(x[k]-x[k-3])*u*u*(3.-2.*u)+dt*u*(1.-u)*((1.-u)*v[k-3]-u*v[k]))
+		extra-=steps-1
+		if extra==0:
+			break
+	if last==0:
+		out.xyz=x
+		out.times=t
+	else:
+		points.append_array(x.slice(last*3))
+		knots.append_array(t.slice(last))
+		out.xyz=points
+		out.times=knots
 
 
 static func _subdivide(group:Dictionary,out:Dictionary,ta:float,tb:float,a:PackedFloat64Array,

@@ -20,10 +20,12 @@ def put(source: Path, target: Path):
     target.chmod(0o755 if os.access(source, os.X_OK) else 0o644)
 
 
-def copy_files(source, target):
+def copy_files(source, target, *, exclude=()):
     if source.is_symlink() or not source.is_dir():
         raise RuntimeError(f"Invalid package directory {source}")
     for item in source.rglob("*"):
+        if any(item.is_relative_to(source/key) for key in exclude):
+            continue
         if item.is_symlink():
             raise RuntimeError(f"Symlink in package: {item}")
         if item.is_file() and ".godot" not in item.parts and "__pycache__" not in item.parts:

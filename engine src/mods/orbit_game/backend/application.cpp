@@ -70,7 +70,7 @@ string planning_settings() {
     return "{\"contact_modes\":"+list(avoidance_modes,[](auto mode){return q(avoidance_name(mode));})+
         ",\"contact_mode\":"+q(avoidance_name(default_avoidance))+
         ",\"objectives\":[\"min_dv\",\"earliest\",\"shortest\",\"balanced\"]"+
-        ",\"max_assists\":6,\"beam_limit\":64,\"assists\":{\"min\":1,\"max\":2,\"beam_width\":4,\"flyby_floor_m\":100000}"+
+        ",\"select_primary\":true,\"max_assists\":6,\"beam_limit\":64,\"assists\":{\"min\":1,\"max\":2,\"beam_width\":4,\"flyby_floor_m\":100000}"+
         ",\"max_workers\":"+std::to_string(orbit_planner::max_workers)+
         ",\"auto_workers\":"+std::to_string(orbit_planner::search_workers(0))+"}";
 }
@@ -82,6 +82,8 @@ string metadata(const SceneInfo& s) {
         ",\"epoch\":"+q(s.epoch)+",\"coverage_s\":"+n(s.coverage_s)+",\"count\":"+n(s.count)+
         ",\"view\":"+q(s.view)+",\"reference\":"+q(s.reference)+",\"hint\":"+q(s.hint)+",\"pilot_ship\":"+q(s.pilot_ship)+
         ",\"altitude_km\":"+n(s.altitude_km)+",\"fit_hulls\":"+boolean(s.fit_hulls)+
+        ",\"orbit_only\":"+boolean(s.orbit_only)+
+        ",\"rail_threads\":"+std::to_string(s.rail_threads)+
         ",\"allow_ship_selection\":"+boolean(s.allow_ship_selection)+
         ",\"allow_personal_ships\":"+boolean(s.allow_personal_ships);
     const auto& t=s.transfer;
@@ -119,6 +121,16 @@ FlightSettings flight_settings(const Json& args) {
             if (row.object.count("rail_path")) choice.file=path(row.at("rail_path"));
             if (row.object.count("sha256")) choice.sha256=row.at("sha256").string();
             if (row.object.count("duration_s")) choice.duration_s=row.at("duration_s").numeric();
+            if (row.object.count("rail_threads")) {
+                const double threads=row.at("rail_threads").numeric();
+                require(threads==0. || threads==1. || threads==2. || threads==3. || threads==4. || threads==6.);
+                choice.rail_threads=static_cast<unsigned>(threads);
+            }
+            if (row.object.count("orbit_only")) {
+                const auto type=row.at("orbit_only").kind;
+                require(type=='t' || type=='f');
+                choice.orbit_only=type=='t';
+            }
         }
     }
     return settings;
@@ -318,6 +330,14 @@ string progress_json(const SearchStatus& s) {
 }
 
 string preview_json(const Craft& c,const Proposal& p) {
+    string splits="{\"base\":"+nodes_json(p.base_impulses,0.)+",\"draft\":"+nodes_json(p.draft_impulses,0.)+
+                  ",\"ideal\":"+nodes_json(p.ideal_impulses,0.)+",\"references\":{";
+    for (const auto& [id,nodes]:p.reference_impulses) {
+        if (nodes.empty()) continue;
+        if (splits.back()!='{') splits+=',';
+        splits+=q(id)+":"+nodes_json(nodes,0.);
+    }
+    splits+="}}";
     const auto encounters=list(p.encounters,[](const Encounter& e){
         return "{\"id\":"+q(e.id)+",\"time_s\":"+n(e.time_s)+",\"altitude_m\":"+n(e.altitude_m)+
                 ",\"speed_m_s\":"+n(e.speed_m_s)+",\"turn_rad\":"+n(e.turn_rad)+
@@ -341,7 +361,8 @@ string preview_json(const Craft& c,const Proposal& p) {
         ",\"brake_n\":"+n(p.brake_n)+",\"turn_rad\":"+n(p.turn_rad)+
         ",\"encounters\":"+encounters+",\"candidates\":"+n(p.candidates)+
         ",\"method\":"+q(p.method)+",\"branches\":"+branches_json(p.branches)+
-        ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+","+trajectory_fields(c,p.samples,true,p.kind=="fit")+"}";
+        ",\"nodes\":"+nodes_json(p.nodes,p.boundary_s)+",\"impulses\":"+splits+","+
+        trajectory_fields(c,p.samples,true,p.kind=="fit")+"}";
 }
 
 string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
@@ -361,12 +382,23 @@ string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
         ",\"ports_m\":["+list(a,n)+","+list(b,n)+"],\"hits\":"+events+"}";
 }
 
-class Game final:public Application {
+class Game final:public Application
+#ifdef ORBIT_QUERY_BLOCKS_V1
+    ,public QueryBlocks,public OrbitAdvance
+#endif
+{
     AppContext context;
+    CoastMethod orbital=nullptr;
     Scenes scenes;
     Deployment current;
     std::unique_ptr<Planner> planner;
     std::unique_ptr<Forecast> prediction;
+    std::unique_ptr<ForecastStream> stream;
+    void cancel_forecast() {
+        stream.reset();
+        prediction.reset();
+        sky_cursor.reset();
+    }
     std::unique_ptr<World> sky;
     struct SkyCursor {
         double start{},end{};
@@ -380,9 +412,14 @@ class Game final:public Application {
     std::optional<Rig> rig;
 
     AppResult replace(Host& host,Deployment next) {
+        require(!next.scene.orbit_only || orbital);
         auto local=std::move(next.rig);
         next.spec.contacts=context.defaults.contacts;
         next.spec.jolt_executable=context.defaults.jolt_executable;
+        // An older SDK only accepts one Rail thread. Its loader does not
+        // bind the optional acceleration service.
+        if (!orbital) next.spec.gravity_threads=1;
+        next.scene.rail_threads=next.spec.gravity_threads;
         Host staged(next.spec,std::move(next.bodies));
         staged.load(context.controllers);
         if (!local) {
@@ -395,11 +432,11 @@ class Game final:public Application {
         const auto& scene=next.scene;
         string result="{"+metadata(scene)+",\"planning\":"+planning_settings()+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
             ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+
+            ",\"supports_orbit_only\":"+(orbital && !local?"true":"false")+
             (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
-        prediction.reset();
+        cancel_forecast();
         sky.reset();
-        sky_cursor.reset();
         host=std::move(staged);
         current=std::move(next);
         rig=std::move(local);
@@ -654,15 +691,27 @@ class Game final:public Application {
         }
         require(std::isfinite(end) && end>=host.time_s());
         planner->invalidate();
-        prediction.reset();
-        sky_cursor.reset();
-        const auto progress=advance_flight(host,*planner,current.spec.window_s,end,seek);
+        cancel_forecast();
+        const auto progress=advance_flight(host,*planner,current.spec.window_s,end,seek,
+            current.scene.orbit_only?orbital:&Host::coast_to);
         const bool done=progress.coverage_end || (limit>0. && progress.time_s>=limit);
         return {"{\"time_s\":"+n(progress.time_s)+",\"finished\":"+(done?"true":"false")+"}",{}};
     }
 
-    AppResult forecast_page(const Status* flight=nullptr,const string& watched="") {
+    AppResult forecast_page(const Host& host,string* bytes,const Status* flight=nullptr,const string& watched="") {
+        if (stream) {
+            require(bytes);
+            auto page=stream->poll(host);
+            *bytes=std::move(page.bytes);
+            string out="{\"cursor\":"+std::to_string(forecast_serial)+",\"progress\":"+n(page.progress)+
+                 ",\"more\":"+(page.more?"true":"false")+",\"packed\":1,\"count\":"+std::to_string(page.samples)+
+                 ",\"gaps\":"+std::to_string(page.gaps);
+            if (flight) out+=",\"nodes\":"+nodes_json(flight->nodes,0.)+watched;
+            if (!page.more) stream.reset();
+            return {out+"}",{}};
+        }
         require(bool(prediction));
+        prediction->validate(host);
         auto page=prediction->next();
         const bool more=!prediction->done();
         string out="{\"cursor\":"+std::to_string(forecast_serial)+",\"progress\":"+n(prediction->progress())+
@@ -846,12 +895,12 @@ class Game final:public Application {
             if (paged) {
                 automatic.intervals=segments(args,automatic.intervals);
                 require(start+(end-start)/automatic.intervals>start);
-                prediction.reset();
+                cancel_forecast();
                 sky_cursor=automatic;
                 ++forecast_serial;
             }
         }
-        auto& cursor=paged ? sky_cursor.value() : automatic;
+        auto cursor=paged ? sky_cursor.value() : automatic;
         require(cursor.start==host.time_s());
         std::vector<double> times;
         while (cursor.index<=cursor.intervals && times.size()<batch) {
@@ -867,11 +916,15 @@ class Game final:public Application {
             if (i) data+=',';
             data+=q(ids[i])+":"+list(frames,[&](const auto& frame){ return list(frame.at(i),n); });
         }
-        if (paged && !more) sky_cursor.reset();
-        return {data+"}}",{}};
+        data+="}}";
+        if (paged) {
+            if (more) sky_cursor=cursor;
+            else sky_cursor.reset();
+        }
+        return {std::move(data),{}};
     }
 
-    AppResult process(Host& host,const string& verb,const Json& args,bool paused) {
+    AppResult process(Host& host,const string& verb,const Json& args,bool paused,string* bytes,Forecast::Sampler sampler) {
         require(args.kind=='o');
         if (verb=="catalog") return {catalog(scenes,context.defaults.contacts,flight_settings(args)),{}};
         if (verb=="clock.advance") {
@@ -893,6 +946,17 @@ class Game final:public Application {
         }
         require(!current.scene.id.empty());
         if (rig) return dock(host,verb,args);
+        if (verb=="orbit_only") {
+            const auto value=args.at("enabled").kind;
+            require(orbital && (value=='t' || value=='f'));
+            const bool enabled=value=='t';
+            if (enabled!=current.scene.orbit_only) {
+                cancel_forecast();
+                planner->invalidate();
+                current.scene.orbit_only=enabled;
+            }
+            return {enabled?"{\"orbit_only\":true}":"{\"orbit_only\":false}",{}};
+        }
         if (verb=="step") {
             const double duration=args.at("duration_s").numeric();
             const double end=host.time_s()+duration;
@@ -903,13 +967,12 @@ class Game final:public Application {
         if (verb=="ephemeris") return ephemeris(host,args);
         if (verb=="forecast.next" || verb=="forecast.cancel") {
             require(args.at("cursor").numeric()==double(forecast_serial));
-            if (verb=="forecast.next") return sky_cursor ? ephemeris(host,args,true) : forecast_page();
-            prediction.reset();
-            sky_cursor.reset();
+            if (verb=="forecast.next") return sky_cursor ? ephemeris(host,args,true) : forecast_page(host,bytes);
+            cancel_forecast();
             return {"{}",{}};
         }
         if (verb=="formation.review" || verb=="formation.detail") {
-            const auto& group=planner->formation_review(host,args.at("search_id").string());
+            const auto& group=planner->formation_review(host,args.at("search_id").string(),verb=="formation.review");
             if (verb=="formation.detail") {
                 const auto& id=args.at("body_id").string();
                 const auto it=std::find_if(group.flights.begin(),group.flights.end(),
@@ -936,12 +999,12 @@ class Game final:public Application {
             for (const auto& item:ids.array) approved.push_back(item.string());
             planner->confirm_formation(host,args.at("search_id").string(),args.at("token").string(),
                                        args.at("confirmed").kind=='t',approved);
-            prediction.reset();
+            cancel_forecast();
             return {"{\"approved\":"+list(approved,q)+"}",{}};
         }
         if (verb=="commit") {
             const auto s=planner->confirm(host,pending,args.at("token").string(),args.at("confirmed").kind=='t');
-            prediction.reset();
+            cancel_forecast();
             return {"{\"body_id\":"+q(pending.body.id)+",\"revision\":"+n(s.revision)+
                 ",\"plan_id\":"+q(s.plan_id)+",\"effective_s\":"+n(effective)+
                 ",\"nodes\":"+nodes_json(s.nodes,0.)+"}",{}};
@@ -980,6 +1043,21 @@ class Game final:public Application {
         const auto& ship=current.ships.at(id);
         Craft c{host.handle(id),current.primaries.at(id),ship.dry_kg,ship.isp_s,ship.thrust_n};
         require(c.body.generation==args.at("generation").numeric());
+        if (verb=="maneuver.primary") {
+            const auto& primary=args.at("primary_id").string();
+            require(host.fixed_mass(primary) && !current.ships.count(primary));
+            const auto bodies=host.specification();
+            require(std::any_of(bodies.begin(),bodies.end(),[&](const auto& row){
+                return row.id==primary && row.gravity_mass_kg>0.;
+            }));
+            const auto reply="{\"body_id\":"+q(id)+",\"primary\":"+q(primary)+"}";
+            // A planning reference is not an instruction to retarget any
+            // accepted force. Its reference is frozen on the original input.
+            current.primaries.at(id)=primary;
+            planner->invalidate();
+            cancel_forecast();
+            return {reply,{}};
+        }
         if (args.object.count("watch")) {
             const auto& watched=args.at("watch");
             require(watched.kind=='a');
@@ -1003,7 +1081,7 @@ class Game final:public Application {
                 for (const auto& body:host.specification())
                     if (!current.ships.count(body.id)) c.watched.push_back(body.id);
             if (args.object.count("paged") && args.at("paged").kind=='t') {
-                sky_cursor.reset();
+                cancel_forecast();
                 const auto flight=planner->status(host,c);
                 const bool adaptive=args.object.count("adaptive") && args.at("adaptive").kind=='t';
                 auto edges=flight.nodes;
@@ -1019,10 +1097,15 @@ class Game final:public Application {
                     watched+=q(other)+":"+nodes_json(impulses,0.);
                 }
                 watched+='}';
-                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96),edges,adaptive);
+                prediction=std::make_unique<Forecast>(host,c,span,segments(args,96),edges,adaptive,sampler);
                 forecast_craft=c;
                 ++forecast_serial;
-                return forecast_page(&flight,watched);
+                if (bytes) {
+                    prediction->set_primaries(current.primaries);
+                    watched+=",\"columns\":"+list(prediction->columns(),q);
+                    stream=std::make_unique<ForecastStream>(std::move(prediction));
+                }
+                return forecast_page(host,bytes,&flight,watched);
             }
             return {"{"+trajectory_fields(c,forecast(host,c,span),false)+"}",{}};
         }
@@ -1046,6 +1129,8 @@ class Game final:public Application {
     }
 
     AppResult planning_error(const string& mode,const string& message) {
+            if (message=="Invalid, duplicate or already executed node ID")
+                return {{},"节点编号重复、无效或与已执行的记录冲突，请用新的节点编号。"};
             if (message=="Already at target primary") return {{},"该船已经以目的地为主星。"};
             if (message=="Finish or cancel the previous trajectory") return {{},"该船已有未执行的机动，已保留原计划。"};
             if (message=="Invalid craft parameters") return {{},"该船的推进系统或质量参数不支持远航。"};
@@ -1104,8 +1189,17 @@ public:
     explicit Game(const AppContext& ctx):context(ctx),scenes(ctx.assets) {}
     void destroy() noexcept override {delete this;}
     AppResult request(Host& host,const string& verb,const string& json,bool paused) noexcept override {
+        return dispatch(host,verb,json,paused,nullptr,nullptr);
+    }
+#ifdef ORBIT_QUERY_BLOCKS_V1
+    void bind_orbit_advance(Coast method) noexcept override { orbital=method; }
+    AppResult block_query(Host& host,const string& verb,const string& json,bool paused,string& bytes,Sampler sampler) noexcept override {
+        return dispatch(host,verb,json,paused,&bytes,sampler);
+    }
+#endif
+    AppResult dispatch(Host& host,const string& verb,const string& json,bool paused,string* bytes,Forecast::Sampler sampler) noexcept {
         try {
-            return process(host,verb,JsonParser(json).parse().at("args"),paused);
+            return process(host,verb,JsonParser(json).parse().at("args"),paused,bytes,sampler);
         } catch (...) {
             if (verb=="load") return {{},"关卡或船型无效，请检查星历完整性和初始间距。"};
             if (verb=="preview") return {{},host.contacts_enabled()?
@@ -1114,7 +1208,7 @@ public:
                 return {{},"状态已变化，请重新预览并确认当前计划。"};
             if (verb=="step") return {{},"无法推进，请检查剩余时间、控制输入和星历范围。"};
             if (verb=="forecast" || verb=="forecast.next") {
-                prediction.reset();
+                cancel_forecast();
                 return {{},"预测中断，请检查当前状态、星历范围和采样间隔。"};
             }
             return {{},"无法执行操作，请核对当前场景和指令。"};
@@ -1131,12 +1225,15 @@ public:
             ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.model)+","+params(it->second)+"}"};
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
+        if (command=="control.stream") return true;
         if (current.scene.id.empty() || rig) return false;
+        if (command=="control.setpoint")
+            return mod=="attitude" && (verb=="hold" || verb=="stop") && current.ships.count(id);
         if (command=="runtime_timing" || command=="clock.advance") return true;
-        if (command=="app.query") return verb=="search.poll" || verb=="formation.detail" ||
+        if (command=="app.query") return verb=="status" || verb=="search.poll" || verb=="formation.detail" ||
             verb=="forecast" || verb=="forecast.next" ||
             verb=="forecast.cancel" || verb=="ephemeris" || verb=="sky.paths";
-        if (command=="clock.step") return !current.scene.duration_s;
+        if (command=="clock.step") return !current.scene.duration_s && !current.scene.orbit_only;
         return command=="mod.command" && (verb=="status" ||
             ((mod=="attitude" || mod=="sunlight") && current.ships.count(id)));
     }

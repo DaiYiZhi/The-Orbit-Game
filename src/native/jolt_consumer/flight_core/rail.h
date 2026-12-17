@@ -133,6 +133,7 @@ public:
         return the_orbit_game_rail::evaluate(a,b,q,hermite_,out);
     }
     void invalidate() noexcept { time_=std::numeric_limits<double>::quiet_NaN(); }
+    bool cached(double t) const noexcept { return t==time_ && std::isfinite(t); }
     bool sample(double t) noexcept {
         if (diagnostics) ++queries;
         if (!std::isfinite(t)) return false;

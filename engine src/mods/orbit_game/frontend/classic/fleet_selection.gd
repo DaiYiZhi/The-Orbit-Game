@@ -74,15 +74,7 @@ func save(key:String,remove:=false) -> String:
 		records[key]=members.keys()
 	var levels:=_saved.duplicate()
 	levels[_level]=records
-	var temp:=_path+".tmp"
-	var file:=FileAccess.open(temp,FileAccess.WRITE)
-	if file==null:
-		return "无法创建编队文件。"
-	file.store_string(JSON.stringify({"version":1,"levels":levels},"  ")+"\n")
-	file.flush()
-	var error:=file.get_error()
-	file.close()
-	if error!=OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(_path))!=OK:
+	if not preload("res://mods/orbit_game/frontend/local_json.gd").save(_path,{"version":1,"levels":levels}):
 		return "无法保存编队。"
 	_saved=levels
 	groups=records

@@ -26,22 +26,35 @@ Vec3 unit(Vec3 v) {
 struct TimeOfFlight {
     double l, one_minus_l2;
     double y(double x) const { return std::sqrt(one_minus_l2+l*l*x*x); }
+    double eta(double x,double v) const {
+        return l*x>0. ? one_minus_l2/(v+l*x) : v-l*x;
+    }
+    // (l*y-x)(l*y+x) = (1-l²)(l²(1-x²)-x²). Rationalize
+    // the smaller term when its operands nearly cancel.
+    double radial(double x,double v) const {
+        if (l*x<=0.) return l*v-x;
+        return one_minus_l2*(l*l*(1.-x)*(1.+x)-x*x)/(l*v+x);
+    }
+    double derivative_numerator(double x,double time) const {
+        const double v=y(x);
+        return 3.*x*time-2.*(eta(x,v)+one_minus_l2*l*x)/v;
+    }
     double operator()(double x,std::size_t m) const {
         const double v=y(x), d=(1.-x)*(1.+x);
-        const double eta=l*x>0. ? one_minus_l2/(v+l*x) : v-l*x;
+        const double e=eta(x,v);
         if (!m && x>.8 && x<1.2) {
-            const double z=(1.-l-x*eta)*.5;
+            const double z=((l>0.?one_minus_l2/(1.+l):1.-l)-x*e)*.5;
             double sum=1.,term=1.;
             for (int i=0;i<64;++i) {
                 term*=z*(3.+i)/(2.5+i);
                 sum+=term;
                 if (std::abs(term)<2.e-16) break;
             }
-            return 2.*eta*(eta*eta*sum/3.+l);
+            return 2.*e*(e*e*sum/3.+l);
         }
         const double u=std::sqrt(std::abs(d));
-        const double psi=d>0. ? std::atan2(eta*u,x*v+l*d) : std::asinh(eta*u);
-        return ((psi+double(m)*pi)/u-x+l*v)/d;
+        const double psi=d>0. ? std::atan2(e*u,x*v+l*d) : std::asinh(e*u);
+        return ((psi+double(m)*pi)/u+radial(x,v))/d;
     }
     // T is strictly decreasing for M=0 and has a single minimum for M>0.
     // Bisect the derivative numerator, keeping both singular endpoints open.
@@ -49,7 +62,7 @@ struct TimeOfFlight {
         double left=0.,right=1.;
         for (int i=0;i<48;++i) {
             const double x=(left+right)*.5;
-            if (3.*x*(*this)(x,m)-2.+2.*l*l*l*x/y(x)>0.) right=x;
+            if (derivative_numerator(x,(*this)(x,m))>0.) right=x;
             else left=x;
         }
         return (left+right)*.5;
@@ -62,7 +75,7 @@ struct TimeOfFlight {
             if ((error>0.)==increasing) right=x;
             else left=x;
             const double d=(1.-x)*(1.+x);
-            const double slope=std::abs(d)>1.e-7 ? (3.*x*T-2.+2.*l*l*l*x/y(x))/d : 0.;
+            const double slope=std::abs(d)>1.e-7 ? derivative_numerator(x,T)/d : 0.;
             const double next=slope!=0. ? x-error/slope : left;
             const double old=x;
             x=next>left && next<right ? next : (left+right)*.5;
@@ -120,8 +133,8 @@ std::vector<Arc> solve_lambert(Vec3 a,Vec3 b,Vec3 normal,double seconds,double m
             auto emit=[&](double x,Root root) {
                 const double residual=(tof(x,m)-T)/scale;
                 if (!(std::abs(residual)<=std::max(1.e-7,1.e-10*seconds))) return;
-                const double y=tof.y(x),minus=tof.l*y-x,plus=tof.l*y+x;
-                const double transverse=gamma*sigma*(y+tof.l*x);
+                const double y=tof.y(x),minus=tof.radial(x,y),plus=tof.radial(-x,y);
+                const double transverse=gamma*sigma*tof.eta(-x,y);
                 Arc arc;
                 arc.leave=add(mul(u,gamma*(minus-rho*plus)/r),mul(cross(axis,u),transverse/r));
                 arc.arrive=add(mul(v,-gamma*(minus+rho*plus)/R),mul(cross(axis,v),transverse/R));
@@ -143,7 +156,7 @@ std::vector<Arc> solve_lambert(Vec3 a,Vec3 b,Vec3 normal,double seconds,double m
             if (m==0) {
                 double high=1.;
                 while (tof(high,0)>T && high<1.e100) high*=2.;
-                emit(tof.root(-1.,high,T,0,false),Root::Single);
+                emit(tof.root(high>1.?high*.5:-1.,high,T,0,false),Root::Single);
                 continue;
             }
             const auto x=tof.minimum(m);

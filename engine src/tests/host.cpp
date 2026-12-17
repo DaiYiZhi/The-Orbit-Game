@@ -194,9 +194,9 @@ void passive_coast(const std::filesystem::path& root) {
     enable(h,"sunlight");
     h.step_ticks();
     h.command("sunlight","disable",h.handle("ship"));
-    CHECK(!h.passive()); // the last control window still owns a force
+    CHECK(h.passive()); // confirmed disable settled the partial window
     auto trial=Host::fork_forecast(h.checkpoint());
-    CHECK(trial.mods().size()==1);
+    CHECK(trial.mods().empty());
     trial.advance_to(1.);
     h.coast_to(1.);
     CHECK(h.passive());
@@ -249,6 +249,94 @@ void rated_control(const std::filesystem::path& root) {
     near(host.state().angular_velocity_rad_s[0][2],.05*std::acos(-1.));
 }
 
+void optional_contacts(const std::filesystem::path& root) {
+    WorldSpec spec;
+    spec.contacts=true;
+    auto a=probe(),b=a;
+    b.id="target";
+    a.position_m[0]=-3.;
+    a.velocity_m_s[0]=1.;
+    b.radius_m=a.radius_m=.5;
+    Host live(spec,{a,b});
+    live.load({root/"attitude"});
+    auto normal=Host::fork(live.checkpoint());
+    normal.coast_to(6.);
+    CHECK(normal.events(0,"contact.begin").size()==1);
+    live.coast_orbit_to(6.);
+    CHECK(live.events(0,"contact.begin").empty() && live.state().rows==normal.state().rows);
+    live.schedule_many({"course","return"},{Impulse{"ship",7.,{-2.,0.,0.},999.}});
+    live.coast_orbit_to(8.);
+    CHECK(live.state().mass_kg[0]==999. && live.events(0,"impulse").size()==1);
+    live.coast_to(14.);
+    CHECK(live.events(0,"contact.begin").size()==1);
+    CHECK(std::abs(live.events(0,"contact.begin").front().time_s-10.)<1.e-6);
+    auto controlled=Host::fork(live.checkpoint());
+    enable(controlled,"attitude");
+    auto reference=Host::fork(controlled.checkpoint());
+    controlled.coast_orbit_to(14.25);
+    reference.coast_to(14.25);
+    CHECK(controlled.state().orientations_xyzw==reference.state().orientations_xyzw);
+}
+void dense_samples(const std::filesystem::path& root) {
+    WorldSpec spec;
+    spec.window_s=.75;
+    Host live(spec,{probe()});
+    live.load({root/"attitude"});
+    Force burn;
+    burn.body_id="ship"; burn.start_s=0.; burn.duration_s=2.;
+    burn.vector={100.,0.,0.}; burn.mass_kg=Polynomial{1000.,-1.,-.25};
+    live.schedule_many({"app","propulsion"},{burn,Impulse{"ship",2.,{.1,0.,0.},990.}});
+    auto start=live.checkpoint();
+    auto reference=Host::fork_forecast(start,ContactQuery{});
+    auto branch=Host::fork_forecast(start,ContactQuery{});
+    std::vector<Row> rows;
+    std::vector<double> masses;
+    rejects([&]{live.sample_window(0.,3.,rows,masses);});
+    for (double t:{0.,.25,.7,1.,1.99,2.,2.001,3.}) {
+        while (!branch.sample_window(t,3.,rows,masses)) {}
+        reference.advance_to(t);
+        const auto state=reference.state();
+        near(masses.at(0),state.mass_kg[0],1.e-12);
+        for (int k=0;k<6;++k) near(rows.at(0)[k],state.rows[0][k],1.e-11);
+    }
+    rejects([&]{branch.sample_window(.1,3.,rows,masses);});
+    CHECK(live.time_s()==0. && live.state().mass_kg[0]==1000.);
+}
+void idle_receipts(const std::filesystem::path& root) {
+    Host h({}, {probe()});
+    h.load({root/"attitude"});
+    const auto ship=h.handle("ship");
+    enable(h,"attitude");
+    h.advance_to(.025);
+    h.command("attitude","stop",ship);
+    CHECK(h.passive() && h.events(0,"input.revoked").size()==1);
+    auto tick=h.command("attitude","status",ship);
+    h.coast_to(100.);
+    CHECK(h.command("attitude","status",ship)[1]==tick[1]);
+    for (int i=0;i<120;++i) {
+        h.schedule_many({"app","impulses"},{Impulse{"ship",101.+i,{.1,0.,0.},{}}});
+        auto cursor=h.coast_to(101.+i).last_sequence;
+        h.discard_events_through(cursor);
+        rejects([&]{h.events(cursor-1);});
+    }
+    CHECK(h.command("attitude","status",ship)[2]==tick[2]+120.);
+}
+void exact_tank(const std::filesystem::path& root) {
+    Host h({}, {probe()});
+    h.load({root/"propulsion"});
+    const auto ship=h.handle("ship");
+    const double dry=1000.-2000./(9.80665*300.);
+    rejects([&]{h.command("propulsion","preview",ship,{1000.,0.,0.,300.,dry+.0001,2.});});
+    auto t=h.command("propulsion","preview",ship,{1000.,0.,0.,300.,dry,2.});
+    h.command("propulsion","confirm",ship,{t[0],1.});
+    h.advance_to(.5);
+    auto copy=Host::fork(h.checkpoint());
+    for (auto* f:{&h,&copy}) {
+        f->coast_to(3.);
+        CHECK(f->state().mass_kg[0]>=dry && f->passive());
+        near(f->state().mass_kg[0],dry,1.e-12);
+    }
+}
 void event_history(const std::filesystem::path& root) {
     Host host;
     host.load({root/"sunlight"});
@@ -286,5 +374,9 @@ int main(int argc,char** argv) {
     authorization(argv[1]);
     rated_control(argv[1]);
     passive_coast(argv[1]);
+    dense_samples(argv[1]);
+    optional_contacts(argv[1]);
+    idle_receipts(argv[1]);
+    exact_tank(argv[1]);
     event_history(argv[1]);
 }

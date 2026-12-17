@@ -205,6 +205,231 @@ void reb_integrator_ias15_alloc(struct reb_simulation* r){
 
 }
 
+// One Gauss-Radau corrector pass. Only an explicitly independent
+// external field can supply forces for a disjoint range. Error selection,
+// rejection, accepted endpoints and dense-output observation remain global.
+struct reb_ias15_pass {
+    struct reb_simulation* r;
+    int* map;
+    double begin;
+    double *csx, *csv, *csa0, *at, *x0, *v0, *a0, *megno;
+    struct reb_vec3d* gravity_cs;
+    struct reb_dpconst7 b, g, csb;
+};
+
+#ifdef ORBIT_EMBEDDED_IAS15
+static __thread const struct reb_simulation* range_owner;
+static __thread reb_ias15_dispatch range_dispatch;
+void reb_ias15_set_dispatch(const struct reb_simulation* r, reb_ias15_dispatch fn){
+    range_owner = r;
+    range_dispatch = fn;
+}
+#endif
+
+static void correct_range(const struct reb_ias15_pass* step, int first, int N,
+                          void (*acceleration)(void*,double), void* user, double* maxima){
+    struct reb_simulation* const r = step->r;
+    struct reb_particle* const particles = r->particles;
+    const int* map = step->map;
+    const int N3 = 3*N;
+    const double t_beginning = step->begin;
+    const double* restrict csx=step->csx;
+    const double* restrict csv=step->csv;
+    const double* restrict csa0=step->csa0;
+    const double* restrict x0=step->x0;
+    const double* restrict v0=step->v0;
+    const double* restrict a0=step->a0;
+    double* restrict at=step->at;
+    struct reb_vec3d* gravity_cs=step->gravity_cs;
+    const struct reb_dpconst7 b=step->b, g=step->g, csb=step->csb;
+    maxima[0]=maxima[1]=maxima[2]=0.;
+    for(int n=1;n<8;n++) {                          // Loop over interval using Gauss-Radau spacings
+        const double epoch = t_beginning + r->dt * h[n];
+        if (!acceleration) r->t = epoch;
+
+        // Prepare particles arrays for force calculation
+        for(int i=first;i<N;i++) {                      // Predict positions at interval n using b values
+            int mi = map[i];
+            const int k0 = 3*i+0;
+            const int k1 = 3*i+1;
+            const int k2 = 3*i+2;
+
+            double xk0;
+            double xk1;
+            double xk2;
+            xk0 = -csx[k0] + ((((((((b.p6[k0]*7.*h[n]/9. + b.p5[k0])*3.*h[n]/4. + b.p4[k0])*5.*h[n]/7. + b.p3[k0])*2.*h[n]/3. + b.p2[k0])*3.*h[n]/5. + b.p1[k0])*h[n]/2. + b.p0[k0])*h[n]/3. + a0[k0])*r->dt*h[n]/2. + v0[k0])*r->dt*h[n];
+            xk1 = -csx[k1] + ((((((((b.p6[k1]*7.*h[n]/9. + b.p5[k1])*3.*h[n]/4. + b.p4[k1])*5.*h[n]/7. + b.p3[k1])*2.*h[n]/3. + b.p2[k1])*3.*h[n]/5. + b.p1[k1])*h[n]/2. + b.p0[k1])*h[n]/3. + a0[k1])*r->dt*h[n]/2. + v0[k1])*r->dt*h[n];
+            xk2 = -csx[k2] + ((((((((b.p6[k2]*7.*h[n]/9. + b.p5[k2])*3.*h[n]/4. + b.p4[k2])*5.*h[n]/7. + b.p3[k2])*2.*h[n]/3. + b.p2[k2])*3.*h[n]/5. + b.p1[k2])*h[n]/2. + b.p0[k2])*h[n]/3. + a0[k2])*r->dt*h[n]/2. + v0[k2])*r->dt*h[n];
+            particles[mi].x = xk0 + x0[k0];
+            particles[mi].y = xk1 + x0[k1];
+            particles[mi].z = xk2 + x0[k2];
+        }
+        if (r->calculate_megno || (r->additional_forces && r->force_is_velocity_dependent)){
+            for(int i=first;i<N;i++) {                  // Predict velocities at interval n using b values
+                int mi = map[i];
+                const int k0 = 3*i+0;
+                const int k1 = 3*i+1;
+                const int k2 = 3*i+2;
+
+                double vk0;
+                double vk1;
+                double vk2;
+                vk0 =  -csv[k0] + (((((((b.p6[k0]*7.*h[n]/8. + b.p5[k0])*6.*h[n]/7. + b.p4[k0])*5.*h[n]/6. + b.p3[k0])*4.*h[n]/5. + b.p2[k0])*3.*h[n]/4. + b.p1[k0])*2.*h[n]/3. + b.p0[k0])*h[n]/2. + a0[k0])*r->dt*h[n];
+                vk1 =  -csv[k1] + (((((((b.p6[k1]*7.*h[n]/8. + b.p5[k1])*6.*h[n]/7. + b.p4[k1])*5.*h[n]/6. + b.p3[k1])*4.*h[n]/5. + b.p2[k1])*3.*h[n]/4. + b.p1[k1])*2.*h[n]/3. + b.p0[k1])*h[n]/2. + a0[k1])*r->dt*h[n];
+                vk2 =  -csv[k2] + (((((((b.p6[k2]*7.*h[n]/8. + b.p5[k2])*6.*h[n]/7. + b.p4[k2])*5.*h[n]/6. + b.p3[k2])*4.*h[n]/5. + b.p2[k2])*3.*h[n]/4. + b.p1[k2])*2.*h[n]/3. + b.p0[k2])*h[n]/2. + a0[k2])*r->dt*h[n];
+                particles[mi].vx = vk0 + v0[k0];
+                particles[mi].vy = vk1 + v0[k1];
+                particles[mi].vz = vk2 + v0[k2];
+            }
+        }
+
+
+        if (acceleration) {
+            acceleration(user, epoch);
+        } else {
+            reb_simulation_update_acceleration(r);
+        }
+        if (r->calculate_megno){
+            *step->megno += w[n] * (r->t-r->megno_initial_t) * reb_tools_megno_deltad_delta(r);
+        }
+
+        for(int k=first;k<N;++k) {
+            int mk = map[k];
+            at[3*k]   = particles[mk].ax;
+            at[3*k+1] = particles[mk].ay;
+            at[3*k+2] = particles[mk].az;
+        }
+        switch (n) {                            // Improve b and g values
+            case 1:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p0[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p0[k]  = gk/rr[0];
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), g.p0[k]-tmp);
+                } break;
+            case 2:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p1[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p1[k] = (gk/rr[1] - g.p0[k])/rr[2];
+                    tmp = g.p1[k] - tmp;
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[0]);
+                    add_cs(&(b.p1[k]), &(csb.p1[k]), tmp);
+                } break;
+            case 3:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p2[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p2[k] = ((gk/rr[3] - g.p0[k])/rr[4] - g.p1[k])/rr[5];
+                    tmp = g.p2[k] - tmp;
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[1]);
+                    add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[2]);
+                    add_cs(&(b.p2[k]), &(csb.p2[k]), tmp);
+                } break;
+            case 4:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p3[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p3[k] = (((gk/rr[6] - g.p0[k])/rr[7] - g.p1[k])/rr[8] - g.p2[k])/rr[9];
+                    tmp = g.p3[k] - tmp;
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[3]);
+                    add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[4]);
+                    add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[5]);
+                    add_cs(&(b.p3[k]), &(csb.p3[k]), tmp);
+                } break;
+            case 5:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p4[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p4[k] = ((((gk/rr[10] - g.p0[k])/rr[11] - g.p1[k])/rr[12] - g.p2[k])/rr[13] - g.p3[k])/rr[14];
+                    tmp = g.p4[k] - tmp;
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[6]);
+                    add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[7]);
+                    add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[8]);
+                    add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[9]);
+                    add_cs(&(b.p4[k]), &(csb.p4[k]), tmp);
+                } break;
+            case 6:
+                for(int k=3*first;k<N3;++k) {
+                    double tmp = g.p5[k];
+                    double gk = at[k];
+                    double gk_cs = ((double*)(gravity_cs))[k];
+                    add_cs(&gk, &gk_cs, -a0[k]);
+                    add_cs(&gk, &gk_cs, csa0[k]);
+                    g.p5[k] = (((((gk/rr[15] - g.p0[k])/rr[16] - g.p1[k])/rr[17] - g.p2[k])/rr[18] - g.p3[k])/rr[19] - g.p4[k])/rr[20];
+                    tmp = g.p5[k] - tmp;
+                    add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[10]);
+                    add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[11]);
+                    add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[12]);
+                    add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[13]);
+                    add_cs(&(b.p4[k]), &(csb.p4[k]), tmp * c[14]);
+                    add_cs(&(b.p5[k]), &(csb.p5[k]), tmp);
+                } break;
+            case 7:
+                {
+                    double maxak = 0.0;
+                    double maxb6ktmp = 0.0;
+                    for(int k=3*first;k<N3;++k) {
+                        double tmp = g.p6[k];
+                        double gk = at[k];
+                        double gk_cs = ((double*)(gravity_cs))[k];
+                        add_cs(&gk, &gk_cs, -a0[k]);
+                        add_cs(&gk, &gk_cs, csa0[k]);
+                        g.p6[k] = ((((((gk/rr[21] - g.p0[k])/rr[22] - g.p1[k])/rr[23] - g.p2[k])/rr[24] - g.p3[k])/rr[25] - g.p4[k])/rr[26] - g.p5[k])/rr[27];
+                        tmp = g.p6[k] - tmp;
+                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[15]);
+                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[16]);
+                        add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[17]);
+                        add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[18]);
+                        add_cs(&(b.p4[k]), &(csb.p4[k]), tmp * c[19]);
+                        add_cs(&(b.p5[k]), &(csb.p5[k]), tmp * c[20]);
+                        add_cs(&(b.p6[k]), &(csb.p6[k]), tmp);
+
+                        // Monitor change in b.p6[k] relative to at[k]. The predictor corrector scheme is converged if it is close to 0.
+                        if (r->ri_ias15.adaptive_mode!=REB_IAS15_INDIVIDUAL){
+                            const double ak  = fabs(at[k]);
+                            if (isnormal(ak) && ak>maxak){
+                                maxak = ak;
+                            }
+                            const double b6ktmp = fabs(tmp);  // change of b6ktmp coefficient
+                            if (isnormal(b6ktmp) && b6ktmp>maxb6ktmp){
+                                maxb6ktmp = b6ktmp;
+                            }
+                        }else{
+                            const double ak  = at[k];
+                            const double b6ktmp = tmp;
+                            const double errork = fabs(b6ktmp/ak);
+                            if (isnormal(errork) && errork>maxima[2]){
+                                maxima[2] = errork;
+                            }
+                        }
+                    }
+                    if (r->ri_ias15.adaptive_mode!=REB_IAS15_INDIVIDUAL){
+                        maxima[0] = maxak;
+                        maxima[1] = maxb6ktmp;
+                    }
+
+                    break;
+                }
+        }
+    }
+}
+
 // Tries to do one actual timestep.
 //   Returns 1 if successful.
 //   Returns 0 if step is rejected.
@@ -332,185 +557,22 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r) {
 
         integrator_megno_thisdt = integrator_megno_thisdt_init;
 
-        for(int n=1;n<8;n++) {                          // Loop over interval using Gauss-Radau spacings
-            r->t = t_beginning + r->dt * h[n];
-
-            // Prepare particles arrays for force calculation
-            for(int i=0;i<N;i++) {                      // Predict positions at interval n using b values
-                int mi = map[i];
-                const int k0 = 3*i+0;
-                const int k1 = 3*i+1;
-                const int k2 = 3*i+2;
-
-                double xk0;
-                double xk1;
-                double xk2;
-                xk0 = -csx[k0] + ((((((((b.p6[k0]*7.*h[n]/9. + b.p5[k0])*3.*h[n]/4. + b.p4[k0])*5.*h[n]/7. + b.p3[k0])*2.*h[n]/3. + b.p2[k0])*3.*h[n]/5. + b.p1[k0])*h[n]/2. + b.p0[k0])*h[n]/3. + a0[k0])*r->dt*h[n]/2. + v0[k0])*r->dt*h[n];
-                xk1 = -csx[k1] + ((((((((b.p6[k1]*7.*h[n]/9. + b.p5[k1])*3.*h[n]/4. + b.p4[k1])*5.*h[n]/7. + b.p3[k1])*2.*h[n]/3. + b.p2[k1])*3.*h[n]/5. + b.p1[k1])*h[n]/2. + b.p0[k1])*h[n]/3. + a0[k1])*r->dt*h[n]/2. + v0[k1])*r->dt*h[n];
-                xk2 = -csx[k2] + ((((((((b.p6[k2]*7.*h[n]/9. + b.p5[k2])*3.*h[n]/4. + b.p4[k2])*5.*h[n]/7. + b.p3[k2])*2.*h[n]/3. + b.p2[k2])*3.*h[n]/5. + b.p1[k2])*h[n]/2. + b.p0[k2])*h[n]/3. + a0[k2])*r->dt*h[n]/2. + v0[k2])*r->dt*h[n];
-                particles[mi].x = xk0 + x0[k0];
-                particles[mi].y = xk1 + x0[k1];
-                particles[mi].z = xk2 + x0[k2];
-            }
-            if (r->calculate_megno || (r->additional_forces && r->force_is_velocity_dependent)){
-                for(int i=0;i<N;i++) {                  // Predict velocities at interval n using b values
-                    int mi = map[i];
-                    const int k0 = 3*i+0;
-                    const int k1 = 3*i+1;
-                    const int k2 = 3*i+2;
-
-                    double vk0;
-                    double vk1;
-                    double vk2;
-                    vk0 =  -csv[k0] + (((((((b.p6[k0]*7.*h[n]/8. + b.p5[k0])*6.*h[n]/7. + b.p4[k0])*5.*h[n]/6. + b.p3[k0])*4.*h[n]/5. + b.p2[k0])*3.*h[n]/4. + b.p1[k0])*2.*h[n]/3. + b.p0[k0])*h[n]/2. + a0[k0])*r->dt*h[n];
-                    vk1 =  -csv[k1] + (((((((b.p6[k1]*7.*h[n]/8. + b.p5[k1])*6.*h[n]/7. + b.p4[k1])*5.*h[n]/6. + b.p3[k1])*4.*h[n]/5. + b.p2[k1])*3.*h[n]/4. + b.p1[k1])*2.*h[n]/3. + b.p0[k1])*h[n]/2. + a0[k1])*r->dt*h[n];
-                    vk2 =  -csv[k2] + (((((((b.p6[k2]*7.*h[n]/8. + b.p5[k2])*6.*h[n]/7. + b.p4[k2])*5.*h[n]/6. + b.p3[k2])*4.*h[n]/5. + b.p2[k2])*3.*h[n]/4. + b.p1[k2])*2.*h[n]/3. + b.p0[k2])*h[n]/2. + a0[k2])*r->dt*h[n];
-                    particles[mi].vx = vk0 + v0[k0];
-                    particles[mi].vy = vk1 + v0[k1];
-                    particles[mi].vz = vk2 + v0[k2];
-                }
-            }
-
-
-            reb_simulation_update_acceleration(r);             // Calculate forces at interval n
-            if (r->calculate_megno){
-                integrator_megno_thisdt += w[n] * (r->t-r->megno_initial_t) * reb_tools_megno_deltad_delta(r);
-            }
-
-            for(int k=0;k<N;++k) {
-                int mk = map[k];
-                at[3*k]   = particles[mk].ax;
-                at[3*k+1] = particles[mk].ay;  
-                at[3*k+2] = particles[mk].az;
-            }
-            switch (n) {                            // Improve b and g values
-                case 1: 
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p0[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p0[k]  = gk/rr[0];
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), g.p0[k]-tmp);
-                    } break;
-                case 2: 
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p1[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p1[k] = (gk/rr[1] - g.p0[k])/rr[2];
-                        tmp = g.p1[k] - tmp;
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[0]);
-                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp);
-                    } break;
-                case 3: 
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p2[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p2[k] = ((gk/rr[3] - g.p0[k])/rr[4] - g.p1[k])/rr[5];
-                        tmp = g.p2[k] - tmp;
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[1]);
-                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[2]);
-                        add_cs(&(b.p2[k]), &(csb.p2[k]), tmp);
-                    } break;
-                case 4:
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p3[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p3[k] = (((gk/rr[6] - g.p0[k])/rr[7] - g.p1[k])/rr[8] - g.p2[k])/rr[9];
-                        tmp = g.p3[k] - tmp;
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[3]);
-                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[4]);
-                        add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[5]);
-                        add_cs(&(b.p3[k]), &(csb.p3[k]), tmp);
-                    } break;
-                case 5:
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p4[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p4[k] = ((((gk/rr[10] - g.p0[k])/rr[11] - g.p1[k])/rr[12] - g.p2[k])/rr[13] - g.p3[k])/rr[14];
-                        tmp = g.p4[k] - tmp;
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[6]);
-                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[7]);
-                        add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[8]);
-                        add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[9]);
-                        add_cs(&(b.p4[k]), &(csb.p4[k]), tmp);
-                    } break;
-                case 6:
-                    for(int k=0;k<N3;++k) {
-                        double tmp = g.p5[k];
-                        double gk = at[k];
-                        double gk_cs = ((double*)(gravity_cs))[k];
-                        add_cs(&gk, &gk_cs, -a0[k]);
-                        add_cs(&gk, &gk_cs, csa0[k]);
-                        g.p5[k] = (((((gk/rr[15] - g.p0[k])/rr[16] - g.p1[k])/rr[17] - g.p2[k])/rr[18] - g.p3[k])/rr[19] - g.p4[k])/rr[20];
-                        tmp = g.p5[k] - tmp;
-                        add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[10]);
-                        add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[11]);
-                        add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[12]);
-                        add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[13]);
-                        add_cs(&(b.p4[k]), &(csb.p4[k]), tmp * c[14]);
-                        add_cs(&(b.p5[k]), &(csb.p5[k]), tmp);
-                    } break;
-                case 7:
-                    {
-                        double maxak = 0.0;
-                        double maxb6ktmp = 0.0;
-                        for(int k=0;k<N3;++k) {
-                            double tmp = g.p6[k];
-                            double gk = at[k];
-                            double gk_cs = ((double*)(gravity_cs))[k];
-                            add_cs(&gk, &gk_cs, -a0[k]);
-                            add_cs(&gk, &gk_cs, csa0[k]);
-                            g.p6[k] = ((((((gk/rr[21] - g.p0[k])/rr[22] - g.p1[k])/rr[23] - g.p2[k])/rr[24] - g.p3[k])/rr[25] - g.p4[k])/rr[26] - g.p5[k])/rr[27];
-                            tmp = g.p6[k] - tmp;    
-                            add_cs(&(b.p0[k]), &(csb.p0[k]), tmp * c[15]);
-                            add_cs(&(b.p1[k]), &(csb.p1[k]), tmp * c[16]);
-                            add_cs(&(b.p2[k]), &(csb.p2[k]), tmp * c[17]);
-                            add_cs(&(b.p3[k]), &(csb.p3[k]), tmp * c[18]);
-                            add_cs(&(b.p4[k]), &(csb.p4[k]), tmp * c[19]);
-                            add_cs(&(b.p5[k]), &(csb.p5[k]), tmp * c[20]);
-                            add_cs(&(b.p6[k]), &(csb.p6[k]), tmp);
-
-                            // Monitor change in b.p6[k] relative to at[k]. The predictor corrector scheme is converged if it is close to 0.
-                            if (r->ri_ias15.adaptive_mode!=REB_IAS15_INDIVIDUAL){
-                                const double ak  = fabs(at[k]);
-                                if (isnormal(ak) && ak>maxak){
-                                    maxak = ak;
-                                }
-                                const double b6ktmp = fabs(tmp);  // change of b6ktmp coefficient
-                                if (isnormal(b6ktmp) && b6ktmp>maxb6ktmp){
-                                    maxb6ktmp = b6ktmp;
-                                }
-                            }else{
-                                const double ak  = at[k];
-                                const double b6ktmp = tmp; 
-                                const double errork = fabs(b6ktmp/ak);
-                                if (isnormal(errork) && errork>predictor_corrector_error){
-                                    predictor_corrector_error = errork;
-                                }
-                            }
-                        } 
-                        if (r->ri_ias15.adaptive_mode!=REB_IAS15_INDIVIDUAL){
-                            predictor_corrector_error = maxb6ktmp/maxak;
-                        }
-
-                        break;
-                    }
-            }
+        const struct reb_ias15_pass step = {
+            r, map, t_beginning, csx, csv, csa0, at, x0, v0, a0, &integrator_megno_thisdt,
+            gravity_cs, b, g, csb
+        };
+        double maxima[3]={0.};
+#ifdef ORBIT_EMBEDDED_IAS15
+        if (range_owner == r && range_dispatch && r->G == 0. && r->gravity == REB_GRAVITY_NONE &&
+            !r->N_var && !r->calculate_megno && r->integrator == REB_INTEGRATOR_IAS15){
+            range_dispatch(r, &step, correct_range, maxima);
+        } else
+#endif
+        {
+            correct_range(&step, 0, N, NULL, NULL, maxima);
         }
+        predictor_corrector_error = r->ri_ias15.adaptive_mode==REB_IAS15_INDIVIDUAL ?
+            maxima[2] : maxima[1]/maxima[0];
     }
     // Set time back to initial value (will be updated below) 
     r->t = t_beginning;

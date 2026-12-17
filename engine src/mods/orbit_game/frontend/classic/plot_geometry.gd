@@ -192,21 +192,28 @@ func time_marks(field) -> void:
 	var chart = field.near
 	var area: Rect2 = field.get_rect_local().grow(-10.)
 	var drawn := 0
+	var remaining:=384
 	for part in chart.pick_paths:
+		if remaining==0 or drawn==48:
+			break
 		if part.id not in [m.pilot,m.partner,profile.subject] or (part.id==m.plot.anchor and part.branch=="base"):
 			continue
 		var first: float = part.times[0]
 		var last: float = part.times[-1]
-		var t := ceilf(first/600.)*600.
+		# Both off-screen and coincident candidates consume the draw budget.
+		var stride:=600.*maxf(1.,ceilf((last-first)/(600.*96.)))
+		var index:=ceili(first/stride)
+		var t:=index*stride
 		var col := OTHER if part.id==m.partner else OWN
 		if m.plot.proximity and part.id==profile.subject and part.branch==profile.branch and profile.varied():
 			col = BASE
 		var prior := Vector2.INF
-		while t<=last and drawn<48:
+		while t<=last and drawn<48 and remaining>0:
+			remaining-=1
 			var a: Vector2 = chart.track_anchor(Sampling._point(part,t,"left" if t==last else "right"))
 			if area.has_point(a) and a.distance_to(prior)>24.:
 				field.overlay.draw_arc(a,3.5,0.,TAU,16,col,1.3,true)
-				if int(t/600.)%3==1 and t<last:
+				if index%3==1 and t<last:
 					var b: Vector2 = chart.track_anchor(Sampling._point(part,minf(t+5.,last),"left"))
 					if b.is_finite() and b.distance_to(a)>.1:
 						var d := a.direction_to(b)
@@ -214,4 +221,5 @@ func time_marks(field) -> void:
 							field.overlay.draw_line(a+d*14.,a+d*8.+d.orthogonal()*side*3.,col,1.3,true)
 				drawn += 1
 				prior = a
-			t += 600.
+			index+=1
+			t=index*stride

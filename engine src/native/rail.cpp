@@ -152,11 +152,14 @@ bool RailData::sample_si(double t) const noexcept {
     if (metres==1.) return source->sample(t);
     // A Rail cache hit returns its existing buffer. Never scale that buffer
     // twice when IAS15 asks for the same epoch on successive iterations.
-    source->invalidate();
+    if (source->cached(t)) return true;
     if (!source->sample(t)) return false;
     for (auto& x:source->states) {
         x*=metres;
-        if (!std::isfinite(x)) return false;
+        if (!std::isfinite(x)) {
+            source->invalidate();
+            return false;
+        }
     }
     return true;
 }

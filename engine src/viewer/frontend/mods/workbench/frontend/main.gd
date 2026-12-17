@@ -84,7 +84,7 @@ func mount(host) -> void:
 	api.catalog_changed.connect(_catalog)
 	api.selection_changed.connect(_selection)
 	api.timing_changed.connect(_sync)
-	api.step_failed.connect(func(): _message("推进失败，已暂停。请检查光源和控制载荷。",true))
+	api.step_failed.connect(_step_failed)
 	api.event_received.connect(_event)
 	api.reply.connect(_reply)
 	_catalog()
@@ -93,7 +93,12 @@ func mount(host) -> void:
 		_demo()
 
 
+func _step_failed() -> void:
+	_message("推进失败，已暂停。请检查光源和控制载荷。",true)
+
+
 func unmount() -> void:
+	api.step_failed.disconnect(_step_failed)
 	if is_instance_valid(hud):
 		hud.queue_free()
 	if is_instance_valid(api.viewport_3d):

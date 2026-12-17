@@ -17,6 +17,9 @@ var _rate_epoch:=0.
 var _rate_started:=0
 var _forecast_cancel:=false
 var _forecast_data:={}
+const ForecastBlock=preload("res://mods/orbit_game/frontend/classic/forecast_block.gd")
+var _block_reader:ForecastBlock
+var _block_reply:Dictionary={}
 var searching:=false
 var stopping:=false
 var search_text:=""
@@ -62,6 +65,8 @@ var _verb := ""
 var _awaiting_roster := false
 var _edit_version := 0
 var _sent_version := 0
+const PlanReceipts=preload("res://mods/orbit_game/frontend/plan_receipts.gd")
+var _plans=PlanReceipts.new()
 var _basis := {}
 var _practice_complete := false
 var _counter := 0
@@ -135,6 +140,8 @@ func mount(host) -> void:
 
 
 func unmount() -> void:
+	if _block_reader:
+		_block_reader.finish()
 	get_window().size_changed.disconnect(ui.resize_canvas)
 	ui.restore_panels()
 	get_window().title=_title
@@ -149,6 +156,24 @@ func read_history() -> String:
 		return problem("请暂停后查看飞船的执行记录。")
 	_history_pilot = pilot
 	return _send("status",_target())
+
+
+func choose_primary(id:String) -> void:
+	if not pilot.is_empty() and api.paused and _pending.is_empty():
+		invalidate()
+		var request:=_target()
+		request.primary_id=id
+		if _send("maneuver.primary",request)!="":
+			return
+	editor.refresh_primaries()
+
+
+func set_orbit_only(enabled:bool) -> String:
+	if not level.get("supports_orbit_only",false) or not api.paused or _cruise or _pending!="":
+		return problem("请在自由飞行关卡暂停后切换碰撞模式。")
+	if level.get("orbit_only",false)==enabled:
+		return ""
+	return _send("orbit_only",{"enabled":enabled})
 
 
 func _show_history(data: Dictionary) -> void:
@@ -318,7 +343,8 @@ func _send(verb: String, args := {}) -> String:
 		return problem("请先暂停仿真。")
 	_verb = verb
 	_sent_version = _edit_version
-	_pending = api.send("app.command",{"verb":verb,"args":args})
+	var query:bool=verb=="status" and api.get("control_stream")==true
+	_pending = api.send("app.query" if query else "app.command",{"verb":verb,"args":args})
 	if _pending.is_empty():
 		return problem("请求未送达，请检查连接。")
 	if verb in ["load","catalog"]:
@@ -370,6 +396,13 @@ func _reply(packet: Dictionary) -> void:
 	if _verb in ["load","catalog"]:
 		menu.set_loading(false)
 	if packet.get("ok",false) != true or result.has("error"):
+		if _verb=="forecast":
+			_block_reader=null
+			_block_reply={}
+		if _verb=="maneuver.primary":
+			editor.refresh_primaries()
+		if _verb=="commit":
+			_plans.resolve(packet.request_id,{})
 		_cruise=false
 		_forecast_data.clear()
 		if window_id.is_empty() and window_plot.visible:
@@ -383,6 +416,21 @@ func _reply(packet: Dictionary) -> void:
 		_refresh()
 		return
 	match _verb:
+		"orbit_only":
+			level.orbit_only=result.orbit_only
+			invalidate()
+			inform("仅轨道模式已开启，实况不检测碰撞。" if result.orbit_only else "已恢复碰撞检测，从当前时刻开始。")
+		"maneuver.primary":
+			var body:String=result.body_id
+			api.body(body).tags.primary=result.primary
+			ui.feed.bodies[body].tags.primary=result.primary
+			ui.model.future=ui.model.FlightForecast.new()
+			ui.model.restore_forecast()
+			tracks=[]
+			editor.refresh_primaries()
+			editor.journey.refresh_destinations()
+			ui.setup_prediction()
+			inform("新机动主星为 %s。已确认的机动保持原参考体。"%ui.model.label(result.primary))
 		"formation.review":
 			if _sent_version==_edit_version and _formation_selection==ui.model.fleet_selection.revision and api.paused:
 				formation.present(_search_id,result)
@@ -402,6 +450,7 @@ func _reply(packet: Dictionary) -> void:
 			ships = result.get("ships",[])
 			menu.populate()
 		"load":
+			_plans=PlanReceipts.new()
 			_dock_until=0.
 			forecast_seconds=0.
 			forecast_intervals=0
@@ -412,6 +461,7 @@ func _reply(packet: Dictionary) -> void:
 			_awaiting_roster = true
 			menu.set_loading(true)
 		"menu":
+			_plans=PlanReceipts.new()
 			_dock_until=0.
 			sky_paths.reset()
 			_arrivals.clear()
@@ -454,29 +504,39 @@ func _reply(packet: Dictionary) -> void:
 				if preview_mode=="journey":
 					_frame_route()
 		"commit":
+			var sent:Dictionary=_plans.resolve(packet.request_id,result)
+			if sent.is_empty():
+				invalidate()
+				problem("提交回执与请求不匹配，请查看执行记录。")
+				return
+			var edited:bool=sent.version!=_edit_version or sent.pilot!=pilot
 			var epoch:=float(api.time_s)
-			var long_burn:=preview_mode=="manual" and float(preview.end_s)-epoch>43200.
+			var long_burn:bool=sent.mode=="manual" and float(sent.end_s)-epoch>43200.
 			var stops:Array=[]
-			if preview.get("torch",false):
-				stops.append({"time_s":float(preview.boost_end_s),"name":"加速结束"})
-				if float(preview.brake_start_s)>float(preview.boost_end_s):
-					stops.append({"time_s":float(preview.brake_start_s),"name":"制动开始"})
+			if sent.torch:
+				stops.append({"time_s":float(sent.boost_end_s),"name":"加速结束"})
+				if float(sent.brake_start_s)>float(sent.boost_end_s):
+					stops.append({"time_s":float(sent.brake_start_s),"name":"制动开始"})
 				else:
 					stops[0].name="推力换向"
-			if long_burn or preview_mode in ["journey","rendezvous"]:
-				_arrivals[result.body_id]={"end_s":float(preview.end_s),"manual":long_burn,
-					"route":preview.get("encounters",[]).duplicate(true),"stops":stops}
+			if long_burn or sent.mode in ["journey","rendezvous"]:
+				_arrivals[result.body_id]={"end_s":float(sent.end_s),"manual":long_burn,
+					"route":sent.encounters,"stops":stops}
 			else:
 				_arrivals.erase(result.body_id)
 			_select_arrival()
-			if preview_mode == "fleet":
+			if sent.mode == "fleet":
 				fleet_confirmed = true
-				_fleet_estimate = float(preview.get("total_fuel_kg",0.))
-			ui.model.accept_route(packet,preview)
+				_fleet_estimate = float(sent.total_fuel_kg)
+			if not edited:
+				ui.model.accept_route(packet,sent)
 			invalidate()
 			ui.setup_prediction()
-			_new_draft()
-			if preview_mode == "fleet":
+			if not edited:
+				_new_draft()
+			if edited:
+				inform("%s 的原计划已确认，后续编辑仍为草稿。"%sent.pilot)
+			elif sent.mode == "fleet":
 				inform("编队计划已确认。运行或步进以观察全队燃烧。")
 			else:
 				inform("计划已确认   /   修订 %d   ·   生效 T + %.2f s"%[
@@ -574,7 +634,10 @@ func _seek(end:float) -> String:
 	if not api.paused or _cruise or not _pending.is_empty() or not is_finite(end) or end<=api.time_s:
 		return problem("请先暂停并指定可表示的未来时刻。")
 	_cruise_until=end
-	_clock_request=api.send("runtime_timing",{"until_s":end})
+	var timing:={"until_s":end}
+	if api.get("seek_reports")==true and api.bodies.size()>=256 and end-float(api.time_s)>3600.:
+		timing.seek_reports=1
+	_clock_request=api.send("runtime_timing",timing)
 	_cruise=not _clock_request.is_empty()
 	_refresh()
 	return _clock_request
@@ -651,6 +714,8 @@ func step_seconds(seconds: float) -> String:
 
 func next_id() -> String:
 	_counter += 1
+	while _plans.reserved(pilot,"M%04d"%_counter):
+		_counter+=1
 	return "M%04d"%_counter
 
 
@@ -691,6 +756,14 @@ func invalidate() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _block_reader and _block_reader.ready():
+		_block_reader.finish()
+		_pending=""
+		var received:=_block_reply
+		_block_reply={}
+		_continue_forecast(received)
+		if _pending=="":
+			_refresh()
 	if searching and _pending=="waiting-search" and api.idle() and Time.get_ticks_msec()>=_search_next:
 		_verb="search.stop" if stopping and not _stop_sent else "search.poll"
 		_stop_sent=_stop_sent or _verb=="search.stop"
@@ -912,6 +985,8 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:
 		"manual","fit":
 			if not editor.flush():
 				return ""
+			if _plans.prepare_copy(pilot,draft,args.effective_s,next_id):
+				editor.render_nodes(editor.nodes.selected)
 			var horizon:float=editor.horizon.text.to_float()*editor.time_scale()
 			var max_s := manual_horizon() if mode=="manual" else max_horizon()
 			if not editor.horizon.text.is_valid_float() or not is_finite(horizon) or horizon<=0.:
@@ -1013,7 +1088,9 @@ func confirm_plan() -> String:
 	if preview.is_empty() or not preview.has("token") or _stamp() != _basis or not api.paused:
 		invalidate()
 		return problem("预览与当前状态不匹配。")
-	return _send("commit",{"token":preview.token,"confirmed":true})
+	var key:=_send("commit",{"token":preview.token,"confirmed":true})
+	_plans.record(key,pilot,preview_mode,preview,_edit_version)
+	return key
 
 
 func forecasting() -> bool:
@@ -1099,7 +1176,11 @@ func forecast(scope:=ForecastScope.CHECKED,route_end:=0.) -> String:
 		"temporary":temporary,"anchor":anchor,"line_revision":model.review.line_revision}
 	_verb="forecast"
 	_sent_version=_edit_version
-	_pending=api.send("app.query",{"verb":"ephemeris" if sky_only else "forecast","args":args})
+	_block_reader=null
+	var allow_block:bool=not sky_only and api.get("query_blocks")==true and (args.all or model.fleet or wanted.size()>=32)
+	if allow_block:
+		_block_reader=ForecastBlock.new(float(api.body(anchor).tags.dry_kg),model.instance)
+	_pending=api.send("app.query",{"verb":"ephemeris" if sky_only else "forecast","args":args,"accept_block":allow_block})
 	if _pending=="":
 		return problem("预测请求未送达。")
 	inform("正在读取星历…" if sky_only else "正在预测飞船轨迹…")
@@ -1120,12 +1201,23 @@ func _receive_forecast(result:Dictionary) -> void:
 	if _forecast_cancel or _sent_version!=_edit_version or not api.paused or _forecast_data.basis!=_stamp():
 		if result.get("more",false):
 			api.send("app.query",{"verb":"forecast.cancel","args":{"cursor":result.cursor}})
+		_block_reader=null
 		_forecast_data.clear()
 		inform("已停止预测，实况时间未推进。" if _forecast_cancel else "状态已变化，已丢弃旧预测。")
 		return
 	if result.has("nodes"):
 		_forecast_data.nodes=result.nodes
 		_forecast_data.impulses=result.get("watched_impulses",{})
+	if result.get("packed",0)==1:
+		if not _block_reader or not _block_reader.start(result,_forecast_data.anchor):
+			_reject_forecast(result)
+			return
+		if _block_reader.busy():
+			_block_reply=result
+			_pending="reading-forecast"
+			return
+	else:
+		_block_reader=null
 	if result.has("times_s"):
 		var times:Array=result.times_s
 		_forecast_data.times.append_array(PackedFloat64Array(times))
@@ -1145,23 +1237,52 @@ func _receive_forecast(result:Dictionary) -> void:
 			for i in times.size():
 				track.a.append(times[i])
 				track.a.append_array(PackedFloat64Array(rows[id][i]))
+	_continue_forecast(result)
+
+
+func _reject_forecast(result:Dictionary) -> void:
 	if result.get("more",false):
-		_pending=api.send("app.query",{"verb":"forecast.next","args":{"cursor":result.cursor}})
+		api.send("app.query",{"verb":"forecast.cancel","args":{"cursor":result.cursor}})
+	_block_reader=null
+	_forecast_data.clear()
+	problem("预测数据不完整，请重新预测。")
+
+
+func _continue_forecast(result:Dictionary) -> void:
+	if _forecast_cancel or _sent_version!=_edit_version or not api.paused or _forecast_data.basis!=_stamp():
+		_block_reader=null
+		_receive_forecast(result)
+		return
+	if _block_reader and not _block_reader.valid:
+		_reject_forecast(result)
+		return
+	if result.get("more",false):
+		_pending=api.send("app.query",{"verb":"forecast.next","args":{"cursor":result.cursor},"accept_block":_block_reader!=null})
 		if _pending=="":
+			_block_reader=null
 			_forecast_data.clear()
 			problem("预测中断，请重新预测。")
 			return
 		inform("预测中  %.2f%%   ·   点击底部「停止预测」可取消"%(100.*float(result.progress)))
 		return
 	var model=ui.model
+	if _block_reader:
+		_forecast_data.times=_block_reader.times
+		_forecast_data.paths=_block_reader.paths
+		_forecast_data.fuel=_block_reader.fuel
+		_block_reader=null
+	else:
+		for id in _forecast_data.paths:
+			if not model.ships.has(id):
+				continue
+			var center_id:String=model.primary(id)
+			if _forecast_data.paths.has(center_id):
+				model.feed.Sampling.mark_sparse_arcs(_forecast_data.paths[id],_forecast_data.paths[center_id])
 	for id in _forecast_data.impulses:
 		if _forecast_data.paths.has(id):
 			model.feed.Sampling.split_impulses(_forecast_data.paths[id],_forecast_data.impulses[id],0.)
 	var anchor:String=_forecast_data.anchor
 	if _forecast_data.paths.has(anchor):
-		var center_id:String=model.primary(anchor)
-		if _forecast_data.paths.has(center_id):
-			model.feed.Sampling.mark_sparse_arcs(_forecast_data.paths[anchor],_forecast_data.paths[center_id])
 		model.feed.Sampling.split_impulses(_forecast_data.paths[anchor],_forecast_data.nodes,0.)
 		if anchor!=pilot:
 			var masses:=PackedFloat64Array()
@@ -1208,17 +1329,9 @@ func _draft_location(slot: int) -> String:
 func save_slot(slot: int) -> bool:
 	if slot < 0 or slot > 3 or not editor.flush():
 		return false
-	var out := FileAccess.open(_draft_location(slot),FileAccess.WRITE)
-	if out == null:
-		problem("无法写入本地草稿。")
-		return false
 	var payload := {"schema":"orbit_game.nodes.v1","nodes":draft,"delay_s":editor.delay.text,
 			"horizon_s":String.num(editor.horizon.text.to_float()*editor.time_scale(),12)}
-	out.store_string(JSON.stringify(payload,"",true,true))
-	out.flush()
-	var ok := out.get_error() == OK
-	out.close()
-	if not ok:
+	if not preload("res://mods/orbit_game/frontend/local_json.gd").save(_draft_location(slot),payload):
 		problem("草稿写入失败。")
 		return false
 	inform("草稿 %d 已保存。"%slot)
@@ -1263,11 +1376,9 @@ func load_slot(slot: int) -> bool:
 		return false
 	invalidate()
 	draft = data.nodes.duplicate(true)
-	if editor.time_scale()!=1.:
-		editor._change_unit(0)
 	editor.delay.text = str(data.get("delay_s","1"))
-	editor.horizon.text = str(data.get("horizon_s","300"))
-	editor.default_span=false
+	editor.set_horizon_seconds(str(data.get("horizon_s","300")).to_float())
+	_plans.prepare_copy(pilot,draft,float(api.time_s)+editor.delay.text.to_float(),next_id)
 	editor.mode.select(0)
 	editor._mode(0)
 	editor.render_nodes(0)

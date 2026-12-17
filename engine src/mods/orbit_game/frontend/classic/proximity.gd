@@ -20,7 +20,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(viewport)
 	resized.connect(sync_resolution)
-	get_window().size_changed.connect(sync_resolution.call_deferred)
+	get_window().size_changed.connect(sync_resolution,CONNECT_DEFERRED)
 	sync_resolution()
 	viewport.own_world_3d = true
 	viewport.transparent_bg = true

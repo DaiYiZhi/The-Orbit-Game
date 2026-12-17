@@ -24,10 +24,11 @@ func dispatch(api,after_frame:=false) -> bool:
 		_waiting.erase(id)
 		resume_pending=false
 		return true
-	# The next publication can outrun even a command sent from snapshot.
-	# Only timing commands are accepted with an unacknowledged frame.
-	# Wait for a confirmed pause, then drain the latest intent per vessel.
-	if not api.paused:
+	var streaming:bool=api.has_method("setpoint") and api.control_stream
+	if streaming and not api.paused and not after_frame:
+		return true
+	# Original v1 servers need a confirmed pause to avoid a frame race.
+	if not streaming and not api.paused:
 		# Let the simulation advance between bursts of live input.
 		if not after_frame or resume_pending:
 			return true
@@ -38,7 +39,7 @@ func dispatch(api,after_frame:=false) -> bool:
 		return resume_pending
 	_waiting.erase(id)
 	var verb:="stop" if cmd.q.is_empty() else "hold"
-	request=api.mod_command("attitude",verb,id,cmd.q)
+	request=api.setpoint("attitude",verb,id,cmd.q) if streaming else api.mod_command("attitude",verb,id,cmd.q)
 	if request=="":
 		resume_pending=false
 		return false

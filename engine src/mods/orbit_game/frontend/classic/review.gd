@@ -27,6 +27,7 @@ var replay := {}
 var candidates := []
 var sticky := {}
 var event_frame := {}
+var _sky_cache:Dictionary={}
 
 
 func time() -> float:
@@ -191,22 +192,34 @@ func _predicted_ids(model) -> Array:
 	for id in model.world_ids:
 		if line_enabled(model,id):
 			ids.append(id)
-	for id in model.feed.tracks:
-		if model.ships.has(id) and line_enabled(model,id) and not context_ship(model,id):
+	var candidates:Array
+	if bulk_paths():
+		var interactive:Dictionary=watched.duplicate() if watched.size()<=32 else {}
+		for key in [model.pilot,model.selected,model.partner,model.plot.focus_ship]:
+			interactive[key]=true
+		candidates=interactive.keys()
+	else:
+		candidates=model.feed.tracks.keys()
+	for id in candidates:
+		if model.ships.has(id) and model.feed.tracks.has(id) and line_enabled(model,id) and not context_ship(model,id):
 			ids.append(id)
 	return ids
+
+
+func bulk_paths() -> bool:
+	return all_ships or requested.size()>32 or watched.size()>32
 
 
 func context_ship(model,id:String) -> bool:
 	# Both renderers consume the same visibility decision. The mesh only
 	# changes how visible lines are drawn and cannot revive a cached path.
-	if not show_future or not line_enabled(model,id) or not model.world_ids.has(model.reference) or model.plot.active():
+	if not show_future or not bulk_paths() or not line_enabled(model,id):
 		return false
-	if id==model.pilot or id==model.partner or id==model.selected or watched.has(id):
+	if id==model.pilot or id==model.partner or id==model.selected or id==model.plot.focus_ship:
 		return false
-	if focused(id):
-		return requested.size()>32
-	return model.primary(id)==model.reference
+	if watched.has(id) and watched.size()<=32:
+		return false
+	return true
 
 
 func rebuild(model) -> void:
@@ -282,10 +295,25 @@ func refresh_history(model) -> void:
 func add_path(tracks: Dictionary, id: String, ref: String, scale: float, since: float, path: String, frame: PackedFloat64Array) -> void:
 	if not tracks.has(id) or (ref!="" and not tracks.has(ref)):
 		return
-	for part in Sampling.segments(tracks,id,ref,scale,since,frame):
+	# Display-only Rail bundles are independent of the spacecraft forecast.
+	# Reuse geometry only while the exact same bundle and epoch are bound.
+	var cache:bool=path=="base" and tracks[id].get("sky_path",false) and (ref=="" or tracks[ref].get("sky_path",false))
+	if cache:
+		var old:Dictionary=_sky_cache.get(id,{})
+		if old.get("ref")==ref and old.since==since and old.scale==scale and old.frame==frame and is_same(old.tracks,tracks):
+			groups.append_array(old.parts)
+			return
+	var parts:=Sampling.segments(tracks,id,ref,scale,since,frame)
+	for part in parts:
 		part.id = id
 		part.branch = path
 		groups.append(part)
+	if cache:
+		_sky_cache[id]={"ref":ref,"since":since,"scale":scale,"frame":frame,"tracks":tracks,"parts":parts}
+
+
+func clear_sky_cache() -> void:
+	_sky_cache.clear()
 
 
 func tracks_for(feed, path: String, ref := "", subject := "", at:=NAN) -> Dictionary:

@@ -24,4 +24,35 @@ void application(const char* program, const std::string& root) {
     c.ack(c.command("current","app.command",epoch+R"(,"verb":"step","args":{"duration_s":1})"));
     c.state(12);
     check(c.header.at("t").numeric()==1.,"Stale request modified new world");
+
+    // Negotiated state controls have their own high-water mark. Even a
+    // long tracking run must not consume the durable action receipts.
+    for (int i=1;i<=4100;++i) {
+        auto sequence=std::to_string(i);
+        c.ack(c.command("control-"+sequence,"runtime_timing",epoch+
+            ",\"control_sequence\":"+sequence+",\"paused\":true"));
+        c.json("runtime_timing");
+    }
+    const auto stale=c.command("control-2","runtime_timing",epoch+R"(,"control_sequence":2,"paused":false)");
+    check(c.ack(stale,false).at("error").string()=="stale_control","Re-executed a stale control");
+    const auto commit=c.command("control-4101","app.command",epoch+
+        R"(,"control_sequence":4101,"verb":"step","args":{"duration_s":1})");
+    c.ack(commit,false);
+    c.ack(c.command("fresh","app.command",epoch+R"(,"verb":"step","args":{"duration_s":1})"));
+    c.state(12);
+    check(c.header.at("t").numeric()==2.,"Unexpected step on control stream");
+    for (int i=0;i<=4096;++i) {
+        c.packet(c.command("fill-"+std::to_string(i),"runtime_timing",epoch+R"(,"paused":true)"));
+        const auto ack=c.json("command_ack");
+        if (ack.at("ok").kind=='f') {
+            check(ack.at("error").string()=="request_limit" && i>4000,"Controls consumed durable receipts");
+            break;
+        }
+        c.json("runtime_timing");
+    }
+    c.ack(c.command("exhausted","app.command",epoch+R"(,"verb":"step","args":{"duration_s":1})"),false);
+    c.ack(c.command("control-4102","runtime_timing",epoch+R"(,"control_sequence":4102,"paused":false)"));
+    c.json("runtime_timing");
+    c.ack(c.command("emergency","runtime_timing",epoch+R"(,"paused":true)"));
+    check(c.json("runtime_timing").at("paused").kind=='t',"Full receipts blocked pause");
 }

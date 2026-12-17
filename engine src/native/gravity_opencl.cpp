@@ -83,7 +83,8 @@ struct OpenCL {
     Release* release_queue=lib.resolve<Release>("clReleaseCommandQueue");
     Release* release_mem=lib.resolve<Release>("clReleaseMemObject");
 
-    Ptr gpu() const {
+    struct Selection { Ptr platform,device; };
+    Selection gpu() const {
         UInt count=0;
         if (platforms(0,nullptr,&count) || !count)
             throw std::runtime_error("OpenCL unavailable: no platform reported by the ICD loader");
@@ -100,7 +101,7 @@ struct OpenCL {
                 if (!info(id,available,sizeof(active),&active,nullptr) && active &&
                     !info(id,compiler,sizeof(can_compile),&can_compile,nullptr) && can_compile &&
                     !info(id,double_fp,sizeof(precision),&precision,nullptr) && (precision&required)==required)
-                    return id;
+                    return {platform,id};
             }
         }
         throw std::runtime_error("OpenCL unavailable: no active GPU with FP64, denormals and a kernel compiler");
@@ -152,9 +153,11 @@ class GPU final: public Gravity {
     Resource kernel_{api_.release_kernel}, in_{api_.release_mem}, out_{api_.release_mem};
 public:
     explicit GPU(size_t n):Gravity(n) {
-        const auto id=api_.gpu();
+        const auto [platform,id]=api_.gpu();
         Int status=0;
-        context_.value=api_.context(nullptr,1,&id,nullptr,nullptr,&status);
+        constexpr std::intptr_t context_platform=0x1084;
+        const std::intptr_t properties[]{context_platform,reinterpret_cast<std::intptr_t>(platform),0};
+        context_.value=api_.context(properties,1,&id,nullptr,nullptr,&status);
         context_.require(status,"context");
         queue_.value=api_.queue(context_.value,id,0,&status);
         queue_.require(status,"command queue");
@@ -196,7 +199,7 @@ public:
 
 std::string opencl_device() {
     OpenCL api;
-    const auto id=api.gpu();
+    const auto id=api.gpu().device;
     return api.label(id,name)+" / "+api.label(id,driver);
 }
 

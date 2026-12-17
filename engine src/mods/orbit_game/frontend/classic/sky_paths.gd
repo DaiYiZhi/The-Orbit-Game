@@ -42,15 +42,7 @@ static func _positive(x) -> bool:
 
 func save(values:Dictionary) -> bool:
 	if _path!="":
-		var temp:=_path+".tmp"
-		var out:=FileAccess.open(temp,FileAccess.WRITE)
-		if not out:
-			return false
-		out.store_string(JSON.stringify(values,"  ",true,true)+"\n")
-		out.flush()
-		var ok:=out.get_error()==OK
-		out.close()
-		if not ok or DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(_path))!=OK:
+		if not preload("res://mods/orbit_game/frontend/local_json.gd").save(_path,values):
 			return false
 	settings=values
 	_revision+=1

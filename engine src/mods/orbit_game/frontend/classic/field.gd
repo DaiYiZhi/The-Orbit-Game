@@ -41,7 +41,6 @@ var zoom := 1.0
 var pan := Vector2.ZERO
 var span := 0.0
 var goal := 0.0
-var last_view := Basis.IDENTITY
 var exterior_view := Basis.IDENTITY
 var focus := ""
 var hits := {}
@@ -407,9 +406,8 @@ func refresh() -> void:
 	if miniature.visible:
 		var pose: Basis = model.body()
 		var hull: Dictionary = model.hull_for(model.subject())
-		if pose != last_pose or last_view != camera or hull!=last_hull:
+		if pose != last_pose or hull!=last_hull:
 			last_pose = pose
-			last_view = camera
 			last_hull = hull
 			miniature.show_attitude(pose,pose,hull)
 	cube.axes = model.plot.axes if model.plot.valid else model.axes()
@@ -559,10 +557,6 @@ func draw_scene() -> void:
 		hits[key] = p
 		if model.fleet_selection.members.has(key):
 			overlay.draw_arc(p,7.,0.,TAU,12,Color("#62e8d9"),1.5,true)
-		var bucket := Vector2i(p/30.)
-		if not pick_cells.has(bucket):
-			pick_cells[bucket] = []
-		pick_cells[bucket].append(key)
 		if item.radius>30.:
 			large_disks.append(key)
 		if item.ship and not priority and item.radius<2:
@@ -665,6 +659,12 @@ func objects_at(p: Vector2, disk := true) -> Array:
 		for id in preview_hits:
 			if p.distance_to(preview_hits[id])<=9.:
 				found.append(id)
+	if pick_cells.is_empty():
+		for key in hits:
+			var cell:=Vector2i(hits[key]/30.)
+			if not pick_cells.has(cell):
+				pick_cells[cell]=[]
+			pick_cells[cell].append(key)
 	var bucket := Vector2i(p/30.)
 	var nearby := {}
 	for x in range(bucket.x-1,bucket.x+2):

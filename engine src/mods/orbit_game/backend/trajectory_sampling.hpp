@@ -25,21 +25,22 @@ public:
     }
 
     double next(const orbit::State& state) const {
-        double interval=std::numeric_limits<double>::infinity();
+        double seconds_squared=std::numeric_limits<double>::infinity();
         for (auto i:ships) {
             const auto& p=state.rows.at(i);
             for (auto [j,mu]:sources) {
                 if (i==j) continue;
                 const auto& q=state.rows.at(j);
-                const double r=std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
-                if (!(r>0.)) continue;
-                const double speed=std::hypot(p[3]-q[3],p[4]-q[4],p[5]-q[5]);
+                const auto square=[](double x){return x*x;};
+                const double r2=square(p[0]-q[0])+square(p[1]-q[1])+square(p[2]-q[2]);
+                if (!(r2>0.)) continue;
+                const double v2=square(p[3]-q[3])+square(p[4]-q[4])+square(p[5]-q[5]);
                 // Bound angular travel and radial approach, including fast
                 // flybys and slow turns near apoapsis. Work in relative SI.
-                interval=std::min(interval,.24*r/std::max(speed,std::sqrt(mu/r)));
+                seconds_squared=std::min(seconds_squared,r2/std::max(v2,mu/std::sqrt(r2)));
             }
         }
-        return state.time_s+std::max(.001,interval);
+        return state.time_s+std::max(.001,.24*std::sqrt(seconds_squared));
     }
 };
 

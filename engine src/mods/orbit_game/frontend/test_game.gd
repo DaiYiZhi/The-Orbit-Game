@@ -604,14 +604,15 @@ func _retarget_live() -> bool:
 			host.snapshot.disconnect(delay)
 			return false
 	host.snapshot.disconnect(delay)
-	# Several clicks before the clock reply should keep only the latest
-	# direction. A user pause during that exchange must take precedence.
+	# Check both the credit-aware channel and the older pause handshake.
+	# Several clicks must keep only the latest direction and respect pause.
 	var last:Vector2=ui.field.size*Vector2(.57,.43)
 	ui.sky.point(ui.field.size*Vector2(.28,.32),false)
 	ui.sky.point(last,false)
-	while not m.steering.resume_pending and Time.get_ticks_msec()<deadline:
+	var streaming:bool=host.get("control_stream")==true
+	while m.steering.request.is_empty() and Time.get_ticks_msec()<deadline:
 		await get_tree().process_frame
-	if not _check(m.steering.resume_pending,"Missing live control pause"):
+	if not _check(m.steering.resume_pending!=streaming and m.steering.request!="","Incorrect live control handshake"):
 		return false
 	game._toggle()
 	if not await _settle("pause while retargeting") or not _check(host.paused and
@@ -952,9 +953,10 @@ func _ports() -> bool:
 	ui.switch_port()
 	var before:=_mass()
 	ui.suggest()
+	game.editor._change_unit(1)
 	ui.translation()
 	if not await _settle("translation") or not _check(game.preview.has("token") and
-			host.time_s==0. and _mass()==before,"Translation must be preview-only"):
+			absf(game.preview.end_s-15.)<1.e-6 and host.time_s==0. and _mass()==before,"Translation must be preview-only"):
 		return false
 	game.invalidate()
 	game.show_editor()
@@ -1177,6 +1179,8 @@ func _suite() -> bool:
 	if personal!="" and not await _personal(personal):
 		return false
 	if not await _docking() or not await _fleet():
+		return false
+	if not await preload("res://mods/orbit_game/frontend/test_forecast.gd").new().run(self):
 		return false
 	if not await preload("res://mods/orbit_game/frontend/test_track_visibility.gd").new().run(self):
 		return false

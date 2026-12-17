@@ -15,7 +15,7 @@ ENGINE=json.loads((ROOT/"distribution/standalone.json").read_text(encoding="utf-
 
 def prepare(stage, args):
     native_files(stage,args,False)
-    viewer_files(stage,args.viewer,args.target,args.resources)
+    viewer_files(stage,args.viewer,args.target,args.resources,exclude_game=args.viewer_only)
     if not args.viewer_only:
         game = stage/"mods/orbit_game"
         interface = stage/"frontend/mods/orbit_game/frontend"
@@ -27,7 +27,7 @@ def prepare(stage, args):
                 not (game/linked["backend"]).is_file()):
             raise ValueError("Missing or incompatible OrbitGame backend and extensions")
         for part in ("orbit_constraints/orbit_constraints.cpp", "orbit_constraints/orbit_constraints.hpp",
-                     "orbit_planner/planner.cpp", "orbit_planner/torch.cpp", "orbit_planner/mission.hpp",
+                     "orbit_planner/planner.cpp", "orbit_planner/torch.cpp", "orbit_planner/mission.hpp", "orbit_planner/burn_interval.hpp",
                      "orbit_planner/lambert.cpp", "orbit_planner/relative.cpp", "orbit_planner/relative.hpp"):
             if not (game/"extensions"/part).is_file():
                 raise ValueError(f"Missing static extension source {part}")
@@ -35,7 +35,9 @@ def prepare(stage, args):
                        "level_settings.gd", "classic/flight.gd", "search_options.gd",
                        "classic/sky_paths.gd", "classic/sky_dialog.gd", "classic/flight_forecast.gd",
                        "classic/fleet_selection.gd", "classic/attitude_commands.gd",
-                       "classic/fleet_comparison.gd", "formation_review.gd", "test_formation.gd"):
+                       "classic/fleet_comparison.gd", "formation_review.gd", "test_formation.gd",
+                       "test_forecast.gd", "classic/forecast_block.gd", "classic/forecast_lines.gd",
+                       "local_json.gd", "plan_receipts.gd"):
             if not (interface/script).is_file():
                 raise ValueError(f"Missing OrbitGame frontend file {script}")
         for table, key in (("levels", "scenes"), ("ships", "types")):
@@ -59,6 +61,8 @@ def prepare(stage, args):
         put(ROOT/"docs/game.md",stage/"manual/game.md")
         put(ROOT/"docs/quickstart.txt",stage/"START-HERE.txt")
     else:
+        if (stage/"mods/orbit_game").exists() or (stage/"frontend/mods/orbit_game").exists():
+            raise ValueError("OrbitGame must not ship with the viewer-only desktop")
         put(args.viewer/"share/orbit_viewer/START-HERE.txt",stage/"START-HERE.txt")
 
 

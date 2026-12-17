@@ -176,8 +176,8 @@ void validate(const WorldSpec& spec) {
     if (selected!=GravityBackend::Reference && spec.mode!=Mode::NBody)
         throw std::invalid_argument("Accelerated gravity requires an N-body world");
     if (!spec.gravity_threads || spec.gravity_threads>64 ||
-        (selected!=GravityBackend::Direct && spec.gravity_threads!=1))
-        throw std::invalid_argument("Choose 1 to 64 threads for direct gravity, 1 for other backends");
+        (spec.mode!=Mode::Rail && selected!=GravityBackend::Direct && spec.gravity_threads!=1))
+        throw std::invalid_argument("Choose 1 to 64 threads for Rail or direct gravity, 1 for other backends");
 #ifndef ORBIT_BUILD_GPU
     if (selected==GravityBackend::OpenCL || selected==GravityBackend::CUDA)
         throw std::runtime_error("GPU gravity was disabled in this build");
@@ -187,7 +187,10 @@ void validate(const WorldSpec& spec) {
 
 GravityInfo gravity_info(const WorldSpec& spec,std::size_t bodies) {
     validate(spec);
-    if (spec.mode==Mode::Rail) return {"rail","CPU",1};
+    if (spec.mode==Mode::Rail) {
+        const auto lanes=std::clamp<std::size_t>(bodies/64,1,spec.gravity_threads);
+        return {"rail","CPU",static_cast<unsigned>(lanes)};
+    }
     if (spec.gravity_backend==GravityBackend::Reference) return {"rebound-basic","CPU",1};
 #ifdef ORBIT_BUILD_GPU
     if (spec.gravity_backend==GravityBackend::OpenCL) return {"opencl-fp64",detail::opencl_device(),1};

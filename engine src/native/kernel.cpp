@@ -1,16 +1,15 @@
 #include "kernel.hpp"
 #include "rotation.hpp"
 #include "gravity.hpp"
+#include "rail_workers.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
-#include <signal.h>
 #ifdef _WIN32
 #include <atomic>
 #include <fcntl.h>
@@ -31,6 +30,7 @@ extern "C" {
 #include "mapped_rail.hpp"
 #include "rail_gravity.h"
 #include "trajectory.h"
+#include "rail_clearance.hpp"
 
 namespace orbit::detail {
 namespace {
@@ -84,8 +84,8 @@ struct VectorLaw {
         return !(vertex > 0 && vertex < duration) || positive(vertex);
     }
 
-    bool apply(Sim& sim, const Rail* rail, const RotationWindow* angular, std::size_t rails) const {
-        const double t = sim.t >= start+duration ? duration : std::clamp(sim.t-start,0.,duration);
+    bool apply(Sim& sim, const Rail* rail, const RotationWindow* angular, std::size_t rails,double epoch) const {
+        const double t = epoch >= start+duration ? duration : std::clamp(epoch-start,0.,duration);
         Vec v;
         for (int j=0; j<3; ++j) v[j] = value[j]+rate[j]*t;
         if (v[0]==0 && v[1]==0 && v[2]==0) return true;
@@ -94,7 +94,7 @@ struct VectorLaw {
         if (!(m>0) || !std::isfinite(m)) return false;
         if (frame==int(Frame::Body)) {
             if (!angular) return false;
-            v=rotate_vector(angular->orientation(index+rails,sim.t),v);
+            v=rotate_vector(angular->orientation(index+rails,epoch),v);
             for (double& x:v) x/=m;
         } else if (frame) {
             double local[6];
@@ -139,7 +139,7 @@ struct VectorLaw {
 #ifdef _WIN32
 // REBOUND's field reader needs a stdio stream. Only fork and failure recovery
 // come here. Regular per-window checkpoint creation stays entirely in RAM.
-FILE* recovery_stream(const std::vector<char>& saved) {
+FILE* recovery_stream(const SolverImage& saved) {
     std::vector<wchar_t> temp(32768);
     const DWORD n=GetTempPathW(static_cast<DWORD>(temp.size()),temp.data());
     if (!n || n>=temp.size()) throw std::runtime_error("Cannot resolve temporary directory");
@@ -172,7 +172,7 @@ FILE* recovery_stream(const std::vector<char>& saved) {
 }
 #endif
 
-void restore_simulation(Sim& sim, const std::vector<char>& saved) {
+void restore_simulation(Sim& sim, const SolverImage& saved) {
     // Only internal checkpoints enter this reader. In particular these bytes
     // never come from a public file-deserialization API or an untrusted peer.
 #ifdef _WIN32
@@ -197,28 +197,6 @@ void validate_body(const BodySpec& body, bool rail) {
         throw std::invalid_argument("The Rail overlay must have zero gravitational mass");
 }
 
-// The ordinary vendored entry point installs a process-wide SIGINT handler.
-// Serialize these calls and restore the host's handler. Rail uses the same
-// IAS15 loop through the thread-local, signal-independent entry point.
-int integrate(Sim& sim, double target) {
-    if (sim.G==0 && sim.gravity==Sim::REB_GRAVITY_NONE)
-        return reb_simulation_integrate_independent(&sim,target);
-    static std::mutex guard;
-    std::lock_guard<std::mutex> lock(guard);
-#ifdef _WIN32
-    const auto previous=signal(SIGINT,SIG_IGN);
-    if (previous==SIG_ERR) throw std::runtime_error("Cannot read signal disposition");
-    const int status=reb_simulation_integrate(&sim,target);
-    if (signal(SIGINT,previous)==SIG_ERR) throw std::runtime_error("Cannot restore signal disposition");
-#else
-    struct sigaction previous{};
-    if (sigaction(SIGINT,nullptr,&previous)) throw std::runtime_error("Cannot read signal disposition");
-    const int status=reb_simulation_integrate(&sim,target);
-    if (sigaction(SIGINT,&previous,nullptr)) throw std::runtime_error("Cannot restore signal disposition");
-#endif
-    return status;
-}
-
 } // namespace
 
 struct Kernel::Impl {
@@ -231,6 +209,82 @@ struct Kernel::Impl {
     std::optional<Trajectory> pending;
     bool velocity=false;
     const char* failure=nullptr;
+
+    struct alignas(64) Range {
+        Impl* owner{};
+        unsigned first{},last{};
+        RailData background;
+        std::vector<std::size_t> loads;
+        double maxima[3]{};
+        bool valid=true;
+    };
+    std::vector<Range> ranges;
+    std::unique_ptr<RailWorkers> workers;
+    unsigned thread_limit=1;
+    bool independent=true, assignments_dirty=true;
+
+    void prepare_ranges() {
+        if (!workers) {
+            std::vector<Range> chunks(thread_limit);
+            const std::size_t groups=(sim->N+3)/4;
+            for (unsigned i=0;i<thread_limit;++i) {
+                auto& chunk=chunks[i];
+                chunk.owner=this;
+                chunk.first=4*(groups*i/thread_limit);
+                chunk.last=std::min<std::size_t>(sim->N,4*(groups*(i+1)/thread_limit));
+                chunk.background.metres=rail.metres;
+                chunk.background.source=std::make_shared<Rail>(*rail.source,rail.source->frame());
+                chunk.background.source->eps2=rail.source->eps2;
+            }
+            ranges.swap(chunks);
+            workers=std::make_unique<RailWorkers>(thread_limit);
+        }
+        if (!assignments_dirty) return;
+        for (auto& chunk:ranges) chunk.loads.clear();
+        for (std::size_t i=0;i<inputs.size();++i) {
+            const auto it=std::lower_bound(ranges.begin(),ranges.end(),inputs[i].index,
+                [](const auto& range,unsigned index){return range.last<=index;});
+            it->loads.push_back(i);
+        }
+        assignments_dirty=false;
+    }
+    static void range_acceleration(void* data,double epoch) noexcept {
+        auto& chunk=*static_cast<Range*>(data);
+        auto& k=*chunk.owner;
+        auto& s=*k.sim;
+        for (unsigned i=chunk.first;i<chunk.last;++i) {
+            auto& p=s.particles[i];
+            p.ax=p.ay=p.az=0.;
+        }
+        auto& source=*chunk.background.source;
+        if (!chunk.valid || !chunk.background.sample_si(epoch) ||
+            !rail_gravity(s.particles,chunk.first,chunk.last,source)) {
+            chunk.valid=false;
+            return;
+        }
+        try {
+            for (auto i:chunk.loads)
+                if (!k.inputs[i].apply(s,&source,k.angular,k.rail.bodies.size(),epoch)) {
+                    chunk.valid=false;
+                    return;
+                }
+        } catch (...) { chunk.valid=false; }
+    }
+    static void correct(Sim* s,const reb_ias15_pass* pass,reb_ias15_correct_range fn,double* maxima) noexcept {
+        auto& k=*static_cast<Impl*>(s->extras);
+        k.workers->run([&](unsigned i) noexcept {
+            auto& range=k.ranges[i];
+            range.valid=true;
+            fn(pass,range.first,range.last,range_acceleration,&range,range.maxima);
+        });
+        for (const auto& range:k.ranges) {
+            if (!range.valid) {
+                k.failure="Rail stage failed: invalid epoch, force or acceleration";
+                s->status=REB_STATUS_USER;
+            }
+            for (int i=0;i<3;++i) maxima[i]=std::max(maxima[i],range.maxima[i]);
+        }
+    }
 
     // REB_GRAVITY_NONE clears the acceleration at each IAS15 evaluation.
     // Compute mutual gravity once for the stage, before superposing loads.
@@ -261,7 +315,7 @@ struct Kernel::Impl {
         if (!k.failure) {
             try {
                 for (const auto& input : k.inputs) {
-                    if (!input.apply(*simulation,background,k.angular,k.rail.bodies.size())) {
+                    if (!input.apply(*simulation,background,k.angular,k.rail.bodies.size(),simulation->t)) {
                         k.failure="Undefined force frame or non-finite acceleration";
                         break;
                     }
@@ -273,7 +327,38 @@ struct Kernel::Impl {
         if (k.failure) simulation->status=REB_STATUS_USER;
     }
 
-    void propagate(double target, Trajectory& staged) {
+    // Preserve the same accepted-step cap as the dense observer, including
+    // every restart and commit boundary. Do not copy 42 doubles per body for
+    // an interval that has no contact reader or trajectory sampling client.
+    static int endpoint(const Sim* s,const reb_ias15_trajectory_step* input,int phase,void* context) noexcept {
+        auto& staged=*static_cast<Trajectory*>(context);
+        if (!phase) return 0;
+        if (input->count<0 || static_cast<unsigned>(input->count)!=s->N) {
+            staged.error=12;
+            return 1;
+        }
+        for (unsigned i=0;i<s->N;++i) {
+            const auto& p=s->particles[i];
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                !std::isfinite(p.vx) || !std::isfinite(p.vy) || !std::isfinite(p.vz)) {
+                staged.error=9;
+                return 1;
+            }
+        }
+        try {
+            auto& step=staged.steps.emplace_back();
+            step.begin=input->t;
+            step.end=s->t;
+            step.dt=input->dt;
+        } catch (...) { staged.error=3; return 1; }
+        const auto cost=3*sizeof(TrajectoryStep)+sizeof(std::array<double,42>)*s->N;
+        staged.bytes+=cost;
+        staged.stopped=staged.steps.size()>=Trajectory::MAX_STEPS || cost>staged.max_bytes-staged.bytes;
+        staged.resume_dt=s->dt;
+        return staged.stopped;
+    }
+
+    void propagate(double target, Trajectory& staged,bool retain) {
         auto& s=*sim;
         if (!s.N) {
             TrajectoryStep empty;
@@ -282,28 +367,33 @@ struct Kernel::Impl {
             s.t=target;
             return;
         }
-        if (reb_simulation_trajectory_begin(&s,Trajectory::observe,&staged))
+        if (reb_simulation_trajectory_begin(&s,retain?Trajectory::observe:endpoint,&staged))
             throw std::runtime_error("Cannot bind IAS15 trajectory observer");
         struct Binding {
             Sim& s;
             ~Binding() {
+                reb_ias15_set_dispatch(nullptr,nullptr);
                 reb_simulation_trajectory_end(&s);
                 s.additional_forces=nullptr;
                 s.extras=nullptr;
             }
         } binding{s};
         failure=nullptr;
+        if (thread_limit>1 && independent) {
+            prepare_ranges();
+            reb_ias15_set_dispatch(&s,correct);
+        }
         s.exact_finish_time=1;
         s.extras=this;
         s.additional_forces=forces;
         s.force_is_velocity_dependent=!rail.source || velocity ||
             (!inputs.empty() && s.ri_ias15.adaptive_mode==reb_integrator_ias15::REB_IAS15_GLOBAL);
-        const int status=integrate(s,target);
+        const int status=reb_simulation_integrate_independent(&s,target);
         if (failure) throw std::runtime_error(failure);
         if (staged.error) throw std::runtime_error("Invalid IAS15 trajectory or exceeded single-step buffer");
         if (staged.stopped && status==REB_STATUS_USER) {
             s.status=REB_STATUS_SUCCESS;
-            s.dt=staged.resume_dt;
+            if (s.t<target) s.dt=staged.resume_dt;
         } else if (status) {
             throw std::runtime_error("REBOUND integration failed with status "+std::to_string(status));
         }
@@ -318,7 +408,7 @@ struct Kernel::Impl {
 };
 
 Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, double time_s,
-               const std::vector<char>& saved) : impl_(std::make_unique<Impl>()) {
+               const SolverImage& saved) : impl_(std::make_unique<Impl>()) {
     if (!reb_version_str || std::strcmp(reb_version_str,ORBIT_REB_VERSION) ||
         reb_simulation_struct_size()!=sizeof(Sim))
         throw std::runtime_error("REBOUND runtime version or layout differs from the vendored headers");
@@ -334,6 +424,7 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
         throw std::invalid_argument("Explicit IAS15 global mode requires an N-body world");
     if (rail) {
         impl_->rail=load_rail(spec);
+        impl_->thread_limit=gravity_info(spec,dynamic.size()).threads;
         if (!impl_->rail.sample_si(time_s)) throw std::invalid_argument("Epoch outside Rail coverage");
     } else if (spec.mode!=Mode::NBody || !spec.rail_path.empty() || !spec.rail_sha256.empty() || spec.origin) {
         throw std::invalid_argument("Unexpected Rail parameters for self-gravitating simulation");
@@ -427,6 +518,9 @@ void Kernel::configure(const std::vector<std::array<double,16>>& rows, bool rese
         s.dt=std::min(std::abs(s.dt),1.);
     }
     impl_->inputs.swap(inputs);
+    impl_->independent=std::none_of(impl_->inputs.begin(),impl_->inputs.end(),
+        [](const auto& law){return law.reference>=0;});
+    impl_->assignments_dirty=true;
     impl_->velocity=velocity;
 }
 
@@ -439,7 +533,7 @@ void Kernel::kick(std::size_t index, Vec3 dv) {
     p.vx+=dv[0]; p.vy+=dv[1]; p.vz+=dv[2];
 }
 
-std::vector<double> Kernel::advance(double target,const RotationWindow* rotation) {
+std::vector<double> Kernel::advance(double target,const RotationWindow* rotation,bool retain) {
     if (impl_->pending) throw std::logic_error("Uncommitted propagation window");
     auto& s=*impl_->sim;
     const double start=s.t;
@@ -450,7 +544,7 @@ std::vector<double> Kernel::advance(double target,const RotationWindow* rotation
     Trajectory staged;
     impl_->angular=rotation;
     try {
-        impl_->propagate(target,staged);
+        impl_->propagate(target,staged,retain);
     } catch (...) {
         impl_->angular=nullptr;
         throw;
@@ -465,156 +559,11 @@ std::vector<double> Kernel::advance(double target,const RotationWindow* rotation
     return ends;
 }
 
-// A twice-differentiable curve stays within max|a| * h²/8 of its
-// chord. Split at IAS15 endpoints and Rail knots, just like the Jolt grid.
-// This broad phase may discard only windows with no possible contacts.
 bool Kernel::rail_clearance(const std::vector<BodySpec>& bodies,const std::vector<bool>& included) const {
-    const auto& rail=impl_->rail;
-    const auto fixed=rail.bodies.size();
-    const auto count=impl_->sim->N;
-    if (!impl_->pending || !rail.source || fixed+count!=bodies.size()) return false;
+    if (!impl_->pending || impl_->pending->steps.empty() || !impl_->rail.source ||
+        impl_->rail.bodies.size()+impl_->sim->N!=bodies.size()) return false;
     if (!included.empty() && included.size()!=bodies.size()) return false;
-    const auto length=[](const Vec& a){return std::hypot(a[0],a[1],a[2]);};
-    const auto dot=[](Vec a,Vec b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
-    std::vector<double> radii(bodies.size());
-    for (size_t i=0;i<bodies.size();++i) {
-        if (!included.empty() && !included[i]) continue;
-        const auto& body=bodies[i];
-        if (body.radius_m==0.) continue;
-        double arm=length(body.shape_center_m);
-        // The COM for every load lies between the base COM and load position.
-        for (const auto& stage:body.mass_stages) {
-            for (const auto& center:{stage.center_m,stage.load_position_m}) {
-                Vec v{};
-                for (int k=0;k<3;++k) v[k]=body.shape_center_m[k]-center[k];
-                arm=std::max(arm,length(v));
-            }
-        }
-        radii[i]=(body.radius_m+arm)*1.00001;
-    }
-    struct Chord {
-        size_t slot;
-        Vec first,last;
-        double radius,acceleration,low,high;
-    };
-    std::vector<Chord> spans;
-    spans.reserve(bodies.size());
-    std::vector<double> acceleration(count),padding(count);
-    for (const auto& step:impl_->pending->steps) {
-        if (step.rows.size()!=count || !(step.end>step.begin && step.dt>0.)) return false;
-        const double u=(step.end-step.begin)/step.dt;
-        for (size_t i=0;i<count;++i) {
-            if (radii[fixed+i]==0.) continue;
-            const auto& d=step.rows[i];
-            Vec acc{},jump{};
-            double magnitude=1.;
-            for (int k=0;k<3;++k) {
-                // Include any jump between the dense polynomial and its
-                // separately stored, compensated endpoint.
-                double sum=0.,a=0.;
-                for (int j=6;j>=0;--j) {
-                    const double b=d[15+3*j+k];
-                    a=a*u+std::abs(b);
-                    sum=sum*u+b/((j+2.)*(j+3.));
-                }
-                acc[k]=std::abs(d[6+k])+a*u;
-                const double x=d[k]+(((sum*u+d[6+k]/2.)*step.dt*u+d[3+k])*step.dt*u-d[9+k]);
-                jump[k]=std::abs(d[9+k])+std::abs(x-d[36+k]);
-                magnitude+=std::abs(d[k])+std::abs(d[36+k])+std::abs(d[3+k])*step.dt+
-                           acc[k]*step.dt*step.dt;
-            }
-            acceleration[i]=length(acc);
-            padding[i]=2.*length(jump)+1.e-11*magnitude+1.;
-            if (!std::isfinite(acceleration[i]+padding[i])) return false;
-        }
-        for (double t=step.begin;t<step.end;) {
-            the_orbit_game_rail::Interval interval;
-            if (!rail.source->interval(t,interval)) return false;
-            const auto knot=rail.start+interval.left*rail.dt;
-            const auto end=std::min(step.end,knot+interval.h);
-            if (!(end>t)) return false;
-            const double factor=(end-t)*(end-t)/8.;
-            spans.clear();
-            auto append=[&](size_t i,Vec first,Vec last,double extra,double acc) {
-                const double radius=radii[i]+extra;
-                const double width=radius+factor*acc;
-                const auto low=std::min(first[0],last[0])-width;
-                const auto high=std::max(first[0],last[0])+width;
-                if (!std::isfinite(low) || !std::isfinite(high) ||
-                    !finite_row(first.data(),3) || !finite_row(last.data(),3)) return false;
-                spans.push_back({i,first,last,radius,acc,low,high});
-                return true;
-            };
-            for (size_t i=0;i<count;++i) {
-                if (radii[fixed+i]==0.) continue;
-                Row a{},b{};
-                step.sample(i,t,a.data());
-                step.sample(i,end,b.data());
-                if (!append(fixed+i,{a[0],a[1],a[2]},{b[0],b[1],b[2]},padding[i],acceleration[i])) return false;
-            }
-            // Evaluate each prescribed surface once per interval for the fleet.
-            for (size_t i=0;i<fixed;++i) {
-                if (radii[i]==0.) continue;
-                Row a{},b{};
-                auto q=interval;
-                q.u=0.;
-                if (!rail.source->selected(q,i,a.data())) return false;
-                q.u=1.;
-                if (!rail.source->selected(q,i,b.data())) return false;
-                Vec first{},last{},curvature{};
-                double magnitude=1.;
-                for (int k=0;k<3;++k) {
-                    double c[4],v;
-                    const double h=interval.h;
-                    the_orbit_game_rail::coefficients(a[k],b[k],a[k+3],b[k+3],h,c);
-                    curvature[k]=(2.*std::abs(c[2])+6.*std::abs(c[3]))*rail.metres/(h*h);
-                    the_orbit_game_rail::component(c,interval.u,h,first[k],v);
-                    the_orbit_game_rail::component(c,(end-knot)/h,h,last[k],v);
-                    first[k]*=rail.metres;
-                    last[k]*=rail.metres;
-                    for (double value:c) magnitude+=std::abs(value)*rail.metres;
-                }
-                if (!append(i,first,last,1.e-11*magnitude,length(curvature))) return false;
-            }
-            // Sweep expanded intervals. Rail surfaces share one kinematic
-            // owner and never collide with one another.
-            std::sort(spans.begin(),spans.end(),[](const Chord& a,const Chord& b){return a.low<b.low;});
-            for (size_t i=0;i<spans.size();++i) {
-                const auto& a=spans[i];
-                for (size_t j=i+1;j<spans.size() && spans[j].low<=a.high;++j) {
-                    const auto& b=spans[j];
-                    if (a.slot<fixed && b.slot<fixed) continue;
-                    Vec p{},delta{};
-                    for (int k=0;k<3;++k) {
-                        p[k]=a.first[k]-b.first[k];
-                        delta[k]=a.last[k]-b.last[k]-p[k];
-                    }
-                    const double sq=dot(delta,delta);
-                    if (!std::isfinite(sq)) return false;
-                    const double f=sq>0. ? std::clamp(-dot(p,delta)/sq,0.,1.) : 0.;
-                    for (int k=0;k<3;++k) p[k]+=f*delta[k];
-                    const double distance=length(p);
-                    const double radius=a.radius+b.radius;
-                    if (distance>radius+factor*(a.acceleration+b.acceleration)) continue;
-                    if (a.slot<fixed || b.slot<fixed) return false;
-                    // Nearby co-orbiting ships share the same polynomial time
-                    // basis. Bound their relative curvature before falling back.
-                    const auto& x=step.rows[a.slot-fixed];
-                    const auto& y=step.rows[b.slot-fixed];
-                    Vec relative{};
-                    for (int k=0;k<3;++k) {
-                        double v=0.;
-                        for (int l=6;l>=0;--l)
-                            v=v*u+std::abs(x[15+3*l+k]-y[15+3*l+k]);
-                        relative[k]=std::abs(x[6+k]-y[6+k])+v*u;
-                    }
-                    if (!(distance>radius+factor*length(relative))) return false;
-                }
-            }
-            t=end;
-        }
-    }
-    return true;
+    return certified_clear(impl_->rail,impl_->pending->steps,bodies,included,impl_->workers.get());
 }
 
 void Kernel::commit() noexcept {
@@ -624,7 +573,7 @@ void Kernel::commit() noexcept {
     impl_->pending.reset();
 }
 
-void Kernel::rollback(const std::vector<char>& saved, const std::vector<std::array<double,16>>& rows) {
+void Kernel::rollback(const SolverImage& saved, const std::vector<std::array<double,16>>& rows) {
     if (saved.empty()) throw std::invalid_argument("Missing solver checkpoint");
     decltype(impl_->sim) fresh(reb_simulation_create(),reb_simulation_free);
     if (!fresh) throw std::bad_alloc();
@@ -678,13 +627,13 @@ std::vector<Row> Kernel::sample(const std::vector<double>& times) const {
     return rows;
 }
 
-std::vector<char> Kernel::save() const {
+SolverImage Kernel::save() const {
     size_t size=0;
     char* bytes=nullptr;
     reb_simulation_save_to_stream(impl_->sim.get(),&bytes,&size);
-    std::unique_ptr<char,decltype(&reb_simulation_output_free_stream)> owner(bytes,reb_simulation_output_free_stream);
+    std::shared_ptr<const char> owner(bytes,reb_simulation_output_free_stream);
     if (!bytes || !size) throw std::runtime_error("Unable to save REBOUND checkpoint");
-    return {bytes,bytes+size};
+    return {std::move(owner),size};
 }
 
 } // namespace orbit::detail

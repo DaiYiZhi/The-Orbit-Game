@@ -2,6 +2,7 @@
 // SDK Rail worlds. The application makes the separate authoritative review.
 #include "mission.hpp"
 #include "relative.hpp"
+#include "burn_interval.hpp"
 #include <tuple>
 #include <algorithm>
 #include <cmath>
@@ -624,8 +625,9 @@ struct Search {
         if (!req.finite) return {at,0.,dv};
         const double dt=used*req.exhaust/(req.thrust*(1.-1.e-8));
         const double center=x<.001 ? .5+x*(1./12.-x*x/720.) : 1./fraction-1./x;
-        const double start=brake ? at-dt : std::max(req.departure,at-center*dt);
-        const double duration=(brake ? at : start+dt)-start;
+        const double proposed=brake ? at-dt : std::max(req.departure,at-center*dt);
+        const auto [start,duration]=burn_interval(proposed,dt,req.departure,
+            brake ? at : std::numeric_limits<double>::infinity());
         check(start>=req.departure && duration>0. && (!brake || start+duration<=at),
               "Cannot fit finite departure or insertion in this window");
         const double thrust=used*req.exhaust/duration;
@@ -790,8 +792,15 @@ struct Search {
                     const double epoch=last+f*span;
                     if (epoch-lead<=probe_epoch || epoch>=leg.at) continue;
                     const auto state=propagate({result.commands},epoch,center).front();
-                    const auto arcs=solve_lambert(pos(state),pos(target),cross(pos(reference),vel(reference)),
-                                                  leg.at-epoch,mu(center),policy,budget);
+                    std::vector<Arc> arcs;
+                    try {
+                        arcs=solve_lambert(pos(state),pos(target),cross(pos(reference),vel(reference)),
+                                           leg.at-epoch,mu(center),policy,budget);
+                    } catch (const std::invalid_argument&) {
+                        // One degenerate endpoint pair does not invalidate
+                        // the other correction epochs. Deadlines propagate.
+                        continue;
+                    }
                     for (const auto& arc:arcs) {
                         const auto kick=sub(arc.leave,vel(state));
                         const auto mismatch=length(sub(sub(arc.arrive,vel(target)),leg.incoming));

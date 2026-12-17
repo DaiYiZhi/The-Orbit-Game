@@ -21,6 +21,7 @@ var altitude: LineEdit
 var clearance: LineEdit
 var flight_time: LineEdit
 var time_unit:OptionButton
+var primary_menu:OptionButton
 var span_caption:Label
 var burn_caption:Label
 var _day_units:=false
@@ -79,6 +80,8 @@ func setup(root) -> void:
 	game = root
 	add_theme_constant_override("separation",8)
 	mode = _option(self,["手动节点","转移至圆轨道","轨道与近距交会","终止已确认计划","远航与引力借力"],_mode)
+	primary_menu=_option(self,[],_primary_selected)
+	primary_menu.tooltip_text="为本船的新机动指定主星。已确认的输入保留原参考体，地图原点独立。"
 	var title_index:=get_child_count()
 	var times := Ui.fields(self,"生效延迟 s   /   预测跨度 s",[1,300],["相对当前仿真时间，至少 0.05 秒","从当前时刻起算"])
 	span_caption=get_child(title_index) as Label
@@ -186,18 +189,25 @@ func setup(root) -> void:
 	_mode(0)
 
 
-func populate() -> void:
-	_day_units=false
-	time_unit.select(0)
-	_update_units()
-	journey.populate()
-	mode.get_popup().set_item_tooltip(4,"用当前驾驶船和所载星历规划飞掠、捕获、借力或火炬航线。")
+func _primary_selected(index:int) -> void:
+	var id:String=primary_menu.get_item_metadata(index)
+	if id!=game.ui.model.primary(game.pilot):
+		game.choose_primary(id)
+
+
+func refresh_primaries() -> void:
+	primary_menu.clear()
 	target.clear()
 	var choice := -1
 	var primary:String=game.api.body(game.pilot).get("tags",{}).get("primary","")
 	var nearest:=INF
 	var preferred:String=game.ui.model.partner
 	for b in game.api.bodies:
+		if not b.tags.get("dynamic",false) and b.m>0.:
+			primary_menu.add_item("机动主星　"+game.ui.model.label(b.body_id))
+			primary_menu.set_item_metadata(primary_menu.item_count-1,b.body_id)
+			if b.body_id==primary:
+				primary_menu.select(primary_menu.item_count-1)
 		if game.pilot=="" or b.body_id == game.pilot or not b.tags.get("dynamic",false) or b.tags.get("primary","")!=primary:
 			continue
 		target.add_item(str(b.id)+"  ·  "+str(b.body_id))
@@ -210,6 +220,19 @@ func populate() -> void:
 	mode.get_popup().set_item_tooltip(2,"需要同一主星下的另一艘飞船。单船远航请用飞掠或捕获。" if target.item_count==0 else "按目标净距与末速求解")
 	if target.item_count > 0:
 		target.select(maxi(0,choice))
+	primary_menu.visible=primary_menu.item_count>1 and game.level.get("planning",{}).get("select_primary",false)
+	if mode.selected==2 and target.item_count==0:
+		mode.select(0)
+		_mode(0)
+
+
+func populate() -> void:
+	_day_units=false
+	time_unit.select(0)
+	_update_units()
+	journey.populate()
+	mode.get_popup().set_item_tooltip(4,"用当前驾驶船和所载星历规划飞掠、捕获、借力或火炬航线。")
+	refresh_primaries()
 	altitude.text = str(game.level.altitude_km)
 	clearance.text = ".5"
 	flight_time.text="20"
@@ -319,6 +342,11 @@ func _kind(_i: int) -> void:
 
 func time_scale() -> float:
 	return 86400. if _day_units else 1.
+
+
+func set_horizon_seconds(seconds:float) -> void:
+	horizon.text=String.num(seconds/time_scale(),14)
+	default_span=false
 
 
 func _update_units() -> void:
@@ -452,8 +480,7 @@ func _adopt() -> void:
 		return
 	var horizon_s := float(game.preview.end_s)-float(game.api.time_s)
 	game.draft = nodes_in.duplicate(true)
-	horizon.text = str(minf(game.manual_horizon(),ceilf(horizon_s+1.)))
-	default_span=false
+	set_horizon_seconds(minf(game.manual_horizon(),ceilf(horizon_s+1.)))
 	mode.select(0)
 	_mode(0)
 	render_nodes(0)
@@ -464,6 +491,7 @@ func _adopt() -> void:
 
 func refresh(review: Dictionary, busy: bool) -> void:
 	var armed := not review.is_empty()
+	primary_menu.disabled=busy or not game.api.paused or game.pilot.is_empty()
 	var grouped:bool=mode.selected==4 and journey.formation.button_pressed
 	if mode.selected==4:
 		submit.text="复核选中飞船" if grouped else "搜索并复核"

@@ -76,7 +76,16 @@ public:
     void schedule_many(const Channel& channel, std::vector<Input> inputs);
     void replace_channel_at(const Handle&, const Channel&, double at, std::vector<Input> inputs);
     Progress coast_to(double target_s);
+    // Mission design: preserve dynamics, controllers and scheduled inputs,
+    // deliberately omit contact queries for this interval only. Continuing
+    // with coast_to starts a fresh overlap set and never replays missed hits.
+    Progress coast_orbit_to(double target_s);
+    // Only for isolated forecasts without controllers or contact consumers.
+    // Ascending epochs, sampled from the last accepted window. Retry false
+    // after checking cancellation. Output at a jump is its right limit.
+    bool sample_window(double epoch,double limit,std::vector<Row>& rows,std::vector<double>& masses);
 private:
+    Progress coast(double target_s,bool orbit_only);
     static Host restore(const HostCheckpoint&,World);
     static Host forecast(const HostCheckpoint&,World);
     struct Impl;

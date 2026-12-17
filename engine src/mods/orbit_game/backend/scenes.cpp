@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #ifdef _WIN32
 #include <windows.h>
@@ -134,8 +136,11 @@ void inspect_rail(SceneInfo& scene,const Path& path) {
             data.at("abcorr").string()=="NONE" && (unit=="m" || unit=="cm" || unit=="km") &&
             meta.start<=0. && meta.end>0.,
             "星历须为 ECLIPJ2000、SSB，长度单位 m、cm 或 km，且覆盖 T+0。");
-    const auto bytes=std::filesystem::file_size(path);
-    require(meta.frames<=(bytes-12-length)/48/meta.bodies &&
+    in.seekg(0,std::ios::end);
+    const auto end=in.tellg();
+    require(end>=std::streampos(0),"无法读取星历长度。");
+    const auto bytes=static_cast<std::uintmax_t>(end);
+    require(bytes>=12+length && meta.bodies && meta.frames<=(bytes-12-length)/48/meta.bodies &&
             bytes==12+length+48*meta.frames*meta.bodies,"星历文件长度与采样数不符。");
     const auto& bodies=data.at("bodies").array;
     auto check_primary=[&](const std::string& name){
@@ -639,6 +644,19 @@ void orbits(Deployment& d, const Json& doc, const std::string& pilot, const std:
     if (multi) for (const auto& item:doc.at("regions").array) region(item);
     else region(doc);
     if (d.scene.count>=256) {
+        unsigned threads=d.scene.rail_threads;
+        if (const char* value=std::getenv("ORBIT_RAIL_THREADS"); value && *value) {
+            const auto end=value+std::char_traits<char>::length(value);
+            const auto parsed=std::from_chars(value,end,threads);
+            require(parsed.ec==std::errc{} && parsed.ptr==end && threads>=1 && threads<=64,
+                    "ORBIT_RAIL_THREADS must be an integer from 1 to 64");
+        } else if (!threads) {
+            // Bound synchronization overhead on modest fleets. Include the
+            // owner in the count and leave capacity for the Viewer and Jolt.
+            const unsigned use=std::min(6u,(static_cast<unsigned>(d.scene.count)+255)/256);
+            threads=std::min(use,std::max(1u,std::thread::hardware_concurrency()/2));
+        }
+        d.spec.gravity_threads=std::min(threads,static_cast<unsigned>(d.scene.count)/64);
         // Use the fastest initial orbit only to bound work between commits.
         // Deep-space fleets retain long windows. IAS15 still chooses every
         // internal step and the engine still splits at all scheduled inputs.
@@ -694,6 +712,9 @@ void Scenes::configure(SceneInfo& scene,WorldSpec& spec,const FlightSettings& se
     const auto it=settings.levels.find(scene.id);
     const LevelSettings defaults;
     const auto& selected=it==settings.levels.end()?defaults:it->second;
+    require(!scene.contact_pair || !selected.orbit_only,"双船对接练习需要检测碰撞。");
+    scene.orbit_only=selected.orbit_only;
+    scene.rail_threads=selected.rail_threads;
     scene.default_rail=scene.rail;
     scene.default_coverage_s=scene.coverage_s;
     if (selected.duration_s!=0.) scene.duration_s=selected.duration_s;
@@ -788,7 +809,9 @@ std::vector<Ship> Scenes::ships() const {
     std::set<std::string> keys;
     for (std::filesystem::directory_iterator it(dir,ec),end; !ec && it!=end && keys.size()<128; it.increment(ec)) {
         const auto name=it->path().filename().u8string();
-        if (personal_id(name) && it->is_directory(ec)) keys.insert("personal:"+name);
+        std::error_code status_error;
+        if (personal_id(name) && std::filesystem::is_directory(it->symlink_status(status_error)) && !status_error)
+            keys.insert("personal:"+name);
     }
     for (const auto& id:keys) {
         try { result.push_back(ship_template(assets_,id).info); }

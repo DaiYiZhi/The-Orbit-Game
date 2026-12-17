@@ -44,7 +44,7 @@ else()
         endif()
     endif()
 endif()
-foreach(item IN ITEMS orbit_planner/mission.hpp orbit_planner/planner.cpp orbit_planner/torch.cpp orbit_planner/CMakeLists.txt
+foreach(item IN ITEMS orbit_planner/mission.hpp orbit_planner/burn_interval.hpp orbit_planner/planner.cpp orbit_planner/torch.cpp orbit_planner/CMakeLists.txt
                       orbit_planner/relative.hpp orbit_planner/relative.cpp orbit_planner/lambert.cpp
                       orbit_constraints/orbit_constraints.hpp orbit_constraints/orbit_constraints.cpp
                       orbit_constraints/CMakeLists.txt)
@@ -55,7 +55,8 @@ endforeach()
 foreach(script IN ITEMS main.gd editor.gd journey.gd meeting_window.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
                         classic/flight.gd classic/sky_paths.gd classic/sky_dialog.gd
                         classic/flight_forecast.gd classic/attitude_commands.gd classic/fleet_selection.gd
-                        formation_review.gd classic/fleet_comparison.gd test_formation.gd)
+                        formation_review.gd classic/fleet_comparison.gd test_formation.gd
+                        test_forecast.gd classic/forecast_block.gd classic/forecast_lines.gd local_json.gd plan_receipts.gd)
     if(NOT EXISTS "${frontend_root}/${script}")
         message(FATAL_ERROR "Game UI file missing: ${script}")
     endif()

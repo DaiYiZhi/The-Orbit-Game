@@ -22,10 +22,20 @@ struct RailData {
 };
 RailData load_rail(const WorldSpec&);
 
+// REBOUND owns the allocation convention. Keep its immutable buffer directly
+// through rollback or checkpoint publication instead of cloning it per window.
+struct SolverImage {
+    std::shared_ptr<const char> bytes;
+    std::size_t length{};
+    bool empty() const noexcept { return !length; }
+    std::size_t size() const noexcept { return length; }
+    const char* data() const noexcept { return bytes.get(); }
+};
+
 class Kernel final {
 public:
     Kernel(const WorldSpec&, const std::vector<BodySpec>& dynamic, double time_s,
-           const std::vector<char>& saved = {});
+           const SolverImage& saved = {});
     ~Kernel();
     Kernel(Kernel&&) noexcept;
     Kernel& operator=(Kernel&&) noexcept;
@@ -41,13 +51,13 @@ public:
     void kick(std::size_t dynamic_index, Vec3 dv);
     // Before commit, sample() exposes the pending window for contact review.
     // Rollback restores both the saved solver and the previous accepted window.
-    std::vector<double> advance(double target, const RotationWindow* rotation = nullptr);
+    std::vector<double> advance(double target, const RotationWindow* rotation = nullptr,bool retain=true);
     bool rail_clearance(const std::vector<BodySpec>& bodies,const std::vector<bool>& included) const;
     void commit() noexcept;
-    void rollback(const std::vector<char>& saved, const std::vector<std::array<double,16>>& rows);
+    void rollback(const SolverImage& saved, const std::vector<std::array<double,16>>& rows);
     std::vector<Row> state() const;
     std::vector<Row> sample(const std::vector<double>& times) const;
-    std::vector<char> save() const;
+    SolverImage save() const;
 
 private:
     struct Impl;

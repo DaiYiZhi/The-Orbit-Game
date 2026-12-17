@@ -12,6 +12,7 @@
 namespace orbit {
 namespace {
 using detail::Kernel;
+using detail::SolverImage;
 using detail::Geometry;
 using detail::Schedule;
 using detail::Interval;
@@ -75,7 +76,7 @@ struct Physical {
     detail::Rotation rotation;
 
     Physical(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, double time,
-             const std::vector<Input>& inputs, const std::vector<char>& saved,const ContactQuery* query)
+             const std::vector<Input>& inputs, const SolverImage& saved,const ContactQuery* query)
         : kernel(std::make_unique<Kernel>(spec,dynamic,time,saved)),
           layout(*kernel,dynamic,query),
           schedule(layout.bodies,layout.rails,layout.slots,layout.geometry,inputs),
@@ -139,7 +140,7 @@ struct Checkpoint::Data {
     std::optional<ContactQuery> query;
     std::vector<BodySpec> dynamic;
     std::vector<Input> inputs;
-    std::vector<char> simulation;
+    SolverImage simulation;
     Generations generation;
     Touching touching;
     detail::Rotation rotation;
@@ -186,7 +187,7 @@ struct World::Impl {
         return *physics;
     }
 
-    void restore(const std::vector<char>& saved) {
+    void restore(const SolverImage& saved) {
         auto& p=*physics;
         try {
             p.kernel->rollback(saved,p.interval.rows);
@@ -266,7 +267,7 @@ struct World::Impl {
             else ++i;
         }
         validate(spec,dynamic);
-        auto candidate=std::make_unique<Physical>(spec,dynamic,now,inputs,std::vector<char>{},query ? &*query : nullptr);
+        auto candidate=std::make_unique<Physical>(spec,dynamic,now,inputs,SolverImage{},query ? &*query : nullptr);
         candidate->rotation=p.rotation;
         candidate->rotation.rebind(candidate->layout.bodies,candidate->layout.rails,now);
         publish(journal,staged,journal_base);
@@ -296,12 +297,14 @@ struct World::Impl {
         for (std::size_t i=1;i<count;++i) grid.push_back(begin+(stop-begin)*i/count);
         if (p.layout.rails) {
             auto dt=p.kernel->rail_dt(), start=p.kernel->rail_start();
-            double next=start+(std::floor((begin-start)/dt)+1)*dt;
+            double index=std::floor((begin-start)/dt)+1;
+            double next=start+index*dt;
             while (next<stop) {
                 if (next>begin) grid.push_back(next);
-                if (grid.size()>2'000'000 || next+dt<=next)
+                const double following=start+(++index)*dt;
+                if (grid.size()>2'000'000 || following<=next)
                     throw std::length_error("Rail contact grid exceeds window budget");
-                next+=dt;
+                next=following;
             }
         }
         std::sort(grid.begin(),grid.end());
@@ -380,8 +383,10 @@ struct World::Impl {
     };
 
     Progress advance(double target, const Accept* accept=nullptr,
-                     const std::vector<std::string>& renew={},const std::vector<Input>& inputs={}) {
+                     const std::vector<std::string>& renew={},const std::vector<Input>& inputs={},
+                     bool single=false,bool orbit_only=false) {
         auto& p=active();
+        require(inputs.empty() || !renew.empty(),"Inputs require an owning control source");
         const auto limit=spec.mode==Mode::Rail ? p.kernel->rail_end() :
                          std::numeric_limits<double>::infinity();
         require(std::isfinite(target) && target>=p.kernel->time_s(),"Expected a finite forward epoch");
@@ -419,11 +424,12 @@ struct World::Impl {
                 };
                 const bool local=p.interval.body_forces;
                 auto angular=local ? rotate(until) : detail::RotationWindow{};
-                auto grid=p.kernel->advance(until,local ? &angular : nullptr);
+                auto grid=p.kernel->advance(until,local ? &angular : nullptr,!orbit_only);
                 const double stop=p.kernel->time_s();
                 if (!local) angular=rotate(stop);
                 else if (stop<until) angular.truncate(stop);
-                sweep(begin,stop,std::move(grid),overlaps,staged,angular);
+                if (orbit_only) overlaps.clear();
+                else sweep(begin,stop,std::move(grid),overlaps,staged,angular);
                 if (stop==p.interval.stop) {
                     auto next=p.at(p.schedule,stop);
                     apply_boundary(p,p.schedule,stop,0,staged);
@@ -434,7 +440,7 @@ struct World::Impl {
                 touching.swap(overlaps);
                 p.rotation.commit(std::move(angular));
                 p.kernel->commit();
-                if (accept) break;
+                if (accept || single) break;
             } catch (...) {
                 if (control.exchanged) control.exchange(p);
                 restore(saved);
@@ -528,10 +534,34 @@ void World::cancel_channel_at(const Handle& h,const Channel& key,double at) {
 }
 
 Progress World::advance_to(double target) { return impl_->advance(target); }
+
+// Stop after one complete accepted IAS15 window. A short window (an input
+// boundary, coverage, or the trajectory memory cap) must never overwrite an
+// unsampled epoch. An exact endpoint observes any already committed impulse.
+bool World::sample_window(double epoch,double limit,std::vector<Row>& rows,std::vector<double>& masses) {
+    require(std::isfinite(epoch) && std::isfinite(limit) && epoch<=limit &&
+            limit<=coverage_end() && !contacts_enabled(),"Invalid display interval");
+    auto& p=impl_->active();
+    if (epoch>time_s()) {
+        impl_->advance(limit,nullptr,{},{},true);
+        if (epoch>time_s()) return false;
+    }
+    if (epoch==time_s()) {
+        rows=p.kernel->state();
+        masses=p.interval.masses({epoch});
+    } else {
+        rows=p.kernel->sample({epoch});
+        // The current interval may already be to the right of a mass jump.
+        // Resolve old mass laws against the schedule, not the new balance.
+        if (p.schedule.commands.empty()) masses=p.interval.fixed;
+        else masses=p.at(p.schedule,epoch).masses({epoch});
+    }
+    return true;
+}
 double World::coverage_end() const { return impl_->active().kernel->rail_end(); }
 Progress World::control_window(double until,const std::vector<std::string>& renew,
-                               const std::vector<Input>& inputs,const Impl::Accept& accept) {
-    return impl_->advance(until,&accept,renew,inputs);
+                               const std::vector<Input>& inputs,const Impl::Accept& accept,bool orbit_only) {
+    return impl_->advance(until,&accept,renew,inputs,false,orbit_only);
 }
 
 Progress World::step_ticks(std::uint64_t count) {

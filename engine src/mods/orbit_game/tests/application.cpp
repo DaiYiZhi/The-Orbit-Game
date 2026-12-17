@@ -375,6 +375,29 @@ void formation_transfer(const Path& root) {
         R"(","confirmed":true,"approved":["SC-01","SC-02"]})");
 }
 
+void orbit_only(const Path& root) {
+    WorldSpec defaults;
+    defaults.contacts=true;
+    Session s(root,defaults);
+    CHECK(s.run("load",ferry).at("orbit_only").kind=='f');
+    s.rejected("load",R"({"level":"docking","levels":{"docking":{"orbit_only":true}}})");
+    s.rejected("load",R"({"level":"ferry","levels":{"ferry":{"orbit_only":1}}})");
+    s.rejected("load",R"({"level":"stress","levels":{"stress":{"rail_threads":-1}}})");
+    s.rejected("orbit_only",R"({"enabled":true})",false);
+    const auto stale=s.run("preview",impulse);
+    CHECK(s.run("orbit_only",R"({"enabled":true})").at("orbit_only").kind=='t');
+    s.rejected("commit",confirmation(stale));
+    const auto checked=s.run("preview",impulse);
+    s.run("commit",confirmation(checked));
+    s.run("step",R"({"duration_s":3})");
+    CHECK(s.host.time_s()==3. && s.host.events(0,"impulse").size()==1);
+    CHECK(s.mass("SC-01")==checked.at("mass_after_kg").numeric());
+    CHECK(s.run("orbit_only",R"({"enabled":false})").at("orbit_only").kind=='f');
+    CHECK(s.run("load",R"({"level":"ferry","levels":{"ferry":{"orbit_only":true}}})").at("orbit_only").kind=='t');
+    s.run("load",docking);
+    s.rejected("orbit_only",R"({"enabled":true})");
+}
+
 void fleet_clock(const Path& root) {
     WorldSpec defaults;
     defaults.contacts=true;
@@ -542,6 +565,7 @@ int main(int argc,char** argv) {
         steering(root);
         formation_transfer(root);
         fleet_clock(root);
+        orbit_only(root);
         application(root);
     } catch (const std::exception& error) {
         std::cerr<<"Orbit application test failed: "<<error.what()<<'\n';

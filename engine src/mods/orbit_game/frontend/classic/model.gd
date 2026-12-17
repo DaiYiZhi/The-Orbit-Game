@@ -316,8 +316,8 @@ func ports() -> Dictionary:
 		return pair
 	var own:=pose(pilot)
 	var other:=pose(partner)
-	var first:=own*vec(a.port.position_m)
-	var second:=other*vec(b.port.position_m)
+	var first:=own*port_arm(pilot)
+	var second:=other*port_arm(partner)
 	var shift:Vector3=pos+first-second
 	var relative:Vector3=vel+(own*vec(attitude(pilot).omega)).cross(first)-(other*vec(attitude(partner).omega)).cross(second)
 	# Target interface +Z points outwards. The same frame resolves all
@@ -337,6 +337,13 @@ func ports() -> Dictionary:
 		"frame":axes_target,"rate":rate,"displacement":delta,"locked":game.level.has("dock") and bool(game.dock.data.get("locked",false))})
 	pair.compatible=true
 	return pair
+
+
+func port_arm(id:String,display:=false) -> Vector3:
+	var center:=vec(feed.frame.get("centers",{}).get(id,[0.,0.,0.]))
+	if display:
+		center=feed.motion.com(id,center)
+	return vec(feed.bodies[id].tags.port.position_m)-center
 
 
 static func vec(a: Array) -> Vector3:
@@ -393,6 +400,7 @@ func update_forecast() -> bool:
 
 
 func bind_sky(paths:Dictionary) -> void:
+	review.clear_sky_cache()
 	var fresh:Dictionary={}
 	for id in paths:
 		fresh[id]=paths[id][id]
@@ -410,20 +418,25 @@ func bind_prediction(packet:Dictionary) -> void:
 	times=PackedFloat64Array(packet.times_s)
 	forecast_fuel=packet.fuel_samples_kg
 	var shared:Dictionary={}
+	var impulses:Dictionary=packet.get("impulses",{})
 	for id in packet.reference_states:
 		shared[id]=track(packet.reference_states[id])
+		if impulses.get("references",{}).has(id):
+			feed.Sampling.split_impulses(shared[id],impulses.references[id],0.)
 	for path in packet.tracks:
 		var data:=shared.duplicate()
 		if not path.states.is_empty():
 			data[path.id]=track(path.states)
 			if shared.has(path.origin):
 				feed.Sampling.mark_sparse_arcs(data[path.id],shared[path.origin])
+			if impulses.has(path.kind):
+				feed.Sampling.split_impulses(data[path.id],impulses[path.kind],0.)
 		match path.kind:
 			"base": feed.tracks=data
 			"draft":
 				for id in packet.get("draft_states",{}):
 					data[id]=track(packet.draft_states[id])
-				if data.has(path.id):
+				if data.has(path.id) and not impulses.has(path.kind):
 					feed.Sampling.split_impulses(data[path.id],packet.get("nodes",[]),packet.effective_s)
 				review.draft=data
 			"ideal": review.ideal=data

@@ -598,14 +598,7 @@ func save_route() -> bool:
 		return false
 	saved.delay_s=delay.to_float()
 	saved.schema="orbit_game.route.v1"
-	var file:=FileAccess.open(_path(),FileAccess.WRITE)
-	if file==null:
-		game.problem("无法写入航线文件。")
-		return false
-	file.store_string(JSON.stringify(saved,"",true,true))
-	file.flush()
-	var ok:=file.get_error()==OK
-	file.close()
+	var ok:=preload("res://mods/orbit_game/frontend/local_json.gd").save(_path(),saved)
 	if ok:
 		game.inform("航线设置已保存。仅保存目标和搜索参数。")
 	else:

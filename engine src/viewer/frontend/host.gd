@@ -25,6 +25,10 @@ var paused := true
 var time_scale := 1.
 var until_s := 0.
 var commands: Array = []
+var query_blocks := false
+var control_stream := false
+var seek_reports:=false
+var seek_progress:=0.
 var mods: Array = []
 var failures := 0
 
@@ -239,7 +243,10 @@ func send(command: String, fields: Dictionary={}) -> String:
 		request.metadata_revision = _revision
 	request.merge({"type":"command","command":command,"request_id":"front-%d"%_sequence,
 		"stream_instance_id":_session},true)
-	if command=="app.query":
+	if control_stream and (command=="runtime_timing" or request.has("control_sequence")):
+		request.control_sequence=_sequence
+		request.request_id="control-%d"%_sequence
+	elif command=="app.query":
 		request.query_sequence=_sequence
 		request.request_id="query-%d"%_sequence
 	_pending.append(request)
@@ -250,6 +257,13 @@ func mod_command(id: String, verb: String, target: String, args: Array) -> Strin
 	if not _roster.has(target) or not commands.has(id+"."+verb):
 		return ""
 	return send("mod.command",{"mod_id":id,"verb":verb,
+		"body":{"id":target,"generation":int(body(target).generation)},"args":args})
+
+
+func setpoint(id:String,verb:String,target:String,args:Array) -> String:
+	if not control_stream or not _roster.has(target) or not commands.has(id+"."+verb):
+		return ""
+	return send("mod.command",{"mod_id":id,"verb":verb,"control_sequence":0,
 		"body":{"id":target,"generation":int(body(target).generation)},"args":args})
 
 
@@ -280,6 +294,11 @@ func _process(_dt: float) -> void:
 			var data = JSON.parse_string(packet.get_string_from_utf8())
 			if not data is Dictionary or not _message(data):
 				_fail("物理服务发来了无效消息。")
+				return
+		elif query_blocks and _current.get("accept_block",false) and packet.size()>=16 and packet.slice(0,8).get_string_from_ascii()=="TOG_QRY1":
+			var reply_block:=Kinematics.query_block(packet,_session,_revision)
+			if reply_block.is_empty() or not _message(reply_block):
+				_fail("应用查询数据与请求不匹配。")
 				return
 		elif not _accept(packet):
 			_fail("物理状态与物体目录不匹配。")
@@ -314,6 +333,10 @@ func _message(data: Dictionary) -> bool:
 			return false
 		_session=data.stream_instance_id
 		_application=str(data.get("application",""))
+		query_blocks=data.get("query_blocks",0)==1
+		control_stream=data.get("control_stream",0)==1
+		seek_reports=data.get("seek_reports",0)==1
+		seek_progress=0.
 		_revision=version
 		ready_state=false
 		bodies=data.bodies
@@ -338,6 +361,11 @@ func _message(data: Dictionary) -> bool:
 	if _session.is_empty() or data.get("stream_instance_id")!=_session:
 		return false
 	match data.get("type"):
+		"seek_progress":
+			if not seek_reports or data.get("metadata_revision")!=_revision or not Kinematics.finite_number(data.get("t")):
+				return false
+			if not paused and until_s>0. and data.get("until_s")==until_s and data.t>=time_s and data.t<=until_s:
+				seek_progress=data.t
 		"flight.event":
 			if not data.get("event") is Dictionary or data.event.get("sequence")!=_event_cursor+1:
 				return false
@@ -349,6 +377,7 @@ func _message(data: Dictionary) -> bool:
 			paused=data.paused
 			time_scale=data.get("time_scale",1.)
 			until_s=data.get("until_s",0.)
+			seek_progress=time_s
 			timing_changed.emit()
 			if data.has("error"):
 				step_failed.emit()
@@ -375,6 +404,7 @@ func _accept(packet: PackedByteArray) -> bool:
 	rows=result.rows
 	_frame=int(header.frame_sequence)
 	time_s=float(header.t)
+	seek_progress=time_s
 	_statuses.clear()
 	for item in header.get("subscription",{}).get("topics",[]):
 		if item.ok and item.body.id==selected and item.body.generation==body(selected).get("generation"):

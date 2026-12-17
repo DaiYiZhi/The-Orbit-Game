@@ -65,8 +65,8 @@ private:
     double time_{};
     bool locked_{}, armed_{};
     std::array<std::size_t, 2> joint_{};
-    void coast(double end);
-    void project_joint(double end);
+    void coast(double end,double window);
+    void project_joint(double end,double window=30.);
     bool resolve(std::size_t first, std::size_t second, Hit& hit);
     std::vector<Hit> simulate(double target, const WorldSpec& spec);
 };

@@ -14,6 +14,8 @@ struct LevelSettings {
     std::filesystem::path file;
     std::string sha256;
     double duration_s{};
+    bool orbit_only{};
+    unsigned rail_threads{}; // zero selects the deployment policy
 };
 
 struct FlightSettings {
@@ -36,6 +38,8 @@ struct SceneInfo {
     double default_coverage_s{};
     double duration_s{};
     bool states{}, contact_pair{}, allow_ship_selection{true}, allow_personal_ships{}, fit_hulls{};
+    bool orbit_only{};
+    unsigned rail_threads{};
     std::string view, reference, hint, pilot_ship;
     double altitude_km{800.};
     struct Transfer {

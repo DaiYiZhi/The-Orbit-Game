@@ -139,6 +139,39 @@ void composite_and_spin(const WorldSpec& spec) {
     conserved(incident,rough.totals());
 }
 
+void coupled_impact(const WorldSpec& spec) {
+    auto make=[](double sign,bool spinning) {
+        Member m;
+        m.body.id=sign>0.?"a":"b";
+        m.body.inertial_mass_kg=1000.;
+        m.body.inertia_kg_m2=Tensor{100.,100.,100.,0.,0.,0.};
+        if (spinning) {
+            m.body.position_m[0]=50.*sign;
+            m.body.angular_velocity_rad_s[2]=2.2*2.*std::acos(-1.)/60.;
+            for (int i=0;i<128;++i)
+                m.shapes.push_back({"s"+std::to_string(i),{.1,0.,.1*i},.01,false});
+        } else {
+            m.body.position_m={-2.*sign,-sign,0.};
+            m.body.velocity_m_s[0]=.5*sign;
+            m.shapes.push_back({"surface",{sign,sign,0.},1.,false});
+        }
+        return m;
+    };
+    for (double friction:{0.,.2,.6}) {
+        Policy p;
+        p.friction=friction;
+        p.restitution=0.;
+        Rig r(make(1.,false),make(-1.,false),p);
+        auto before=r.totals();
+        const auto hits=r.advance_to(.0001,spec);
+        check(hits.size()==1 && hits[0].time_s==0.,"Repeated zero-time contact");
+        conserved(before,r.totals());
+        check(r.totals().kinetic_j<=before.kinetic_j,"Friction gained energy");
+    }
+    Rig pair(make(1.,true),make(-1.,true));
+    check(pair.advance_to(30.,spec).empty() && pair.time_s()==30.,"Valid compound spin rejected");
+}
+
 void reject_and_rollback(const WorldSpec& spec) {
     rejects([]{ fixture(false,1.1); });
     auto demo=fixture(true);
@@ -179,6 +212,7 @@ int main(int argc,char** argv) {
         exercise(spec);
         unequal_mass_rotating_joint(spec);
         composite_and_spin(spec);
+        coupled_impact(spec);
         reject_and_rollback(spec);
         std::cout << "Jolt compound pair, response, locking, separation and rollback passed\n";
     } catch (const std::exception& error) {

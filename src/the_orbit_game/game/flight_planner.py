@@ -357,8 +357,15 @@ class FlightPlanner:
             raise ValueError("请暂停仿真，检查航天器是否可机动")
         if name == "maneuver.abort":
             execution = self.world.flight.executions.get(body)
+            pending = self.world.flight.replacements.get(body)
+            expected = command.get("pending_revision")
+            # The old plan may finish before its confirmed successor starts.
+            # Keep the old identity as the history anchor during that gap.
+            if expected is not None and (type(expected) is not int or pending is None
+                                         or pending[1].revision != expected):
+                raise ManeuverError("revision_conflict", "待生效修订已变化，请重新核对")
             if (service is self.cli or command.get("confirmed") is not True or not execution
-                    or execution.status not in {"scheduled", "running"}
+                    or (execution.status not in {"scheduled", "running"} and pending is None)
                     or execution.plan.id != command.get("plan_id")
                     or type(command.get("revision")) is not int or execution.plan.revision != command["revision"]):
                 raise ManeuverError("revision_conflict", "请核对当前机动后再确认中止")

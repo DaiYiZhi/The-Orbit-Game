@@ -16,7 +16,7 @@ GODOT = {
 
 
 
-def viewer_files(stage, viewer, target, resources):
+def viewer_files(stage, viewer, target, resources, *, exclude_game=False):
     viewer=viewer.resolve(strict=True)
     suffix=".exe" if target=="windows" else ""
     godot, sha512=GODOT[target]
@@ -34,7 +34,7 @@ def viewer_files(stage, viewer, target, resources):
         subprocess.run(["patchelf","--set-rpath","$ORIGIN",launcher],check=True)
         if subprocess.check_output(["patchelf","--print-rpath",launcher],text=True).strip()!="$ORIGIN":
             raise RuntimeError("Non-relocatable client launcher")
-    copy_files(viewer/"frontend",stage/"frontend")
+    copy_files(viewer/"frontend",stage/"frontend",exclude=("mods/orbit_game",) if exclude_game else ())
     copy_files(viewer/"share/orbit_viewer",stage/"share/orbit_viewer")
     put(Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         stage/"frontend/styles/NotoSansCJK-Regular.ttc")

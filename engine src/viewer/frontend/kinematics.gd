@@ -5,6 +5,24 @@ const MAX_BODIES := 4096
 const MAX_BYTES := 8 * 1024 * 1024
 
 
+## An application block is one query receipt, never a live frame. Keep the
+## typed payload opaque until the receiving application verifies its layout.
+static func query_block(packet:PackedByteArray,session:String,revision:int) -> Dictionary:
+	if packet.size()<=16 or packet.size()>MAX_BYTES or packet.slice(0,8).get_string_from_ascii()!="TOG_QRY1":
+		return {}
+	var length:=packet.decode_u32(8)
+	var offset:=packet.decode_u32(12)
+	if offset!=((16+length+7)&~7) or offset>=packet.size():
+		return {}
+	var head=JSON.parse_string(packet.slice(16,16+length).get_string_from_utf8())
+	if not head is Dictionary or head.get("type")!="command_ack" or head.get("command")!="app.query" or head.get("ok")!=true:
+		return {}
+	if head.get("metadata_revision")!=revision or head.get("stream_instance_id")!=session or not head.get("result") is Dictionary:
+		return {}
+	head.result._block=packet.slice(offset)
+	return head
+
+
 static func finite_number(x) -> bool:
 	return (x is float or x is int) and is_finite(float(x))
 

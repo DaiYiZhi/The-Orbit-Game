@@ -46,7 +46,8 @@ struct WorldSpec {
     // Select the global acceleration scale for symmetric N-body systems.
     // Rail and ordinary worlds retain their existing method by default.
     Ias15Step ias15_step = Ias15Step::Default;
-    // Opt-in direct summation for Mode::NBody. Threads include the caller.
+    // Direct summation for NBody, or independent-target IAS15 stages for
+    // Rail. Threads include the caller. Interdependent loads run serially.
     GravityBackend gravity_backend = GravityBackend::Reference;
     std::uint32_t gravity_threads = 1;
 };
@@ -197,9 +198,11 @@ public:
 private:
     friend class Host;
     static World forecast(const Checkpoint&,const ContactQuery&);
+    bool sample_window(double epoch,double limit,std::vector<Row>& rows,std::vector<double>& masses);
     Progress control_window(double until, const std::vector<std::string>& renew,
                             const std::vector<Input>& inputs,
-                            const std::function<void(double,const std::vector<Event>&)>& accept);
+                            const std::function<void(double,const std::vector<Event>&)>& accept,
+                            bool orbit_only);
     double coverage_end() const;
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -239,7 +239,8 @@ struct Host::Impl {
         catch (...) { faulted=true; throw; }
     }
 
-    Progress window(double target,Instance* disable=nullptr) {
+    enum class WindowMode { Control, Coast, Revoke, Disable };
+    Progress window(double target,WindowMode mode=WindowMode::Control,Instance* owner=nullptr,bool orbit_only=false) {
         const auto now=world.time_s();
         std::vector<Bytes> next_image(instances.size());
         auto sequence=receipt_sequence;
@@ -247,6 +248,7 @@ struct Host::Impl {
         std::vector<std::string> renew;
         std::vector<Input> inputs;
         std::optional<View> shared;
+        bool delivered=false;
         std::vector<Event> queued=world.events(cursor);
         for (const auto& mod:instances) {
             clocks.push_back(mod->clock);
@@ -254,8 +256,11 @@ struct Host::Impl {
         try {
             for (std::size_t i=0;i<instances.size();++i) {
                 const auto& m=*instances[i];
-                if (disable) {
-                    if (&m==disable) renew.push_back(m.package.id);
+                if (mode!=WindowMode::Control) {
+                    if (&m==owner) {
+                        renew.push_back(m.package.id);
+                        clocks[i].scheduled_until=now;
+                    }
                     continue;
                 }
                 auto& clock=clocks[i];
@@ -274,25 +279,31 @@ struct Host::Impl {
             // Plugin changes remain private until Jolt and all receipts
             // succeed. World commits exactly one window or rolls it back.
             auto result=world.control_window(target,renew,inputs,[&](double time,const std::vector<Event>& events) {
+                // Passive controllers do not need empty control ticks. Real
+                // events (including the checkpoint prefix) are still delivered
+                // transactionally before the external reader can discard them.
+                if (mode==WindowMode::Coast && inherited.empty() && queued.empty() && events.empty()) return;
+                delivered=true;
                 Receipt receipt;
                 receipt.append(inherited,sequence);
                 receipt.append(queued,sequence);
                 receipt.append(events,sequence);
                 for (std::size_t i=0;i<instances.size();++i) {
                     const auto& m=instances[i];
-                    if (m.get()==disable) continue;
+                    if (mode==WindowMode::Disable && m.get()==owner) continue;
                     receipt.deliver(*m,time);
                     // Reject an oversized or unreadable state before committing
                     // any participant's clock, physics or event stream.
                     next_image[i]=m->save();
                 }
-            });
+            },orbit_only);
             cursor=result.last_sequence;
             receipt_sequence=sequence;
             inherited.clear();
             for (std::size_t i=0;i<instances.size();++i) {
+                if (mode==WindowMode::Coast) clocks[i].restart(result.time_s);
                 instances[i]->clock=clocks[i];
-                instances[i]->accepted.swap(next_image[i]);
+                if (delivered) instances[i]->accepted.swap(next_image[i]);
             }
             return result;
         } catch (...) {
@@ -351,7 +362,7 @@ void Host::disable(const std::string& id) {
     auto& all=impl_->instances;
     for (const auto& dep:all)
         require(!has(dep->package.dependencies,id),"Disable dependent mods first");
-    impl_->window(time_s(),&m);
+    impl_->window(time_s(),Impl::WindowMode::Disable,&m);
     all.erase(std::find_if(all.begin(),all.end(),[&](auto& ptr){return ptr.get()==&m;}));
     ++impl_->revision;
 }
@@ -379,8 +390,15 @@ std::vector<double> Host::command(const std::string& id,const std::string& verb,
         auto values=std::vector<double>(buf.begin(),buf.begin()+output.count);
         auto image=m.save();
         if (verb=="status") require(image==m.accepted,"Status changed mod state");
-        m.accepted.swap(image);
-        if (verb!="status" && verb!="preview") {
+        const bool changed=verb!="status" && verb!="preview";
+        if (changed && m.clock.scheduled_until>time_s() && m.package.passive && m.package.passive(m.self())) {
+            // Closing the last active setpoint revokes its pending output
+            // at the current time. Keep the pre-command image until accepted.
+            impl_->window(time_s(),Impl::WindowMode::Revoke,&m);
+        } else {
+            m.accepted.swap(image);
+        }
+        if (changed) {
             m.clock.restart(time_s());
             ++impl_->revision;
         }
@@ -536,10 +554,26 @@ Host Host::forecast(const HostCheckpoint& point,World world) {
     p->revision=point.data_->revision+1;
     return Host(std::move(p));
 }
+bool Host::sample_window(double epoch,double limit,std::vector<Row>& rows,std::vector<double>& masses) {
+    impl_->healthy();
+    require(impl_->instances.empty(),"Cannot skip active controllers for a display query");
+    return impl_->world.sample_window(epoch,limit,rows,masses);
+}
 Progress Host::coast_to(double target) {
-    if (!passive()) return advance_to(target);
-    auto result=impl_->world.advance_to(target);
-    for (auto& m:impl_->instances) m->clock.restart(result.time_s);
+    return coast(target,false);
+}
+Progress Host::coast_orbit_to(double target) {
+    return coast(target,true);
+}
+Progress Host::coast(double target,bool orbit_only) {
+    impl_->healthy();
+    require(std::isfinite(target) && target>=time_s(),"Invalid host target time");
+    target=std::min(target,impl_->world.coverage_end());
+    if ((!orbit_only && impl_->instances.empty()) || target==time_s()) return impl_->world.advance_to(target);
+    Progress result;
+    while (time_s()<target) {
+        result=impl_->window(target,passive()?Impl::WindowMode::Coast:Impl::WindowMode::Control,nullptr,orbit_only);
+    }
     return result;
 }
 void Host::schedule_many(const Channel& key,std::vector<Input> inputs) {

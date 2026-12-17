@@ -117,13 +117,15 @@ struct Contact {
     Vec3 relative() const {
         return add(sub(b.velocity_m_s,a.velocity_m_s),sub(cross(spin(b),arm_b),cross(spin(a),arm_a)));
     }
-    double effective_inverse_mass(const Vec3& axis) const {
+    double inverse_mass(const Vec3& axis,const Vec3& response) const {
         auto contribution=[&](const BodySpec& body,const Vec3& arm) {
             const auto local=rotate(inverse(body.orientation_xyzw),cross(arm,axis));
-            return 1./body.inertial_mass_kg+dot(local,solve(*body.inertia_kg_m2,local));
+            const auto observed=rotate(inverse(body.orientation_xyzw),cross(arm,response));
+            return dot(axis,response)/body.inertial_mass_kg+dot(observed,solve(*body.inertia_kg_m2,local));
         };
         return contribution(a,arm_a)+contribution(b,arm_b);
     }
+    double effective_inverse_mass(const Vec3& axis) const { return inverse_mass(axis,axis); }
     void apply(const Vec3& impulse) {
         auto kick=[](BodySpec& body,const Vec3& arm,const Vec3& d) {
             body.velocity_m_s=add(body.velocity_m_s,scale(d,1./body.inertial_mass_kg));
@@ -193,10 +195,11 @@ Totals Rig::totals() const {
     return result;
 }
 
-void Rig::coast(double end) {
+void Rig::coast(double end,double window) {
     if (end==time_) return;
     WorldSpec spec;
     spec.initial_time_s=time_;
+    spec.window_s=window;
     World motion(spec,bodies());
     motion.advance_to(end);
     const auto s=motion.state();
@@ -204,7 +207,7 @@ void Rig::coast(double end) {
     time_=end;
 }
 
-void Rig::project_joint(double end) {
+void Rig::project_joint(double end,double window) {
     // The aggregate frame initially coincides with inertial axes. Merge each
     // rotated inertia about the common COM and include orbital angular momentum.
     const auto& a=members_[0].body;
@@ -234,6 +237,7 @@ void Rig::project_joint(double end) {
     if (end>time_) {
         WorldSpec spec;
         spec.initial_time_s=time_;
+        spec.window_s=window;
         World body(spec,{assembly});
         body.advance_to(end);
         copy_state(assembly,body.state(),0);
@@ -243,6 +247,10 @@ void Rig::project_joint(double end) {
         auto& part=members_[i].body;
         const auto arm=rotate(assembly.orientation_xyzw,arms[i]);
         part.orientation_xyzw=product(assembly.orientation_xyzw,part.orientation_xyzw);
+        auto& q=part.orientation_xyzw;
+        const double length=std::hypot(std::hypot(q[0],q[1]),std::hypot(q[2],q[3]));
+        require(length>0. && std::isfinite(length),"Invalid joint orientation");
+        for (double& x:q) x/=length;
         part.position_m=add(assembly.position_m,arm);
         part.velocity_m_s=add(assembly.velocity_m_s,cross(omega,arm));
         part.angular_velocity_rad_s=rotate(inverse(part.orientation_xyzw),omega);
@@ -277,19 +285,27 @@ bool Rig::resolve(std::size_t first, std::size_t second, Hit& hit) {
         }
     }
 
-    hit.impulse_ns=(1.+policy_.restitution)*closing/c.effective_inverse_mass(c.normal);
+    const double knn=c.effective_inverse_mass(c.normal);
+    hit.impulse_ns=(1.+policy_.restitution)*closing/knn;
     c.apply(scale(c.normal,hit.impulse_ns));
     if (policy_.friction>0.) {
-        // Single tangential solve. Cap by both the Coulomb cone and the
-        // impulse needed to cancel slip; never reverse tangential motion.
+        // Eliminate the normal row of the coupled contact matrix. Applying
+        // -jt along the slip must also change jn by Knt/Knn * jt to keep the
+        // requested rebound. Project jt onto the *final* Coulomb cone.
         const auto post=c.relative();
         const auto slip=sub(post,scale(c.normal,dot(post,c.normal)));
         const auto speed=norm(slip);
         if (speed>1.e-12) {
             const auto tangent=scale(slip,1./speed);
-            const double value=std::min(policy_.friction*hit.impulse_ns,
-                                         speed/c.effective_inverse_mass(tangent));
-            c.apply(scale(tangent,-value));
+            const double cross_term=c.inverse_mass(tangent,c.normal);
+            const double ratio=cross_term/knn;
+            const double effective=c.effective_inverse_mass(tangent)-cross_term*ratio;
+            require(effective>0. && std::isfinite(effective),"Singular contact inertia");
+            double value=speed/effective;
+            const double denominator=1.-policy_.friction*ratio;
+            if (denominator>0.) value=std::min(value,policy_.friction*hit.impulse_ns/denominator);
+            hit.impulse_ns+=value*ratio;
+            c.apply(add(scale(c.normal,value*ratio),scale(tangent,-value)));
         }
     }
     return true;
@@ -311,19 +327,27 @@ std::vector<Hit> Rig::simulate(double target, const WorldSpec& spec) {
     std::vector<Hit> hits;
     while (time_<target) {
         if (locked_) {
-            project_joint(target);
+            project_joint(target,spec.window_s);
             break;
         }
         // Identical free-body kinematics for each offset shape. The copies
         // have zero gravitational mass and may never influence each other.
         // Filter their same-member notifications before response.
         std::vector<BodySpec> shapes;
+        shapes.reserve(members_[0].shapes.size()+members_[1].shapes.size());
         for (const auto& m:members_) {
             for (const auto& s:m.shapes) {
                 auto proxy=m.body;
                 proxy.id=std::to_string(shapes.size());
                 proxy.radius_m=s.radius_m;
                 proxy.shape_center_m=s.center_m;
+                // A free spherical rotor has constant body-axis omega. Use
+                // the engine's analytic pose for every offset on that rotor.
+                // The two physical members retain their complete tensors.
+                const auto& tensor=*m.body.inertia_kg_m2;
+                if (tensor[0]==tensor[1] && tensor[0]==tensor[2] &&
+                    tensor[3]==0. && tensor[4]==0. && tensor[5]==0.)
+                    proxy.inertia_kg_m2.reset();
                 shapes.push_back(std::move(proxy));
             }
         }
@@ -332,7 +356,9 @@ std::vector<Hit> Rig::simulate(double target, const WorldSpec& spec) {
         // all-body summation backend or a global zero-force error estimate.
         settings.contacts=true;
         settings.jolt_executable=spec.jolt_executable;
-        settings.window_s=spec.window_s;
+        // Bound total proxy work for non-spherical rotors as well. World
+        // retains the same Jolt worker across these numerical sub-windows.
+        settings.window_s=std::min(spec.window_s,3600./shapes.size());
         settings.initial_time_s=time_;
         World check(settings,std::move(shapes));
         check.advance_to(target);
@@ -345,7 +371,7 @@ std::vector<Hit> Rig::simulate(double target, const WorldSpec& spec) {
             if (i>=split || j<split) continue;
             // First cross-member Jolt hit invalidates the trajectory suffix.
             // Replay only the accepted prefix, including the impact epoch.
-            coast(event.time_s);
+            coast(event.time_s,spec.window_s);
             Hit hit;
             if (!resolve(i,j-split,hit)) continue;
             if (hits.size()>=64) throw std::runtime_error("Too many contact transitions in one command");
@@ -353,7 +379,7 @@ std::vector<Hit> Rig::simulate(double target, const WorldSpec& spec) {
             changed=true;
             break;
         }
-        if (!changed) coast(target);
+        if (!changed) coast(target,spec.window_s);
     }
     return hits;
 }

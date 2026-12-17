@@ -120,6 +120,19 @@ void compare_rebound(const std::vector<BodySpec>& bodies) {
     }
 }
 
+void strict_endpoint() {
+    const auto a=std::ldexp(1.,-11), step=std::ldexp(a,-52);
+    for (int i=1;i<=7;++i) {
+        WorldSpec spec;
+        spec.initial_time_s=1.5*step;
+        World w(spec,{body("a",1.e3,{},{1.,0.,0.}),body("b",1.e7,{0.,100.,0.},{})});
+        const double end=a+i*step;
+        w.schedule_many({Impulse{"a",end,{.1,0.,0.},{}}});
+        w.advance_to(end);
+        check(w.time_s()==end && w.events(0,"impulse").size()==1,"Rounded step skipped impulse");
+        check(w.state().rows[0][1]>0.,"Finite source ceased attracting its peer");
+    }
+}
 void finite_mass() {
     const auto a = body("a", 1.e13, {}, {0.,-.4,0.});
     const auto b = body("b", 3.e12, {200.,0.,0.}, {0.,1.6,0.});
@@ -263,6 +276,7 @@ void rail() {
 int main() {
     try {
         circular_binary();
+        strict_endpoint();
         finite_mass();
         rail();
     } catch (const std::exception& e) {

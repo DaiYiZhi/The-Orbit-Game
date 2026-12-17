@@ -85,6 +85,84 @@ void check_deployment(Deployment d) {
     check(world.events(0,"contact.begin").empty(),"Scenario starts in contact");
 }
 
+// Same roster, same integration epochs, same physical events with every
+// number of execution lanes. Include a non-multiple of the AVX width.
+void fleet_parity(const Scenes& scenes) {
+    auto d=scenes.deploy("stress","ferry-twin");
+    d.bodies.resize(389);
+    d.spec.contacts=true;
+    d.spec.window_s=500.;
+    std::vector<Input> inputs;
+    for (std::size_t i=0;i<d.bodies.size();++i) {
+        const auto& b=d.bodies[i];
+        Force f;
+        f.body_id=b.id;
+        f.vector={0.,350.+i,0.};
+        f.frame=Frame::RTN;
+        f.reference_body_id=d.primaries.at(b.id);
+        f.mass_kg=Polynomial{b.inertial_mass_kg,-.2,0.};
+        f.start_s=.25;
+        f.duration_s=45.;
+        inputs.emplace_back(f);
+    }
+    Force mixed;
+    mixed.body_id=d.bodies.back().id;
+    mixed.reference_body_id=d.bodies.front().id;
+    mixed.start_s=48.;
+    mixed.duration_s=1.;
+    mixed.vector={100.,0.,0.};
+    mixed.frame=Frame::VNB;
+    inputs.emplace_back(mixed);
+    inputs.emplace_back(Impulse{d.bodies.back().id,60.,{.1,0.,0.},{}});
+    std::vector<State> reference;
+    std::vector<Event> journal;
+    for (auto lanes:{1u,2u,3u,4u,6u}) {
+        d.spec.gravity_threads=lanes;
+        check(gravity_info(d.spec,d.bodies.size()).threads==lanes,"Incorrect Rail worker count");
+        World test(d.spec,d.bodies);
+        test.schedule_many(inputs);
+        std::size_t k=0;
+        for (auto t:{.25,12.5,49.,1800.,3600.}) {
+            test.advance_to(t);
+            const auto s=test.state();
+            if (lanes==1) reference.push_back(s);
+            const auto& expected=reference[k++];
+            check(s.time_s==t && s.rows==expected.rows && s.mass_kg==expected.mass_kg &&
+                  s.orientations_xyzw==expected.orientations_xyzw &&
+                  s.angular_velocity_rad_s==expected.angular_velocity_rad_s,
+                  "Parallel Rail propagation diverged");
+            if (t==12.5) test=World::fork(test.checkpoint());
+        }
+        auto events=test.events();
+        if (lanes==1) journal=events;
+        check(events.size()==journal.size() && test.events(0,"impulse").size()==1,"Changed event count");
+        for (std::size_t i=0;i<events.size();++i) {
+            const auto& a=events[i]; const auto& b=journal[i];
+            check(a.sequence==b.sequence && a.bodies==b.bodies && a.time_s==b.time_s && a.kind==b.kind,
+                  "Changed Rail event stream");
+        }
+    }
+    // A real hit must survive the parallel separation proof, even when
+    // almost all other pairs are distant. The separation proof must fall back.
+    auto& a=d.bodies[0];
+    auto& b=d.bodies[1];
+    b.position_m=a.position_m;
+    b.position_m[0]+=a.radius_m+b.radius_m+10.;
+    b.velocity_m_s=a.velocity_m_s;
+    b.velocity_m_s[0]-=2.;
+    d.spec.gravity_threads=1;
+    World oracle(d.spec,d.bodies);
+    oracle.advance_to(20.);
+    const auto hits=oracle.events(0,"contact.begin");
+    check(!hits.empty(),"Expected a Jolt contact inside the long window");
+    d.spec.gravity_threads=6;
+    World parallel(d.spec,d.bodies);
+    parallel.advance_to(20.);
+    const auto actual=parallel.events(0,"contact.begin");
+    check(actual.size()==hits.size() && actual.front().bodies==hits.front().bodies &&
+          actual.front().time_s==hits.front().time_s,"Parallel sweep missed an impact");
+}
+
 void check_scenes(const std::filesystem::path& assets) {
     Scenes scenes(assets);
     const auto catalog=scenes.list();
@@ -115,6 +193,7 @@ void check_scenes(const std::filesystem::path& assets) {
         check_deployment(scenes.deploy(id));
     }
     const auto base=scenes.deploy("solar");
+    fleet_parity(scenes);
     const auto alt=scenes.deploy("solar","ferry-twin");
     check(alt.ships.at("SC-01").id=="ferry-twin" && alt.ships.at("SC-02").id=="flight",
           "Pilot selection affected a different ship");

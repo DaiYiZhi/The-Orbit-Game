@@ -157,7 +157,9 @@ void reb_simulation_update_acceleration_gravity(struct reb_simulation* r){
                             // All active particle pairs
 #ifndef OPENMP // OPENMP off, do O(1/2*N^2)
                             for (int i=starti; i<_N_active; i++){
+#ifndef ORBIT_EMBEDDED_IAS15
                                 if (reb_sigint > 1) return;
+#endif
                                 for (int j=startj; j<i; j++){
                                     const double dx = (gb.x+particles[i].x) - particles[j].x;
                                     const double dy = (gb.y+particles[i].y) - particles[j].y;
@@ -198,7 +200,9 @@ void reb_simulation_update_acceleration_gravity(struct reb_simulation* r){
 #ifndef OPENMP // OPENMP off
                             const int startitestp = MAX(_N_active, starti);
                             for (int i=startitestp; i<_N_real; i++){
+#ifndef ORBIT_EMBEDDED_IAS15
                                 if (reb_sigint > 1) return;
+#endif
                                 for (int j=startj; j<_N_active; j++){
                                     const double dx = (gb.x+particles[i].x) - particles[j].x;
                                     const double dy = (gb.y+particles[i].y) - particles[j].y;

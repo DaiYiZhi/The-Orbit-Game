@@ -383,6 +383,8 @@ std::shared_ptr<Application> open_app(const std::filesystem::path& dir, const Wo
     AppContext ctx{dir/"assets",spec,mods};
     auto* app=factory(application_api,ctx);
     require(app,"Application initialization failed");
+    if (auto* extended=dynamic_cast<OrbitAdvance*>(app))
+        extended->bind_orbit_advance(&Host::coast_orbit_to);
     return {app,[library](Application* a){a->destroy();}};
 }
 

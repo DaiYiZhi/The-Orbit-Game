@@ -988,8 +988,17 @@ enum REB_STATUS reb_simulation_integrate(struct reb_simulation* const r, double 
  * CDE2 common-endpoint contract: no tolerance-based early success; accepted
  * states and trajectory coverage must actually reach the requested epoch. */
 enum REB_STATUS reb_simulation_integrate_independent(struct reb_simulation* const r, double tmax){
-    if (!r || r->integrator != REB_INTEGRATOR_IAS15 || r->gravity != REB_GRAVITY_NONE ||
-        r->G != 0. || r->collision != REB_COLLISION_NONE || r->N_var || r->N_odes ||
+    if (!r || r->integrator != REB_INTEGRATOR_IAS15 ||
+#ifdef ORBIT_EMBEDDED_IAS15
+        /* The standalone engine also owns finite-mass IAS15 worlds. Keep
+         * the exact same gravity path and particle partition as standard
+         * integration. Only the signal and endpoint policies differ. */
+        (r->gravity != REB_GRAVITY_NONE && r->gravity != REB_GRAVITY_BASIC) ||
+        !isfinite(r->G) || r->G < 0. ||
+#else
+        r->gravity != REB_GRAVITY_NONE || r->G != 0. ||
+#endif
+        r->collision != REB_COLLISION_NONE || r->N_var || r->N_odes ||
         r->heartbeat || r->pre_timestep_modifications || r->post_timestep_modifications ||
         r->simulationarchive_filename || r->display_data || r->server_data ||
         r->status == REB_STATUS_PAUSED || r->status == REB_STATUS_SCREENSHOT ||

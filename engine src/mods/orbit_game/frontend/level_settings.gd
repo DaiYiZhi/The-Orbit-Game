@@ -9,6 +9,9 @@ var file_path := FILE
 var folder := LineEdit.new()
 var track := LineEdit.new()
 var duration := LineEdit.new()
+var orbit_only:=CheckBox.new()
+const THREAD_COUNTS:=[0,1,2,3,4,6]
+var rail_threads:=OptionButton.new()
 var units := OptionButton.new()
 var summary: Label
 var heading: Label
@@ -58,6 +61,13 @@ func setup(owner_mod) -> void:
 		units.add_item(unit)
 	row.add_child(units)
 	ui.button(row,"重置本关",_reset)
+	for count in THREAD_COUNTS:
+		rail_threads.add_item("线程　自动" if count==0 else "线程　%d"%count)
+	rail_threads.tooltip_text="大型星历关卡的积分线程总数，包括主计算线程。自动档按船数选择，上限为 6。"
+	row.add_child(rail_threads)
+	orbit_only.text="仅轨道（无碰撞）　·　用于任务设计"
+	orbit_only.tooltip_text="实况不检测船体和天体接触。机动预览仍按选定范围复核。双船对接练习不可用。"
+	box.add_child(orbit_only)
 	error=ui.label(box,"",ui.AMBER,14)
 	error.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	error.custom_minimum_size.y=25
@@ -100,6 +110,11 @@ func read_options() -> Dictionary:
 			var seconds:=str(source.get("duration_s","")).to_float()
 			if is_finite(seconds) and seconds>0.:
 				entry.duration_s=seconds
+			if source.get("orbit_only") is bool and source.orbit_only:
+				entry.orbit_only=true
+			var threads=source.get("rail_threads",0)
+			if (threads is int or threads is float) and threads>0 and threads<=6 and threads==int(threads) and int(threads) in THREAD_COUNTS:
+				entry.rail_threads=int(threads)
 			if not entry.is_empty():
 				value.levels[id]=entry
 	return value
@@ -129,6 +144,10 @@ func open(scene:Dictionary) -> void:
 	heading.text=scene.title+"  /  星历与时长"
 	folder.text=options.rail_dir
 	var saved:Dictionary=options.levels.get(scene.id,{})
+	orbit_only.disabled=scene.has("contact_pair") or not scene.has("orbit_only")
+	orbit_only.button_pressed=not orbit_only.disabled and saved.get("orbit_only",false)
+	rail_threads.visible=scene.has("rail_threads") and scene.get("count",0)>=256 and scene.get("rail","")!=""
+	rail_threads.select(maxi(0,THREAD_COUNTS.find(int(saved.get("rail_threads",0)))))
 	track.text=saved.get("rail_path","")
 	var seconds:=float(saved.get("duration_s",0.))
 	units.select(0 if seconds==0. or fmod(seconds,86400.)==0. else (1 if fmod(seconds,3600.)==0. else 2))
@@ -142,6 +161,8 @@ func open(scene:Dictionary) -> void:
 func _reset() -> void:
 	track.clear()
 	duration.clear()
+	orbit_only.button_pressed=false
+	rail_threads.select(0)
 	units.select(0)
 	_describe()
 
@@ -203,6 +224,10 @@ func _save() -> void:
 	var candidate:=options.duplicate(true)
 	candidate.rail_dir=folder.text.strip_edges()
 	var entry:={}
+	if orbit_only.button_pressed and not orbit_only.disabled:
+		entry.orbit_only=true
+	if rail_threads.visible and rail_threads.selected>0:
+		entry.rail_threads=THREAD_COUNTS[rail_threads.selected]
 	var path:=track.text.strip_edges()
 	if path!="":
 		entry.rail_path=path
@@ -216,16 +241,7 @@ func _save() -> void:
 		candidate.levels.erase(level.id)
 	else:
 		candidate.levels[level.id]=entry
-	var temporary:=file_path+".tmp"
-	var output:=FileAccess.open(temporary,FileAccess.WRITE)
-	if not output:
-		error.text="无法写入本地设置。"
-		return
-	output.store_string(JSON.stringify(candidate,"  ",true,true)+"\n")
-	output.flush()
-	var status:=output.get_error()
-	output.close()
-	if status!=OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),ProjectSettings.globalize_path(file_path))!=OK:
+	if not preload("res://mods/orbit_game/frontend/local_json.gd").save(file_path,candidate):
 		error.text="保存失败，之前的设置仍保留。"
 		return
 	options=candidate

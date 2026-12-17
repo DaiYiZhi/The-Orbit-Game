@@ -35,7 +35,7 @@ func reset() -> void:
 
 func active() -> Dictionary:
 	var craft: Dictionary = editor.feed.craft_status.get(editor.pilot,{})
-	return craft if craft.get("status","") in ["running","scheduled"] else {}
+	return craft if craft.get("status","") in ["running","scheduled"] or craft.get("pending_revision")!=null else {}
 
 
 func identity() -> Dictionary:
@@ -54,6 +54,8 @@ func abort_request() -> Dictionary:
 	var basis := identity()
 	if not basis.is_empty():
 		basis.merge(editor.feed.request_basis())
+		if active().get("pending_revision")!=null:
+			basis.pending_revision=int(active().pending_revision)
 		var revision = active().get("entity_revision")
 		if revision!=null:
 			basis.expected_revision = int(revision)
@@ -84,7 +86,8 @@ func render(parent: Control) -> void:
 	if craft.is_empty():
 		return
 	var actions: HBoxContainer = editor._row(parent)
-	editor._write(actions,("已排程  r%d" if craft.status=="scheduled" else "执行中  r%d") % int(craft.plan.revision),editor.BLUE)
+	var state:String={"scheduled":"已排程","running":"执行中","completed":"已完成"}.get(craft.status,"已结束")
+	editor._write(actions,"%s  r%d"%[state,int(craft.plan.revision)],editor.BLUE)
 	if craft.get("pending_revision") != null:
 		editor._write(actions,"等待 r%d 生效"%int(craft.pending_revision))
 	elif revision_of.is_empty():

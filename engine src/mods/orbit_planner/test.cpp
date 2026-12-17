@@ -1,4 +1,5 @@
 #include "mission.hpp"
+#include "burn_interval.hpp"
 #include "relative.hpp"
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,22 @@ int main() {
             near(arc.arrive[1],0.);
         }
         rejects([]{lambert({1.,0.,0.},{2.,0.,0.},{0.,0.,1.},3.,1.);});
+        for (double angle:{1.e-5,1.e-6,1.e-7,1.e-8}) {
+            const double r=1.e13,mu=1.3271244e20,v=std::sqrt(mu/r);
+            auto arc=lambert({r,0.,0.},{r*std::cos(angle),r*std::sin(angle),0.},
+                             {0.,0.,1.},angle*r/v,mu);
+            if (std::hypot(arc.leave[0],arc.leave[1]-v)>.002)
+                throw std::runtime_error("Lost precision on a short circular arc");
+        }
+        for (double epoch:{10.,86400.,1.e7,1.e8,6.e8}) {
+            const double ve=1200.*9.80665;
+            for (int i=1;i<=100;++i) {
+                const double impulse=-12000.*ve*std::expm1(-.01*i/ve);
+                const double dt=impulse/(120000.*(1.-1.e-8));
+                for (auto interval:{burn_interval(epoch,dt,0.,epoch+1.),burn_interval(epoch-dt,dt,0.,epoch)})
+                    if (impulse/interval.duration>120000.) throw std::runtime_error("Epoch rounding exceeds rating");
+            }
+        }
         // Circular orbits provide exact solutions for arbitrary full turns.
         for (std::size_t turns:{1u,2u,7u}) {
             LambertOptions options;

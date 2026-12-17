@@ -1,5 +1,6 @@
 #include "../example.hpp"
 #include "../../extensions/propulsion.hpp"
+#include <limits>
 
 namespace {
 using namespace example;
@@ -78,9 +79,18 @@ struct Propulsion {
             return true;
         }
         const double end = std::min(live.end, view.next_s);
-        // The world owns mass. Re-read it at every accepted control boundary.
-        const Vec mass{body.mass_kg, live.rate, 0.};
-        if (body.mass_kg + (end-view.time_s)*live.rate < live.dry) return false;
+        // Use the same absolute mass law as preview. Never let a sequence
+        // of one-second subtractions consume one ulp more than the tank.
+        const double dt=end-view.time_s;
+        const double expected=live.mass+(view.time_s-live.start)*live.rate;
+        const double target=live.mass+(end-live.start)*live.rate;
+        const double tolerance=8.*std::numeric_limits<double>::epsilon()*live.mass;
+        if (!(dt>0.) || body.mass_kg<live.dry || std::abs(body.mass_kg-expected)>tolerance ||
+            target<live.dry || target>body.mass_kg+tolerance) return false;
+        double rate=std::min(0.,(target-body.mass_kg)/dt);
+        if (body.mass_kg+rate*dt<live.dry) rate=std::nextafter(rate,0.);
+        if (body.mass_kg+rate*dt<live.dry) return false;
+        const Vec mass{body.mass_kg,rate,0.};
         return emit(writer, body, "thrust", ORBIT_MOD_FORCE, view.time_s, end, live.thrust, &mass);
     }
 };

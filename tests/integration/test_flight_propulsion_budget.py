@@ -22,6 +22,36 @@ def _explicit(world, key, nodes):
     return request
 
 
+def test_abort_after_completed_prefix_preserves_history_and_cancels_future_revision():
+    with lab() as (world, planner):
+        basis = dict(stream_instance_id=world.session_id, body_id=BODY)
+        for rev, start in [(1, .1), (2, 2.)]:
+            request = _explicit(world, f"preview-{rev}", [impulse(f"kick-{rev}", .1, [.1, 0., 0.], 1200.)])
+            request.update(horizon_s=3., samples=33, effective_time_s=start, replace_active=rev == 2)
+            request["plan"]["revision"] = rev
+            result = review(planner, request)
+            assert result["preview"]["complete"]
+            command = "maneuver.commit" if rev == 1 else "maneuver.update"
+            assert planner.handle(dict(basis, command=command, request_id=f"accept-{rev}",
+                                       preview_token=result["preview_token"]))["ok"]
+        for _ in range(4):
+            world.step(.125)
+        assert world.flight.executions[BODY].status == "completed"
+        assert world.flight.replacements[BODY][1].revision == 2
+        fuel = world.flight.crafts[BODY].fuel_mass_kg
+        abort = dict(basis, command="maneuver.abort", plan_id="handle", revision=1,
+                     pending_revision=2, confirmed=True)
+        assert not planner.handle(dict(abort, request_id="wrong", pending_revision=3))["ok"]
+        assert not planner.handle(dict(abort, request_id="unconfirmed", confirmed=False))["ok"]
+        assert planner.handle(dict(abort, request_id="abort"))["ok"]
+        assert BODY not in world.flight.replacements
+        for _ in range(14):
+            world.step(.125)
+        assert world.flight.executions[BODY].status == "completed"
+        assert world.flight.executions[BODY].plan.revision == 1
+        assert world.flight.crafts[BODY].fuel_mass_kg == fuel
+
+
 def test_explicit_thrust_curve_budget_is_checked_on_each_preview():
     with lab() as (world, planner):
         craft = world.flight.crafts[BODY]

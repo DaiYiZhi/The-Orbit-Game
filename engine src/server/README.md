@@ -23,6 +23,16 @@
 
 服务先发 `init`，再发零行的二进制 `TOG_KIN1` 首帧。认证失败时不会发送物理数据。此服务与原 Godot 客户端共用二进制帧布局和部分消息约定。完整的启动、角色、关卡及玩法协议独立于本服务。
 
+## 可协商扩展
+
+未声明扩展时沿用原 v1 流程。服务端的 `init` 可以声明以下能力。
+
+- `control_stream=1` 允许时钟设定和应用明确批准的高频设定值使用独立序号。每次传入递增正整数 `control_sequence=N` 和 `request_id=control-N`。只保留最后一条回执，同号相同内容重放回执，旧号拒绝。姿控目标可等待上一帧确认后生效。机动确认、编队提交和其他普通命令继续使用持久回执表。表满后仍允许只含暂停意图的时钟命令。
+- `seek_reports=1` 允许发起 `runtime_timing` 的 `until_s` 请求时也传入 `seek_reports=1`。长步进途中可以收到轻量 `seek_progress`，其中 `t` 只供进度提示，不能据此移动物体或生成接触。约每 400 毫秒的计算窗口之后，以及暂停、到达和失败时，均发布完整 KIN1 并等待帧确认。
+- `query_blocks=1` 允许 `app.query` 设置 `accept_block=true`。应用可返回单帧二进制回执。前 8 字节为 `TOG_QRY1`，接两个小端 uint32，分别为 JSON 头长度和按 8 字节对齐的数据偏移。JSON 是标准 `command_ack`。Viewer 检查会话、目录、请求和长度，再把载荷交给应用。只有进度时仍用普通 JSON 回执。单帧上限仍为 8 MiB。
+
+OrbitGame 的分页预测用 `packed=1` 标识块。首个回执给出 `columns`，首列为预测锚点。每块先给 `count` 个 FP64 时刻，再按物体逐列存放 `count` 行 FP64 的 `t,x,y,z,vx,vy,vz` 和 `count` 个 FP64 质量。末尾的 `gaps` 个 uint32 表示不可插值区间的右端，索引为本页时刻行号乘列数加列号。节点与脉冲元数据独立于状态列。由单个后台分支顺序生产，最多排队两块，切换会话或取消时丢弃未交付的结果。
+
 ## 帧、回执与命令
 
 `init` 提供 `stream_instance_id`、`metadata_revision`、`bodies`、单位、`mods` 和限定名称的 `commands`。例如 `sunlight.force` 对应 `mod_id` 为 `sunlight`、`verb` 为 `force`。物体按目录顺序排列，长期引用用 `body_id` 与 `generation`，目录索引只在当前版本有效。

@@ -283,7 +283,9 @@ func _process(dt: float) -> void:
 	var weight := 1.-exp(-13.*dt)
 	if absf(goal-distance) > distance*1.e-5 or pan.distance_to(destination) > distance*1.e-6:
 		distance = exp(lerpf(log(distance),log(goal),weight))
-		pan = pan.lerp(destination,weight)
+		var moved:=pan.lerp(destination,weight)
+		# A small FP32 lerp may round back to its starting point.
+		pan=destination if moved==pan and weight>0. else moved
 		dirty = true
 	if not (dirty or blending):
 		return

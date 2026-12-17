@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -174,6 +175,11 @@ class Session {
     bool pending = false, paused = true;
     double time_scale=1., until_s=0., work_s=.05;
     std::uint64_t query_sequence=0;
+    bool seek_reports=false, unpublished=false;
+    Clock::time_point next_snapshot{};
+    std::uint64_t control_sequence=0;
+    Receipt last_control;
+    std::string pending_control;
     Clock::time_point ack_by{}, next_tick{};
 
     std::string stamp() const {
@@ -197,12 +203,14 @@ class Session {
         });
         socket.text("{\"type\":\"init\"" + stamp() + ",\"protocol\":" + quote(protocol) +
                     ",\"application\":"+quote(config.application.filename().u8string())+
+                    (dynamic_cast<QueryBlocks*>(app.get()) ? ",\"query_blocks\":1" : "")+
+                    (app && app->permits("control.stream",{},{},{}) ? ",\"control_stream\":1" : "")+
                     ",\"mods\":" + list(host.mods(), quote) + ",\"commands\":" + list(host.commands(), quote) +
                     ",\"subscription\":{\"version\":1,\"topics\":[\"mod.status\"],\"max_topics\":" +
                     std::to_string(max_topics) + ",\"angular\":true}" +
                     ",\"position_scale\":1,\"G\":6.67430e-11,"
                     "\"units\":{\"position\":\"m\",\"velocity\":\"m/s\",\"mass\":\"kg\",\"time\":\"s\"},"
-                    "\"kinematic_format\":\"the_orbit_game.kinematics.v1\",\"frame_credit\":1,"
+                    "\"kinematic_format\":\"the_orbit_game.kinematics.v1\",\"frame_credit\":1,\"seek_reports\":1,"
                     "\"contacts\":" + (config.spec.contacts ? "true" : "false") +
                     ",\"can_disable_mod\":" + (config.allow_disable && !app ? "true" : "false") +
                     ",\"bodies\":" + roster + "}");
@@ -301,6 +309,8 @@ class Session {
         packet.resize(offset, '\0');
         if (!state.rows.empty()) packet.append(reinterpret_cast<const char*>(state.rows.data()), state.rows.size()*48);
         socket.binary(packet);
+        unpublished=false;
+        next_snapshot=Clock::now()+400ms;
         pending = true;
         ack_by = Clock::now()+6s;
     }
@@ -362,6 +372,7 @@ class Session {
                 end=input.at("until_s").numeric();
                 require(paused && !pending && std::isfinite(end) && end>host.time_s(),"Invalid clock target");
             }
+            seek_reports=seek && input.object.count("seek_reports") && integer(input.at("seek_reports"))==1;
             until_s=end;
             time_scale=scale;
             paused=!seek && flag=='t';
@@ -376,6 +387,7 @@ class Session {
             require(verb!="clock.advance","Internal clock operation");
             auto result=app->request(host,verb,raw,paused);
             if (!result.error.empty()) throw AppError{std::move(result.error)};
+            require(result.json.size()+1024<local::max_response,"Application response exceeds frame limit");
             if (result.replaced) {
                 until_s=0.;
                 time_scale=1.;
@@ -443,8 +455,14 @@ class Session {
         const auto input = JsonParser(raw).parse();
         const auto& type = input.at("type").string();
         if (type == "kinematic_received") {
-            if (input.at("stream_instance_id").string() == instance && integer(input.at("frame_sequence")) == frame)
+            if (input.at("stream_instance_id").string() == instance && integer(input.at("frame_sequence")) == frame) {
                 pending = false;
+                if (!pending_control.empty()) {
+                    auto next=std::move(pending_control);
+                    pending_control.clear();
+                    receive(next);
+                }
+            }
             return;
         }
         require(type == "command", "Unexpected packet");
@@ -466,21 +484,68 @@ class Session {
                         integer(input.at("metadata_revision"))==topology &&
                         app->permits(name,{},verb,{}),"Invalid query");
                 query_sequence=seq;
-                auto result=app->request(host,verb,raw,paused);
+                std::string block;
+                auto* source=dynamic_cast<QueryBlocks*>(app.get());
+                const bool binary=source && input.object.count("accept_block") && input.at("accept_block").kind=='t';
+                auto result=binary ? source->block_query(host,verb,raw,paused,block,&Host::sample_window) :
+                                     app->request(host,verb,raw,paused);
                 if (!result.error.empty()) return reject(result.error.c_str());
-                require(!result.replaced && result.json.size()+1024<local::max_response,"Invalid query response");
-                socket.text(prefix+stamp()+",\"ok\":true,\"result\":"+result.json+"}");
+                require(!result.replaced,"Invalid query response");
+                const auto head=prefix+stamp()+",\"ok\":true,\"result\":"+result.json+"}";
+                if (block.empty()) {
+                    require(head.size()<=local::max_response,"Invalid query response");
+                    socket.text(head);
+                } else {
+                    const auto offset=(head.size()+23u)&~std::size_t{7};
+                    require(offset+block.size()<=local::max_response,"Query block too large");
+                    const std::uint32_t fields[]={static_cast<std::uint32_t>(head.size()),static_cast<std::uint32_t>(offset)};
+                    std::string message("TOG_QRY1",8);
+                    message.reserve(offset+block.size());
+                    message.append(reinterpret_cast<const char*>(fields),sizeof(fields));
+                    message+=head;
+                    message.resize(offset,0);
+                    message+=block;
+                    socket.binary(message);
+                }
             } catch (const std::exception&) { return reject("query_rejected"); }
             return;
         }
         if (request.rfind("query-",0)==0) return reject("request_conflict");
         const auto hash = fingerprint(raw);
+        const bool control=input.object.count("control_sequence");
+        if (control) {
+            try {
+                const auto seq=integer(input.at("control_sequence"));
+                require(app && seq>0 && request=="control-"+std::to_string(seq) &&
+                        integer(input.at("metadata_revision"))==topology &&
+                        app->permits("control.stream",{},{},{}),"Unknown control stream");
+                if (seq==control_sequence && hash==last_control.hash) return socket.text(last_control.reply);
+                if (seq<=control_sequence) return reject("stale_control");
+                if (name!="runtime_timing") {
+                    require(name=="mod.command" && app->permits("control.setpoint",
+                        identifier(input.at("mod_id")),identifier(input.at("verb")),handle(input).id),"Not a setpoint");
+                    // A live frame can overtake a queued command. Keep one
+                    // intent until that frame is acknowledged, without changing
+                    // the world or taking control of the user's pause state.
+                    if (pending) {
+                        if (!pending_control.empty()) return reject("control_pending");
+                        pending_control=raw;
+                        return;
+                    }
+                }
+                control_sequence=seq;
+            } catch (const std::exception&) { return reject("control_rejected"); }
+        } else if (request.rfind("control-",0)==0) return reject("request_conflict");
         if (auto found = receipts.find(request); found != receipts.end()) {
             if (found->second.hash != hash) return reject("request_conflict");
             return socket.text(found->second.reply);
         }
         // Never evict a receipt and then accidentally re-execute an old command.
-        if (receipts.size() >= max_commands || receipt_bytes>=64u*1024u*1024u) return reject("request_limit");
+        const bool pause_only=name=="runtime_timing" && input.object.count("paused") &&
+            input.at("paused").kind=='t' && !input.object.count("until_s") && !input.object.count("time_scale");
+        // Legacy clients with an exhausted journal can always stop the clock.
+        const bool saturated=receipts.size()>=max_commands || receipt_bytes>=64u*1024u*1024u;
+        if (!control && saturated && !pause_only) return reject("request_limit");
         const auto previous = topology;
         const auto time = host.time_s();
         bool ok = true;
@@ -495,11 +560,15 @@ class Session {
             extra = ",\"error\":\"command_rejected\"";
             ok = false;
         }
-        const bool changed = (ok && name != "runtime_timing") || time != host.time_s();
+        const bool changed = (ok && name != "runtime_timing") || time != host.time_s() ||
+                             (unpublished && !seek_reports);
         if (changed) ++frame;
         const auto reply = prefix + stamp() + (ok ? ",\"ok\":true" : ",\"ok\":false") + extra + "}";
-        receipts.emplace(request, Receipt{hash, reply});
-        receipt_bytes+=reply.size();
+        if (control) last_control={hash,reply};
+        else if (!saturated) {
+            receipts.emplace(request, Receipt{hash, reply});
+            receipt_bytes+=reply.size();
+        }
         socket.text(reply);
         events();
         if (ok && name=="runtime_timing") timing();
@@ -533,6 +602,16 @@ public:
                     paused=true;
                     until_s=0.;
                     timing(true);
+                }
+                if (!paused && until_s>0. && seek_reports && Clock::now()<next_snapshot) {
+                    // This is a progress hint, never a credited kinematic
+                    // state. Check for pause between every application batch.
+                    unpublished=true;
+                    events();
+                    socket.text("{\"type\":\"seek_progress\""+stamp()+",\"until_s\":"+num(until_s)+"}");
+                    next_tick=Clock::now();
+                    if (auto request=socket.receive(next_tick+1ms)) receive(*request);
+                    continue;
                 }
                 ++frame;
                 events();

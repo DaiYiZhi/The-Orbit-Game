@@ -415,6 +415,18 @@ func settings() -> void:
 	solid.button_pressed = reduced_transparency
 	solid.toggled.connect(func(enabled): reduced_transparency = enabled)
 	body.add_child(solid)
+	if game.level.get("supports_orbit_only",false):
+		var orbit_only:=CheckBox.new()
+		orbit_only.text="仅轨道（本局关闭碰撞检测）"
+		orbit_only.button_pressed=game.level.get("orbit_only",false)
+		orbit_only.disabled=not game.api.paused or game._cruise or game._pending!=""
+		body.add_child(orbit_only)
+		label(body,"暂停后可切换。机动预览仍按指定范围复核。",DIM,12)
+		if model.fleet:
+			label(body,"本关积分线程　%d　·　可在关卡设置更改"%int(game.level.get("rail_threads",1)),DIM,12)
+		box.confirmed.connect(func():
+			if not orbit_only.disabled and orbit_only.button_pressed!=game.level.get("orbit_only",false):
+				game.set_orbit_only(orbit_only.button_pressed))
 	var r := row(body)
 	expand(label(r,"镜头灵敏度"))
 	spin(r,"sensitivity",field.sensitivity,.2,3,.1,func(x): field.sensitivity=x)
@@ -432,7 +444,7 @@ func settings() -> void:
 		device.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.confirmed.connect(box.queue_free)
 	box.canceled.connect(box.queue_free)
-	box.popup_centered_clamped(Vector2i(390,340))
+	box.popup_centered_clamped(Vector2i(420,420))
 
 
 func section_title(box: Control, title: String, key: String) -> void:
@@ -937,7 +949,7 @@ func draw_dock() -> void:
 			var dir:=Vector2.RIGHT.rotated(i*PI/2.)
 			screen.draw_line(mid+dir*11.,mid+dir*60.,CYAN,1.8,true)
 		screen.draw_arc(mid,11.,0,TAU,48,CYAN,1.7,true)
-		var target:Vector3=field.near.other_point+model.pose(model.partner)*model.vec(feed.bodies[model.partner].tags.port.position_m)
+		var target:Vector3=field.near.other_point+model.basis_for(model.partner)*model.port_arm(model.partner,true)
 		var mark:Vector2=field.near.anchor(target)
 		if mark.is_finite():
 			screen.draw_dashed_line(mid,mark,AMBER,1.4,4.,true)
@@ -948,7 +960,7 @@ func draw_dock() -> void:
 		var b:Vector2=field.near.anchor(field.near.other_point)
 		if a.is_finite() and b.is_finite() and a.distance_to(b)>50.:
 			for segment in [[a,b,model.pilot],[b,a,model.partner]]:
-				var arm:Vector3=model.vec(feed.bodies[segment[2]].tags.port.position_m)
+				var arm:Vector3=model.port_arm(segment[2],true)
 				var ratio:=arm.length()/maxf(.01,float(p.distance))
 				var ring:Vector2=segment[0].lerp(segment[1],ratio)
 				screen.draw_line(segment[0].lerp(ring,.60),ring,DIM,5.,true)
@@ -978,7 +990,7 @@ func translation() -> void:
 	game.editor.mode.select(0)
 	game.editor._mode(0)
 	game.editor.delay.text="0.1"
-	game.editor.horizon.text="15"
+	game.editor.set_horizon_seconds(15.)
 	game.draft=[{"id":game.next_id(),"kind":"impulse","frame":"inertial","at_s":0.,"duration_s":0.,
 			"vector":[dv.x,dv.y,dv.z]}]
 	game.editor.render_nodes(0)
@@ -1054,6 +1066,8 @@ func notify(text:String) -> void:
 
 
 func _process(_delta:float) -> void:
+	if game._cruise and game.api.get("seek_reports")==true and game.api.seek_progress>feed.clock:
+		_clock_label("推进中   T + %.3f 天"%(game.api.seek_progress/86400.))
 	if toast.visible and Time.get_ticks_msec()>until:
 		toast.hide()
 	if is_instance_valid(sky_button) and sky_button.visible and game.api.paused:
@@ -1104,6 +1118,12 @@ func _performance() -> void:
 		"turn_deg_s":tags.get("spin_rate_deg_s"),"max_rate_deg_s":tags.get("max_rate_deg_s")}
 
 
+func _clock_label(text:String) -> void:
+	var orbit_only:bool=game.level.get("orbit_only",false)
+	status.text=("无碰撞　" if orbit_only else "")+text
+	status.add_theme_color_override("font_color",AMBER if orbit_only else TEXT)
+
+
 func update_values() -> void:
 	if not feed.ready or _updating:
 		return
@@ -1113,12 +1133,14 @@ func update_values() -> void:
 	var steering_live:bool=model.steering.resume_pending
 	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise or steering_live
 	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
-	status.text="%s   T + %.2f s"%["暂停" if game.api.paused and not steering_live else "运行",feed.clock]
+	var clock_text:="%s   T + %.2f s"%["暂停" if game.api.paused and not steering_live else "运行",feed.clock]
 	if game._cruise:
-		status.text="推进中   T + %.3f 天"%[feed.clock/86400.]
+		clock_text="推进中   T + %.3f 天"%[feed.clock/86400.]
 		status.tooltip_text="目标 T + %.3f s"%game._cruise_until
+		if game.api.header.get("controllers_active",false):
+			status.tooltip_text+="\n姿态或其他控制仍在运行，长步进会按控制周期更新。"
 	elif not game.api.paused and game.actual_rate>0.:
-		status.text="%.2f×   T + %.2f s"%[game.actual_rate,feed.clock]
+		clock_text="%.2f×   T + %.2f s"%[game.actual_rate,feed.clock]
 		status.tooltip_text="目标倍率 %s×   ·   实际约 %.2f×"%[str(game.api.time_scale),game.actual_rate]
 	else:
 		status.tooltip_text="目标倍率 %s×"%str(game.api.time_scale)
@@ -1127,7 +1149,8 @@ func update_values() -> void:
 		rate.text=str(game.api.time_scale)
 	rate.editable=not busy and not game.dock.visible and not game.at_limit()
 	if game.at_limit():
-		status.text="模拟结束   T + %.3f s"%feed.clock
+		clock_text="模拟结束   T + %.3f s"%feed.clock
+	_clock_label(clock_text)
 	pause.disabled=(busy and not game._cruise and not steering_live) or game.dock.visible or game.at_limit()
 	forward.disabled=busy or not game.api.paused or game.at_limit()
 	step_field.editable=not forward.disabled
