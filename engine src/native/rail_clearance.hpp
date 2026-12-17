@@ -180,11 +180,11 @@ inline bool certified_clear(const RailData& rail,const std::vector<TrajectorySte
                             const auto delta=between(right,left);
                             const auto d2=dot(delta,delta);
                             if (!std::isfinite(d2)) return false;
-                            auto near=left;
+                            auto closest=left;
                             const double f=d2>0.?std::clamp(-dot(left,delta)/d2,0.,1.):0.;
-                            for (int k=0;k<3;++k) near[k]+=f*delta[k];
+                            for (int k=0;k<3;++k) closest[k]+=f*delta[k];
                             const auto limit=radius+(hi-lo)*(hi-lo)*bound/8.;
-                            if (dot(near,near)>limit*limit) return true;
+                            if (dot(closest,closest)>limit*limit) return true;
                             if (!depth) return false;
                             const double tick=std::round(((lo-begin)+.5*(hi-lo))*divisions/duration);
                             const double mid=begin+duration*tick/divisions;
