@@ -508,11 +508,11 @@ func reply(packet:Dictionary) -> void:
 	var pending:Dictionary=steering.receive(packet)
 	if pending.is_empty():
 		return
+	if pending.has("pause_failed"):
+		notice.emit("未能暂停仿真，姿态指令未发送。")
+		game._refresh()
+		return
 	var id:String=pending.id
-	if steering.resume_after_stop:
-		steering.resume_after_stop=false
-		if packet.ok and game.api.paused and not game.at_limit() and game._clock_request=="" and game._pending=="":
-			game._clock_request=game.api.send("runtime_timing",{"paused":false})
 	if packet.ok:
 		if not pending.q.is_empty():
 			targets[id]=pending.q
@@ -522,6 +522,11 @@ func reply(packet:Dictionary) -> void:
 		tracked.erase(id)
 		if not steering.busy() and not pending.tracking.is_empty() and id==pilot:
 			tracked[id]=pending.tracking
+		if steering.resume_pending and not steering.busy():
+			if game.api.paused and not game.at_limit() and game._clock_request=="" and game._pending=="":
+				game._clock_request=steering.resume(game.api)
+			else:
+				steering.cancel_resume()
 	else:
 		notice.emit("姿态命令被拒绝。")
 	if feed.frame.get("attitudes",{}).has(id):

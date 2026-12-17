@@ -306,7 +306,7 @@ func problem(text: String) -> String:
 
 
 func _failed() -> void:
-	ui.model.steering.resume_after_stop=false
+	ui.model.steering.cancel_resume()
 	_cruise=false
 	problem("仿真已暂停。请检查星历范围、控制输入与物体状态。")
 
@@ -359,6 +359,7 @@ func _reply(packet: Dictionary) -> void:
 	if _clock_request!="" and packet.request_id==_clock_request:
 		_clock_request=""
 		if not packet.ok:
+			ui.model.steering.cancel_resume()
 			_cruise=false
 			problem("时间指令未被接受，请检查时刻和倍率。")
 		return
@@ -520,8 +521,10 @@ func _select_arrival() -> void:
 
 
 func _toggle() -> void:
-	if ui.model.steering.resume_after_stop:
-		ui.model.steering.resume_after_stop=false
+	if ui.model.steering.resume_pending:
+		if ui.model.steering.cancel_resume():
+			_clock_request=api.send("runtime_timing",{"paused":true})
+		_refresh()
 		return
 	if _cruise:
 		_stop_seek()
@@ -539,6 +542,7 @@ func change_rate(rate:float) -> void:
 
 
 func _timing() -> void:
+	ui.model.steering.timing_changed(api.paused)
 	actual_rate=0.
 	_rate_started=Time.get_ticks_usec()
 	_rate_epoch=api.time_s
@@ -1274,7 +1278,7 @@ func load_slot(slot: int) -> bool:
 func _refresh() -> void:
 	if not is_instance_valid(_history_request):
 		return
-	var busy := not _pending.is_empty() or not bool(api.ready_state)
+	var busy:bool=not _pending.is_empty() or not api.ready_state or ui.model.steering.resume_pending
 	dock.refresh(busy)
 	_arrival.visible=_cruise or arrival_time>api.time_s
 	_arrival.disabled=not _cruise and (busy or not api.paused)

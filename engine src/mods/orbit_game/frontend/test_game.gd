@@ -558,6 +558,8 @@ func _fleet_steering() -> bool:
 	game._toggle()
 	while host.time_s<.1 and Time.get_ticks_msec()<deadline:
 		await get_tree().process_frame
+	if not await _retarget_live():
+		return false
 	# Hold the Viewer past the next 50 ms publication. The controller
 	# release still has to succeed without a rejected command.
 	host.snapshot.connect(func():OS.delay_msec(95),CONNECT_ONE_SHOT)
@@ -580,6 +582,47 @@ func _fleet_steering() -> bool:
 	if not await _settle("pause fleet seek"):
 		return false
 	return _check(host.paused and host.time_s>=1. and host.time_s<86400.,"Seek failed to stop between windows")
+
+
+func _retarget_live() -> bool:
+	var ui=game.ui
+	var m=ui.model
+	ui.set_layer("sky",true)
+	var rate:float=host.time_scale
+	var delay:=func():OS.delay_msec(95)
+	host.snapshot.connect(delay)
+	# Block consecutive frames, including any retries. Each click should
+	# replace the previous hold while the ship is still turning.
+	for offset in [Vector2(.35,.36),Vector2(.59,.58),Vector2(.44,.33)]:
+		var pixel:Vector2=ui.field.size*offset
+		var direction:Vector3=ui.sky.sky_ray(pixel)
+		var before:float=host.time_s
+		ui.sky.point(pixel,false)
+		if not await _settle("live sky retarget") or not _check(not host.paused and host.time_s>before
+				and host.time_scale==rate and host.status("attitude")[0]==1.
+				and (-m.basis_for(m.pilot,"goal").z).dot(direction)>.99999,"Lost a live sky retarget"):
+			host.snapshot.disconnect(delay)
+			return false
+	host.snapshot.disconnect(delay)
+	# Several clicks before the clock reply should keep only the latest
+	# direction. A user pause during that exchange must take precedence.
+	var last:Vector2=ui.field.size*Vector2(.57,.43)
+	ui.sky.point(ui.field.size*Vector2(.28,.32),false)
+	ui.sky.point(last,false)
+	while not m.steering.resume_pending and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	if not _check(m.steering.resume_pending,"Missing live control pause"):
+		return false
+	game._toggle()
+	if not await _settle("pause while retargeting") or not _check(host.paused and
+			(-m.basis_for(m.pilot,"goal").z).dot(ui.sky.sky_ray(last))>.99999,
+			"Newer pointing or explicit pause was lost"):
+		return false
+	game._toggle()
+	if not await _settle("resume after retarget") or not _check(not host.paused,"Could not resume"):
+		return false
+	print("ORBIT_RETARGET 2000 ships, repeated live sky clicks, latest goal and manual pause passed")
+	return true
 
 
 func _draft() -> bool:
@@ -868,6 +911,20 @@ func _desktop() -> bool:
 		var start:float=host.time_s
 		while host.time_s<start+.1 and Time.get_ticks_msec()<deadline:
 			await get_tree().process_frame
+		m.command_direction(m.feed.relative("moon",m.pilot),false,{"kind":"body","id":"moon"})
+		var initial:int=m.point_sequence
+		var limit:=Time.get_ticks_msec()+5000
+		while m.point_sequence<initial+2 and host.failures==0 and Time.get_ticks_msec()<limit:
+			await get_tree().process_frame
+		if not _check(m.point_sequence>=initial+2 and m.tracked.has(m.pilot),
+				"Live tracking did not refresh after changing direction"):
+			return false
+		var other:Vector2=ui.field.size*Vector2(.62,.31)
+		var ray:Vector3=ui.sky.sky_ray(other)
+		ui.sky.point(other,false)
+		if not await _settle("interrupt live tracking") or not _check(not host.paused and m.tracked.is_empty()
+				and (-m.basis_for(m.pilot,"goal").z).dot(ray)>.99999,"Tracking overwrote a newer click"):
+			return false
 		m.stop_hold()
 		if not await _settle("live interruption") or not _check(not host.paused and
 				not m.targets.has(m.pilot) and host.status("attitude")[0]==0.,"Still under attitude control"):

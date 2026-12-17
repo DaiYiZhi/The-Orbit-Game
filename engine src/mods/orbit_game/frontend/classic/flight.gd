@@ -1110,9 +1110,10 @@ func update_values() -> void:
 	_updating=true
 	var at:float=model.review.time()
 	var live:=not is_finite(at)
-	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise or model.steering.resume_after_stop
+	var steering_live:bool=model.steering.resume_pending
+	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise or steering_live
 	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
-	status.text="%s   T + %.2f s"%["暂停" if game.api.paused else "运行",feed.clock]
+	status.text="%s   T + %.2f s"%["暂停" if game.api.paused and not steering_live else "运行",feed.clock]
 	if game._cruise:
 		status.text="推进中   T + %.3f 天"%[feed.clock/86400.]
 		status.tooltip_text="目标 T + %.3f s"%game._cruise_until
@@ -1121,13 +1122,13 @@ func update_values() -> void:
 		status.tooltip_text="目标倍率 %s×   ·   实际约 %.2f×"%[str(game.api.time_scale),game.actual_rate]
 	else:
 		status.tooltip_text="目标倍率 %s×"%str(game.api.time_scale)
-	pause.text="暂停" if game._cruise or model.steering.resume_after_stop or not game.api.paused else "继续"
+	pause.text="暂停" if game._cruise or steering_live or not game.api.paused else "继续"
 	if not rate.has_focus() and game._clock_request=="":
 		rate.text=str(game.api.time_scale)
 	rate.editable=not busy and not game.dock.visible and not game.at_limit()
 	if game.at_limit():
 		status.text="模拟结束   T + %.3f s"%feed.clock
-	pause.disabled=(busy and not game._cruise and not model.steering.resume_after_stop) or game.dock.visible or game.at_limit()
+	pause.disabled=(busy and not game._cruise and not steering_live) or game.dock.visible or game.at_limit()
 	forward.disabled=busy or not game.api.paused or game.at_limit()
 	step_field.editable=not forward.disabled
 	step_unit.disabled=forward.disabled
@@ -1346,8 +1347,7 @@ func step_forward() -> void:
 func in_game() -> void:
 	if not game._pending.is_empty():
 		return
-	model.steering.resume_after_stop=false
-	paused_before=game.api.paused or game._cruise
+	paused_before=(game.api.paused and not model.steering.resume_pending) or game._cruise
 	if game._cruise:
 		game._stop_seek()
 	if not paused_before:
