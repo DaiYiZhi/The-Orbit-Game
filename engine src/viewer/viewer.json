@@ -1,6 +1,6 @@
 {
   "schema": "orbit.viewer.v1",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "protocol": "orbit.sandbox.v1",
   "state": "the_orbit_game.kinematics.v1",
   "frontend_api": 1

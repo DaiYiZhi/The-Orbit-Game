@@ -46,7 +46,7 @@ Invoke-OrbitEngineDiagnostic @('cmake','--install',$gameBuild,'--prefix',$combin
 Invoke-OrbitEngineDiagnostic @(($combined + '/orbit'),'--engine',$sdk,'--godot',$godot,'--application','orbit_game','--headless','--self-test')
 ```
 
-这条路径使用 `find_package(orbit_engine 1.0.0.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
+这条路径使用 `find_package(orbit_engine 1.0.1.0 EXACT CONFIG REQUIRED)`，只从 SDK 取得头文件、推进扩展与库，从原仓库取得官方游戏源码和资源。自有应用不要求链接官方游戏。
 
 ## 生成 SDK 压缩包
 
@@ -65,4 +65,4 @@ Invoke-OrbitEngineDiagnostic @(($combined + '/orbit'),'--engine',$sdk,'--godot',
 
 将客户端候选包解压，在受管 WSL 中使用独立 CMake 项目编译。安装后的客户端只需知道引擎根目录。使用 `tools/viewer_bundle.py --target linux|windows --viewer <独立客户端安装> --resources <已校验的 Godot 压缩包和许可目录> --output <外部目录>` 打包。完整桌面端可用游戏仓库的 `tools/desktop_bundle.py`，传组合安装目录，或分别传 `--sdk` 和 `--viewer`，提前装好同一个游戏包的两端。
 
-应用 API 0x00060001 和控制器 ABI v1 未变。新版本的官方游戏构建锁定 1.0.0.0 SDK。与 Viewer 协商的是 `orbit.sandbox.v1`，不会把游戏逻辑装入引擎。独立启动、已有服务接入、两平台解压验证和移除游戏后的回归均使用临时安装。
+应用 API 0x00060001 和控制器 ABI v1 未变。新版本的官方游戏构建锁定 1.0.1.0 SDK。与 Viewer 协商的是 `orbit.sandbox.v1`，不会把游戏逻辑装入引擎。独立启动、已有服务接入、两平台解压验证和移除游戏后的回归均使用临时安装。
