@@ -1,5 +1,7 @@
 # C++ 后端扩展 · API v1
 
+[English controller API](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/controller-api.md) · [Application tutorial](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/application-mods.md)
+
 [物理库](../include/orbit/engine.hpp)仅处理物理输入。[宿主](../include/orbit/host.hpp)是可独立链接的 `orbit::host`，在每个世界上创建独立的插件实例，管理时钟、来源、代际、分支和回滚。[本机协议](../server/README.md)提供可选的 WebSocket 接口。Windows 和 Linux 都可以无窗口运行。Windows 后端使用 `<id>/backend/windows-x86_64/<id>.dll`，定义 `ORBIT_BUILD_MOD` 导出入口。前端挂载见[桌面文档](desktop.md)。
 
 ## 使用

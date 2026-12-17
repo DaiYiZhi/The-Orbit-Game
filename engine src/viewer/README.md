@@ -1,5 +1,9 @@
 # OrbitViewer
 
+**English for mod authors** · [Build your first panel](examples/README.md) · [Breeze controller and UI](examples/breeze/README.md) · [Front-end API](examples/panels.md) · [Existing mods](examples/built-in-mods.md) · [简体中文](#运行)
+
+Use [OrbitViewer 0.9.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.9.0) with the [OrbitEngine 1.0.1.0 SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.1.0). You can add a read-only panel with two files and no native build. For new physical behavior, start with [a native controller](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md) and pair it with a Viewer panel.
+
 Orbit Engine 的官方参考客户端。这个仓库只包含桌面启动器、Godot 视口、二进制状态解码器、示例界面和测试。它通过 `orbit.sandbox.v1` 与本机物理服务通信，物理结果来自服务端。构建启动器无需引擎头文件、动态库、关卡、Python 或 Godot 编辑器。
 
 ## 运行

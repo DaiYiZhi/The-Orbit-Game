@@ -1,5 +1,7 @@
 # orbit_planner · 轨道转移库
 
+[English guide for mod authors](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/orbit_planner/README.en.md)
+
 独立 C++17 库，仅依赖 `orbit::engine`。可用 `find_package(orbit_engine 1.0.1.0 CONFIG REQUIRED COMPONENTS engine)` 后添加本目录，或单独作为 CMake 工程构建。公开入口在 [mission.hpp](mission.hpp)。
 
 ## 多圈转移

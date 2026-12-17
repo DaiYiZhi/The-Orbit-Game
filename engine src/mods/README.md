@@ -1,5 +1,7 @@
 # OrbitEngine Mod 指南
 
+[English mod catalog](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [Build a controller](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md) · [Build a panel](https://github.com/DaiYiZhi/OrbitViewer/blob/main/examples/README.md)
+
 本目录收录三种内置控制器、物理实验台、轨道飞行应用及其两个静态库。第六个可加载 Mod 是 [Breeze](../sdk/template/)，它同时也是开发者模板。引擎可独立运行，带界面的示例需要 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer)。
 
 ## 选择模块

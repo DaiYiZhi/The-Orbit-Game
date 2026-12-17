@@ -1,5 +1,7 @@
 # OrbitGame 1.0.2.0 · 可选游戏包
 
+[English guide for mod authors](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/orbit_game/README.en.md)
+
 本包需要 Orbit Engine 1.0.1.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
 
 ## 安装二进制 Mod

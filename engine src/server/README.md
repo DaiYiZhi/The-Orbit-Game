@@ -1,5 +1,7 @@
 # 本机物理会话
 
+[English protocol reference for mod authors](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-protocol.md)
+
 [Orbit 桌面启动器与 Godot 视口](../docs/desktop.md)会为每次运行创建独立服务。Windows 使用 Winsock 和 BCrypt，Linux 使用 POSIX 套接字和 OpenSSL。实时推进失败时服务器发送带 `error=step_failed` 的暂停消息及最后成功状态，允许停用错误来源后继续。
 
 `orbit_server` 是单客户端、单写入者的独立 C++ 服务。仅绑定 `127.0.0.1` 上的系统分配端口。每个成功认证的连接获得一个初始暂停的空 N 体世界。关闭连接会释放世界及其模块实例，服务随即允许另一个连接。新连接不能继续旧世界，也不会重放旧操作。

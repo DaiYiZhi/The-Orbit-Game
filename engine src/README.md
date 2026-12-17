@@ -1,5 +1,7 @@
 # Orbit Engine · C++17
 
+**English for mod authors** · [OrbitEngine development guide](https://github.com/DaiYiZhi/OrbitEngine/blob/main/README.en.md) · [Existing mods](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [OrbitViewer panels](viewer/examples/README.md)
+
 1.0.1.0 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
 
 [OrbitViewer](viewer/README.md) 现为独立客户端。游戏工作区只在 [组合构建](integration.cmake) 中装配引擎、Viewer 与游戏。独立 OrbitEngine 收录[全部 Mod 源码](mods/README.md)，默认原生 SDK 不带界面脚本、桌面启动器或游戏资源。分目录运行请从 Viewer 使用 `--engine <引擎根目录>`。

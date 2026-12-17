@@ -1,5 +1,7 @@
 # Orbit Engine 1.0.1.0
 
+**English for mod authors** · [Start here](README.en.md) · [Build a controller](docs/mod-development.md) · [Existing mods and commands](mods/README.en.md) · [Write an application](docs/application-mods.md)
+
 C++17 太空多体引力与刚体运行库。支持有限质量全 N 体、指定星历引力、质量曲线、力矩和 Jolt 接触。可以直接链接共享库、加载原生控制器、运行无窗口科学实验或连接桌面视口。
 
 仓库包含构建所需的 REBOUND、Jolt 和数值头文件，以及 [6 个 Mod 和 2 个 C++ 扩展](mods/README.md)。默认构建生成无界面引擎、宿主、SDK、三个原生控制器和科学工具。游戏和面板按需安装，桌面启动器与通用 Godot 视口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。

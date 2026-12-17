@@ -1,5 +1,7 @@
 # Orbit Engine 1.0.1.0 开发工具包
 
+[Build a mod in English](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md) · [Controller API](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/controller-api.md)
+
 从外部 C++17 工程加载一个控制器，验证持续施力、停止和存档分支。以下操作针对已经安装或解压的 SDK。模板的编译和无窗口验证只需要 CMake 3.20 以上、编译器、构建工具及 SDK 的动态库。无需原游戏源码、Python、Godot 或关卡。Linux 使用 x86-64 与兼容的 C++ 运行库，Windows 使用与 SDK 匹配的 MinGW-w64 x64 环境。模板依赖包含宿主的 SDK。
 
 ## 五分钟实验
