@@ -37,6 +37,8 @@ var transfer_button:Button
 var save_button:Button
 var delete_button:Button
 var recall_button:Button
+var predict_selection:Button
+var clear_lines:Button
 
 
 func setup(parent) -> void:
@@ -50,6 +52,8 @@ func setup(parent) -> void:
 	add_child(box)
 	var top = ui.row(box)
 	ui.expand(ui.label(top,"对象   /   TAB",ui.TEXT,17))
+	clear_lines=ui.button(top,"清空船线",ui.clear_ship_lines)
+	clear_lines.tooltip_text="清除所有飞船的轨迹勾选和临时显示，保留星体、操作选择和机动计划。"
 	ui.button(top,"×",hide)
 	search.placeholder_text = "搜索名称或编号"
 	search.clear_button_enabled = true
@@ -73,14 +77,13 @@ func setup(parent) -> void:
 	frame_button=ui.button(future,"取景 F",func():
 		hide()
 		ui.field.frame_selection(ui.model.fleet_selection.members.keys()))
-	ui.button(future,"一起预测",func():
+	predict_selection=ui.button(future,"预测所选",func():
 		if not ui.game.api.paused or ui.game.dock.visible or not ui.game._pending.is_empty():
 			ui.notify("请在自由飞行中先暂停，等待当前请求结束。")
 			return
-		ui.game.forecast_all=false
-		ui.game.forecast_sky_only=false
 		hide()
-		ui.game.forecast(),true)
+		ui.game.forecast(ui.game.ForecastScope.SELECTED),true)
+	predict_selection.tooltip_text="只预测当前「选」列的飞船，不改变普通预测名单。"
 	_build_groups(box)
 	var actions=ui.row(box,4)
 	compare_button=ui.expand(ui.button(actions,"对比所选",func():ui.comparison.pin()))
@@ -125,8 +128,10 @@ func setup(parent) -> void:
 			if tree.get_edited_column()==3:
 				_range_anchor=id
 				ui.select_ships([id],"toggle")
-			else:
-				ui.action("track",id))
+			elif tree.get_edited_column()==0:
+				# A dash is a temporary overlay. One click hides it without
+				# adding the ship to the next ordinary prediction.
+				ui.set_track(id,item.is_checked(0) and not ui.model.review.temporary_line(ui.model,id)))
 	tree.item_mouse_selected.connect(func(at,btn):
 		if btn==MOUSE_BUTTON_RIGHT and tree.get_selected():
 			show_actions(tree.get_selected().get_metadata(1),tree.global_position+at))
@@ -171,7 +176,7 @@ func _keyboard_choice() -> void:
 func _build_groups(box:VBoxContainer) -> void:
 	var row=ui.row(box,4)
 	ui.button(row,"全选筛选结果",func():ui.select_ships(filtered))
-	ui.button(row,"清空",func():ui.select_ships([]))
+	ui.button(row,"清空选择",func():ui.select_ships([]))
 	save_button=ui.button(row,"保存编队",func():
 		group_name.clear()
 		name_box.popup_centered(Vector2i(320,110))
@@ -182,7 +187,7 @@ func _build_groups(box:VBoxContainer) -> void:
 	row.add_child(ui.expand(formations))
 	recall_button=ui.button(row,"选中",_recall)
 	delete_button=ui.button(row,"删除",func():_change_group(_key(),true))
-	ui.label(box,"Ctrl 点选或框选  ·  Shift 连选  ·  「线」单独关注",ui.DIM,13)
+	ui.label(box,"「选」用于操作　「线」用于预测　横线为临时显示",ui.DIM,13)
 	name_box.title="保存当前选择"
 	group_name.placeholder_text="输入编队名称"
 	group_name.max_length=40
@@ -300,7 +305,7 @@ func refresh(turn_page := false) -> void:
 		else:
 			item.set_cell_mode(0,TreeItem.CELL_MODE_CHECK)
 			item.set_editable(0,true)
-			item.set_checked(0,model.review.watched.has(id))
+			item.set_tooltip_text(0,"勾选加入普通预测。横线表示临时显示。取消后立即隐藏，保留操作选择。")
 		item.set_metadata(1,id)
 		if model.ships.has(id):
 			item.set_cell_mode(3,TreeItem.CELL_MODE_CHECK)
@@ -331,7 +336,7 @@ func verbs(id: String) -> Array:
 		result.append([label,"plan",id])
 	if not model.local():
 		result.append(["外观","visual",id])
-	result.append(["隐藏轨迹" if model.review.watched.has(id) else "显示轨迹","track",id])
+	result.append(["隐藏轨迹" if model.review.line_enabled(model,id) else "显示轨迹","track",id])
 	return result
 
 
@@ -344,12 +349,13 @@ func update_details() -> void:
 	var fleet=model.fleet_selection
 	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,fleet.revision,
 		ui.game.api.paused,ui.game._pending,
-		model.review.watched.keys(),model.review.time() if is_finite(model.review.time()) else -INF,
+		model.review.line_revision,model.review.time() if is_finite(model.review.time()) else -INF,
 		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
 	if model.fleet and stamp==last_update:
 		return
 	last_update = stamp
 	selection_count.text="已选 %d 艘"%fleet.members.size()
+	predict_selection.disabled=fleet.members.is_empty() or not ui.game.api.paused or ui.game._pending!="" or ui.game.dock.visible
 	frame_button.disabled=fleet.members.is_empty()
 	compare_button.disabled=fleet.members.is_empty()
 	transfer_button.disabled=fleet.members.is_empty() or ui.game.dock.visible or not ui.game.api.paused or ui.game._pending!=""
@@ -359,8 +365,13 @@ func update_details() -> void:
 		var node: TreeItem = entries[key]
 		if not model.known(key):
 			continue
-		if not ui.feed.lagrange.points.has(key) and node.is_checked(0)!=model.review.watched.has(key):
-			node.set_checked(0,model.review.watched.has(key))
+		if not ui.feed.lagrange.points.has(key):
+			var checked:bool=model.review.watched.has(key) if model.ships.has(key) else model.review.line_enabled(model,key)
+			var temporary:bool=model.review.temporary_line(model,key)
+			if node.is_checked(0)!=checked:
+				node.set_checked(0,checked)
+			if node.is_indeterminate(0)!=temporary:
+				node.set_indeterminate(0,temporary)
 		if model.ships.has(key):
 			var selected:bool=fleet.members.has(key)
 			if node.is_checked(3)!=selected:
@@ -383,7 +394,7 @@ func update_details() -> void:
 		if node.get_text(2)!=text:
 			node.set_text(2,text)
 	changing = false
-	var state := "%s/%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.watched.has(id),model.reference]
+	var state := "%s/%s/%s/%s/%s/%s"%[model.instance,id,model.pilot,model.partner,model.review.line_enabled(model,id),model.reference]
 	if state==active_id:
 		detail.text = ui.readout(id,anchor)
 		return

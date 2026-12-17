@@ -20,8 +20,9 @@ func present(chart) -> void:
 	hide()
 	var model = chart.model
 	var f = model.feed
-	var fleet:bool=model.fleet_selection.members.size()>32 or model.review.compared.size()>32
-	if (not enabled and not fleet) or not model.local() or model.plot.rotating or chart.close_pair() or not f.metric:
+	var review=model.review
+	var fleet:bool=review.requested.size()>32
+	if not review.show_future or (not enabled and not fleet) or not model.local() or model.plot.active() or chart.close_pair() or not f.metric:
 		count = 0
 		_stamp.clear()
 		return
@@ -31,11 +32,14 @@ func present(chart) -> void:
 	if not chart.worlds.has(parent) or not f.tracks.has(parent):
 		return
 	var sphere: Dictionary = chart.worlds[parent]
-	if not fleet and not model.game.forecast_all and (chart.span<.08*sphere.r or chart.span>120.*sphere.r):
+	if not fleet and not review.all_ships:
+		count=0
+		_stamp.clear()
 		return
 	var level:=floori(log(maxf(chart.span,1.e-12)/maxf(chart.size.y,1.))/log(2.))
-	var key := [model.instance,f.forecast_revision,parent,model.review.selection_track,model.review.watched.keys(),
-		model.fleet_selection.revision,model.review.comparison_revision,enabled,model.engagement,model.partner,model.plot.focus_ship,level]
+	var key := [model.instance,f.forecast_revision,parent,model.selected,review.line_revision,
+		enabled,review.all_ships,
+		model.engagement,model.partner,model.pilot,model.plot.focus_ship,level]
 	if key!=_stamp:
 		_stamp = key
 		rebuild(model,parent,pow(2.,level))
@@ -74,12 +78,7 @@ func _line_arrays(model, parent: String,tolerance:float) -> Array:
 	for id in f.tracks:
 		if model.engagement and (id==model.partner or id==subject):
 			continue
-		if not model.is_ship(id) or model.review.watched.has(id) or id==model.review.selection_track:
-			continue
-		if model.fleet_selection.members.has(id) or model.review.compared.has(id):
-			if not model.review.context_ship(model,id):
-				continue
-		elif not enabled or model.primary(id)!=parent:
+		if not model.is_ship(id) or not model.review.context_ship(model,id):
 			continue
 		var track: Dictionary = f.tracks[id]
 		var b: PackedFloat64Array = track.a

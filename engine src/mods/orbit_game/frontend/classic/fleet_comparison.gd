@@ -73,21 +73,6 @@ func reset() -> void:
 	page=0
 	reference.select(0)
 	_stamp=[]
-	_sync_tracks()
-
-
-func _sync_tracks() -> void:
-	if not ui.feed.ready:
-		return
-	var review=ui.model.review
-	var current:Dictionary={}
-	for id in ids:
-		current[id]=true
-	if current!=review.compared:
-		review.compared=current
-		review.comparison_revision+=1
-		ui.model.refresh_track()
-		ui.field.refresh()
 
 
 func pin(add:=false) -> void:
@@ -115,9 +100,7 @@ func open() -> void:
 
 
 func _forecast() -> void:
-	ui.game.forecast_all=false
-	ui.game.forecast_sky_only=false
-	ui.game.forecast()
+	ui.game.forecast(ui.game.ForecastScope.COMPARISON)
 
 
 func _remove() -> void:
@@ -132,7 +115,6 @@ func _remove() -> void:
 
 
 func _rebuild() -> void:
-	_sync_tracks()
 	rows.clear()
 	table.clear()
 	var root:=table.create_item()

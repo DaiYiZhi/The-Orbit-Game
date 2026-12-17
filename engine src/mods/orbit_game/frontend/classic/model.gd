@@ -108,11 +108,6 @@ func analysis_ship() -> String:
 	return ""
 
 
-func _watch(id: String) -> void:
-	if id!="":
-		review.watched[id]=true
-
-
 func primary(id: String) -> String:
 	var key = feed.bodies.get(id,{}).get("tags",{}).get("primary")
 	if key and feed.slots.has(key):
@@ -251,9 +246,6 @@ func begin(owner_mod) -> void:
 	var path:String="user://orbit_game_test_formations_%s.json"%OS.get_process_id() if api._testing else fleet_selection.FILE
 	fleet_selection.begin(scene.level,ships,path)
 	fleet_selection.select([pilot])
-	_watch(pilot)
-	if partner!="":
-		_watch(partner)
 	sync()
 
 
@@ -368,8 +360,7 @@ func accept_route(receipt:Dictionary,preview:Dictionary) -> void:
 	plan_ends.erase(pilot)
 	if review.draft.has(pilot) and preview.get("plan_id")==plan.plan_id and preview.get("revision")==plan.revision:
 		plan_ends[pilot]=times[-1]
-		_watch(pilot)
-		future.store(pilot,receipt,times,review.draft,forecast_fuel,plan.nodes)
+		future.store(pilot,receipt,times,review.draft,forecast_fuel,plan.nodes,false,{pilot:true})
 	restore_forecast()
 
 
@@ -378,6 +369,8 @@ func restore_forecast() -> void:
 	review.draft={}
 	review.ideal={}
 	review.nodes=future.markers
+	review.all_ships=future.all_ships
+	review.requested=future.requested
 	times=future.times
 	forecast_fuel=future.fuel
 	horizon=0. if times.is_empty() else times[-1]-feed.clock
@@ -412,6 +405,8 @@ func bind_sky(paths:Dictionary) -> void:
 
 
 func bind_prediction(packet:Dictionary) -> void:
+	review.all_ships=false
+	review.requested={pilot:true}
 	times=PackedFloat64Array(packet.times_s)
 	forecast_fuel=packet.fuel_samples_kg
 	var shared:Dictionary={}

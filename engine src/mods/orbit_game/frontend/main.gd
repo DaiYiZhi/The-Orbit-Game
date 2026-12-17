@@ -8,8 +8,7 @@ var menu = ui.menu
 var settings = preload("res://mods/orbit_game/frontend/level_settings.gd").new()
 var forecast_seconds:=0.
 var _dock_until:=0.
-var forecast_all:=false
-var forecast_sky_only:=false
+enum ForecastScope { CHECKED, ALL, SKY, SELECTED, COMPARISON, ROUTE }
 var forecast_intervals:=0
 var sky_paths=preload("res://mods/orbit_game/frontend/classic/sky_paths.gd").new()
 var _clock_request:=""
@@ -180,11 +179,17 @@ func _show_plan(action:StringName) -> void:
 	_journal.hide()
 	if ui.model.future.covers(pilot,_plan_end):
 		invalidate()
+		# An explicit request may reveal a cached route. Framing a delayed
+		# result must never undo visibility changes made while it was pending.
+		var review=ui.model.review
+		review.requested[pilot]=true
+		review.reveal_temporary([pilot],review.line_revision)
+		ui.field.set_paths_visible(true)
 		ui.frame_plan()
 	else:
 		# A different pilot or control input may have invalidated the old
 		# samples. Request a new branch of the committed world, never a draft.
-		forecast(_plan_end)
+		forecast(ForecastScope.ROUTE,_plan_end)
 
 
 func _build_fleet() -> void:
@@ -399,8 +404,6 @@ func _reply(packet: Dictionary) -> void:
 			_dock_until=0.
 			forecast_seconds=0.
 			forecast_intervals=0
-			forecast_all=false
-			forecast_sky_only=false
 			sky_paths.reset()
 			level = result
 			_arrivals.clear()
@@ -717,21 +720,16 @@ func manual_horizon() -> float:
 	return max_horizon()
 
 
-func _target(for_prediction:=false,anchor:="") -> Dictionary:
+# Maneuver previews have their own small set of contextual references.
+func _target(anchor:="") -> Dictionary:
 	var watch: Array=[]
 	var m=ui.model
 	if anchor=="":
 		anchor=pilot
-	var ids:Array=[m.partner,m.reference,m.selected]+m.review.watched.keys()
-	if for_prediction:
-		ids.append_array(m.fleet_selection.members.keys())
-		ids.append_array(ui.comparison.ids)
-	var seen:Dictionary={}
-	for id in ids:
-		if id!=anchor and m.is_ship(id) and not seen.has(id):
+	for id in [m.partner,m.reference]+m.review.watched.keys():
+		if id!=anchor and m.is_ship(id) and not watch.has(id):
 			watch.append(id)
-			seen[id]=true
-		if not for_prediction and watch.size()==16:
+		if watch.size()==16:
 			break
 	return {"body_id":anchor,"generation":int(api.body(anchor).generation),"watch":watch}
 
@@ -885,7 +883,7 @@ func preview_plan(mode: String = "manual", altitude_m: float = -1., window_only:
 	var delay := float(editor.delay.text.to_float())
 	if not is_finite(delay) or delay < .05 or not editor.delay.text.is_valid_float():
 		return problem("生效延迟不得小于 0.05 秒。")
-	var args := _target(false,anchor)
+	var args := _target(anchor)
 	preview_mode = mode
 	args.mode = mode
 	args.effective_s = float(api.time_s)+delay
@@ -1018,7 +1016,12 @@ func forecasting() -> bool:
 	return _verb=="forecast" and not _pending.is_empty()
 
 
-func forecast(route_end:=0.) -> String:
+func cancel_ship_forecast() -> void:
+	if forecasting() and not _forecast_data.sky_only:
+		_forecast_cancel=true
+
+
+func forecast(scope:=ForecastScope.CHECKED,route_end:=0.) -> String:
 	if forecasting():
 		_forecast_cancel=true
 		inform("正在停止预测…")
@@ -1031,40 +1034,79 @@ func forecast(route_end:=0.) -> String:
 	if not is_finite(horizon) or horizon<=0. or max_horizon()<=0.:
 		return problem("请指定有效的预测周期。")
 	var span:=minf(max_horizon(),horizon)
-	var sky_only:bool=forecast_sky_only and route_end==0.
+	var model=ui.model
+	var wanted:Dictionary={}
+	var temporary:Dictionary={}
+	match scope:
+		ForecastScope.CHECKED:
+			for id in model.review.watched:
+				if model.ships.has(id):
+					wanted[id]=true
+			if wanted.is_empty() and (model.review.watched.is_empty() or level.get("rail","")==""):
+				ui.clear_ship_lines()
+				if not ui.roster.visible:
+					ui.toggle_list()
+				inform("请在名册勾选「线」，或点「预测所选」只预测当前选择。")
+				return ""
+		ForecastScope.SELECTED,ForecastScope.COMPARISON,ForecastScope.ROUTE:
+			var ids:Array=[]
+			match scope:
+				ForecastScope.SELECTED: ids=model.fleet_selection.members.keys()
+				ForecastScope.COMPARISON: ids=ui.comparison.ids
+				ForecastScope.ROUTE: ids=[pilot]
+			for id in ids:
+				if model.ships.has(id):
+					temporary[id]=true
+			if temporary.is_empty():
+				return problem("请先选择要预测的飞船。")
+			wanted=temporary.duplicate()
+		ForecastScope.ALL:
+			wanted=model.ships.duplicate()
+	var sky_only:bool=scope==ForecastScope.SKY or (wanted.is_empty() and level.get("rail","")!="")
 	if sky_only and level.get("rail","")=="":
 		return problem("仅星体预测需要为本关选择星历。")
-	var anchor:=pilot
-	if not sky_only and anchor=="":
-		anchor=ui.model.selected if ui.model.is_ship(ui.model.selected) else ui.model.ship_ids[0]
+	var anchor:=""
+	var args:Dictionary={}
+	if not sky_only:
+		# Only supply a moving reference when needed. It is never a reason
+		# to draw an unchecked line. The anchor owns the primary fuel series.
+		if wanted.is_empty():
+			return problem("请在名册勾选要预测的飞船。")
+		if model.ships.has(model.reference):
+			wanted[model.reference]=true
+		if scope==ForecastScope.COMPARISON and pilot!="":
+			wanted[pilot]=true
+		anchor=pilot if wanted.has(pilot) else wanted.keys().front()
+		wanted.erase(anchor)
+		args={"body_id":anchor,"generation":int(api.body(anchor).generation),"watch":wanted.keys()}
 	invalidate()
-	var args:Dictionary={} if sky_only else _target(true,anchor)
 	args.horizon_s=span
 	args.paged=true
-	args.all=forecast_all and route_end==0.
+	args.all=scope==ForecastScope.ALL
 	if args.all:
 		args.erase("watch")
 	args.intervals=forecast_intervals if route_end==0. else 0
 	args.adaptive=args.intervals==0 and not sky_only
 	if args.intervals==0:
-		args.intervals=maxi(256,ceili(span/86400.)) if sky_only else _sample_count(span)
+		args.intervals=maxi(256,ceili(span/86400.)) if sky_only else _sample_count(span,anchor)
 	_forecast_cancel=false
 	_forecast_data={"times":PackedFloat64Array(),"fuel":[],"paths":{},"clipped":horizon>span,
-		"nodes":[],"impulses":{},"basis":_stamp(),"route":route_end>0.,"sky_only":sky_only,"all":args.all}
+		"nodes":[],"impulses":{},"basis":_stamp(),"route":route_end>0.,"sky_only":sky_only,"all":args.all,
+		"temporary":temporary,"anchor":anchor,"line_revision":model.review.line_revision}
 	_verb="forecast"
 	_sent_version=_edit_version
 	_pending=api.send("app.query",{"verb":"ephemeris" if sky_only else "forecast","args":args})
 	if _pending=="":
 		return problem("预测请求未送达。")
-	inform("正在读取星历…" if sky_only else "正在预测所选物体…")
+	inform("正在读取星历…" if sky_only else "正在预测飞船轨迹…")
 	_refresh()
 	return _pending
 
 
-func _sample_count(span:float) -> int:
+func _sample_count(span:float,anchor:String) -> int:
 	# Automatic drawing density is independent of the requested time span.
 	# The period dialog also accepts an explicit number of samples.
-	var period:float=ui.model.orbit_window.period(ui.model,pilot)
+	var period:float=ui.model.orbit_window.period(ui.model,anchor)
 	if not is_finite(period) or period<=0.:
 		return 256
 	return ceili(clampf(24.*span/period,96.,2048.))
@@ -1111,15 +1153,28 @@ func _receive_forecast(result:Dictionary) -> void:
 	for id in _forecast_data.impulses:
 		if _forecast_data.paths.has(id):
 			model.feed.Sampling.split_impulses(_forecast_data.paths[id],_forecast_data.impulses[id],0.)
-	if _forecast_data.paths.has(pilot):
-		var center_id:String=model.primary(pilot)
+	var anchor:String=_forecast_data.anchor
+	if _forecast_data.paths.has(anchor):
+		var center_id:String=model.primary(anchor)
 		if _forecast_data.paths.has(center_id):
-			model.feed.Sampling.mark_sparse_arcs(_forecast_data.paths[pilot],_forecast_data.paths[center_id])
-		model.feed.Sampling.split_impulses(_forecast_data.paths[pilot],_forecast_data.nodes,0.)
+			model.feed.Sampling.mark_sparse_arcs(_forecast_data.paths[anchor],_forecast_data.paths[center_id])
+		model.feed.Sampling.split_impulses(_forecast_data.paths[anchor],_forecast_data.nodes,0.)
+		if anchor!=pilot:
+			var masses:=PackedFloat64Array()
+			var dry:=float(api.body(anchor).tags.dry_kg)
+			for fuel in _forecast_data.fuel:
+				masses.append(dry+float(fuel))
+			_forecast_data.paths[anchor].mass_kg=masses
+			_forecast_data.fuel=[]
+			_forecast_data.nodes=[]
+	if _forecast_data.all:
+		model.review.reveal_temporary(model.ship_ids,_forecast_data.line_revision)
+	elif not _forecast_data.temporary.is_empty():
+		if _forecast_data.line_revision==model.review.line_revision:
+			ui.field.set_paths_visible(true)
+		model.review.reveal_temporary(_forecast_data.temporary.keys(),_forecast_data.line_revision)
 	model.future.store(pilot,api.header,_forecast_data.times,_forecast_data.paths,
-		_forecast_data.fuel,_forecast_data.nodes)
-	if _forecast_data.all or _forecast_data.sky_only:
-		ui.field.set_context(true)
+		_forecast_data.fuel,_forecast_data.nodes,_forecast_data.all,_forecast_data.temporary)
 	model.restore_forecast()
 	tracks=model.feed.tracks.keys()
 	var moved:bool=_forecast_data.sky_only and model.is_ship(model.reference)
@@ -1127,10 +1182,16 @@ func _receive_forecast(result:Dictionary) -> void:
 		var center:String=model.primary(model.reference)
 		ui.action("reference",center if model.feed.tracks.has(center) else "")
 	ui.setup_prediction()
-	if _forecast_data.route:
+	if _forecast_data.route and model.review.show_future and model.review.line_enabled(model,pilot):
 		ui.frame_plan()
-	inform("已预测 %d 个物体   ·   %d 个时刻%s%s"%[tracks.size(),model.times.size(),
-		"   ·   已截到本关终点" if _forecast_data.clipped else "","   ·   已切到星体参考系" if moved else ""])
+	var visible_ships:=0
+	for id in tracks:
+		if model.ships.has(id) and model.review.line_enabled(model,id) and id!=model.reference:
+			visible_ships+=1
+	var summary:="已读取星历" if _forecast_data.sky_only else "飞船轨迹 %d 条"%visible_ships
+	inform("%s   ·   %d 个时刻%s%s%s"%[summary,model.times.size(),
+		"   ·   已截到本关终点" if _forecast_data.clipped else "","   ·   已切到星体参考系" if moved else "",
+		"   ·   未来轨迹已关闭" if not model.review.show_future else ""])
 	_forecast_data.clear()
 
 

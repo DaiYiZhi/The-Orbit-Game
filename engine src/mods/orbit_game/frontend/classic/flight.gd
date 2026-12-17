@@ -367,7 +367,7 @@ func build_clock(footer:HBoxContainer) -> void:
 	footer.add_child(branch)
 	button(footer,"返回当前",current)
 	predict=button(footer,"预测",game.forecast)
-	predict.tooltip_text="预测名册中勾选的物体。点击「预测周期」调整跨度、对象和采样密度。"
+	predict.tooltip_text="普通预测只画名册「线」列勾选的船。临时预测编队请在名册点「预测所选」。"
 
 
 func apply_rate() -> void:
@@ -622,7 +622,6 @@ func locate_selection() -> void:
 func selection_changed() -> void:
 	var members:Dictionary=model.fleet_selection.members
 	model.selected="" if members.is_empty() else members.keys().back()
-	model.review.selection_track=model.selected
 	_update_fleet_context()
 	model.refresh_track()
 	console.next_update=0
@@ -681,7 +680,6 @@ func action(kind:String,id:String) -> void:
 		if game.editor.mode.selected==2:
 			game.editor.target.select(-1)
 		if model.is_ship(id):
-			model._watch(id)
 			_set_selected(game.editor.target,id)
 		game._refresh()
 	elif kind=="pilot":
@@ -699,8 +697,6 @@ func action(kind:String,id:String) -> void:
 				model.partner=model.pilot
 			model.pilot=id
 			game.pilot=id
-			if id!="":
-				model._watch(id)
 			game.api.select(id)
 			game._editor_reset()
 			opened.erase("plan")
@@ -709,16 +705,11 @@ func action(kind:String,id:String) -> void:
 	elif kind=="select":
 		model.fleet_selection.select([id])
 		model.selected=id
-		model.review.selection_track=id if feed.slots.has(id) else ""
 		_update_fleet_context()
 		# Auxiliary control panels must stay bound to the controlled vessel.
 	elif kind=="track":
-		if model.review.watched.has(id):
-			model.review.watched.erase(id)
-			if model.review.selection_track==id:
-				model.review.selection_track=""
-		else:
-			model._watch(id)
+		set_track(id,not model.review.line_enabled(model,id))
+		return
 	elif kind=="plan":
 		if model.pilot=="":
 			action("pilot",id)
@@ -742,6 +733,27 @@ func toggle_list() -> void:
 	if roster.visible:
 		comparison.hide()
 		roster.refresh()
+
+
+func set_track(id:String,enabled:bool) -> void:
+	model.review.set_line(id,enabled)
+	if enabled and not model.review.show_future:
+		field.set_paths_visible(true)
+	_refresh_lines()
+
+
+func clear_ship_lines() -> void:
+	game.cancel_ship_forecast()
+	model.review.clear_ship_lines(model)
+	_refresh_lines()
+
+
+func _refresh_lines() -> void:
+	field.node_hits.clear()
+	field.preview_hits.clear()
+	model.refresh_track()
+	update_values()
+	field.refresh()
 
 
 func toggle_layer(key:String) -> void:
@@ -1200,7 +1212,6 @@ func _update_ports(live:bool,busy:bool) -> void:
 
 
 func frame_plan() -> void:
-	model._watch(model.pilot)
 	var parent:String=model.primary(model.pilot)
 	action("reference",parent)
 	current()
@@ -1288,11 +1299,11 @@ func period_dialog() -> void:
 			amount.text=String.num(left,12))
 	label(body,"预测对象",TEXT,15)
 	var scope:=OptionButton.new()
-	scope.add_item("选中编队、关注对象、驾驶船和当前目标")
+	scope.add_item("仅名册「线」列勾选的飞船")
 	scope.add_item("全部飞船和星体")
 	scope.add_item("仅星体  ·  直接读取星历")
 	scope.set_item_disabled(2,game.level.get("rail","")=="")
-	scope.select(2 if game.forecast_sky_only else (1 if game.forecast_all else 0))
+	scope.select(0)
 	body.add_child(scope)
 	var density:=row(body)
 	label(density,"采样段数")
@@ -1300,7 +1311,7 @@ func period_dialog() -> void:
 	intervals.placeholder_text="留空自动"
 	intervals.text=str(game.forecast_intervals) if game.forecast_intervals>0 else ""
 	density.add_child(expand(intervals))
-	var tip:=label(body,"这里设置共同预测时间轴。背景星体可在「星体轨迹」中分别设置圈数、显示时长与密度。Tab 名册的「线」列可多选。",DIM,14)
+	var tip:=label(body,"预测对象只对本次生效。底栏「预测」只画名册「线」列勾选的飞船。临时预测编队请点名册「预测所选」。",DIM,14)
 	tip.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size.x=390
 	box.canceled.connect(box.queue_free)
@@ -1315,9 +1326,9 @@ func period_dialog() -> void:
 			return
 		game.forecast_seconds=span
 		game.forecast_intervals=value.to_int()
-		game.forecast_all=scope.selected==1
-		game.forecast_sky_only=scope.selected==2
-		game.forecast()
+		if scope.selected!=0:
+			field.set_context(true)
+		game.forecast(scope.selected)
 		box.queue_free())
 	box.popup_centered(Vector2i(450,335))
 

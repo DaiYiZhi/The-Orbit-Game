@@ -5,6 +5,8 @@ var paths:Dictionary={}
 var times:=PackedFloat64Array()
 var fuel:Array=[]
 var markers:Array=[]
+var all_ships:=false
+var requested:Dictionary={}
 var _basis:Array=[]
 
 
@@ -13,8 +15,10 @@ static func basis(pilot:String,header:Dictionary) -> Array:
 
 
 func store(pilot:String,header:Dictionary,grid:PackedFloat64Array,rows:Dictionary,
-		balances:Array,nodes:Array) -> void:
+		balances:Array,nodes:Array,all_requested:=false,temporary:Dictionary={}) -> void:
 	_basis=basis(pilot,header)
+	all_ships=all_requested
+	requested=temporary
 	times=grid
 	paths=rows
 	fuel=balances

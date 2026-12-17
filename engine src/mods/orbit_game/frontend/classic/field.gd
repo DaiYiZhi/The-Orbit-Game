@@ -99,10 +99,16 @@ func _ready() -> void:
 	guide_switch.pressed.connect(cycle_guides)
 	guide_switch.hide()
 	integrated_switch.focus_mode = Control.FOCUS_NONE
-	integrated_switch.tooltip_text = "在已预测的轨迹中切换全部或关注对象。要同时计算整支船队，请在预测周期里选全部飞船和星体。"
+	integrated_switch.tooltip_text = "切换全部、关注、关闭。关闭只隐藏未来轨迹，保留预测和机动。Tab 名册「线」列可逐艘开关。"
 	integrated_switch.pressed.connect(func():
-		set_context(not near.context_paths.enabled)
+		if not model.review.show_future:
+			set_context(true)
+		elif near.context_paths.enabled:
+			set_context(false)
+		else:
+			set_paths_visible(false)
 		model.refresh_track()
+		edited.emit()
 		refresh())
 	set_context(true)
 	integrated_switch.hide()
@@ -112,7 +118,18 @@ func set_context(enabled: bool) -> void:
 	near.context_paths.enabled = enabled
 	if model:
 		model.review.show_sky=enabled
-	integrated_switch.text = "未来轨迹 · "+("全部" if enabled else "关注")
+	set_paths_visible(true)
+
+
+func set_paths_visible(on:bool) -> void:
+	if model:
+		if model.review.show_future!=on:
+			model.review.line_revision+=1
+		model.review.show_future=on
+		model.review.leave()
+	node_hits.clear()
+	preview_hits.clear()
+	integrated_switch.text = "未来轨迹 · "+(("全部" if near.context_paths.enabled else "关注") if on else "关")
 
 
 func set_guides(index: int) -> void:
@@ -603,6 +620,8 @@ func draw_scene() -> void:
 		return
 	var node_branch:="base" if review.draft.is_empty() else "draft"
 	for n in review.nodes:
+		if not review.show_future or not review.line_enabled(model,model.pilot):
+			break
 		if n.get("body_id",model.pilot) != model.pilot:
 			continue
 		for edge in [0.,float(n.get("duration_s",0))]:

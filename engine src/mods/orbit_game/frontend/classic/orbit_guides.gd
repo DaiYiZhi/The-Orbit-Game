@@ -87,6 +87,8 @@ func update_batch(batch: Dictionary, model, parent: String, radius: float, gm: f
 	var faint := Color("#d9e0e7",clampf(1.6/sqrt(float(ids.size())),.032,.25))
 	var index := 0
 	for id in ids:
+		if model.review.hidden.has(id):
+			continue
 		var focus: bool = id==model.selected or id==model.pilot or id==model.partner or model.review.watched.has(id)
 		if not focus and display==Display.FOCUS:
 			continue
@@ -116,7 +118,7 @@ func present(chart) -> void:
 		return
 	if session!=model.instance:
 		reset(model)
-	var stamp := [display,model.pilot,model.partner,model.selected,model.review.watched.keys(),
+	var stamp := [display,model.pilot,model.partner,model.selected,model.review.line_revision,
 		feed.frame.get("origin_revision"),feed.frame.get("motion_revision")]
 	for parent in members:
 		var item: Dictionary = chart.worlds[parent]

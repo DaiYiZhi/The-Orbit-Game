@@ -148,8 +148,7 @@ func _scenario(scenario:String) -> bool:
 				return false
 		game.forecast_seconds=90000.
 		game.forecast_intervals=200
-		game.forecast_all=true
-		if not await _request(game.forecast(),"multi-body day forecast") or not _check(
+		if not await _request(game.forecast(game.ForecastScope.ALL),"multi-body day forecast") or not _check(
 				m.times[-1]==90000. and m.feed.tracks.has("SC-02") and m.review.groups.any(
 					func(g):return g.id=="mars" and g.branch=="base" and g.times[-1]>680.*86400.),
 				"Fleet forecast replaced long planet track"):
@@ -516,7 +515,7 @@ func _formations() -> bool:
 		return false
 	game.forecast_intervals=8
 	game.forecast_seconds=120.
-	if not await _request(game.forecast(),"selected forecast"):
+	if not await _request(game.forecast(game.ForecastScope.SELECTED),"selected forecast"):
 		return false
 	for id in m.fleet_selection.members:
 		if not _check(m.feed.tracks.has(id) and m.review.groups.any(func(g):return g.id==id and g.branch=="base"),
@@ -535,7 +534,7 @@ func _formations() -> bool:
 	if not _check(m.fleet_selection.members.keys()==["SC-04","SC-05"],"Box included a body or an outside ship"):
 		return false
 	ui.select_ships(m.ship_ids.slice(0,48))
-	if not await _request(game.forecast(),"batch 48 selected ships"):
+	if not await _request(game.forecast(game.ForecastScope.SELECTED),"batch 48 selected ships"):
 		return false
 	if not _check(field.near.context_paths.count==46 and m.feed.tracks.has("SC-48"),
 			"Selected fleet mesh or reference timeline missing"):
@@ -729,6 +728,7 @@ func _desktop() -> bool:
 			m.primary(m.pilot)=="earth" and m.plot.axes.determinant()>.99,"Invalid co-rotating axes"):
 		return false
 	game.editor.horizon.text="600"
+	ui.set_track(m.pilot,true)
 	if not await _request(game.forecast(),"simultaneous state samples"):
 		return false
 	if not _check(m.feed.tracks.has(m.partner) and m.feed.tracks.has("earth") and
@@ -1107,6 +1107,7 @@ func _suite() -> bool:
 			game._journal.visible and game._history.text.contains("已执行"),"Missing executed history"):
 		return false
 	game._journal.hide()
+	game.ui.set_track(game.pilot,true)
 	if not await _request(game.forecast(),"forecast") or not _check(not game.tracks.is_empty(),"Missing forecast"):
 		return false
 	if not await _coast_prediction():
@@ -1119,6 +1120,8 @@ func _suite() -> bool:
 	if personal!="" and not await _personal(personal):
 		return false
 	if not await _docking() or not await _fleet():
+		return false
+	if not await preload("res://mods/orbit_game/frontend/test_track_visibility.gd").new().run(self):
 		return false
 	if not await preload("res://mods/orbit_game/frontend/test_formation.gd").new().run(self):
 		return false
