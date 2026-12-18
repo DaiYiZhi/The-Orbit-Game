@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## A selection is a set of scenario IDs. No controller handles, live state,
 ## maneuver tokens or trajectory caches are persisted.
 const FILE:="user://orbit_game_formations.json"
@@ -62,11 +63,11 @@ func recall(key:String) -> int:
 func save(key:String,remove:=false) -> String:
 	key=key.strip_edges()
 	if not _valid:
-		return "编队文件无法读取，已保留原文件。"
+		return Catalog.t("编队文件无法读取，已保留原文件。")
 	if key.is_empty() or key.length()>40:
-		return "请输入 1 至 40 个字符的编队名称。"
+		return Catalog.t("请输入 1 至 40 个字符的编队名称。")
 	if not remove and members.is_empty():
-		return "请先选择飞船。"
+		return Catalog.t("请先选择飞船。")
 	var records:=groups.duplicate()
 	if remove:
 		records.erase(key)
@@ -75,7 +76,7 @@ func save(key:String,remove:=false) -> String:
 	var levels:=_saved.duplicate()
 	levels[_level]=records
 	if not preload("res://mods/orbit_game/frontend/local_json.gd").save(_path,{"version":1,"levels":levels}):
-		return "无法保存编队。"
+		return Catalog.t("无法保存编队。")
 	_saved=levels
 	groups=records
 	return ""

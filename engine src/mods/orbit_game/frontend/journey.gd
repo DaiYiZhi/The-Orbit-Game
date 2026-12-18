@@ -1,4 +1,5 @@
 extends VBoxContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## User inputs for the application-side patched-conic search. Results come
 ## exclusively from the confirmed simulation session.
 const Ui = preload("res://styles/widgets.gd")
@@ -83,7 +84,7 @@ func _changed(_value = null) -> void:
 	torch_times.visible=propulsion.selected==1
 	torch_drive.visible=propulsion.selected>=2
 	torch_caption.text="两段恒推力  N" if propulsion.selected==2 else "两段目标加速度  m/s²"
-	time_caption.text=("总航程 天" if propulsion.selected==1 else "航程上限 天" if powered else "参考航程 天")+"   /   到达高度 km"
+	_time_label(powered)
 	days.tooltip_text="翻转与抵达时刻由求解器计算，此处限定最长在途时间" if propulsion.selected>=2 else "从点火到抵达的天数"
 	optimize.text="扫描起飞窗口" if powered else "扫描出发窗口与在途时长"
 	search.set_powered(powered)
@@ -102,6 +103,21 @@ func _changed(_value = null) -> void:
 	limits.objective.disabled=powered
 	describe()
 	game.invalidate()
+
+
+func _time_label(powered: bool) -> void:
+	time_caption.text=(Catalog.t("总航程 天") if propulsion.selected==1 else Catalog.t("航程上限 天") if powered else Catalog.t("参考航程 天"))+Catalog.t("   /   到达高度 km")
+
+
+func localize() -> void:
+	_time_label(propulsion.selected>0)
+	for i in destination.item_count:
+		var id: String = destination.get_item_metadata(i)
+		var title := Catalog.t(Names.NAMES.get(id,game.api.body(id).get("id",id)))
+		destination.set_item_text(i,title if title==id else title+" · "+id)
+	search.localize()
+	search.caption()
+	describe()
 
 
 func setup(owner_mod) -> void:
@@ -262,22 +278,22 @@ func _full_window() -> void:
 
 func unavailable_reason() -> String:
 	if formation.button_pressed and game.ui.model.fleet_selection.members.is_empty():
-		return "请先在名册或星图中选择飞船。"
+		return Catalog.t("请先在名册或星图中选择飞船。")
 	if game.level.get("rail","")=="":
-		return "请在主菜单「星历与时长」为本关选择 .trk 星历。"
+		return Catalog.t("请在主菜单「星历与时长」为本关选择 .trk 星历。")
 	if _primary=="" or game.api.body(_primary).is_empty():
-		return "当前星历缺少驾驶船的出发天体。"
+		return Catalog.t("当前星历缺少驾驶船的出发天体。")
 	if destination.selected<0:
-		return "星历中没有可用的其他目的地。请选择包含目标天体质量和半径的星历。"
+		return Catalog.t("星历中没有可用的其他目的地。请选择包含目标天体质量和半径的星历。")
 	if game.end_time()-float(game.api.time_s)<600.05:
-		return "剩余模拟时间不足。远航至少需要 600 秒在途时间及点火延迟。"
+		return Catalog.t("剩余模拟时间不足。远航至少需要 600 秒在途时间及点火延迟。")
 	return ""
 
 
 func describe() -> void:
-	formation.text="应用到选中飞船  ·  %d 艘"%game.ui.model.fleet_selection.members.size()
+	formation.text=Catalog.t("应用到选中飞船  ·  %d 艘")%game.ui.model.fleet_selection.members.size()
 	group_note.visible=formation.button_pressed
-	group_note.text="各船独立选窗和计算用油，每船保留一条可行航线。下方预算逐船应用，确认前可检查失败原因。"
+	group_note.text=Catalog.t("各船独立选窗和计算用油，每船保留一条可行航线。下方预算逐船应用，确认前可检查失败原因。")
 	var reason:=unavailable_reason()
 	if reason!="":
 		info.text=reason
@@ -288,25 +304,25 @@ func describe() -> void:
 	if body.is_empty():
 		return
 	var estimate:=_estimate_days(id)
-	var mode:="自动选站" if auto_via.button_pressed else ("直达" if stops.text.strip_edges()=="" else "指定途经站")
+	var mode:=Catalog.t("自动选站") if auto_via.button_pressed else (Catalog.t("直达") if stops.text.strip_edges()=="" else Catalog.t("指定途经站"))
 	if correction.button_pressed and not correction.disabled:
-		mode+=" · 途中修正"
-	advanced_button.text="途经站与修正   ·   "+mode+"  ▾"
-	info.text="可用 %.3f 天  ·  目标半径 %.1f km"%[_remaining(),float(body.r)/1000.]
+		mode+=Catalog.t(" · 途中修正")
+	advanced_button.text=Catalog.t("途经站与修正   ·   ")+mode+"  ▾"
+	info.text=Catalog.t("可用 %.3f 天  ·  目标半径 %.1f km")%[_remaining(),float(body.r)/1000.]
 	if formation.button_pressed:
-		info.text+="\n按各船起点求解，预计出发与抵达时间可能不同。"
-		torch_readout.text="每艘船独立检查额定推力和可用燃料。"
+		info.text+=Catalog.t("\n按各船起点求解，预计出发与抵达时间可能不同。")
+		torch_readout.text=Catalog.t("每艘船独立检查额定推力和可用燃料。")
 	elif propulsion.selected>0:
 		_torch_info(id)
 	elif estimate>0.:
-		info.text+="\n两体半椭圆参考 %.1f 天"%estimate
+		info.text+=Catalog.t("\n两体半椭圆参考 %.1f 天")%estimate
 		var estimated_dv:=_estimate_dv(body)
 		if estimated_dv>0.:
-			info.text+="   ·   Δv 约 %.0f m/s"%estimated_dv
+			info.text+=Catalog.t("   ·   Δv 约 %.0f m/s")%estimated_dv
 	if id.ends_with("_barycenter"):
-		info.text+="\n星历以系统质心近似行星位置。"
+		info.text+=Catalog.t("\n星历以系统质心近似行星位置。")
 	if optimize.button_pressed and propulsion.selected==0:
-		info.text+="\n"+("留空按参考航程和停泊周期自动取窗" if maximum.text=="" and wait_days.text=="" else "等待和航程合计不超过剩余时长")
+		info.text+="\n"+(Catalog.t("留空按参考航程和停泊周期自动取窗") if maximum.text=="" and wait_days.text=="" else Catalog.t("等待和航程合计不超过剩余时长"))
 
 
 func _torch_info(id:String) -> void:
@@ -323,26 +339,26 @@ func _torch_info(id:String) -> void:
 	var dist:float=game.ui.feed.relative(id,game.pilot).length()
 	var a:float=rating/m
 	var reach:float=(m-dry)*ve/rating/DAY
-	var line:="额定 %.2f kN   ·   满推续航 %.4f 天"%[rating*.001,reach]
+	var line:=Catalog.t("额定 %.2f kN   ·   满推续航 %.4f 天")%[rating*.001,reach]
 	if propulsion.selected==1:
 		var total:=days.text.to_float()
 		var t1:=boost.text.to_float()
 		var t2:=brake.text.to_float()
 		var gap:=total-t1-t2
 		if gap<-.000000001 or minf(t1,t2)<=0.:
-			line+="\n加速和制动时长必须为正，合计不能超过总航程。"
+			line+=Catalog.t("\n加速和制动时长必须为正，合计不能超过总航程。")
 		else:
 			var speed:=dist/(maxf(0.,gap)+.5*(t1+t2))/DAY
-			line+="\n滑行 %.4f 天   ·   直线估算 Δv %.2f km/s"%[maxf(0.,gap),2.*speed*.001]
+			line+=Catalog.t("\n滑行 %.4f 天   ·   直线估算 Δv %.2f km/s")%[maxf(0.,gap),2.*speed*.001]
 	else:
 		var value:=torch_value.text.to_float()
 		a=value/m if propulsion.selected==2 else value
 		if a<=0. or not is_finite(a) or a*m>rating:
-			line+="\n请输入正值，起始加速度上限 %.5f m/s²。"%(rating/m)
+			line+=Catalog.t("\n请输入正值，起始加速度上限 %.5f m/s²。")%(rating/m)
 		else:
 			var life:float=(m-dry)*ve/(m*a) if propulsion.selected==2 else ve*log(m/dry)/a
-			line+="\n直线参考 %.3f 天   ·   可燃 %.3f 天"%[2.*sqrt(dist/a)/DAY,life/DAY]
-	torch_readout.text=line+"\n直达，两段惯性推力。翻转按推力换向处理。"
+			line+=Catalog.t("\n直线参考 %.3f 天   ·   可燃 %.3f 天")%[2.*sqrt(dist/a)/DAY,life/DAY]
+	torch_readout.text=line+Catalog.t("\n直达，两段惯性推力。翻转按推力换向处理。")
 
 
 func _estimate_dv(target:Dictionary) -> float:
@@ -404,7 +420,7 @@ func _destinations(previous:String) -> void:
 		if b.tags.get("dynamic",false) or (id==_primary and not mixed) or id=="sun" or float(b.m)<=0. or float(b.r)<=0.:
 			continue
 		available[id]=true
-		var label_text:=str(Names.NAMES.get(id,b.id))
+		var label_text:=Catalog.t(Names.NAMES.get(id,b.id))
 		destination.add_item(label_text if label_text==id else label_text+" · "+id)
 		destination.set_item_metadata(destination.item_count-1,id)
 		var distance:float=game.relative(ship,id).length() if ship!="" and id!=_primary else INF
@@ -470,7 +486,7 @@ func arguments() -> Dictionary:
 		return {}
 	var numbers:=Ui.values([days,altitude])
 	if destination.selected<0 or numbers.size()!=2 or numbers[0]<=0. or numbers[1]<=0.:
-		game.problem("请检查目的地、飞行天数与到达高度。")
+		game.problem(Catalog.t("请检查目的地、飞行天数与到达高度。"))
 		return {}
 	var via: Array[String]=[]
 	if propulsion.selected==0 and not auto_via.button_pressed:
@@ -479,7 +495,7 @@ func arguments() -> Dictionary:
 			if not available.has(id) and available.has(id+"_barycenter"):
 				id+="_barycenter"
 			if not available.has(id) or via.size()>=6:
-				game.problem("途经天体不可用或超过六站。")
+				game.problem(Catalog.t("途经天体不可用或超过六站。"))
 				return {}
 			via.append(id)
 	var args:Dictionary=limits.arguments(formation.button_pressed)
@@ -491,16 +507,16 @@ func arguments() -> Dictionary:
 	args.merge(controls)
 	if optimize.button_pressed and wait_days.text.strip_edges()!="":
 		if not wait_days.text.is_valid_float() or wait_days.text.to_float()<0. or not is_finite(wait_days.text.to_float()*DAY):
-			game.problem("最迟出发等待天数须为非负数。")
+			game.problem(Catalog.t("最迟出发等待天数须为非负数。"))
 			return {}
 		args.wait_s=wait_days.text.to_float()*DAY
 	if numbers[0]*DAY<600.:
-		game.problem("参考航程至少 600 秒。")
+		game.problem(Catalog.t("参考航程至少 600 秒。"))
 		return {}
 	if propulsion.selected>0:
 		args.objective="earliest" if propulsion.selected>=2 else "min_dv"
 		if propulsion.selected==1 and numbers[0]*DAY>game.end_time()-game.api.time_s-game.editor.delay.text.to_float():
-			game.problem("总航程和点火延迟超出本关剩余时长。")
+			game.problem(Catalog.t("总航程和点火延迟超出本关剩余时长。"))
 			return {}
 		args.merge({"torch":true,"target_id":destination.get_item_metadata(destination.selected),
 			"flight_s":numbers[0]*DAY,"altitude_m":numbers[1]*1000.,"via":[],
@@ -508,20 +524,20 @@ func arguments() -> Dictionary:
 		if propulsion.selected==1:
 			var phases:=Ui.values([boost,brake])
 			if phases.size()!=2 or minf(phases[0],phases[1])<=0. or phases[0]+phases[1]>numbers[0]+1.e-12:
-				game.problem("加速、制动时长均须大于零，合计不能超过总航程。")
+				game.problem(Catalog.t("加速、制动时长均须大于零，合计不能超过总航程。"))
 				return {}
 			args.burn_duration_s=phases[0]*DAY
 			args.brake_duration_s=phases[1]*DAY
 		else:
 			var drive:=Ui.values([torch_value])
 			if drive.is_empty() or drive[0]<=0.:
-				game.problem("请填写正的推力或加速度。")
+				game.problem(Catalog.t("请填写正的推力或加速度。"))
 				return {}
 			var own:Dictionary=game.api.body(anchor())
 			var mass:=float(game.api.header.mass_kg[own.idx])
 			var initial_force:float=drive[0] if propulsion.selected==2 else drive[0]*mass
 			if not formation.button_pressed and initial_force>float(own.tags.thrust_n):
-				game.problem("点火推力超过本船额定值 %.3f N。"%float(own.tags.thrust_n))
+				game.problem(Catalog.t("点火推力超过本船额定值 %.3f N。")%float(own.tags.thrust_n))
 				return {}
 			args["thrust_n" if propulsion.selected==2 else "acceleration_m_s2"]=drive[0]
 		return args
@@ -530,13 +546,13 @@ func arguments() -> Dictionary:
 			if field.text.strip_edges()=="":
 				continue
 			if not field.text.is_valid_float() or not is_finite(field.text.to_float()*DAY) or field.text.to_float()<0.:
-				game.problem("请检查出发窗口和在途时间，单位为天。")
+				game.problem(Catalog.t("请检查出发窗口和在途时间，单位为天。"))
 				return {}
 		if maximum.text!="" or minimum.text!="" or numbers[0]>365.:
 			var upper:=maximum.text.to_float() if maximum.text!="" else minf(_remaining(),float(numbers[0])*1.16)
 			var lower:=minimum.text.to_float() if minimum.text!="" else maxf(600./DAY,minf(numbers[0],upper)*.12)
 			if lower*DAY<600. or lower>upper or lower>=_remaining():
-				game.problem("在途下限须至少 600 秒，小于剩余时间，且不超过上限。")
+				game.problem(Catalog.t("在途下限须至少 600 秒，小于剩余时间，且不超过上限。"))
 				return {}
 			args.min_flight_s=lower*DAY
 			args.max_flight_s=upper*DAY
@@ -545,16 +561,16 @@ func arguments() -> Dictionary:
 	if auto_via.button_pressed or not via.is_empty():
 		var policy:Dictionary=game.level.planning
 		if not flyby_floor.text.is_valid_float() or not is_finite(flyby_floor.text.to_float()*1000.) or flyby_floor.text.to_float()<0.:
-			game.problem("最低飞掠高度须为非负数。")
+			game.problem(Catalog.t("最低飞掠高度须为非负数。"))
 			return {}
 		if not beam_width.text.is_valid_int() or beam_width.text.to_int()<1 or beam_width.text.to_int()>policy.beam_limit:
-			game.problem("搜索宽度须在 1 至 %d 之间。"%int(policy.beam_limit))
+			game.problem(Catalog.t("搜索宽度须在 1 至 %d 之间。")%int(policy.beam_limit))
 			return {}
 		args.flyby_floor_m=flyby_floor.text.to_float()*1000.
 		args.beam_width=beam_width.text.to_int()
 		if auto_via.button_pressed:
 			if not min_assists.text.is_valid_int() or not max_assists.text.is_valid_int() or min_assists.text.to_int()<0 or max_assists.text.to_int()<min_assists.text.to_int() or max_assists.text.to_int()>policy.max_assists:
-				game.problem("借力次数须在 0 至 %d 之间，最少次数不能超过最多次数。"%int(policy.max_assists))
+				game.problem(Catalog.t("借力次数须在 0 至 %d 之间，最少次数不能超过最多次数。")%int(policy.max_assists))
 				return {}
 			args.min_assists=min_assists.text.to_int()
 			args.max_assists=max_assists.text.to_int()
@@ -571,7 +587,7 @@ func arguments() -> Dictionary:
 				args.assist_bodies=pool
 	if correction.button_pressed and not correction.disabled:
 		if not fraction.text.is_valid_float() or not (fraction.text.to_float()>=10. and fraction.text.to_float()<=95.):
-			game.problem("中途修正时刻须在航程的 10% 至 95% 之间。")
+			game.problem(Catalog.t("中途修正时刻须在航程的 10% 至 95% 之间。"))
 			return {}
 		args.correction_fraction=fraction.text.to_float()*.01
 	args.merge({"target_id":destination.get_item_metadata(destination.selected),"flight_s":numbers[0]*DAY,
@@ -594,27 +610,27 @@ func save_route() -> bool:
 	saved.level=game.level.level
 	var delay:String=game.editor.delay.text
 	if not delay.is_valid_float() or not is_finite(delay.to_float()) or delay.to_float()<.05:
-		game.problem("请检查最早出发延迟。")
+		game.problem(Catalog.t("请检查最早出发延迟。"))
 		return false
 	saved.delay_s=delay.to_float()
 	saved.schema="orbit_game.route.v1"
 	var ok:=preload("res://mods/orbit_game/frontend/local_json.gd").save(_path(),saved)
 	if ok:
-		game.inform("航线设置已保存。仅保存目标和搜索参数。")
+		game.inform(Catalog.t("航线设置已保存。仅保存目标和搜索参数。"))
 	else:
-		game.problem("保存航线失败。")
+		game.problem(Catalog.t("保存航线失败。"))
 	return ok
 
 
 func load_route() -> bool:
 	var file:=FileAccess.open(_path(),FileAccess.READ)
 	if file==null or file.get_length()>16384:
-		game.problem("当前任务没有可读航线。")
+		game.problem(Catalog.t("当前任务没有可读航线。"))
 		return false
 	var data=JSON.parse_string(file.get_as_text())
 	file.close()
 	if not _valid(data):
-		game.problem("航线内容与当前任务不匹配。")
+		game.problem(Catalog.t("航线内容与当前任务不匹配。"))
 		return false
 	game.invalidate()
 	loading=true
@@ -657,7 +673,7 @@ func load_route() -> bool:
 	fraction.text=String.num(float(data.get("correction_fraction",.85))*100.,5)
 	loading=false
 	_changed()
-	game.inform("已读入航线设置。请重新搜索、复核并确认。")
+	game.inform(Catalog.t("已读入航线设置。请重新搜索、复核并确认。"))
 	return true
 
 
@@ -719,28 +735,28 @@ func summary(review: Dictionary) -> String:
 		var braking:=float(review.brake_start_s)
 		var end:=float(review.end_s)
 		var report:=PackedStringArray()
-		report.append("点火 T+%.6f 天    抵达 T+%.6f 天"%[start/DAY,end/DAY])
-		report.append("加速 %.5f 天   ·   初始 %.3f kN"%[(boost_end-start)/DAY,float(review.boost_n)*.001])
-		report.append("滑行 %.5f 天   ·   推力换向 %.2f°"%[(braking-boost_end)/DAY,rad_to_deg(review.turn_rad)])
-		report.append("制动 T+%.6f 天   ·   持续 %.5f 天"%[braking/DAY,(end-braking)/DAY])
-		report.append("制动初始 %.3f kN   ·   余油 %.2f kg"%[review.brake_n*.001,review.remaining_kg])
-		report.append("到达高度 %.3f km   ·   相对速度 %.3f m/s"%[review.altitude_m*.001,review.relative_speed_m_s])
-		report.append("已复核 %d 个推力段，使用惯性方向。"%review.nodes.size())
+		report.append(Catalog.t("点火 T+%.6f 天    抵达 T+%.6f 天")%[start/DAY,end/DAY])
+		report.append(Catalog.t("加速 %.5f 天   ·   初始 %.3f kN")%[(boost_end-start)/DAY,float(review.boost_n)*.001])
+		report.append(Catalog.t("滑行 %.5f 天   ·   推力换向 %.2f°")%[(braking-boost_end)/DAY,rad_to_deg(review.turn_rad)])
+		report.append(Catalog.t("制动 T+%.6f 天   ·   持续 %.5f 天")%[braking/DAY,(end-braking)/DAY])
+		report.append(Catalog.t("制动初始 %.3f kN   ·   余油 %.2f kg")%[review.brake_n*.001,review.remaining_kg])
+		report.append(Catalog.t("到达高度 %.3f km   ·   相对速度 %.3f m/s")%[review.altitude_m*.001,review.relative_speed_m_s])
+		report.append(Catalog.t("已复核 %d 个推力段，使用惯性方向。")%review.nodes.size())
 		return "\n".join(report)
-	var lines:=["搜索候选  %d   /   航程 %.3f 天"%[int(review.candidates),(float(review.end_s)-float(review.nodes[0].at_s)-float(review.effective_s))/86400.]]
-	lines.append("首次点火 T+%.5f 天  ·  抵达 T+%.5f 天"%[(review.nodes[0].at_s+review.effective_s)/DAY,review.end_s/DAY])
+	var lines:=[Catalog.t("搜索候选  %d   /   航程 %.3f 天")%[int(review.candidates),(float(review.end_s)-float(review.nodes[0].at_s)-float(review.effective_s))/86400.]]
+	lines.append(Catalog.t("首次点火 T+%.5f 天  ·  抵达 T+%.5f 天")%[(review.nodes[0].at_s+review.effective_s)/DAY,review.end_s/DAY])
 	lines.append(limits.report(review).strip_edges())
 	for node in review.nodes:
 		var value:float=sqrt(float(node.vector[0])**2+float(node.vector[1])**2+float(node.vector[2])**2)
-		var action:String="脉冲 %.3f m/s"%value if node.duration_s==0. else "推力 %.1f N × %.2f s"%[value,node.duration_s]
-		lines.append("%s   T+%.6f 天   %s"%[node.id,(review.effective_s+node.at_s)/DAY,action])
+		var action:String=Catalog.t("脉冲 %.3f m/s")%value if node.duration_s==0. else Catalog.t("推力 %.1f N × %.2f s")%[value,node.duration_s]
+		lines.append(Catalog.t("%s   T+%.6f 天   %s")%[node.id,(review.effective_s+node.at_s)/DAY,action])
 	if review.get("limited_baseline",false):
-		lines.append("长航程仅显示点火前的无机动对照线。")
+		lines.append(Catalog.t("长航程仅显示点火前的无机动对照线。"))
 	for station in review.encounters:
-		lines.append("%s    T + %.3f 天\n%.2f km   /   %.2f m/s"%[str(Names.NAMES.get(station.id,station.id)),float(station.time_s)/86400.,
+		lines.append(Catalog.t("%s    T + %.3f 天\n%.2f km   /   %.2f m/s")%[Catalog.t(Names.NAMES.get(station.id,station.id)),float(station.time_s)/86400.,
 				float(station.altitude_m)/1000.,float(station.speed_m_s)])
 		if station.turn_rad>0.:
-			lines.append("近飞区间转角  %.2f°"%rad_to_deg(float(station.turn_rad)))
-			lines.append("初估渐近转角 %.2f° / 上限 %.2f°\n入出余速差 %+.2f m/s"%[
+			lines.append(Catalog.t("近飞区间转角  %.2f°")%rad_to_deg(float(station.turn_rad)))
+			lines.append(Catalog.t("初估渐近转角 %.2f° / 上限 %.2f°\n入出余速差 %+.2f m/s")%[
 					rad_to_deg(station.required_turn_rad),rad_to_deg(station.max_turn_rad),station.vinf_mismatch_m_s])
 	return "\n".join(lines)

@@ -139,7 +139,7 @@ func _observed(kind: String, source: String) -> bool:
 
 func _button(panel: String, caption: String) -> Button:
 	for child in host.panels.get_node(panel).find_children("*","Button",true,false):
-		if child.text==caption:
+		if child.text==caption or child.text==child.tr(caption):
 			return child
 	return null
 

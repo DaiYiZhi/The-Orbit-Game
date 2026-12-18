@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Only forecast markers participate in time picking. Guides and grids do not.
 const BASE := Color("#b6c1cb")
 const OWN := Color("#ff995b")
@@ -136,7 +137,7 @@ func forecast_marks(field) -> void:
 			continue
 		var closest: bool = item.has("distance")
 		var ink: Color = (profile.NEAR if profile.varied() else BASE) if closest else OTHER if item.rising else Color("#dcbbff")
-		var label: String = "最近" if closest else "上穿" if item.rising else "下穿"
+		var label: String = Catalog.t("最近") if closest else Catalog.t("上穿") if item.rising else Catalog.t("下穿")
 		if closest:
 			field.overlay.draw_arc(at,8.,0.,TAU,32,ink,1.9,true)
 			field.overlay.draw_circle(at,2.4,ink)
@@ -173,7 +174,7 @@ func annotate(field) -> void:
 	var axis := "N" if m.plot.rotating else "Z"
 	var unit := Solar.distance(m.plot.spacing,m.feed.metric)
 	if m.plot.grid:
-		field.caption(Vector2(24,field.size.y-63),("RTN" if m.plot.rotating else "XYZ")+"    /    每格 "+unit+"    /    "+axis+" %+.2f"%m.plot.plane_offset+(" m" if m.feed.metric else " u"),BASE,13,false,field.overlay)
+		field.caption(Vector2(24,field.size.y-63),("RTN" if m.plot.rotating else "XYZ")+Catalog.t("    /    每格 ")+unit+"    /    "+axis+" %+.2f"%m.plot.plane_offset+(" m" if m.feed.metric else " u"),BASE,13,false,field.overlay)
 	for mark in marks:
 		var foot: Vector2 = chart.anchor(mark.foot)
 		var p: Vector2 = chart.anchor(mark.p)

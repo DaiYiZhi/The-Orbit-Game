@@ -16,7 +16,7 @@ cmake --build build/constraints --parallel 4
 ctest --test-dir build/constraints -R '^orbit_constraints$' --output-on-failure
 ```
 
-To embed it in a CMake project, set up your own executable, use `find_package(orbit_engine 1.0.1.0 CONFIG REQUIRED COMPONENTS engine)`, add the source directory with `add_subdirectory(mods/orbit_constraints)` and link your target to `orbit_constraints`. The public dependency is `orbit::engine`. The contact worker is a runtime executable.
+To embed it in a CMake project, set up your own executable, use `find_package(orbit_engine 1.0.2.0 CONFIG REQUIRED COMPONENTS engine)`, add the source directory with `add_subdirectory(mods/orbit_constraints)` and link your target to `orbit_constraints`. The public dependency is `orbit::engine`. The contact worker is a runtime executable.
 
 ## Compare bounce and capture
 

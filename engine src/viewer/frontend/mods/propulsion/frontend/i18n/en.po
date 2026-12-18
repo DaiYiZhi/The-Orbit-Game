@@ -1,0 +1,60 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# main.gd
+
+msgid "变质量推进"
+msgstr "Variable-mass propulsion"
+
+msgid "惯性系推力   X / Y / Z   ·   N"
+msgstr "Inertial thrust   X / Y / Z   ·   N"
+
+msgid "比冲 s   /   干质量 kg   /   时长 s"
+msgstr "Isp s   /   Dry kg   /   Time s"
+
+msgid "比冲"
+msgstr "Isp"
+
+msgid "干质量"
+msgstr "Dry mass"
+
+msgid "持续时间"
+msgstr "Duration"
+
+msgid "预算预览"
+msgstr "Preview budget"
+
+msgid "确认点火"
+msgstr "Confirm burn"
+
+msgid "停止"
+msgstr "Stop"
+
+msgid "状态已变化，请重新预览。"
+msgstr "State changed. Preview again."
+
+msgid "先暂停再预览"
+msgstr "Pause to preview"
+
+msgid "引力源质量固定"
+msgstr "Gravity source mass is fixed"
+
+msgid "请输入有效参数，比冲、干质量和时长必须为正。"
+msgstr "Check inputs. Isp, dry mass and duration must be positive."
+
+msgid "本次预览已失效。"
+msgstr "Preview expired."
+
+msgid "预计结束质量 %.4f kg。确认后在下次推进时点火。"
+msgstr "Final mass %.4f kg. Confirm to ignite on the next advance."
+
+msgid "已确认。按运行或步进开始执行。"
+msgstr "Confirmed. Run or step to start."
+
+msgid "停止指令已提交。"
+msgstr "Stop requested."

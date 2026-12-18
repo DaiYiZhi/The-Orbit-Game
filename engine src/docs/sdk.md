@@ -1,4 +1,4 @@
-# Orbit Engine 1.0.1.0 开发工具包
+# Orbit Engine 1.0.2.0 开发工具包
 
 [Build a mod in English](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md) · [Controller API](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/controller-api.md)
 
@@ -42,7 +42,7 @@ add_dependencies(my_experiment breeze)
 | `orbit::host` | 嵌入 `orbit::Host`，由宿主管理插件实例、控制周期、命令、事件和分支 |
 | `orbit::mod_api` | C ABI 头文件。插件按 `orbit/mod.h` 导出函数表，无需链接物理引擎或宿主 |
 
-`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 1.0.1.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
+`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 1.0.2.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
 
 ## 改成自己的 mod
 

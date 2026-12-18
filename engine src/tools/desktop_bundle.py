@@ -19,6 +19,9 @@ def prepare(stage, args):
     if not args.viewer_only:
         game = stage/"mods/orbit_game"
         interface = stage/"frontend/mods/orbit_game/frontend"
+        for required in ("localization.gd", "i18n/en.po"):
+            if not (stage/"frontend"/required).is_file():
+                raise ValueError(f"Missing Viewer localization component {required}")
         linked = json.loads((game/"linked-extensions.json").read_text(encoding="utf-8"))
         package = json.loads((game/"mod.json").read_text(encoding="utf-8"))
         if (linked.get("linkage") != "static" or
@@ -33,6 +36,8 @@ def prepare(stage, args):
                 raise ValueError(f"Missing static extension source {part}")
         for script in ("main.gd", "editor.gd", "journey.gd", "meeting_window.gd", "plan_limits.gd", "docking.gd",
                        "level_settings.gd", "classic/flight.gd", "search_options.gd",
+                       "classic/node_handles.gd", "classic/node_gizmo.gd", "classic/node_sketch.gd",
+                       "classic/sketch_query.gd", "test_handles.gd", "text.gd", "i18n/en.po",
                        "classic/sky_paths.gd", "classic/sky_dialog.gd", "classic/flight_forecast.gd",
                        "classic/fleet_selection.gd", "classic/attitude_commands.gd",
                        "classic/fleet_comparison.gd", "formation_review.gd", "test_formation.gd",

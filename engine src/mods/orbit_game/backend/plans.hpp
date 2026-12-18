@@ -218,6 +218,10 @@ public:
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
 
+    // Compile an untrusted display draft against a copy of the accepted history.
+    // This read-only path cannot replace a pending review or issue a token.
+    std::vector<orbit::Input> sketch_inputs(const Craft&, double mass, double now, double boundary,
+                                           double end, std::vector<Node> nodes, bool& active) const;
     Proposal manual(orbit::Host&, const Craft&, std::vector<Node> nodes,
                     double boundary_s, double horizon_s, double coverage_end_s=0.);
     Proposal fit(orbit::Host&, const Craft&, std::vector<Node> ideal,

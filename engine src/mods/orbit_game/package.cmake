@@ -54,6 +54,8 @@ foreach(item IN ITEMS orbit_planner/mission.hpp orbit_planner/burn_interval.hpp 
 endforeach()
 foreach(script IN ITEMS main.gd editor.gd journey.gd meeting_window.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
                         classic/flight.gd classic/sky_paths.gd classic/sky_dialog.gd
+                        classic/node_handles.gd classic/node_gizmo.gd classic/node_sketch.gd
+                        classic/sketch_query.gd test_handles.gd text.gd i18n/en.po
                         classic/flight_forecast.gd classic/attitude_commands.gd classic/fleet_selection.gd
                         formation_review.gd classic/fleet_comparison.gd test_formation.gd
                         test_forecast.gd classic/forecast_block.gd classic/forecast_lines.gd local_json.gd plan_receipts.gd)

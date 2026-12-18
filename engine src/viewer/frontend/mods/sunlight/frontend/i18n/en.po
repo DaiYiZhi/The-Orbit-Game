@@ -1,0 +1,48 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# main.gd
+
+msgid "光压与外力"
+msgstr "Radiation & forces"
+
+msgid "恒定外力   X / Y / Z   ·   N"
+msgstr "Constant force   X / Y / Z   ·   N"
+
+msgid "施加惯性系外力"
+msgstr "Apply inertial force"
+
+msgid "受光面积 m²   /   1 AU 光压 Pa"
+msgstr "Area m²   /   Pressure at 1 AU Pa"
+
+msgid "面积"
+msgstr "Area"
+
+msgid "光压"
+msgstr "Pressure"
+
+msgid "默认光压适用于小尺度演示。"
+msgstr "Default pressure is for small-scale demos."
+
+msgid "启用光压"
+msgstr "Enable radiation pressure"
+
+msgid "关闭"
+msgstr "Off"
+
+msgid "请输入三个有效的力分量。"
+msgstr "Enter three valid force components."
+
+msgid "面积与光压必须为正值。"
+msgstr "Area and pressure must be positive."
+
+msgid "光压需要名为 sun 的独立光源。"
+msgstr "Radiation pressure requires a separate source named sun."
+
+msgid "物体与光源不能重合。"
+msgstr "The body and light source cannot coincide."

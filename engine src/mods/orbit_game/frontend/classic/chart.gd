@@ -43,7 +43,6 @@ var pair_only := false
 var geometry = preload("res://mods/orbit_game/frontend/classic/plot_geometry.gd").new()
 var plot_origin := Vector3.ZERO
 var focus_offset := Vector3.ZERO
-var planner
 var drawing := false
 var pool := []
 var used := 0

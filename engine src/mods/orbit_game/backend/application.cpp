@@ -1,5 +1,6 @@
 #include "scenes.hpp"
 #include "plans.hpp"
+#include "sketch.hpp"
 #include "flight_clock.hpp"
 #include <orbit_constraints.hpp>
 #include <orbit/application.hpp>
@@ -392,6 +393,7 @@ class Game final:public Application
     Scenes scenes;
     Deployment current;
     std::unique_ptr<Planner> planner;
+    Sketch sketch;
     std::unique_ptr<Forecast> prediction;
     std::unique_ptr<ForecastStream> stream;
     void cancel_forecast() {
@@ -435,6 +437,7 @@ class Game final:public Application
             ",\"supports_orbit_only\":"+(orbital && !local?"true":"false")+
             (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
+        sketch.cancel();
         cancel_forecast();
         sky.reset();
         host=std::move(staged);
@@ -932,6 +935,18 @@ class Game final:public Application
             return advance(host,args.at("until_s").numeric(),args.at("seek_s").numeric());
         }
         require(paused);
+        if (verb=="sketch.cancel") {
+            sketch.cancel();
+            return {"{}",{}};
+        }
+        if (verb=="sketch.poll") {
+            const auto result=sketch.poll(host,args.at("serial").numeric());
+            if (!result.ready) return {"{\"ready\":false}",{}};
+            return {"{\"ready\":true,\"isolated\":"+string(result.isolated?"true":"false")+
+                ",\"points\":"+list(result.points,[](const SketchPoint& p) {
+                    return "["+n(p.time)+","+list(p.craft,n)+","+list(p.primary,n)+","+list(p.reference,n)+"]";
+                })+"}",{}};
+        }
         if (verb=="menu") return replace(host,{});
         if (verb=="load") {
             const auto settings=flight_settings(args);
@@ -1043,6 +1058,23 @@ class Game final:public Application
         const auto& ship=current.ships.at(id);
         Craft c{host.handle(id),current.primaries.at(id),ship.dry_kg,ship.isp_s,ship.thrust_n};
         require(c.body.generation==args.at("generation").numeric());
+        if (verb=="sketch") {
+            const double boundary=args.at("effective_s").numeric();
+            const double end=host.time_s()+args.at("horizon_s").numeric();
+            require(!current.scene.end_s() || end<=current.scene.end_s());
+            auto nodes=parse_nodes(args.at("nodes"),boundary);
+            const auto& selected=args.at("selected").string();
+            const auto& ref=args.at("reference").string();
+            try {
+                const auto serial=sketch.submit(host,current.spec,*planner,c,ref,selected,
+                    std::move(nodes),boundary,end,sampler);
+                return {"{\"serial\":"+std::to_string(serial)+"}",{}};
+            } catch (const std::invalid_argument&) {
+                // Temporary overlap or insufficient fuel is normal during a
+                // drag. Report an unavailable drawing, never a flight error.
+                return {"{\"ready\":true,\"points\":[]}",{}};
+            }
+        }
         if (verb=="maneuver.primary") {
             const auto& primary=args.at("primary_id").string();
             require(host.fixed_mass(primary) && !current.ships.count(primary));
@@ -1231,6 +1263,7 @@ public:
             return mod=="attitude" && (verb=="hold" || verb=="stop") && current.ships.count(id);
         if (command=="runtime_timing" || command=="clock.advance") return true;
         if (command=="app.query") return verb=="status" || verb=="search.poll" || verb=="formation.detail" ||
+            verb=="sketch" || verb=="sketch.poll" || verb=="sketch.cancel" ||
             verb=="forecast" || verb=="forecast.next" ||
             verb=="forecast.cancel" || verb=="ephemeris" || verb=="sky.paths";
         if (command=="clock.step") return !current.scene.duration_s && !current.scene.orbit_only;

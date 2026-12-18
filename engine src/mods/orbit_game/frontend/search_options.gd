@@ -1,4 +1,5 @@
 extends VBoxContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Shared by transfer and rendezvous. The UI owns no solver defaults keyed by scene.
 const Ui=preload("res://styles/widgets.gd")
 var game
@@ -20,6 +21,7 @@ var max_workers:=0
 var contacts:=OptionButton.new()
 var budget:LineEdit
 var opener:Button
+var worker_caption: Label
 var is_meeting:=false
 var powered:=false
 
@@ -30,9 +32,6 @@ func setup(owner_mod,meeting:bool) -> void:
 	var row:=Ui.row(self)
 	Ui.label(row,"规划时避碰",Ui.MUTED,13)
 	row.add_child(contacts)
-	contacts.tooltip_text="只避天体会检查本船与天体的接触。全部避碰还会避开其他船。关闭会跳过规划接触检查。实飞始终检测碰撞。"
-	if not meeting:
-		contacts.tooltip_text+="\n远航时，只有「全部避碰」会同时计算其他飞船的轨道。"
 	contacts.item_selected.connect(changed)
 	opener=Ui.button(self,"",func():panel.visible=not panel.visible)
 	add_child(panel)
@@ -52,8 +51,10 @@ func setup(owner_mod,meeting:bool) -> void:
 	dual.tooltip_text="关闭时保留飞行时间曲线右支。零圈和相切解只有一个分支。"
 	geometric.add_child(dual)
 	altitude=Ui.fields(geometric,"最低近地点高度   /   km",[0],["相对转移中心天体表面。0 仍避开天体表面。"])[0]
-	var parallel:="并行试算数" if meeting else "并行航线数"
-	workers=Ui.fields(geometric,parallel+"   /   0 自动，1 单线程",[0],["同时执行的试算数"])[0]
+	var worker_index:=geometric.get_child_count()
+	workers=Ui.fields(geometric,"",[0],["同时执行的试算数"])[0]
+	worker_caption=geometric.get_child(worker_index) as Label
+	localize()
 	workers.text_changed.connect(changed)
 	var note:=Ui.label(geometric,"圈数按每段初始转移弧计算。顺行以出发轨道的角动量为准。",Ui.MUTED,13)
 	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -77,9 +78,17 @@ func set_powered(value:bool) -> void:
 	caption()
 
 
+func localize() -> void:
+	contacts.tooltip_text=Catalog.t("只避天体会检查本船与天体的接触。全部避碰还会避开其他船。关闭会跳过规划接触检查。实飞碰撞检测遵循本局设置。")
+	if not is_meeting:
+		contacts.tooltip_text+=Catalog.t("\n远航时，只有「全部避碰」会同时计算其他飞船的轨道。")
+	var parallel:=Catalog.t("并行试算数") if is_meeting else Catalog.t("并行航线数")
+	worker_caption.text=parallel+Catalog.t("   /   0 自动，1 单线程")
+
+
 func caption() -> void:
-	var turns:="火炬直达" if powered else "%s–%s 圈"%[first.text,last.text if last.text!="" else "自动"]
-	opener.text="搜索设置   ·   %s   /   %s 案   ▾"%[turns,results.text]
+	var turns:=Catalog.t("火炬直达") if powered else Catalog.t("%s–%s 圈")%[first.text,last.text if last.text!="" else Catalog.t("自动")]
+	opener.text=Catalog.t("搜索设置   ·   %s   /   %s 案   ▾")%[turns,results.text]
 
 
 func changed(_value=null) -> void:
@@ -96,7 +105,7 @@ func arguments() -> Dictionary:
 		if workers and max_workers>0:
 			var value:=workers.text.strip_edges()
 			if not value.is_valid_int() or value.to_int()<0 or value.to_int()>max_workers:
-				game.problem("并行数请填 0 至 %d 的整数，0 为自动。"%max_workers)
+				game.problem(Catalog.t("并行数请填 0 至 %d 的整数，0 为自动。")%max_workers)
 				return {}
 			data.workers=value.to_int()
 		counts.min_revs=first
@@ -106,25 +115,25 @@ func arguments() -> Dictionary:
 		var text:String=counts[key].text.strip_edges()
 		var minimum:=0 if key in ["min_revs","max_revs"] else 1
 		if not text.is_valid_int() or text.to_int()<minimum or text.to_int()>9007199254740991:
-			game.problem("圈数须为非负整数。密度和方案数须为正整数。")
+			game.problem(Catalog.t("圈数须为非负整数。密度和方案数须为正整数。"))
 			return {}
 		data[key]=text.to_int()
 	if not powered:
 		if data.has("max_revs") and data.max_revs<data.min_revs:
-			game.problem("最大圈数须不小于最小圈数。")
+			game.problem(Catalog.t("最大圈数须不小于最小圈数。"))
 			return {}
 		if not forward.button_pressed and not backward.button_pressed:
-			game.problem("请至少选择一个转移方向。")
+			game.problem(Catalog.t("请至少选择一个转移方向。"))
 			return {}
 		if not altitude.text.is_valid_float() or altitude.text.to_float()<0. or not is_finite(altitude.text.to_float()*1000.):
-			game.problem("请填写非负的最低近地点高度。")
+			game.problem(Catalog.t("请填写非负的最低近地点高度。"))
 			return {}
 		data.min_altitude_m=altitude.text.to_float()*1000.
 		data.prograde=forward.button_pressed
 		data.retrograde=backward.button_pressed
 		data.both_roots=dual.button_pressed
 	if not budget.text.is_valid_float() or not is_finite(budget.text.to_float()) or budget.text.to_float()<0.:
-		game.problem("计算预算须为非负秒数，填 0 可取消时限。")
+		game.problem(Catalog.t("计算预算须为非负秒数，填 0 可取消时限。"))
 		return {}
 	data.compute_s=budget.text.to_float()
 	data.continuous=continuous.button_pressed
@@ -146,7 +155,7 @@ func restore(data:Dictionary) -> void:
 	if workers:
 		max_workers=int(config.get("max_workers",0))
 		workers.editable=max_workers>0
-		workers.tooltip_text="自动上限 %d 路。可手动填 1 至 %d，实际并行数取决于试算任务和可用逻辑核心数。"%[int(config.get("auto_workers",0)),max_workers]
+		workers.tooltip_text=Catalog.t("自动上限 %d 路。可手动填 1 至 %d，实际并行数取决于试算任务和可用逻辑核心数。")%[int(config.get("auto_workers",0)),max_workers]
 		workers.text=str(int(data.get("workers",0)))
 	budget.text=str(data.get("compute_s",20 if is_meeting else 70))
 	altitude.text=str(float(data.get("min_altitude_m",0.))*.001)
@@ -180,11 +189,11 @@ func valid(data:Dictionary) -> bool:
 
 static func describe(plan:Dictionary) -> String:
 	var method:String=plan.get("method","")
-	var names:={"local":"近距修正","hill":"CW 相对运动","phasing":"调相","lambert":"Lambert","torch":"火炬直达"}
+	var names:={"local":Catalog.t("近距修正"),"hill":Catalog.t("CW 相对运动"),"phasing":Catalog.t("调相"),"lambert":"Lambert","torch":Catalog.t("火炬直达")}
 	var parts:=PackedStringArray()
 	for b in plan.get("branches",[]):
-		var branch:String={"left":"左支","right":"右支","tangent":"相切"}.get(b.root,"")
-		var sense:="顺" if b.prograde else "逆"
-		var side:="长弧" if b.long_way else "短弧"
-		parts.append("%d 圈 %s行"%[int(b.revolutions),sense] if method=="phasing" else "%d 圈 %s行%s %s"%[int(b.revolutions),sense,side,branch])
+		var branch:String={"left":Catalog.t("左支"),"right":Catalog.t("右支"),"tangent":Catalog.t("相切")}.get(b.root,"")
+		var sense:=Catalog.t("顺") if b.prograde else Catalog.t("逆")
+		var side:=Catalog.t("长弧") if b.long_way else Catalog.t("短弧")
+		parts.append(Catalog.t("%d 圈 %s行")%[int(b.revolutions),sense] if method=="phasing" else Catalog.t("%d 圈 %s行%s %s")%[int(b.revolutions),sense,side,branch])
 	return str(names.get(method,method))+("   ·   "+" → ".join(parts) if not parts.is_empty() else "")

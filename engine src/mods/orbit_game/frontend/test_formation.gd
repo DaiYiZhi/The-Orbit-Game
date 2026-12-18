@@ -36,7 +36,7 @@ func run(test) -> bool:
 			"Missing compared ship's impulse on the common clock"):
 		return false
 	ui.pin(m.times[-1])
-	if not test._check(panel.source.text.contains("预测") and panel.rows["SC-04"].get_text(1)!="—" and
+	if not test._check(panel.source.text.contains(game.tr("预测")) and panel.rows["SC-04"].get_text(1)!="—" and
 			float(panel.rows["SC-03"].get_text(4))<8000. and panel.rows["SC-04"].get_text(4)=="8000.00" and
 			host.time_s==0.,"Comparison mixed live and predicted state"):
 		return false
@@ -75,7 +75,7 @@ func run(test) -> bool:
 			"Expected two feasible flights, one skipped and no execution: "+str(review.flights)):
 		return false
 	review.table.get_root().get_child(1).select(0)
-	if not await test._settle("read flight details") or not test._check(review.detail.text.contains("脉冲"),"Missing individual maneuver"):
+	if not await test._settle("read flight details") or not test._check(review.detail.text.contains(game.tr("脉冲")),"Missing individual maneuver"):
 		return false
 	var rows:Array=review.flights
 	print("ORBIT_GROUP independent departures=",rows[1].departure_s,", ",rows[2].departure_s,

@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 const Geo = preload("res://mods/orbit_game/frontend/classic/geometry.gd")
 const ARM = preload("res://mods/orbit_game/frontend/classic/proximity.gd").ARM
 signal changed
@@ -56,8 +57,20 @@ func label(key: String) -> String:
 		return titles[key]
 	var title := str(feed.bodies.get(key,{}).get("id",key))
 	if not is_ship(key):
-		return Solar.NAMES.get(key,title)+("质心" if key.ends_with("_barycenter") and Solar.NAMES.has(key) else "")
+		return Catalog.t(Solar.NAMES.get(key,title))+(Catalog.t("质心") if key.ends_with("_barycenter") and Solar.NAMES.has(key) else "")
 	return key+" · "+title if not title.contains(key) else title
+
+
+func localize() -> void:
+	# Ship and design names are literal scenario or user data.
+	for id in world_ids:
+		titles.erase(id)
+		titles[id]=label(id)
+	for system in feed.lagrange.systems.values():
+		for id in system.ids:
+			var point: Dictionary = feed.lagrange.points[id]
+			system.name = label(point.a)+"·"+label(point.b)
+			point.name = system.name+" L%d"%point.n
 
 
 func is_ship(key: String) -> bool:
@@ -514,7 +527,7 @@ func stop_hold() -> void:
 
 func send_steering(after_frame:=false) -> void:
 	if not steering.dispatch(game.api,after_frame):
-		notice.emit("姿态控制器不可用。")
+		notice.emit(Catalog.t("姿态控制器不可用。"))
 
 
 func reply(packet:Dictionary) -> void:
@@ -522,7 +535,7 @@ func reply(packet:Dictionary) -> void:
 	if pending.is_empty():
 		return
 	if pending.has("pause_failed"):
-		notice.emit("未能暂停仿真，姿态指令未发送。")
+		notice.emit(Catalog.t("未能暂停仿真，姿态指令未发送。"))
 		game._refresh()
 		return
 	var id:String=pending.id
@@ -531,7 +544,7 @@ func reply(packet:Dictionary) -> void:
 			targets[id]=pending.q
 		else:
 			targets.erase(id)
-			notice.emit("已解除姿态控制，保留当前角速度。")
+			notice.emit(Catalog.t("已解除姿态控制，保留当前角速度。"))
 		tracked.erase(id)
 		if not steering.busy() and not pending.tracking.is_empty() and id==pilot:
 			tracked[id]=pending.tracking
@@ -541,7 +554,7 @@ func reply(packet:Dictionary) -> void:
 			else:
 				steering.cancel_resume()
 	else:
-		notice.emit("姿态命令被拒绝。")
+		notice.emit(Catalog.t("姿态命令被拒绝。"))
 	if feed.frame.get("attitudes",{}).has(id):
 		var item:Dictionary=feed.frame.attitudes[id]
 		item.goal=targets.get(id,item.q)

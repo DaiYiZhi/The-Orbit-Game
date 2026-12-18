@@ -1,0 +1,27 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# main.gd
+
+msgid "姿态保持"
+msgstr "Attitude hold"
+
+msgid "目标转角   X / Y / Z   ·   °"
+msgstr "Target rotation   X / Y / Z   ·   °"
+
+msgid "比例增益 Kp   /   角速度阻尼 Kd"
+msgstr "Gain Kp   /   Rate damping Kd"
+
+msgid "保持姿态"
+msgstr "Hold attitude"
+
+msgid "解除"
+msgstr "Release"
+
+msgid "请检查转角和非负控制增益。"
+msgstr "Check angles and nonnegative gains."

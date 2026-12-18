@@ -1,4 +1,5 @@
 extends ColorRect
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Settings are local to the player. Only send options with the catalog and load
 ## requests, so preview/commit never change a running world's ephemeris.
 const UNITS := [86400.,3600.,1.]
@@ -62,7 +63,7 @@ func setup(owner_mod) -> void:
 	row.add_child(units)
 	ui.button(row,"重置本关",_reset)
 	for count in THREAD_COUNTS:
-		rail_threads.add_item("线程　自动" if count==0 else "线程　%d"%count)
+		rail_threads.add_item(str(count))
 	rail_threads.tooltip_text="大型星历关卡的积分线程总数，包括主计算线程。自动档按船数选择，上限为 6。"
 	row.add_child(rail_threads)
 	orbit_only.text="仅轨道（无碰撞）　·　用于任务设计"
@@ -141,7 +142,10 @@ func open(scene:Dictionary) -> void:
 	if scene.is_empty() or game.menu.busy:
 		return
 	level=scene
-	heading.text=scene.title+"  /  星历与时长"
+	for i in THREAD_COUNTS.size():
+		var count: int = THREAD_COUNTS[i]
+		rail_threads.set_item_text(i,Catalog.t("线程　自动") if count==0 else Catalog.t("线程　%d")%count)
+	heading.text=Catalog.t(scene.title)+Catalog.t("  /  星历与时长")
 	folder.text=options.rail_dir
 	var saved:Dictionary=options.levels.get(scene.id,{})
 	orbit_only.disabled=scene.has("contact_pair") or not scene.has("orbit_only")
@@ -169,8 +173,8 @@ func _reset() -> void:
 
 static func interval(seconds:float) -> String:
 	if seconds<=0.:
-		return "不限时"
-	return String.num(seconds/86400.,5).trim_suffix(".0")+" 天" if seconds>=86400. else String.num(seconds,6).trim_suffix(".0")+" 秒"
+		return Catalog.t("不限时")
+	return String.num(seconds/86400.,5).trim_suffix(".0")+Catalog.t(" 天") if seconds>=86400. else String.num(seconds,6).trim_suffix(".0")+Catalog.t(" 秒")
 
 
 func _describe() -> void:
@@ -178,14 +182,14 @@ func _describe() -> void:
 	var directory:=folder.text.strip_edges()
 	var coverage:=float(level.get("default_coverage_s",0.))
 	var file:=str(level.get("default_rail",""))
-	var note:="默认星历  "+file if file!="" else "本关默认使用局部初态"
+	var note:=Catalog.t("默认星历  ")+file if file!="" else Catalog.t("本关默认使用局部初态")
 	var issue:=""
 	if directory!="" and (not directory.is_absolute_path() or not DirAccess.dir_exists_absolute(directory)):
-		issue="通用目录不存在，请重新选择或清空目录。"
+		issue=Catalog.t("通用目录不存在，请重新选择或清空目录。")
 	if selected!="":
 		var input:=FileAccess.open(selected,FileAccess.READ) if selected.is_absolute_path() and selected.get_extension()=="trk" else null
 		if not input:
-			issue="请指定可读取的 .trk 星历文件。"
+			issue=Catalog.t("请指定可读取的 .trk 星历文件。")
 		else:
 			var magic:=input.get_buffer(8).get_string_from_ascii()
 			var size:=input.get_32()
@@ -194,24 +198,24 @@ func _describe() -> void:
 				header=JSON.parse_string(input.get_buffer(size).get_string_from_utf8())
 			input.close()
 			if not header is Dictionary or not str(header.get("t_end_seconds","")).is_valid_float():
-				issue="无法读取 Hermite v2 星历头。"
+				issue=Catalog.t("无法读取 Hermite v2 星历头。")
 			else:
 				coverage=float(header.t_end_seconds)
 				var unit:Dictionary=header.get("units",{}) if header.get("units") is Dictionary else {}
 				var position:=str(unit.get("position",""))
 				var radius:=str(unit.get("radius",position))
 				if position not in ["cm","m","km"] or radius not in ["cm","m","km"] or unit.get("velocity")!=position+"/s" or unit.get("time")!="s" or unit.get("mass")!="kg":
-					issue="星历单位不匹配。请检查位置、速度、半径、秒和千克。"
-				note="%s   ·   %s   ·   %d 个天体\n位置 %s   ·   速度 %s   ·   半径 %s   →   物理计算 m / s"%[selected.get_file(),header.get("epoch",""),int(header.get("body_count",0)),position,unit.get("velocity",""),radius]
+					issue=Catalog.t("星历单位不匹配。请检查位置、速度、半径、秒和千克。")
+				note=Catalog.t("%s   ·   %s   ·   %d 个天体\n位置 %s   ·   速度 %s   ·   半径 %s   →   物理计算 m / s")%[selected.get_file(),header.get("epoch",""),int(header.get("body_count",0)),position,unit.get("velocity",""),radius]
 	if duration.text.strip_edges()!="":
 		var seconds:=duration.text.to_float()*float(UNITS[units.selected])
 		if not duration.text.strip_edges().is_valid_float() or not is_finite(seconds) or seconds<=0.:
-			issue="模拟时长须为正数，留空可恢复默认。"
+			issue=Catalog.t("模拟时长须为正数，留空可恢复默认。")
 		elif coverage>0. and seconds>coverage:
-			issue="所选星历只覆盖 %s，请缩短模拟时长或更换文件。"%interval(coverage)
-	summary.text=note+"\n可用范围  "+interval(coverage)+"    ·    达到设定时长后自动暂停"
+			issue=Catalog.t("所选星历只覆盖 %s，请缩短模拟时长或更换文件。")%interval(coverage)
+	summary.text=note+Catalog.t("\n可用范围  ")+interval(coverage)+Catalog.t("    ·    达到设定时长后自动暂停")
 	if issue=="" and level.has("contact_pair"):
-		error.text="本关保持局部自由漂移，星历只提供天体背景。"
+		error.text=Catalog.t("本关保持局部自由漂移，星历只提供天体背景。")
 	else:
 		error.text=issue
 	save.disabled=issue!=""

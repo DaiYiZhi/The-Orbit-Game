@@ -57,14 +57,14 @@ func _header() -> void:
 	draw_polyline(ring,Ui.CYAN,1.35,true)
 	_dot(mark,7.,Ui.CYAN)
 	_dot(ring[26],2.7,Ui.INK)
-	_text(72,40,"O R B I T    /    实验台",Ui.INK,16)
-	var note := "%d 个物体  ·  SI 单位"%api.bodies.size()
+	_text(72,40,tr("O R B I T    /    实验台"),Ui.INK,16)
+	var note := tr("%d 个物体  ·  SI 单位")%api.bodies.size()
 	_text(72,61,note,Ui.MUTED,12)
 	if area.size.x < 450:
 		return
 	var right := area.end.x - 28.
 	var running: bool = not api.paused and api.ready_state
-	var state := "运行中" if running else ("已暂停" if api.ready_state else "离线")
+	var state := tr("运行中") if running else (tr("已暂停") if api.ready_state else tr("离线"))
 	var tint := Ui.CYAN if running else Ui.AMBER
 	var clock := "T + %.2f s"%float(api.time_s)
 	var tw := typeface.get_string_size(clock,HORIZONTAL_ALIGNMENT_LEFT,-1.,17).x
@@ -89,8 +89,8 @@ func _footer() -> void:
 		_text(base.x+delta.x*35.-4.,base.y+delta.y*35.+4.,names[i],ink,11)
 	_dot(base,2.4,Ui.INK)
 	if area.size.x > 530:
-		_text(114,b-48,"拖动旋转    右键平移    滚轮缩放    双击跟随",Ui.MUTED,13)
-		var label := "参考线为瞬时二体轨道估计" if show_guides else "参考线已隐藏"
+		_text(114,b-48,tr("拖动旋转    右键平移    滚轮缩放    双击跟随"),Ui.MUTED,13)
+		var label := tr("参考线为瞬时二体轨道估计") if show_guides else tr("参考线已隐藏")
 		_text(114,b-25,label,Color("#809bb8"),12)
 	if area.size.x > 665:
 		var meters_per_pixel := float(view.distance)/float(view.focal_px)
@@ -142,4 +142,4 @@ func _marker(id: String, selected: bool) -> void:
 	_dot(line_end,1.8,edge)
 	_text(left,line_end.y+5.,id,color if hot else Ui.INK,15,width)
 	if selected:
-		_text(left,line_end.y+23.,"已选择",Ui.CYAN,11)
+		_text(left,line_end.y+23.,tr("已选择"),Ui.CYAN,11)

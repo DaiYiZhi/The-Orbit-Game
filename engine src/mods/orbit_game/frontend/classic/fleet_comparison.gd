@@ -1,4 +1,5 @@
 extends PanelContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## A pinned roster independent of current selection, the pilot and the one
 ## docking target. Rows always use the same epoch, branch and reference.
 const Observation=preload("res://mods/orbit_game/frontend/classic/observation.gd")
@@ -78,7 +79,7 @@ func reset() -> void:
 func pin(add:=false) -> void:
 	var selection:Dictionary=ui.model.fleet_selection.members
 	if selection.is_empty():
-		ui.notify("请先选中飞船。")
+		ui.notify(Catalog.t("请先选中飞船。"))
 		return
 	var names:Dictionary={}
 	if add:
@@ -105,7 +106,7 @@ func _forecast() -> void:
 
 func _remove() -> void:
 	if not table.get_selected():
-		ui.notify("请先选中对比表中的一行。")
+		ui.notify(Catalog.t("请先选中对比表中的一行。"))
 		return
 	ids.erase(table.get_selected().get_metadata(0))
 	if ids.is_empty():
@@ -126,7 +127,7 @@ func _rebuild() -> void:
 		item.set_metadata(0,ids[i])
 		item.set_text(0,ids[i])
 		rows[ids[i]]=item
-	heading.text="多船对比  ·  %d 艘"%ids.size()
+	heading.text=Catalog.t("多船对比  ·  %d 艘")%ids.size()
 	previous.disabled=first==0
 	following.disabled=end==ids.size()
 	page_label.text="%d–%d / %d"%[first+1,end,ids.size()]
@@ -155,13 +156,13 @@ func refresh(force:=false) -> void:
 	_stamp=stamp
 	_last=Time.get_ticks_msec()
 	arrive.disabled=busy or _last_arrival()<=m.feed.clock
-	var label:String={"draft":"草稿","ideal":"理想","base":"预测"}[m.review.branch] if future else "实况"
-	source.text="%s  ·  T+%.3f s  ·  相对 %s  ·  正值表示接近，— 表示无该时刻的数据"%[
-		label,t,ref if ref!="" else "惯性原点"]
+	var label:String={"draft":Catalog.t("草稿"),"ideal":Catalog.t("理想"),"base":Catalog.t("预测")}[m.review.branch] if future else Catalog.t("实况")
+	source.text=Catalog.t("%s  ·  T+%.3f s  ·  相对 %s  ·  正值表示接近，— 表示无该时刻的数据")%[
+		label,t,ref if ref!="" else Catalog.t("惯性原点")]
 	if reference.selected==0 and m.pilot=="":
-		reference.set_item_text(0,"惯性原点（未接管）")
+		reference.set_item_text(0,Catalog.t("惯性原点（未接管）"))
 	else:
-		reference.set_item_text(0,"相对驾驶船")
+		reference.set_item_text(0,Catalog.t("相对驾驶船"))
 	for id in rows:
 		var item:TreeItem=rows[id]
 		for column in range(1,7):

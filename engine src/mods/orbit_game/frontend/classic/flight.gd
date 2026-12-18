@@ -1,4 +1,5 @@
 extends "res://mods/orbit_game/frontend/classic/panels.gd"
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Classic flight workspace. All state and commands pass through the mounted
 ## game's authenticated Viewer connection. There is no second network client.
 const Model=preload("res://mods/orbit_game/frontend/classic/model.gd")
@@ -28,6 +29,7 @@ var layers:={}
 var opened:=[]
 var ui_percent:=100
 var header:HBoxContainer
+var _named_choices := []
 var role_line:Label
 var read_line:Label
 var status:Label
@@ -272,7 +274,7 @@ func build_sky() -> void:
 	var release:=button(actions,"解除",func():model.stop_hold())
 	release.tooltip_text="中断保持或跟踪，撤销后续控制力矩。飞船会保留当前角速度。"
 	expand(release)
-	note(sky_box,"gesture","点空白定向，Alt 吸附轴向或天体，Shift+Alt 在运行时持续跟踪。拖动橙色环滚转，Shift 微调。")
+	note(sky_box,"gesture",Catalog.t("点空白定向，Alt 吸附轴向或天体，Shift+Alt 在运行时持续跟踪。拖动橙色环滚转，Shift 微调。"))
 
 
 func build_dock() -> void:
@@ -281,7 +283,7 @@ func build_dock() -> void:
 	setup_picker(pair,dock_target,func(i):action("target",dock_target.get_item_metadata(i)))
 	button(pair,"双船取景",pair_view)
 	port_camera=button(docking,"接口相机",switch_port)
-	dock_value=note(docking,"ports","等待双船状态…",TEXT)
+	dock_value=note(docking,"ports",Catalog.t("等待双船状态…"),TEXT)
 	dock_value.add_theme_font_size_override("font_size",15)
 	dock_value.add_theme_constant_override("line_spacing",4)
 	align=button(docking,"对准目标接口",align_port)
@@ -374,7 +376,7 @@ func apply_rate() -> void:
 	var value:=rate.text.strip_edges().trim_suffix("×")
 	if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float()<=0.:
 		rate.text=str(game.api.time_scale)
-		notify("倍率须为大于零的有限数值。")
+		notify(Catalog.t("倍率须为大于零的有限数值。"))
 	elif value.to_float()!=game.api.time_scale:
 		game.change_rate(value.to_float())
 
@@ -404,6 +406,7 @@ func settings() -> void:
 	box.title = "设置"
 	var body := VBoxContainer.new()
 	box.add_child(body)
+	body.add_child(game.api.locale.picker())
 	for key in ["instant","density"]:
 		var toggle := CheckButton.new()
 		toggle.text = "减少动效" if key=="instant" else "更多标签"
@@ -423,7 +426,7 @@ func settings() -> void:
 		body.add_child(orbit_only)
 		label(body,"暂停后可切换。机动预览仍按指定范围复核。",DIM,12)
 		if model.fleet:
-			label(body,"本关积分线程　%d　·　可在关卡设置更改"%int(game.level.get("rail_threads",1)),DIM,12)
+			label(body,Catalog.t("本关积分线程　%d　·　可在关卡设置更改")%int(game.level.get("rail_threads",1)),DIM,12)
 		box.confirmed.connect(func():
 			if not orbit_only.disabled and orbit_only.button_pressed!=game.level.get("orbit_only",false):
 				game.set_orbit_only(orbit_only.button_pressed))
@@ -433,14 +436,14 @@ func settings() -> void:
 	r = row(body)
 	expand(label(r,"界面缩放"))
 	var scales := [80,90,100,110,125,150]
-	options(r,"scale",["80%","90%","自动","110%","125%","150%"],scales.find(ui_percent),func(i):
+	options(r,"scale",["80%","90%",Catalog.t("自动"),"110%","125%","150%"],scales.find(ui_percent),func(i):
 		ui_percent = scales[i]
 		resize_canvas())
 	label(body,"随分辨率自动调整，小窗口优先容纳完整操作栏。",DIM,12)
 	var adapter := RenderingServer.get_video_adapter_name()
 	if not adapter.is_empty():
 		var software := RenderingServer.get_video_adapter_type()==RenderingDevice.DEVICE_TYPE_CPU or adapter.containsn("llvmpipe")
-		var device := label(body,("软件渲染　" if software else "渲染设备　")+adapter,DIM,12)
+		var device := label(body,(Catalog.t("软件渲染　") if software else Catalog.t("渲染设备　"))+adapter,DIM,12)
 		device.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.confirmed.connect(box.queue_free)
 	box.canceled.connect(box.queue_free)
@@ -450,7 +453,7 @@ func settings() -> void:
 func section_title(box: Control, title: String, key: String) -> void:
 	var r := row(box)
 	expand(label(r,title,TEXT,18))
-	button(r,"×",set_layer.bind(key,false)).tooltip_text = "收起"+title
+	button(r,"×",set_layer.bind(key,false)).tooltip_text = Catalog.t("收起")+" "+Catalog.t(title)
 	divider(box)
 
 
@@ -489,7 +492,7 @@ func show_points(pair: String) -> void:
 		roster.refresh()
 	field.refresh()
 	if pair!="":
-		notify(feed.lagrange.systems[pair].name+" L1–L5 · 按 Tab 可聚焦或设为参考系")
+		notify(feed.lagrange.systems[pair].name+Catalog.t(" L1–L5 · 按 Tab 可聚焦或设为参考系"))
 
 
 
@@ -590,19 +593,44 @@ func close_session() -> void:
 	game.api.select("")
 
 
+func localize() -> void:
+	model.localize()
+	if anchor_picker.item_count:
+		anchor_picker.set_item_text(0,Catalog.t("惯性原点"))
+	if dock_target.item_count:
+		dock_target.set_item_text(0,Catalog.t("选择比较船"))
+	for choice in _named_choices:
+		choice[0].set_item_text(choice[1],model.label(choice[2]))
+	list_systems()
+	field._path_label(model.review.show_future)
+	field.set_guides(field.near.guides.display)
+	if roster.visible:
+		roster.refresh()
+	field.localize()
+
+
+func _add_choice(box: OptionButton, id: String) -> void:
+	var index := box.item_count
+	box.add_item(model.label(id))
+	box.set_item_metadata(index,id)
+	if not model.is_ship(id):
+		_named_choices.append([box,index,id])
+
+
 func setup_choices() -> void:
+	_named_choices.clear()
 	dock_target.clear()
+	dock_target.auto_translate_mode=Node.AUTO_TRANSLATE_MODE_DISABLED
 	anchor_picker.clear()
-	anchor_picker.add_item("惯性原点")
+	anchor_picker.auto_translate_mode=Node.AUTO_TRANSLATE_MODE_DISABLED
+	anchor_picker.add_item(Catalog.t("惯性原点"))
 	anchor_picker.set_item_metadata(0,"")
-	dock_target.add_item("选择比较船")
+	dock_target.add_item(Catalog.t("选择比较船"))
 	dock_target.set_item_metadata(0,"")
 	for id in feed.lagrange.visible_ids()+feed.order:
-		anchor_picker.add_item(model.label(id))
-		anchor_picker.set_item_metadata(anchor_picker.item_count-1,id)
+		_add_choice(anchor_picker,id)
 		if id!=model.pilot and model.is_ship(id):
-			dock_target.add_item(model.label(id))
-			dock_target.set_item_metadata(dock_target.item_count-1,id)
+			_add_choice(dock_target,id)
 	_set_selected(dock_target,model.partner)
 	_set_selected(anchor_picker,model.reference)
 	dock_target.disabled=game.dock.visible
@@ -652,7 +680,7 @@ func _update_fleet_context() -> void:
 
 func open_formation() -> void:
 	if model.fleet_selection.members.is_empty() or game.dock.visible or not game.api.paused or game._pending!="":
-		notify("请先暂停，并选择要转移的飞船。")
+		notify(Catalog.t("请先暂停，并选择要转移的飞船。"))
 		return
 	roster.hide()
 	comparison.hide()
@@ -679,10 +707,10 @@ func action(kind:String,id:String) -> void:
 		_set_selected(anchor_picker,id)
 	elif kind=="target":
 		if game.dock.visible:
-			notify("固定双船练习不能更换目标。")
+			notify(Catalog.t("固定双船练习不能更换目标。"))
 			return
 		if id==model.pilot:
-			notify("请另选一个比较对象。")
+			notify(Catalog.t("请另选一个比较对象。"))
 			return
 		if id!=model.partner and game.editor.mode.selected==2:
 			game.invalidate()
@@ -698,7 +726,7 @@ func action(kind:String,id:String) -> void:
 		if game.dock.visible or (id!="" and not model.controllable.has(id)):
 			return
 		if not game._pending.is_empty() and game._verb in ["commit","formation.commit"]:
-			notify("正在确认当前飞船的计划，请稍后接管。")
+			notify(Catalog.t("正在确认当前飞船的计划，请稍后接管。"))
 			return
 		if id!=model.pilot:
 			if game._cruise:
@@ -839,7 +867,7 @@ func clear_layers() -> void:
 
 func toggle_controls() -> void:
 	if game.dock.visible:
-		notify("对接练习使用固定配置。")
+		notify(Catalog.t("对接练习使用固定配置。"))
 		return
 	if game.level.has("benchmark") and not game._fleet.visible:
 		set_layer("fleet",true)
@@ -869,7 +897,7 @@ func toggle_terminal() -> void:
 
 func open_plan() -> void:
 	if game.pilot=="" or game.dock.visible:
-		notify("此处无法编辑，请在自由飞行场景接管航天器。")
+		notify(Catalog.t("此处无法编辑，请在自由飞行场景接管航天器。"))
 		return
 	roster.hide()
 	var was_visible:bool=game.editor.visible and game.editor.mode.selected==0
@@ -895,7 +923,7 @@ func open_quick() -> void:
 
 func pair_view() -> void:
 	if not model.pair_ready():
-		notify("请接管一艘船并选择另一艘比较船。")
+		notify(Catalog.t("请接管一艘船并选择另一艘比较船。"))
 		return
 	field.go_to("pair")
 	var v:Vector3=feed.relative(model.partner,model.pilot).normalized()
@@ -941,8 +969,8 @@ func draw_dock() -> void:
 	screen.draw_line(center,spot,AMBER,1.2,true)
 	screen.draw_line(spot,center+(spot-center+drift).limit_length(62.),CYAN,1.6,true)
 	screen.draw_circle(spot,4.,AMBER,true,-1.,true)
-	field.caption(center-Vector2(0,67),"接口偏移 ±%.1f mm"%(1000.*range_m),CYAN,12,true,screen)
-	field.caption(center+Vector2(0,77),"横向 %.1f mm"%(1000.*Vector2(p.offset_m[0],p.offset_m[1]).length()),DIM,12,true,screen)
+	field.caption(center-Vector2(0,67),Catalog.t("接口偏移 ±%.1f mm")%(1000.*range_m),CYAN,12,true,screen)
+	field.caption(center+Vector2(0,77),Catalog.t("横向 %.1f mm")%(1000.*Vector2(p.offset_m[0],p.offset_m[1]).length()),DIM,12,true,screen)
 	if model.port_view:
 		var mid:Vector2=field.size*.5
 		for i in 4:
@@ -954,7 +982,7 @@ func draw_dock() -> void:
 		if mark.is_finite():
 			screen.draw_dashed_line(mid,mark,AMBER,1.4,4.,true)
 			screen.draw_arc(mark,9.,0,TAU,5,AMBER,2.,true)
-		field.caption(Vector2(mid.x,field.size.y-26.),"＋ 本船轴线      ◇ 目标接口中心",DIM,13,true,screen)
+		field.caption(Vector2(mid.x,field.size.y-26.),Catalog.t("＋ 本船轴线      ◇ 目标接口中心"),DIM,13,true,screen)
 	elif game.dock.visible:
 		var a:Vector2=field.near.anchor(field.near.self_point)
 		var b:Vector2=field.near.anchor(field.near.other_point)
@@ -980,11 +1008,11 @@ func suggest() -> void:
 
 func translation() -> void:
 	if not game.api.paused or not feed.frame.proximity.get("compatible",false) or game.dock.visible:
-		notify("请暂停并选择有兼容接口的自由飞船。")
+		notify(Catalog.t("请暂停并选择有兼容接口的自由飞船。"))
 		return
 	var dv:Vector3=model.port_frame*Vector3(correction[0].value,correction[1].value,-correction[2].value)*.001
 	if dv.is_zero_approx():
-		notify("请先输入修正量。")
+		notify(Catalog.t("请先输入修正量。"))
 		return
 	set_layer("plan",true)
 	game.editor.mode.select(0)
@@ -1024,7 +1052,7 @@ func _angles() -> void:
 func _aim() -> void:
 	var a:=preload("res://styles/widgets.gd").values(sky_inputs)
 	if a.size()!=3 or absf(a[1])>90.:
-		notify("请输入有效角度，仰角范围 ±90°。")
+		notify(Catalog.t("请输入有效角度，仰角范围 ±90°。"))
 		return
 	model.hold(Geo.pose(model.axes(),a[0],a[1],a[2]))
 
@@ -1032,7 +1060,7 @@ func _aim() -> void:
 func toggle_rotation() -> void:
 	var anchor:String=model.reference
 	if not model.plot.rotating and model.parent_body(anchor)=="":
-		notify("请先选取有主星的参考物体。")
+		notify(Catalog.t("请先选取有主星的参考物体。"))
 		return
 	model.plot.choose(model,anchor,not model.plot.rotating)
 	field.follow_origin=anchor if model.plot.rotating else ""
@@ -1067,12 +1095,12 @@ func notify(text:String) -> void:
 
 func _process(_delta:float) -> void:
 	if game._cruise and game.api.get("seek_reports")==true and game.api.seek_progress>feed.clock:
-		_clock_label("推进中   T + %.3f 天"%(game.api.seek_progress/86400.))
+		_clock_label(Catalog.t("推进中   T + %.3f 天")%(game.api.seek_progress/86400.))
 	if toast.visible and Time.get_ticks_msec()>until:
 		toast.hide()
 	if is_instance_valid(sky_button) and sky_button.visible and game.api.paused:
 		var progress:String=game.sky_paths.status()
-		sky_button.text="星体轨迹" if progress=="" else "星体轨迹 · "+("重试" if game.sky_paths.failed else "加载中")
+		sky_button.text=Catalog.t("星体轨迹") if progress=="" else Catalog.t("星体轨迹 · ")+(Catalog.t("重试") if game.sky_paths.failed else Catalog.t("加载中"))
 		sky_button.tooltip_text=progress if progress!="" else "按星体设置显示的圈数、时长和星历采样密度。"
 	if feed.ready and feed.motion.advance(Time.get_ticks_usec()):
 		field.refresh()
@@ -1120,7 +1148,7 @@ func _performance() -> void:
 
 func _clock_label(text:String) -> void:
 	var orbit_only:bool=game.level.get("orbit_only",false)
-	status.text=("无碰撞　" if orbit_only else "")+text
+	status.text=(Catalog.t("无碰撞　") if orbit_only else "")+text
 	status.add_theme_color_override("font_color",AMBER if orbit_only else TEXT)
 
 
@@ -1132,24 +1160,24 @@ func update_values() -> void:
 	var live:=not is_finite(at)
 	var steering_live:bool=model.steering.resume_pending
 	var busy:bool=not game._pending.is_empty() or not game.api.ready_state or game._cruise or steering_live
-	var origin:=display_name(model.reference) if model.reference!="" else "惯性原点"
-	var clock_text:="%s   T + %.2f s"%["暂停" if game.api.paused and not steering_live else "运行",feed.clock]
+	var origin:=display_name(model.reference) if model.reference!="" else Catalog.t("惯性原点")
+	var clock_text:="%s   T + %.2f s"%[Catalog.t("暂停") if game.api.paused and not steering_live else Catalog.t("运行"),feed.clock]
 	if game._cruise:
-		clock_text="推进中   T + %.3f 天"%[feed.clock/86400.]
-		status.tooltip_text="目标 T + %.3f s"%game._cruise_until
+		clock_text=Catalog.t("推进中   T + %.3f 天")%[feed.clock/86400.]
+		status.tooltip_text=Catalog.t("目标 T + %.3f s")%game._cruise_until
 		if game.api.header.get("controllers_active",false):
-			status.tooltip_text+="\n姿态或其他控制仍在运行，长步进会按控制周期更新。"
+			status.tooltip_text+=Catalog.t("\n姿态或其他控制仍在运行，长步进会按控制周期更新。")
 	elif not game.api.paused and game.actual_rate>0.:
 		clock_text="%.2f×   T + %.2f s"%[game.actual_rate,feed.clock]
-		status.tooltip_text="目标倍率 %s×   ·   实际约 %.2f×"%[str(game.api.time_scale),game.actual_rate]
+		status.tooltip_text=Catalog.t("目标倍率 %s×   ·   实际约 %.2f×")%[str(game.api.time_scale),game.actual_rate]
 	else:
-		status.tooltip_text="目标倍率 %s×"%str(game.api.time_scale)
-	pause.text="暂停" if game._cruise or steering_live or not game.api.paused else "继续"
+		status.tooltip_text=Catalog.t("目标倍率 %s×")%str(game.api.time_scale)
+	pause.text=Catalog.t("暂停") if game._cruise or steering_live or not game.api.paused else Catalog.t("继续")
 	if not rate.has_focus() and game._clock_request=="":
 		rate.text=str(game.api.time_scale)
 	rate.editable=not busy and not game.dock.visible and not game.at_limit()
 	if game.at_limit():
-		clock_text="模拟结束   T + %.3f s"%feed.clock
+		clock_text=Catalog.t("模拟结束   T + %.3f s")%feed.clock
 	_clock_label(clock_text)
 	pause.disabled=(busy and not game._cruise and not steering_live) or game.dock.visible or game.at_limit()
 	forward.disabled=busy or not game.api.paused or game.at_limit()
@@ -1158,15 +1186,15 @@ func update_values() -> void:
 	manual.disabled=busy or model.pilot=="" or game.dock.visible or game.at_limit()
 	quick.disabled=manual.disabled
 	var forecasting:bool=game.forecasting()
-	predict.text="停止预测" if forecasting else "预测"
+	predict.text=Catalog.t("停止预测") if forecasting else Catalog.t("预测")
 	predict.disabled=not forecasting and (busy or not game.api.paused or game.dock.visible or game.at_limit())
 	span_button.disabled=busy or not game.api.paused or game.dock.visible or game.at_limit()
 	route_button.disabled=busy or not game.api.paused or game.dock.visible or model.pilot==""
 	sky_button.visible=game.level.get("rail","")!="" and not game.dock.visible
 	sky_button.disabled=busy or not game.api.paused or game.at_limit()
 	var count:int=model.fleet_selection.members.size()
-	role_line.text="驾驶  %s      选中  %s      目标  %s      原点  %s"%[model.pilot if model.pilot else "—",
-		"%d 艘 · %s"%[count,model.selected] if count>1 else display_name(model.selected),display_name(model.partner) if model.partner else "—",origin]
+	role_line.text=Catalog.t("驾驶  %s      选中  %s      目标  %s      原点  %s")%[model.pilot if model.pilot else "—",
+		Catalog.t("%d 艘 · %s")%[count,model.selected] if count>1 else display_name(model.selected),display_name(model.partner) if model.partner else "—",origin]
 	read_line.text=readout(model.selected,model.reference)
 	console.context(feed.order,model.selected,model.pilot,model.reference,model.primary(model.selected))
 	roster.update_details()
@@ -1175,29 +1203,29 @@ func update_values() -> void:
 		_performance()
 		chart_readout.update()
 	if sky_box.visible:
-		axis_pick.text="接口轴" if model.port_view else ("惯性 XYZ" if model.inertial else "轨道 RTN")
+		axis_pick.text=Catalog.t("接口轴") if model.port_view else (Catalog.t("惯性 XYZ") if model.inertial else Catalog.t("轨道 RTN"))
 		axis_pick.disabled=model.port_view
 		paint(grid_pick,model.grid)
 		point_button.disabled=not model.can_aim()
 		if not live:
-			sky_value.text="预测轨迹未提供姿态，请返回当前。"
+			sky_value.text=Catalog.t("预测轨迹未提供姿态，请返回当前。")
 		elif model.attitude(model.subject()).is_empty():
-			sky_value.text="请接管一艘航天器。"
+			sky_value.text=Catalog.t("请接管一艘航天器。")
 		else:
 			var a:=Geo.angles(model.axes(),model.body())
-			sky_value.text="当前    %+.2f°   %+.2f°   %+.2f°"%[a.x,a.y,a.z]
+			sky_value.text=Catalog.t("当前    %+.2f°   %+.2f°   %+.2f°")%[a.x,a.y,a.z]
 			if model.targets.has(model.pilot):
 				var b:=Geo.angles(model.axes(),model.basis_for(model.pilot,"goal"))
-				sky_value.text+="\n目标    %+.2f°   %+.2f°   %+.2f°"%[b.x,b.y,b.z]
+				sky_value.text+=Catalog.t("\n目标    %+.2f°   %+.2f°   %+.2f°")%[b.x,b.y,b.z]
 			if not feed.bodies[model.subject()].tags.get("rotational",false):
-				sky_value.text+="\n当前对象未启用姿态控制。"
+				sky_value.text+=Catalog.t("\n当前对象未启用姿态控制。")
 			elif not game.api.commands.has("attitude.hold"):
-				sky_value.text+="\n未加载姿态控制器，仅观察。"
+				sky_value.text+=Catalog.t("\n未加载姿态控制器，仅观察。")
 	if docking.visible:
 		_update_ports(live,busy)
 	if reference_box.visible:
-		rotate_key.text="切至惯性轴" if model.plot.rotating else "切至随轨轴"
-		frame_value.text="原点   %s    /    %s\n机动主星   %s"%[origin,
+		rotate_key.text=Catalog.t("切至惯性轴") if model.plot.rotating else Catalog.t("切至随轨轴")
+		frame_value.text=Catalog.t("原点   %s    /    %s\n机动主星   %s")%[origin,
 			"RTN" if model.plot.rotating else "XYZ",model.primary(model.pilot) if model.pilot else "—"]
 	slider.editable=not model.times.is_empty() and game.api.paused
 	if not model.times.is_empty():
@@ -1213,7 +1241,7 @@ func update_values() -> void:
 func _update_ports(live:bool,busy:bool) -> void:
 	var p:Dictionary=feed.frame.proximity
 	var ok:bool=live and p.get("compatible",false)
-	port_camera.text="外部视角" if model.port_view else "接口相机"
+	port_camera.text=Catalog.t("外部视角") if model.port_view else Catalog.t("接口相机")
 	port_camera.disabled=not ok
 	align.disabled=not ok or not model.can_aim() or busy
 	suggestion.disabled=not ok
@@ -1224,13 +1252,13 @@ func _update_ports(live:bool,busy:bool) -> void:
 	for box in correction:
 		box.get_parent().visible=not fixed
 	if not live:
-		dock_value.text="预测时刻无接口姿态，请返回当前。"
+		dock_value.text=Catalog.t("预测时刻无接口姿态，请返回当前。")
 	elif p.is_empty():
-		dock_value.text="请接管一艘航天器并选择比较船。"
+		dock_value.text=Catalog.t("请接管一艘航天器并选择比较船。")
 	elif not ok:
-		dock_value.text="两船接口不匹配\n相对距离  %s\n相对速度  %.5f m/s"%[distance_text(p.distance),p.speed]
+		dock_value.text=Catalog.t("两船接口不匹配\n相对距离  %s\n相对速度  %.5f m/s")%[distance_text(p.distance),p.speed]
 	else:
-		dock_value.text=("净距   %+.3f mm     闭合   %+.3f mm/s\n偏移   %+.3f / %+.3f mm\n漂移   %+.3f / %+.3f mm/s\n轴线夹角   %.3f°     滚转差   %+.3f°")%[
+		dock_value.text=(Catalog.t("净距   %+.3f mm     闭合   %+.3f mm/s\n偏移   %+.3f / %+.3f mm\n漂移   %+.3f / %+.3f mm/s\n轴线夹角   %.3f°     滚转差   %+.3f°"))%[
 			p.gap_m*1000.,p.closing_m_s*1000.,p.offset_m[0]*1000.,p.offset_m[1]*1000.,
 			p.drift_m_s[0]*1000.,p.drift_m_s[1]*1000.,p.angle_deg,p.roll_deg]
 
@@ -1256,14 +1284,14 @@ func setup_prediction() -> void:
 		branch.add_item(pair[1])
 		branch.set_item_metadata(branch.item_count-1,pair[0])
 	if model.times.is_empty():
-		branch.set_item_text(0,"实况")
+		branch.set_item_text(0,Catalog.t("实况"))
 		slider.set_value_no_signal(0.)
 	else:
 		slider.max_value=model.horizon
 		if model.review.draft.is_empty():
-			branch.set_item_text(0,"预测" if model.review.nodes.is_empty() else "已确认路线")
+			branch.set_item_text(0,Catalog.t("预测") if model.review.nodes.is_empty() else Catalog.t("已确认路线"))
 		if game.preview.get("limited_baseline",false) and not model.review.draft.is_empty():
-			branch.set_item_text(0,"点火前")
+			branch.set_item_text(0,Catalog.t("点火前"))
 			branch.select(branch.item_count-1)
 	current()
 
@@ -1305,7 +1333,7 @@ func period_dialog() -> void:
 	body.add_theme_constant_override("separation",10)
 	box.add_child(body)
 	var left:float=game.max_horizon()
-	label(body,"预测周期     "+("剩余 %.6f 天"%(left/86400.) if is_finite(left) else "不限模拟时长"),CYAN,16)
+	label(body,Catalog.t("预测周期     ")+(Catalog.t("剩余 %.6f 天")%(left/86400.) if is_finite(left) else Catalog.t("不限模拟时长")),CYAN,16)
 	var line:=row(body)
 	var amount:=LineEdit.new()
 	line.add_child(expand(amount))
@@ -1364,7 +1392,7 @@ func step_forward() -> void:
 		step_field.release_focus()
 		game.step_seconds(step_field.text.to_float()*TIME_UNITS[step_unit.selected])
 	else:
-		notify("请输入步进时长。")
+		notify(Catalog.t("请输入步进时长。"))
 
 
 func in_game() -> void:
@@ -1399,15 +1427,20 @@ func _message(title:String,words:String) -> void:
 
 
 func show_events() -> void:
-	_message("本局事件","尚无事件。" if game.recent.is_empty() else "\n".join(game.recent))
+	_message(Catalog.t("本局事件"),Catalog.t("尚无事件。") if game.recent.is_empty() else "\n".join(game.recent.map(game.event_text)))
 
 
 func help() -> void:
-	_message("飞行操作","滚轮缩放，拖动旋转，右键对象打开操作菜单。F 定位，H 全景。\nTab 打开名册。选择对象、切换参考系、指定目标和接管飞船相互独立。\n\n2 天球  /  G 经纬网  /  R 切换 RTN 与 XYZ\n3 对接  /  4 参考系  /  1 收起工具\nM 手动机动  /  空格 暂停或继续  /  Esc 本局菜单\nF2 专业遥测  /  F3 命令终端，输入 help 查看命令\n\n暂停后可预测或预览机动。拖动时间轴查看样本，返回当前后继续操作。计划需单独确认才会执行。")
+	_message(Catalog.t("飞行操作"),Catalog.t("滚轮缩放，拖动旋转，右键对象打开操作菜单。F 定位，H 全景。\nTab 打开名册。选择对象、切换参考系、指定目标和接管飞船相互独立。\n\n2 天球  /  G 经纬网  /  R 切换 RTN 与 XYZ\n3 对接  /  4 参考系  /  1 收起工具\nM 手动机动  /  空格 暂停或继续  /  Esc 本局菜单\nF2 专业遥测  /  F3 命令终端，输入 help 查看命令\n\n暂停后可预测或预览机动。拖动时间轴查看样本，返回当前后继续操作。计划需单独确认才会执行。")+"\n\n"+Catalog.t("按 M 编辑手动节点。拖动轴向手柄改变 Δv，拖动时钟调整时间。Shift 精调，双击归零，Esc 或右键撤销。"))
 
 
 func _input(e:InputEvent) -> void:
 	if not e is InputEventKey or e.echo or menu.visible:
+		return
+	if game.editor.handles.active_axis>=0:
+		if e.pressed and e.keycode==KEY_ESCAPE:
+			game.editor.handles.finish_drag(true)
+		get_viewport().set_input_as_handled()
 		return
 	if game.window_plot.visible:
 		if e.pressed and e.keycode==KEY_ESCAPE:
@@ -1499,21 +1532,21 @@ func readout(id: String,anchor: String) -> String:
 		paths = [review.branch]
 	for path in paths:
 		var row: Dictionary = review.relative(model,id,anchor,path)
-		var name := "草稿" if path=="draft" else "原轨迹" if is_finite(review.time()) else "当前"
+		var name := Catalog.t("草稿") if path=="draft" else Catalog.t("原轨迹") if is_finite(review.time()) else Catalog.t("当前")
 		if path=="ideal":
-			name = "理想"
+			name = Catalog.t("理想")
 		elif path=="draft" and review.ideal.has(id):
-			name = "实烧预览"
+			name = Catalog.t("实烧预览")
 		if not row:
-			parts.append(name+" 缺样")
+			parts.append(name+Catalog.t(" 缺样"))
 			continue
-		var speed := "速度未知"
+		var speed := Catalog.t("速度未知")
 		if row.has("v"):
 			speed = distance_text(row.v.length())+"/s"
 			if row.p.dot(row.v)!=0:
-				speed += " 接近" if row.p.dot(row.v)<0 else " 远离"
+				speed += Catalog.t(" 接近") if row.p.dot(row.v)<0 else Catalog.t(" 远离")
 		parts.append(name+"  "+distance_text(row.p.length())+"  "+speed)
-	return "%s / %s    "%[display_name(id),display_name(anchor) if anchor!="" else "惯性系"]+"    ".join(parts)
+	return "%s / %s    "%[display_name(id),display_name(anchor) if anchor!="" else Catalog.t("惯性系")]+"    ".join(parts)
 
 func restore_panels() -> void:
 	for panel in _auxiliary:

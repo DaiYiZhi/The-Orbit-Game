@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Display-only Rail samples. Never replace the synchronized ship or maneuver grids.
 const OrbitWindow=preload("res://mods/orbit_game/frontend/classic/orbit_window.gd")
 const FILE:="user://orbit_game_sky_paths.json"
@@ -120,7 +121,7 @@ func _begin(model) -> void:
 			# Near the last representable timestamp no further subdivision is possible.
 			var remaining:float=game.max_horizon()
 			if remaining>1.e-3:
-				_fail("采样间隔低于当前时钟精度，请减少段数或增加显示跨度。")
+				_fail(Catalog.t("采样间隔低于当前时钟精度，请减少段数或增加显示跨度。"))
 				return
 			item={"id":id,"horizon_s":remaining,"intervals":1,"offset":0,"turns":0.}
 		_queue.append(item)
@@ -148,7 +149,7 @@ func pump() -> void:
 			break
 	request=game.api.send("app.query",{"verb":"sky.paths","args":{"start_s":_start,"paths":paths,"references":_refs}})
 	if request=="":
-		_fail("无法请求星体轨迹，请重新应用显示设置。")
+		_fail(Catalog.t("无法请求星体轨迹，请重新应用显示设置。"))
 
 
 func _fail(text:String) -> void:
@@ -166,16 +167,16 @@ func receive(packet:Dictionary) -> void:
 		return
 	var pages=packet.get("result",{}).get("paths",[])
 	if not packet.ok or not pages is Array or pages.is_empty():
-		_fail("星历轨迹读取失败，请检查星历范围或重新应用设置。")
+		_fail(Catalog.t("星历轨迹读取失败，请检查星历范围或重新应用设置。"))
 		return
 	for page in pages:
 		if _queue.is_empty() or page.id!=_queue[0].id:
-			_fail("星历轨迹批次不匹配，请重新应用设置。")
+			_fail(Catalog.t("星历轨迹批次不匹配，请重新应用设置。"))
 			return
 		var cursor:Dictionary=_queue[0]
 		var next:=int(page.next)
 		if next<=cursor.offset or next>cursor.intervals+1 or not page.states.has(page.id) or not page.states.has_all(_refs):
-			_fail("星历轨迹的采样范围无效。")
+			_fail(Catalog.t("星历轨迹的采样范围无效。"))
 			return
 		if not _partial.has(page.id):
 			_partial[page.id]={}
@@ -186,7 +187,7 @@ func receive(packet:Dictionary) -> void:
 					"snapshot_id":model.instance,"sky_path":true}
 			var row:Dictionary=bundle[key]
 			if row.a.size()!=cursor.offset*7 or page.states[key].size()!=(next-cursor.offset)*7:
-				_fail("星历轨迹缺少采样点。")
+				_fail(Catalog.t("星历轨迹缺少采样点。"))
 				return
 			row.a.append_array(PackedFloat64Array(page.states[key]))
 		cursor.end_s=page.end_s
@@ -204,7 +205,7 @@ func receive(packet:Dictionary) -> void:
 
 func status() -> String:
 	if failed:
-		return "星体轨迹读取失败，重新应用设置可重试。"
+		return Catalog.t("星体轨迹读取失败，重新应用设置可重试。")
 	if _loading and not _queue.is_empty():
-		return "读取中   ·   剩余 %d 个星体"%_queue.size()
+		return Catalog.t("读取中   ·   剩余 %d 个星体")%_queue.size()
 	return ""

@@ -429,6 +429,53 @@ void fleet_clock(const Path& root) {
     CHECK(s.host.time_s()==.05);
 }
 
+void check_sketch(Session& s,const Json& reviewed) {
+    CHECK(s.app->permits("app.query","","sketch",""));
+    const auto before=s.host.state();
+    const auto args=R"({"selected":"M0001","reference":"earth",)"+impulse.substr(1);
+    s.rejected("sketch",args,false);
+    const auto submit=[&](const std::string& input) {
+        const auto job=s.run("sketch",input);
+        CHECK(!job.object.count("token"));
+        return "{\"serial\":"+std::to_string(static_cast<int>(job.at("serial").numeric()))+"}";
+    };
+    const auto wait=[&](const std::string& job) {
+        for (int i=0;i<3000;++i) {
+            auto result=s.run("sketch.poll",job);
+            CHECK(!result.object.count("token"));
+            if (result.at("ready").kind=='t') return result;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        throw std::runtime_error("Maneuver sketch timed out");
+    };
+    const auto first=submit(args);
+    const auto latest=submit(args);
+    s.rejected("sketch.poll",first);
+    const auto result=wait(latest);
+    CHECK(result.at("isolated").kind=='t');
+    const auto& points=result.at("points").array;
+    CHECK(points.size()==97 && points.front().array[0].numeric()==1. && points.back().array[0].numeric()==3.);
+    bool compared=false;
+    for (const auto& track:reviewed.at("tracks").array) {
+        if (track.at("kind").string()!="draft") continue;
+        const auto& end=track.at("states").array.back().array;
+        CHECK(end.size()==6);
+        for (int k=0;k<6;++k)
+            CHECK(std::abs(end[k].numeric()-points.back().array[1].array[k].numeric())<.005);
+        compared=true;
+    }
+    CHECK(compared);
+    auto moving=args;
+    moving.replace(moving.find("earth"),5,"SC-02");
+    const auto pair=wait(submit(moving));
+    CHECK(pair.at("isolated").kind=='f' && pair.at("points").array.size()==97);
+    s.run("sketch.cancel");
+    s.rejected("sketch.poll",latest);
+    const auto after=s.host.state();
+    CHECK(before.time_s==after.time_s && before.revision==after.revision && before.rows==after.rows);
+    CHECK(before.mass_kg==after.mass_kg && before.orientations_xyzw==after.orientations_xyzw);
+}
+
 void application(const Path& root) {
     WorldSpec defaults;
     defaults.contacts=true;
@@ -480,6 +527,8 @@ void application(const Path& root) {
     CHECK(s.host.handle("SC-01").world!=old_handle.world);
     s.rejected("commit",old_commit);
     const auto fresh=s.run("preview",impulse);
+    // Display work must not disturb this separate, explicitly approved token.
+    check_sketch(s,fresh);
     const auto commit=confirmation(fresh);
     s.rejected("commit","{\"confirmed\":false,\"token\":\""+fresh.at("token").string()+"\"}");
     const auto accepted=s.run("commit",commit);

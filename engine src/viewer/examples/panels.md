@@ -2,7 +2,7 @@
 
 [First panel](README.md) · [Breeze walkthrough](breeze/README.md) · [Bundled packages](built-in-mods.md) · [Host implementation](../frontend/host.gd)
 
-This is the API 1 contract used by OrbitViewer 0.9.0. Read state through the `api` object passed to `mount`. The Viewer owns the WebSocket, its request queue and frame acknowledgements. A mod owns its controls, visualization resources and any work it starts.
+This is the API 1 contract used by OrbitViewer 0.10.0. Read state through the `api` object passed to `mount`. The Viewer owns the WebSocket, its request queue and frame acknowledgements. A mod owns its controls, visualization resources and any work it starts.
 
 ## Manifest and discovery
 
@@ -34,6 +34,46 @@ The host validates the first catalog and frame, sends the frame acknowledgement,
 | `connection_changed(status)` | Handle a transition such as `ready` or `disconnected`. The initial ready signal can precede your mount. |
 
 `api.frontend_choices()` gives the launch-time allowlist. `frontend_ids()` gives the currently mounted subset. `enable_frontend(id)` and `disable_frontend(id)` return a Boolean. When a required native package disappears, Viewer unmounts the dependent front end. It calls `unmount()` and frees the mod node. Disconnect signal handlers, finish or cancel outstanding work, remove nodes added under `api.panels` or `api.viewport_3d`, and clear your paths, models and materials. Do not free the host.
+
+## Localizing a panel
+
+Viewer discovers UTF-8 gettext files in `frontend/i18n/` for the host and
+`frontend/mods/<id>/frontend/i18n/` for each selected mod. Copy the
+[Breeze catalog](breeze/frontend/i18n/en.po) as a starting point. The file
+name and the `Language` header must match. For example, save this as `fr.po`.
+
+```po
+msgid ""
+msgstr ""
+"Language: fr\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "施加"
+msgstr "Appliquer"
+```
+
+Restart Viewer and choose the language in the workbench or in flight settings.
+The default is Simplified Chinese. The selector persists its choice in
+`user://orbit_viewer_locale.json`. Set `ORBIT_LOCALE` to an installed code
+to override the saved choice at startup. Files may use a language, script and
+region such as `zh_Hant_TW.po`. If a package lacks that exact catalog, Viewer
+tries the language alone. Missing messages use the original source text.
+
+Each mod node inherits its own domain. Ordinary labels and buttons translate
+their source text automatically. Attach any separate panel or viewport
+overlay with `api.locale.attach("breeze", panel_root)` after creating it.
+The shared controller panel does this for you. Use `tr("…")` on the owning
+node before formatting dynamic strings or drawing text. Connect
+`api.locale.changed` to a method taking one locale code and refresh any
+cached captions in place. Read `api.locale.current` for the current code.
+To offer a selector in a custom UI, add `api.locale.picker()` to a container.
+
+The loader accepts singular, context-free messages and a maximum of 4 MiB
+per file. Keep printf conversions and named placeholders in their original
+order. Viewer skips mismatched entries. Keep identifiers, physics values,
+user text and ship names separate from display strings. Use
+`Node.AUTO_TRANSLATE_MODE_DISABLED` for literal data controls. Never branch
+on a translated caption. Use stable IDs or item metadata for commands.
 
 ## Reading a state
 

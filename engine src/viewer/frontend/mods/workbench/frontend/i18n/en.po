@@ -1,0 +1,134 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# overlay.gd
+
+msgid "O R B I T    /    实验台"
+msgstr "O R B I T    /    Workbench"
+
+msgid "%d 个物体  ·  SI 单位"
+msgstr "%d bodies  ·  SI units"
+
+msgid "运行中"
+msgstr "Running"
+
+msgid "已暂停"
+msgstr "Paused"
+
+msgid "离线"
+msgstr "Offline"
+
+msgid "拖动旋转    右键平移    滚轮缩放    双击跟随"
+msgstr "Drag to rotate    Right-drag to pan    Scroll to zoom    Double-click to follow"
+
+msgid "参考线为瞬时二体轨道估计"
+msgstr "Guides show osculating two-body estimates"
+
+msgid "参考线已隐藏"
+msgstr "Guides hidden"
+
+msgid "已选择"
+msgstr "Selected"
+
+# main.gd
+
+msgid "仿真实验台"
+msgstr "Simulation workbench"
+
+msgid "运行"
+msgstr "Run"
+
+msgid "步进 1 s"
+msgstr "Step 1 s"
+
+msgid "全景"
+msgstr "Fit all"
+
+msgid "跟随"
+msgstr "Follow"
+
+msgid "载入三体示例"
+msgstr "Load three-body example"
+
+msgid "＋ 物体"
+msgstr "＋ Body"
+
+msgid "移除"
+msgstr "Remove"
+
+msgid "参考线"
+msgstr "Guides"
+
+msgid "面板"
+msgstr "Panels"
+
+msgid "仅切换界面，已启用的物理控制会继续运行。"
+msgstr "This changes the UI only. Active physical controls keep running."
+
+msgid "移除物体"
+msgstr "Remove body"
+
+msgid "取消"
+msgstr "Cancel"
+
+msgid "推进失败，已暂停。请检查光源和控制载荷。"
+msgstr "Advance failed. Paused. Check light source and control loads."
+
+msgid "无法切换面板，请检查当前后端模块。"
+msgstr "Cannot switch panel. Check active backend modules."
+
+msgid "唯一物体 ID"
+msgstr "Unique body ID"
+
+msgid "位置   X / Y / Z   ·   m"
+msgstr "Position   X / Y / Z   ·   m"
+
+msgid "速度   X / Y / Z   ·   m/s"
+msgstr "Velocity   X / Y / Z   ·   m/s"
+
+msgid "惯性质量 kg   /   引力质量 kg   /   半径 m"
+msgstr "Inertial kg   /   Gravity kg   /   Radius m"
+
+msgid "惯性质量"
+msgstr "Inertial mass"
+
+msgid "引力质量"
+msgstr "Gravity mass"
+
+msgid "半径"
+msgstr "Radius"
+
+msgid "确认创建"
+msgstr "Create"
+
+msgid "请求未送达，请检查连接。"
+msgstr "Request undelivered. Check the connection."
+
+msgid "操作未执行，请检查状态、物体 ID 或活动中的载荷。"
+msgstr "Action failed. Check state, body ID and active loads."
+
+msgid "接触  ·  %.3f s   %s"
+msgstr "Contact  ·  %.3f s   %s"
+
+msgid "暂停"
+msgstr "Paused"
+
+msgid "等待仿真数据"
+msgstr "Waiting for data"
+
+msgid "选择物体以查看状态"
+msgstr "Select a body for status"
+
+msgid "请输入未使用的物体 ID。"
+msgstr "Enter an unused body ID."
+
+msgid "请检查数值。惯性质量须为正，引力质量和半径不得为负。"
+msgstr "Check values. Inertial mass must be positive. Gravity mass and radius cannot be negative."
+
+msgid "移除 %s？"
+msgstr "Remove %s?"

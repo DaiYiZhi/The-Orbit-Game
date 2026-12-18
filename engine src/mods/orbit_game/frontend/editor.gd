@@ -1,7 +1,9 @@
 extends VBoxContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 const Ui = preload("res://styles/widgets.gd")
 
 var game
+var handles = preload("res://mods/orbit_game/frontend/classic/node_handles.gd").new()
 var mode: OptionButton
 var delay: LineEdit
 var horizon: LineEdit
@@ -110,6 +112,8 @@ func setup(root) -> void:
 	var components := Ui.row(manual,5)
 	for axis in ["X","Y","Z"]:
 		vector.append(Ui.edit(components,"0",axis))
+	manual.add_child(handles)
+	handles.setup(self)
 	ramp_row=Ui.row(manual)
 	Ui.label(ramp_row,"末推力 N",Ui.MUTED,13)
 	end_thrust=Ui.edit(ramp_row,"","留空恒推，填写后线性调节")
@@ -127,6 +131,7 @@ func setup(root) -> void:
 	Ui.label(transfer,"以当前主星为中心，估算两次变轨所需的速度增量。",Ui.MUTED,13).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	meeting = _group()
 	target = _option(meeting,[],_meeting_target)
+	target.auto_translate_mode=Node.AUTO_TRANSLATE_MODE_DISABLED
 	meeting_info=Ui.label(meeting,"",Ui.CYAN,13)
 	meeting_info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	var unit_choice:=Ui.row(meeting)
@@ -204,7 +209,7 @@ func refresh_primaries() -> void:
 	var preferred:String=game.ui.model.partner
 	for b in game.api.bodies:
 		if not b.tags.get("dynamic",false) and b.m>0.:
-			primary_menu.add_item("机动主星　"+game.ui.model.label(b.body_id))
+			primary_menu.add_item(Catalog.t("机动主星　")+game.ui.model.label(b.body_id))
 			primary_menu.set_item_metadata(primary_menu.item_count-1,b.body_id)
 			if b.body_id==primary:
 				primary_menu.select(primary_menu.item_count-1)
@@ -217,7 +222,7 @@ func refresh_primaries() -> void:
 			choice = target.item_count-1
 			nearest=-1. if b.body_id==preferred else distance
 	mode.set_item_disabled(2,target.item_count==0)
-	mode.get_popup().set_item_tooltip(2,"需要同一主星下的另一艘飞船。单船远航请用飞掠或捕获。" if target.item_count==0 else "按目标净距与末速求解")
+	mode.get_popup().set_item_tooltip(2,Catalog.t("需要同一主星下的另一艘飞船。单船远航请用飞掠或捕获。") if target.item_count==0 else Catalog.t("按目标净距与末速求解"))
 	if target.item_count > 0:
 		target.select(maxi(0,choice))
 	primary_menu.visible=primary_menu.item_count>1 and game.level.get("planning",{}).get("select_primary",false)
@@ -299,9 +304,9 @@ func _meeting_readout() -> void:
 	var r:Vector3=game.relative(game.pilot,id)
 	var v:Vector3=game.relative(game.pilot,id,true)
 	var available:=maxf(0.,game.max_horizon()-delay.text.to_float())
-	meeting_info.text="当前净距 %s  ·  相对速度 %.4f m/s\n闭合 %+.3f mm/s  ·  %s"%[
+	meeting_info.text=Catalog.t("当前净距 %s  ·  相对速度 %.4f m/s\n闭合 %+.3f mm/s  ·  %s")%[
 		game.ui.distance_text(r.length()-float(ship.r)-float(other.r)),v.length(),-1000.*v.dot(r.normalized()),
-		"可用 %.2f s"%available if is_finite(available) else "不限时"]
+		Catalog.t("可用 %.2f s")%available if is_finite(available) else Catalog.t("不限时")]
 	limits.refresh()
 
 
@@ -321,23 +326,47 @@ func _mode(i: int) -> void:
 	if i==4:
 		journey.describe()
 		journey.limits.refresh()
-	span_caption.text="最早出发延迟 s   ·   相对当前时刻" if i in [2,4] else "生效延迟 s   /   预测跨度 "+("天" if _day_units else "s")
-	horizon.visible=i not in [2,4]
-	horizon.editable = i == 0
-	submit.text = ["预览计划","规划并预览","规划并预览","预览终止","搜索并复核"][i]
+	_mode_labels(i)
 	_discard()
 
 
 func _kind(_i: int) -> void:
 	var burn := kind.selected == 1
+	handles.visible=not burn
 	ramp_row.visible=burn
 	duration.editable = burn
 	frame.disabled = not burn
 	if not burn:
 		frame.select(0)
-	var axes: String = ["X / Y / Z","R / T / N","V / N / B","船体 X / Y / Z  ·  −Z 向前"][frame.selected]
-	units.text = ("推力  N   ·   " if burn else "Δv  m/s   ·   ")+axes
+	_axis_label(burn)
 	_discard()
+
+
+func _mode_labels(i: int) -> void:
+	span_caption.text=Catalog.t("最早出发延迟 s   ·   相对当前时刻") if i in [2,4] else Catalog.t("生效延迟 s   /   预测跨度 ")+(Catalog.t("天") if _day_units else "s")
+	horizon.visible=i not in [2,4]
+	horizon.editable = i == 0
+	submit.text = [Catalog.t("预览计划"),Catalog.t("规划并预览"),Catalog.t("规划并预览"),Catalog.t("预览终止"),Catalog.t("搜索并复核")][i]
+
+
+func _axis_label(burn: bool) -> void:
+	var axes: String = ["X / Y / Z","R / T / N","V / N / B",Catalog.t("船体 X / Y / Z  ·  −Z 向前")][frame.selected]
+	units.text = (Catalog.t("推力  N   ·   ") if burn else "Δv  m/s   ·   ")+axes
+
+
+func localize() -> void:
+	# A language change is a view update, never an edit or a new proposal.
+	_update_units()
+	_mode_labels(mode.selected)
+	_axis_label(kind.selected==1)
+	for i in primary_menu.item_count:
+		primary_menu.set_item_text(i,Catalog.t("机动主星　")+game.ui.model.label(primary_menu.get_item_metadata(i)))
+	for i in mini(nodes.item_count,game.draft.size()):
+		update_node_caption(i)
+	handles.localize()
+	search.localize()
+	search.caption()
+	journey.localize()
 
 
 func time_scale() -> float:
@@ -350,9 +379,9 @@ func set_horizon_seconds(seconds:float) -> void:
 
 
 func _update_units() -> void:
-	var suffix:="天" if _day_units else "s"
-	span_caption.text="生效延迟 s   /   预测跨度 "+suffix
-	burn_caption.text="相对生效偏移 "+suffix+"   /   持续时间 "+suffix
+	var suffix:=Catalog.t("天") if _day_units else "s"
+	span_caption.text=Catalog.t("生效延迟 s   /   预测跨度 ")+suffix
+	burn_caption.text=Catalog.t("相对生效偏移 ")+suffix+Catalog.t("   /   持续时间 ")+suffix
 
 
 func _change_unit(i:int) -> void:
@@ -375,18 +404,25 @@ func _cover_all() -> void:
 		seconds=maxf(seconds,n.at_s+n.duration_s)
 	seconds+=delay.text.to_float()
 	if seconds>game.manual_horizon():
-		game.problem("计划结束超过本关可用的模拟时间。")
+		game.problem(Catalog.t("计划结束超过本关可用的模拟时间。"))
 		return
 	horizon.text=String.num(minf(ceilf(seconds+1.),game.manual_horizon())/time_scale(),14)
 	default_span=false
 	_discard()
 
 
+func update_node_caption(index: int) -> void:
+	var node: Dictionary = game.draft[index]
+	nodes.set_item_text(index,str(node.id)+(Catalog.t("   +%.5f 天")%(float(node.at_s)/86400.) if _day_units else "   +%.3f s"%float(node.at_s)))
+
+
 func render_nodes(index: int) -> void:
+	handles.reset()
 	edit_lock = true
 	nodes.clear()
-	for node in game.draft:
-		nodes.add_item(str(node.id)+("   +%.5f 天"%(float(node.at_s)/86400.) if _day_units else "   +%.3f s"%float(node.at_s)))
+	for k in game.draft.size():
+		nodes.add_item("")
+		update_node_caption(k)
 	if not game.draft.is_empty():
 		index = clampi(index,0,game.draft.size()-1)
 		nodes.select(index)
@@ -413,10 +449,10 @@ func flush() -> bool:
 	var values := Ui.values(vector)
 	var burn := kind.selected == 1
 	if values.is_empty() or not at.text.is_valid_float() or at.text.to_float() < 0. or not is_finite(at.text.to_float()):
-		game.problem("请检查节点偏移与三个矢量分量。")
+		game.problem(Catalog.t("请检查节点偏移与三个矢量分量。"))
 		return false
 	if burn and (not duration.text.is_valid_float() or duration.text.to_float() <= 0. or not is_finite(duration.text.to_float())):
-		game.problem("持续推力需要正的持续时间。")
+		game.problem(Catalog.t("持续推力需要正的持续时间。"))
 		return false
 	var node:={"id":game.draft[i].id,"kind":"burn" if burn else "impulse",
 		"at_s":at.text.to_float()*time_scale(),"duration_s":duration.text.to_float()*time_scale() if burn else 0.,
@@ -424,7 +460,7 @@ func flush() -> bool:
 	if burn and not end_thrust.text.strip_edges().is_empty():
 		var final:=Ui.values([end_thrust])
 		if final.is_empty() or final[0]<0.:
-			game.problem("末推力须为非负数，留空使用恒定推力。")
+			game.problem(Catalog.t("末推力须为非负数，留空使用恒定推力。"))
 			return false
 		node.end_thrust_n=final[0]
 	game.draft[i]=node
@@ -442,7 +478,7 @@ func _add() -> void:
 	if not flush():
 		return
 	if game.draft.size() >= 128:
-		game.problem("最多编辑 128 个节点。")
+		game.problem(Catalog.t("最多编辑 128 个节点。"))
 		return
 	var next := 0.
 	var used := {}
@@ -469,7 +505,7 @@ func _remove() -> void:
 func _preview() -> void:
 	var type: String = ["manual","circularize","rendezvous","abort","journey"][mode.selected]
 	if type == "circularize" and (not altitude.text.is_valid_float() or altitude.text.to_float() <= 0.):
-		game.problem("目标高度必须大于零。")
+		game.problem(Catalog.t("目标高度必须大于零。"))
 		return
 	game.preview_plan(type,altitude.text.to_float()*1000. if type == "circularize" else -1.)
 
@@ -486,7 +522,7 @@ func _adopt() -> void:
 	render_nodes(0)
 	if horizon_s>=86400. and not _day_units:
 		_change_unit(1)
-	game.inform("已复制为可编辑草稿，请重新预览。")
+	game.inform(Catalog.t("已复制为可编辑草稿，请重新预览。"))
 
 
 func refresh(review: Dictionary, busy: bool) -> void:
@@ -494,8 +530,8 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	primary_menu.disabled=busy or not game.api.paused or game.pilot.is_empty()
 	var grouped:bool=mode.selected==4 and journey.formation.button_pressed
 	if mode.selected==4:
-		submit.text="复核选中飞船" if grouped else "搜索并复核"
-	stop_search.text="取消编队搜索" if grouped else "停止搜索并保留已复核方案"
+		submit.text=Catalog.t("复核选中飞船") if grouped else Catalog.t("搜索并复核")
+	stop_search.text=Catalog.t("取消编队搜索") if grouped else Catalog.t("停止搜索并保留已复核方案")
 	stop_search.visible=game.searching
 	stop_search.disabled=game.stopping
 	search_progress.visible=game.searching or not game.choices.is_empty()
@@ -506,7 +542,7 @@ func refresh(review: Dictionary, busy: bool) -> void:
 	confirm.disabled = busy or not game.api.paused
 	plot_button.disabled=busy or not game.api.paused or target.selected<0 or game.pilot.is_empty()
 	automatic.disabled=plot_button.disabled
-	plot_button.text="返回牛排图" if not game.window_id.is_empty() else "交会牛排图"
+	plot_button.text=Catalog.t("返回牛排图") if not game.window_id.is_empty() else Catalog.t("交会牛排图")
 	submit.disabled = busy or not game.api.paused or (not grouped and game.pilot.is_empty()) or game.at_limit() or (meeting.visible and target.selected<0)
 	if visible and meeting.visible:
 		_meeting_readout()
@@ -516,44 +552,44 @@ func refresh(review: Dictionary, busy: bool) -> void:
 		journey.describe()
 		journey.limits.refresh()
 		if grouped:
-			journey.limits.remaining.text="每艘船按自己的载荷、比冲与余油独立核算。"
+			journey.limits.remaining.text=Catalog.t("每艘船按自己的载荷、比冲与余油独立核算。")
 		submit.disabled=submit.disabled or journey.unavailable_reason()!=""
 	fit.disabled = submit.disabled or kind.selected == 1 or game.draft.size() > 8
 	result.visible = armed or not game.last_error.is_empty() or game._verb=="preview" and not game._pending.is_empty() and not game.searching
 	if not armed and result.visible:
-		result.text=game.last_error if not game.last_error.is_empty() else "正在筛选并复核候选轨迹…"
+		result.text=game.last_error if not game.last_error.is_empty() else Catalog.t("正在筛选并复核候选轨迹…")
 		result.add_theme_color_override("font_color",Ui.AMBER)
 	adopt.visible = armed and (mode.selected in [1,2] or game.preview_mode == "fit" or review.get("torch",false)) and not review.get("nodes",[]).is_empty()
 	if armed:
-		var summary := "%d 个节点   /   Δv %.3f m/s\n结束质量 %.3f kg   /   T + %.1f s"%[
+		var summary := Catalog.t("%d 个节点   /   Δv %.3f m/s\n结束质量 %.3f kg   /   T + %.1f s")%[
 				review.get("nodes",[]).size(),float(review.delta_v_m_s),float(review.mass_after_kg),float(review.end_s)]
 		if game.preview_mode in ["journey","rendezvous"]:
 			match review.get("contact_mode","all"):
-				"surfaces": summary+="\n只避天体 · 未检查沿途船间碰撞"
-				"off": summary+="\n规划避碰已关闭 · 未检查沿途碰撞"
-				"all": summary+="\n已检查本船与天体及其他船的接触"
+				"surfaces": summary+=Catalog.t("\n只避天体 · 未检查沿途船间碰撞")
+				"off": summary+=Catalog.t("\n规划避碰已关闭 · 未检查沿途碰撞")
+				"all": summary+=Catalog.t("\n已检查本船与天体及其他船的接触")
 		if game.preview_mode in ["rendezvous","fit","circularize"]:
-			var titles := {"rendezvous":"交会目标","fit":"理想脉冲","circularize":"目标圆轨道"}
-			summary += "\n对比%s  ·  位置偏差 / 相对速率\n%.4f m   /   %.4f mm/s"%[
+			var titles := {"rendezvous":Catalog.t("交会目标"),"fit":Catalog.t("理想脉冲"),"circularize":Catalog.t("目标圆轨道")}
+			summary += Catalog.t("\n对比%s  ·  位置偏差 / 相对速率\n%.4f m   /   %.4f mm/s")%[
 					titles[game.preview_mode],float(review.get("miss_m",0.)),1000.*float(review.get("relative_speed_m_s",0.))]
 			if game.preview_mode == "circularize":
-				summary += "\n复核高度  %.3f km"%(float(review.get("altitude_m",0.))/1000.)
-				summary += "\n预计用油 %.3f kg   ·   余油 %.3f kg"%[review.fuel_kg,review.remaining_kg]
+				summary += Catalog.t("\n复核高度  %.3f km")%(float(review.get("altitude_m",0.))/1000.)
+				summary += Catalog.t("\n预计用油 %.3f kg   ·   余油 %.3f kg")%[review.fuel_kg,review.remaining_kg]
 		if game.preview_mode=="journey":
 			if int(review.get("omitted_ships",0))>0:
-				summary+="\n本船单独复核，实飞仍推进全部飞船。"
+				summary+=Catalog.t("\n本船单独复核，实飞仍推进全部飞船。")
 			summary += "\n"+journey.summary(review)
 		if review.get("method","")!="":
 			summary+="\n"+Search.describe(review)
 		if game.preview_mode=="rendezvous":
 			var departure:float=float(review.effective_s)+float(review.nodes[0].at_s)
 			if powered_meeting.button_pressed:
-				summary+="\n有限推力   ·   %d 段燃烧"%review.nodes.size()
+				summary+=Catalog.t("\n有限推力   ·   %d 段燃烧")%review.nodes.size()
 			if departure>float(review.effective_s):
-				summary+="\n从 T + %.3f s 起替换本船原计划，等待至点火。"%float(review.effective_s)
-			summary+="\n出发 T + %.3f s\n净距 %.4f m  ·  在途 %.3f s"%[departure,review.clearance_m,review.end_s-departure]
+				summary+=Catalog.t("\n从 T + %.3f s 起替换本船原计划，等待至点火。")%float(review.effective_s)
+			summary+=Catalog.t("\n出发 T + %.3f s\n净距 %.4f m  ·  在途 %.3f s")%[departure,review.clearance_m,review.end_s-departure]
 			if match_speed.button_pressed:
-				summary+="\n末速误差 %.4f mm/s"%(review.velocity_error_m_s*1000.)
+				summary+=Catalog.t("\n末速误差 %.4f mm/s")%(review.velocity_error_m_s*1000.)
 			summary+=limits.report(review)
 		result.text = summary
 		result.add_theme_color_override("font_color",Ui.CYAN)

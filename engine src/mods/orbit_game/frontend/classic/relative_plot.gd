@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Display-only frame. Every branch uses the original trajectory of P, even
 ## when P is the controlled vessel and its draft leaves that trajectory.
 const Sampling = preload("res://mods/orbit_game/frontend/classic/sampling.gd")
@@ -66,18 +67,18 @@ func sync(model) -> void:
 		return
 	var feed = model.feed
 	if not feed.ready or (anchor!="" and not model.known(anchor)):
-		reason = "参考系状态缺失，请重新选择"
+		reason = Catalog.t("参考系状态缺失，请重新选择")
 		return
 	if feed.lagrange.points.has(anchor) and not feed.display_relative(anchor,feed.lagrange.points[anchor].a).is_finite():
-		reason = "缺少拉格朗日点的轨道平面"
+		reason = Catalog.t("缺少拉格朗日点的轨道平面")
 		return
 	if rotating:
 		if not feed.slots.has(primary):
-			reason = "缺少主星，请使用固定轴"
+			reason = Catalog.t("缺少主星，请使用固定轴")
 			return
 		var b := Geo.rtn(feed.display_relative(anchor,primary),feed.display_relative(anchor,primary,true))
 		if not b.is_finite() or b.determinant()<.5:
-			reason = "随轨轴退化，请使用固定轴"
+			reason = Catalog.t("随轨轴退化，请使用固定轴")
 			return
 		axes = b
 	valid = true

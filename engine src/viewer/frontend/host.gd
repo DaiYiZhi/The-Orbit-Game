@@ -56,6 +56,7 @@ var _frontends := PackedStringArray()
 var _application := ""
 var _panels_visible := true
 var _test_script := "res://test_session.gd"
+var locale = preload("res://localization.gd").new()
 
 
 func _ready() -> void:
@@ -85,15 +86,16 @@ func _ready() -> void:
 	var port := OS.get_environment("ORBIT_PORT").to_int()
 	_key = OS.get_environment("ORBIT_KEY")
 	_frontends = OS.get_environment("ORBIT_FRONTEND").split(",",false)
+	locale.setup(self,_frontends)
 	OS.unset_environment("ORBIT_KEY")
 	if port<1 or port>65535 or _key.length()!=64:
-		_fail("请从 Orbit 启动器打开此窗口。")
+		_fail(tr("请从 Orbit 启动器打开此窗口。"))
 		return
 	_transport.inbound_buffer_size=Kinematics.MAX_BYTES+4096
 	_transport.outbound_buffer_size=524288
 	_deadline=Time.get_ticks_msec()+12000
 	if _transport.connect_to_url("ws://127.0.0.1:%d/flight"%port)!=OK:
-		_fail("无法连接本机物理服务。")
+		_fail(tr("无法连接本机物理服务。"))
 
 
 func _fail(reason: String) -> void:
@@ -196,6 +198,7 @@ func enable_frontend(id: String) -> bool:
 		if instance is Node:
 			instance.free()
 		return false
+	locale.attach(id,instance)
 	add_child(instance)
 	_instances[id]={"node":instance,"requires":manifest.requires}
 	instance.mount(self)
@@ -211,6 +214,7 @@ func disable_frontend(id: String) -> bool:
 	_instances.erase(id)
 	instance.unmount()
 	instance.free()
+	locale.detach(id)
 	_panels_changed()
 	_subscribe()
 	return true
@@ -275,10 +279,10 @@ func _process(_dt: float) -> void:
 	_transport.poll()
 	var state := _transport.get_ready_state()
 	if _deadline>0 and Time.get_ticks_msec()>_deadline:
-		_fail("等待物理服务响应超时。")
+		_fail(tr("等待物理服务响应超时。"))
 		return
 	if state==WebSocketPeer.STATE_CLOSED:
-		_fail("本机物理会话已断开。")
+		_fail(tr("本机物理会话已断开。"))
 		return
 	if state!=WebSocketPeer.STATE_OPEN:
 		return
@@ -286,28 +290,28 @@ func _process(_dt: float) -> void:
 		_authenticated=_write({"auth":_key,"protocol":PROTOCOL})
 		_key=""
 		if not _authenticated:
-			_fail("无法建立物理会话。")
+			_fail(tr("无法建立物理会话。"))
 			return
 	while _transport.get_available_packet_count()>0:
 		var packet := _transport.get_packet()
 		if _transport.was_string_packet():
 			var data = JSON.parse_string(packet.get_string_from_utf8())
 			if not data is Dictionary or not _message(data):
-				_fail("物理服务发来了无效消息。")
+				_fail(tr("物理服务发来了无效消息。"))
 				return
 		elif query_blocks and _current.get("accept_block",false) and packet.size()>=16 and packet.slice(0,8).get_string_from_ascii()=="TOG_QRY1":
 			var reply_block:=Kinematics.query_block(packet,_session,_revision)
 			if reply_block.is_empty() or not _message(reply_block):
-				_fail("应用查询数据与请求不匹配。")
+				_fail(tr("应用查询数据与请求不匹配。"))
 				return
 		elif not _accept(packet):
-			_fail("物理状态与物体目录不匹配。")
+			_fail(tr("物理状态与物体目录不匹配。"))
 			return
 	if _current.is_empty() and _wait_frame==0 and ready_state and not _pending.is_empty():
 		_current=_pending.pop_front()
 		_deadline=Time.get_ticks_msec()+(90000 if _current.command=="app.command" else 30000)
 		if not _write(_current):
-			_fail("物理命令发送失败。")
+			_fail(tr("物理命令发送失败。"))
 
 
 func _message(data: Dictionary) -> bool:
@@ -422,7 +426,7 @@ func _accept(packet: PackedByteArray) -> bool:
 		connection_changed.emit("ready")
 		for id in _frontends:
 			if not enable_frontend(id):
-				_fail("无法挂载前端模块 "+id+"，请核对后端能力和版本。")
+				_fail(tr("无法挂载前端模块 ")+id+tr("，请核对后端能力和版本。"))
 				return true
 		if _testing:
 			var test = load(_test_script).new()
@@ -440,7 +444,7 @@ func _capture_when_ready() -> void:
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	if image==null or image.save_png(_screenshot)!=OK:
-		_fail("截图写入失败。")
+		_fail(tr("截图写入失败。"))
 
 
 func finish_test(ok: bool, reason: String) -> void:

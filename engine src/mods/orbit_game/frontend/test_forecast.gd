@@ -10,10 +10,10 @@ func run(test) -> bool:
 	var m=game.ui.model
 	if game.level.get("supports_orbit_only",false):
 		if not await test._request(game.set_orbit_only(true),"orbit-only on") or not test._check(
-				game.ui.status.text.contains("无碰撞") and test.host.time_s==0.,"Missing orbit-only warning"):
+				game.ui.status.text.contains(game.tr("无碰撞　")) and test.host.time_s==0.,"Missing orbit-only warning"):
 			return false
 		if not await test._request(game.set_orbit_only(false),"orbit-only off") or not test._check(
-				not game.ui.status.text.contains("无碰撞"),"Orbit-only remained active"):
+				not game.ui.status.text.contains(game.tr("无碰撞　")),"Orbit-only remained active"):
 			return false
 	game.show_editor()
 	ed.delay.text="1"

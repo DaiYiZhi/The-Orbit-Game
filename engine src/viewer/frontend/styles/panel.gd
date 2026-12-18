@@ -20,6 +20,7 @@ func setup(host, key: String, title: String, tint: Color) -> void:
 	api = host
 	mod_id = key
 	column = Ui.card(api.panels,title,tint,key)
+	api.locale.attach(key,column.get_parent())
 	var line := Ui.row(column)
 	state = Ui.label(line,"",Ui.MUTED,13)
 	state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -32,10 +33,17 @@ func setup(host, key: String, title: String, tint: Color) -> void:
 	controls.visible = false
 	column.add_child(controls)
 	notice = Ui.note(column)
+	for common in [toggle,state,notice]:
+		common.set_translation_domain(&"orbit._viewer")
+	api.locale.changed.connect(_language_changed)
 	api.selection_changed.connect(_selected)
 	api.snapshot.connect(_sync)
 	api.timing_changed.connect(_sync)
 	api.reply.connect(_reply)
+	_sync()
+
+
+func _language_changed(_code: String) -> void:
 	_sync()
 
 
@@ -58,7 +66,7 @@ func _selected(_id: String) -> void:
 
 
 func message(text: String, error := false) -> void:
-	notice.text = text
+	notice.text = tr(text)
 	notice.visible = not text.is_empty()
 	notice.add_theme_color_override("font_color",Ui.ERROR if error else Ui.CYAN)
 
@@ -67,9 +75,9 @@ func _sync() -> void:
 	var valid: bool = api.ready_state and not api.body(api.selected).is_empty()
 	var readings: Array = api.status(mod_id) if valid else []
 	var active := not readings.is_empty() and float(readings[0]) > .5
-	var caption := "已启用" if active else "待命"
+	var caption := state.tr("已启用") if active else state.tr("待命")
 	if not pending.is_empty():
-		caption = "等待回执"
+		caption = state.tr("等待回执")
 	state.text = caption + "   ·   " + str(api.selected) if valid else "请先选择物体"
 	state.add_theme_color_override("font_color",Ui.CYAN if active else Ui.MUTED)
 	for b in actions:

@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## The dial lives in the target's tangent plane. Positive roll is clockwise
 ## looking forward from the stern, even when the target is off screen.
 const RADIUS := 44.
@@ -106,7 +107,7 @@ func draw(sky, body: Basis, goal: Basis, dest: Vector2) -> void:
 	if not dest.is_finite() or not Rect2(Vector2.ZERO,sky.size).has_point(dest):
 		for side in [-1.,1.]:
 			sky.draw_line(center+heading*7.,center-heading*5.+heading.orthogonal()*side*7.,AMBER,2.,true)
-		sky.text_at(center+Vector2(-12,24),"目标",AMBER,12)
+		sky.text_at(center+Vector2(-12,24),Catalog.t("目标"),AMBER,12)
 	elif center.distance_to(dest)>1.:
 		sky.draw_dashed_line(center,dest,Color(AMBER,.75),1.,4.)
 	# Transport both dorsal vectors to the same plane so their separation
@@ -131,7 +132,7 @@ func draw(sky, body: Basis, goal: Basis, dest: Vector2) -> void:
 	sky.draw_circle(handle,8. if lit else 6.,INK,true,-1,true)
 	sky.draw_circle(handle,6. if lit else 4.5,AMBER,true,-1,true)
 	if lit:
-		var text := "滚转  %+.1f°"%rad_to_deg(delta) if active else "拖动调滚转"
+		var text := Catalog.t("滚转  %+.1f°")%rad_to_deg(delta) if active else Catalog.t("拖动调滚转")
 		var pos := center+Vector2(0,69. if center.y<sky.size.y-89. else -69.)
 		var tag := Rect2(pos-Vector2(55.,13.),Vector2(110.,26.))
 		sky.draw_style_box(sky.readout.get_theme_stylebox("normal"),tag)

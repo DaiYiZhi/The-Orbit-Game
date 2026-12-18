@@ -1,4 +1,5 @@
 extends Control
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Read-only observations use the same committed or sampled state as the flight plot.
 const TEXT := Color("#edf0ed")
 const MUTED := Color("#9ec3d3")
@@ -177,8 +178,8 @@ func reset() -> void:
 	history.clear()
 	history_index = 0
 	display.text = ""
-	readout.text = "请选择观测对象"
-	freeze.text = "固定帧"
+	readout.text = Catalog.t("请选择观测对象")
+	freeze.text = Catalog.t("固定帧")
 	note.text = ""
 	primary.clear()
 	command.clear()
@@ -211,7 +212,7 @@ func context(keys: Array, selected: String, controlled: String, ref: String, def
 		snapshot.clear()
 		next_update = 0
 		if locked.is_empty():
-			readout.text = "正在读取…" if body else "请选择观测对象"
+			readout.text = Catalog.t("正在读取…") if body else Catalog.t("请选择观测对象")
 	if pilot != controlled:
 		_clear_input()
 		pilot = controlled
@@ -293,10 +294,10 @@ func dismiss() -> bool:
 func _freeze() -> void:
 	if not locked.is_empty():
 		locked.clear()
-		freeze.text = "固定帧"
+		freeze.text = Catalog.t("固定帧")
 	elif not raw_json.is_empty():
 		locked = {"raw":raw_json,"query":last_query,"data":snapshot.duplicate(true)}
-		freeze.text = "解除固定"
+		freeze.text = Catalog.t("解除固定")
 	_render()
 
 
@@ -318,46 +319,46 @@ func _values(values, scale := 1.0) -> String:
 func _render() -> void:
 	var data: Dictionary = locked.get("data",snapshot)
 	if data.is_empty():
-		readout.text = "暂无同帧数据"
+		readout.text = Catalog.t("暂无同帧数据")
 		return
 	var item: Dictionary = data.bodies[0]
 	var lines := PackedStringArray()
-	var stamp := "固定帧" if not locked.is_empty() else ("预测" if data.source=="preview" else "当前")
+	var stamp := Catalog.t("固定帧") if not locked.is_empty() else (Catalog.t("预测") if data.source=="preview" else Catalog.t("当前"))
 	lines.append("%s   ·   %s #%d   ·   T+%.3f s"%[item.body_id,stamp,data.frame_seq,data.t_s])
-	lines.append("%s   /   原点 %s   /   主星 %s"%[data.axes,data.origin_id,data.primary_id])
+	lines.append(Catalog.t("%s   /   原点 %s   /   主星 %s")%[data.axes,data.origin_id,data.primary_id])
 	if item.state:
-		lines.append("位置 km    "+_values(item.state.position_m,.001))
-		lines.append("速度 km/s   "+_values(item.state.velocity_m_s,.001))
+		lines.append(Catalog.t("位置 km    ")+_values(item.state.position_m,.001))
+		lines.append(Catalog.t("速度 km/s   ")+_values(item.state.velocity_m_s,.001))
 	if item.elements:
 		var e: Dictionary = item.elements
 		lines.append("a  %s km     e  %s     i  %s°"%[_number(e.a_m,.001,2),_number(e.e,1,6),_number(e.i_rad,180/PI,3)])
 		lines.append("Ω  %s°     ω  %s°     ν  %s°"%[_number(e.node_longitude_rad,180/PI),_number(e.argp_rad,180/PI),_number(e.true_anomaly_rad,180/PI)])
-		lines.append("近 / 远心距   %s / %s km"%[_number(e.periapsis_radius_m,.001,2),_number(e.apoapsis_radius_m,.001,2)])
-		lines.append("周期   %s s"%_number(e.period_s,1,2))
+		lines.append(Catalog.t("近 / 远心距   %s / %s km")%[_number(e.periapsis_radius_m,.001,2),_number(e.apoapsis_radius_m,.001,2)])
+		lines.append(Catalog.t("周期   %s s")%_number(e.period_s,1,2))
 	if item.mass:
-		lines.append("干重  %s kg    燃料  %s kg"%[_number(item.mass.dry_kg),_number(item.mass.fuel_kg)])
+		lines.append(Catalog.t("干重  %s kg    燃料  %s kg")%[_number(item.mass.dry_kg),_number(item.mass.fuel_kg)])
 	if item.energy:
 		var energy: Dictionary = item.energy
-		lines.append("比动能 / 比势能   %s / %s MJ/kg"%[_number(energy.specific_kinetic_j_kg,1e-6),_number(energy.specific_potential_j_kg,1e-6)])
-		lines.append("比能  %s MJ/kg    总能  %s GJ"%[_number(energy.specific_orbital_j_kg,1e-6,6),_number(energy.orbital_j,1e-9)])
+		lines.append(Catalog.t("比动能 / 比势能   %s / %s MJ/kg")%[_number(energy.specific_kinetic_j_kg,1e-6),_number(energy.specific_potential_j_kg,1e-6)])
+		lines.append(Catalog.t("比能  %s MJ/kg    总能  %s GJ")%[_number(energy.specific_orbital_j_kg,1e-6,6),_number(energy.orbital_j,1e-9)])
 		if not locked.is_empty() and not snapshot.is_empty() and snapshot.primary_id == data.primary_id and snapshot.bodies[0].body_id == item.body_id and snapshot.source == data.source:
 			var live = snapshot.bodies[0].energy
 			if live and live.orbital_j != null and energy.orbital_j != null:
-				lines.append("至 #%d   ΔE   %s J"%[snapshot.frame_seq,_number(live.orbital_j-energy.orbital_j)])
+				lines.append(Catalog.t("至 #%d   ΔE   %s J")%[snapshot.frame_seq,_number(live.orbital_j-energy.orbital_j)])
 	if item.attitude:
 		var a: Dictionary = item.attitude
-		lines.append("舰体 → %s   /   x  y  z  w"%data.axes)
-		lines.append("当前   "+_values(a.q_xyzw))
-		lines.append("目标   "+_values(a.target_q_xyzw))
-		lines.append("角速度 rad/s   "+_values(a.angular_velocity_body_rad_s))
-		lines.append("余角  %s°   %s"%[_number(a.remaining_angle_rad,180/PI),a.status])
+		lines.append(Catalog.t("舰体 → %s   /   x  y  z  w")%data.axes)
+		lines.append(Catalog.t("当前   ")+_values(a.q_xyzw))
+		lines.append(Catalog.t("目标   ")+_values(a.target_q_xyzw))
+		lines.append(Catalog.t("角速度 rad/s   ")+_values(a.angular_velocity_body_rad_s))
+		lines.append(Catalog.t("余角  %s°   %s")%[_number(a.remaining_angle_rad,180/PI),Catalog.t(a.status)])
 	if item.has("rtn"):
-		lines.append("RTN 位置 m    "+_values(item.rtn.position_m))
-		lines.append("速度投影 m/s    "+_values(item.rtn.projected_velocity_m_s))
+		lines.append(Catalog.t("RTN 位置 m    ")+_values(item.rtn.position_m))
+		lines.append(Catalog.t("速度投影 m/s    ")+_values(item.rtn.projected_velocity_m_s))
 	if item.has("port"):
-		lines.append("接口间隙 %.3f mm    闭合 %.3f mm/s"%[item.port.gap_m*1000.,item.port.closing_m_s*1000.])
+		lines.append(Catalog.t("接口间隙 %.3f mm    闭合 %.3f mm/s")%[item.port.gap_m*1000.,item.port.closing_m_s*1000.])
 	for issue in item.issues:
-		lines.append("%s   —   %s"%[issue.field,issue.code])
+		lines.append("%s   —   %s"%[Catalog.t(issue.field),Catalog.t(issue.code)])
 	readout.text = "\n".join(lines)
 
 
@@ -403,7 +404,7 @@ func _submit(value: String) -> void:
 	if not line:
 		return
 	if _read_only() and line.get_slice(" ",0) not in ["describe","list","state","observe","watch","current","help"]:
-		_log("预测回看中，只可观察。输入 current 返回当前。")
+		_log(Catalog.t("预测回看中，只可观察。输入 current 返回当前。"))
 		return
 	history.append(line)
 	if history.size() > 100:
@@ -469,14 +470,14 @@ func execute(line:String) -> void:
 	var id:=args[1] if args.size()>1 else body
 	var m=ui.model
 	if op=="help" or op=="describe":
-		_log("list [筛选]  /  select、focus、reference、pilot、target ID\nobserve ID --origin earth --primary earth\nwatch ID --hz 2  /  Ctrl+C 取消  /  current 返回当前\npoint SC-01 --frame RTN --ref earth --az 0deg --el 0deg --roll 0deg")
+		_log(Catalog.t("list [筛选]  /  select、focus、reference、pilot、target ID\nobserve ID --origin earth --primary earth\nwatch ID --hz 2  /  Ctrl+C 取消  /  current 返回当前\npoint SC-01 --frame RTN --ref earth --az 0deg --el 0deg --roll 0deg"))
 		return
 	if op=="list":
 		var names:=PackedStringArray()
 		for key in ids:
 			if args.size()==1 or id.to_lower() in m.label(key).to_lower():
 				names.append(m.label(key))
-		_log("共 %d 项  "%names.size()+", ".join(names.slice(0,128)))
+		_log(Catalog.t("共 %d 项  ")%names.size()+", ".join(names.slice(0,128)))
 		return
 	if op=="current":
 		ui.current()
@@ -485,7 +486,7 @@ func execute(line:String) -> void:
 		ui.action("reference","")
 		return
 	if not m.known(id):
-		fail("未知物体 "+id)
+		fail(Catalog.t("未知物体 ")+id)
 		return
 	if op in ["select","focus","target","reference","pilot"]:
 		ui.action(op,id)
@@ -493,7 +494,7 @@ func execute(line:String) -> void:
 	var params:={}
 	for i in range(2,args.size(),2):
 		if i+1>=args.size() or not FLAGS.has(args[i]):
-			fail("请检查选项。输入 help 查看用法。")
+			fail(Catalog.t("请检查选项。输入 help 查看用法。"))
 			return
 		params[args[i]]=args[i+1]
 	if op in ["observe","watch","state"]:
@@ -503,13 +504,13 @@ func execute(line:String) -> void:
 		var data:=Observation.read(m,id,ref,params.get("--primary",m.primary(id)))
 		if data.is_empty():
 			_stop_watch()
-			fail("缺少所选对象或参考系在此时刻的数据。")
+			fail(Catalog.t("缺少所选对象或参考系在此时刻的数据。"))
 			return
 		if op=="watch":
 			var hz:=str(params.get("--hz","2")).to_float()
 			if not (hz>=.1 and hz<=10.):
 				_stop_watch()
-				fail("刷新频率范围为 0.1 至 10 Hz。")
+				fail(Catalog.t("刷新频率范围为 0.1 至 10 Hz。"))
 				return
 			interval_ms=ceili(1000./hz)
 			var stamp:=str([data.frame_seq,data.t_s,data.origin_id,data.branch])
@@ -519,14 +520,14 @@ func execute(line:String) -> void:
 		_log(JSON.stringify(data,"",false,true))
 		return
 	if op!="point" or id!=pilot or not m.can_aim():
-		fail("只能在实况中对已接管且有姿控的飞船定向。")
+		fail(Catalog.t("只能在实况中对已接管且有姿控的飞船定向。"))
 		return
 	var angles:=Vector3.ZERO
 	var index:=0
 	for flag in ["--az","--el","--roll"]:
 		var text:=str(params.get(flag,"0" if index==2 else "")).trim_suffix("deg")
 		if not text.is_valid_float() or not is_finite(text.to_float()):
-			fail("请填写有效的方位角和仰角。")
+			fail(Catalog.t("请填写有效的方位角和仰角。"))
 			return
 		angles[index]=text.to_float()
 		index+=1
@@ -534,17 +535,17 @@ func execute(line:String) -> void:
 	if params.get("--frame","inertial")=="RTN":
 		var parent:String=params.get("--ref",m.primary(id))
 		if not m.feed.slots.has(parent):
-			fail("参考天体不可用。")
+			fail(Catalog.t("参考天体不可用。"))
 			return
 		frame=m.Geo.rtn(m.feed.relative(id,parent),m.feed.relative(id,parent,true))
 		if frame.determinant()<.5:
-			fail("参考天体无法定义 RTN。")
+			fail(Catalog.t("参考天体无法定义 RTN。"))
 			return
 	elif params.get("--frame","inertial")!="inertial":
-		fail("可用惯性轴或 RTN。")
+		fail(Catalog.t("可用惯性轴或 RTN。"))
 		return
 	if absf(angles.y)>90.:
-		fail("仰角范围为 ±90°。")
+		fail(Catalog.t("仰角范围为 ±90°。"))
 		return
 	m.hold(m.Geo.pose(frame,angles.x,angles.y,angles.z))
-	note.text="已请求姿态控制，实际转向随物理时钟推进。"
+	note.text=Catalog.t("已请求姿态控制，实际转向随物理时钟推进。")

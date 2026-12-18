@@ -1,4 +1,5 @@
 extends PanelContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 
 var ui
 var search := LineEdit.new()
@@ -60,11 +61,11 @@ func setup(parent) -> void:
 	search.text_changed.connect(func(_s): refresh())
 	box.add_child(search)
 	var order = ui.row(box)
-	for key in ["按距离","接口"]:
-		var b = ui.button(order,key,func(): pass)
+	for sort_distance in [true,false]:
+		var b = ui.button(order,"按距离" if sort_distance else "接口",func(): pass)
 		b.toggle_mode = true
 		b.toggled.connect(func(value):
-			if key=="按距离":
+			if sort_distance:
 				near_first = value
 			else:
 				ports_only = value
@@ -79,7 +80,7 @@ func setup(parent) -> void:
 		ui.field.frame_selection(ui.model.fleet_selection.members.keys()))
 	predict_selection=ui.button(future,"预测所选",func():
 		if not ui.game.api.paused or ui.game.dock.visible or not ui.game._pending.is_empty():
-			ui.notify("请在自由飞行中先暂停，等待当前请求结束。")
+			ui.notify(Catalog.t("请在自由飞行中先暂停，等待当前请求结束。"))
 			return
 		hide()
 		ui.game.forecast(ui.game.ForecastScope.SELECTED),true)
@@ -210,7 +211,7 @@ func reset_groups(preferred:="") -> void:
 	var keys:=groups.keys()
 	keys.sort()
 	for key in keys:
-		formations.add_item("%s · %d 艘"%[key,groups[key].size()])
+		formations.add_item(Catalog.t("%s · %d 艘")%[key,groups[key].size()])
 		formations.set_item_metadata(formations.item_count-1,key)
 		if preferred==key:
 			formations.select(formations.item_count-1)
@@ -227,14 +228,14 @@ func _recall() -> void:
 	if missing<0:
 		return
 	ui.selection_changed()
-	ui.notify("已选择「%s」"%key+("，跳过 %d 艘已不存在的飞船"%missing if missing else ""))
+	ui.notify(Catalog.t("已选择「%s」")%key+(Catalog.t("，跳过 %d 艘已不存在的飞船")%missing if missing else ""))
 
 
 func _change_group(key:String,remove:bool) -> void:
 	_group_key=key
 	_remove_group=remove
 	if ui.model.fleet_selection.groups.has(key):
-		confirm_change.dialog_text=("删除编队「%s」？" if remove else "用当前选择覆盖编队「%s」？")%key
+		confirm_change.dialog_text=(Catalog.t("删除编队「%s」？") if remove else Catalog.t("用当前选择覆盖编队「%s」？"))%key
 		confirm_change.popup_centered()
 	else:
 		_save_group()
@@ -246,7 +247,7 @@ func _save_group() -> void:
 		ui.notify(message)
 		return
 	reset_groups(_group_key)
-	ui.notify(("已删除编队「%s」" if _remove_group else "已保存编队「%s」")%_group_key)
+	ui.notify((Catalog.t("已删除编队「%s」") if _remove_group else Catalog.t("已保存编队「%s」"))%_group_key)
 
 
 func refresh(turn_page := false) -> void:
@@ -305,7 +306,7 @@ func refresh(turn_page := false) -> void:
 		else:
 			item.set_cell_mode(0,TreeItem.CELL_MODE_CHECK)
 			item.set_editable(0,true)
-			item.set_tooltip_text(0,"勾选加入普通预测。横线表示临时显示。取消后立即隐藏，保留操作选择。")
+			item.set_tooltip_text(0,Catalog.t("勾选加入普通预测。横线表示临时显示。取消后立即隐藏，保留操作选择。"))
 		item.set_metadata(1,id)
 		if model.ships.has(id):
 			item.set_cell_mode(3,TreeItem.CELL_MODE_CHECK)
@@ -325,18 +326,18 @@ func refresh(turn_page := false) -> void:
 
 func verbs(id: String) -> Array:
 	var model = ui.model
-	var ref := ["恢复惯性系","reference",""] if id==model.reference else ["设为参考系","reference",id]
-	var result := [["聚焦","focus",id],ref,["取消比较","target",""] if id==model.partner else ["比较","target",id]]
+	var ref := [Catalog.t("恢复惯性系"),"reference",""] if id==model.reference else [Catalog.t("设为参考系"),"reference",id]
+	var result := [[Catalog.t("聚焦"),"focus",id],ref,[Catalog.t("取消比较"),"target",""] if id==model.partner else [Catalog.t("比较"),"target",id]]
 	if model.feed.lagrange.points.has(id):
 		return result.slice(0,2)
 	if model.controllable.has(id):
-		result.append(["解除接管","pilot",""] if model.pilot==id else ["接管航天器","pilot",id])
+		result.append([Catalog.t("解除接管"),"pilot",""] if model.pilot==id else [Catalog.t("接管航天器"),"pilot",id])
 	if model.local() and model.controllable.has(id):
-		var label := "快捷机动·本船" if model.pilot=="" or model.pilot==id else "快捷机动·目标"
+		var label := Catalog.t("快捷机动·本船") if model.pilot=="" or model.pilot==id else Catalog.t("快捷机动·目标")
 		result.append([label,"plan",id])
 	if not model.local():
-		result.append(["外观","visual",id])
-	result.append(["隐藏轨迹" if model.review.line_enabled(model,id) else "显示轨迹","track",id])
+		result.append([Catalog.t("外观"),"visual",id])
+	result.append([Catalog.t("隐藏轨迹") if model.review.line_enabled(model,id) else Catalog.t("显示轨迹"),"track",id])
 	return result
 
 
@@ -354,7 +355,7 @@ func update_details() -> void:
 	if model.fleet and stamp==last_update:
 		return
 	last_update = stamp
-	selection_count.text="已选 %d 艘"%fleet.members.size()
+	selection_count.text=Catalog.t("已选 %d 艘")%fleet.members.size()
 	predict_selection.disabled=fleet.members.is_empty() or not ui.game.api.paused or ui.game._pending!="" or ui.game.dock.visible
 	frame_button.disabled=fleet.members.is_empty()
 	compare_button.disabled=fleet.members.is_empty()
@@ -433,7 +434,7 @@ func popup_actions(ids: Array, at: Vector2, right: bool, first := 0) -> void:
 	if first>0:
 		choices.add_item("上一页",CHOICE_SIZE+1)
 	if stop<ids.size():
-		choices.add_item("下一页　%d / %d"%[stop,ids.size()],CHOICE_SIZE+2)
+		choices.add_item(Catalog.t("下一页　%d / %d")%[stop,ids.size()],CHOICE_SIZE+2)
 	for connection in choices.id_pressed.get_connections():
 		choices.id_pressed.disconnect(connection.callable)
 	choices.id_pressed.connect(func(i):
@@ -451,7 +452,7 @@ func popup_actions(ids: Array, at: Vector2, right: bool, first := 0) -> void:
 func show_actions(id: String, at: Vector2) -> void:
 	context.clear()
 	callbacks.clear()
-	for verb in [["查看 "+ui.model.label(id),"select",id]]+verbs(id):
+	for verb in [[Catalog.t("查看 ")+ui.model.label(id),"select",id]]+verbs(id):
 		context.add_item(verb[0])
 		callbacks.append(ui.action.bind(verb[1],verb[2]))
 	context.position = Vector2i(at)

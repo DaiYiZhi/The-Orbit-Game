@@ -1,4 +1,5 @@
 extends Control
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Angular directions live at infinity in the chart camera. Nearby bodies are
 ## picked at their visible centres, but point from the ship, not the camera.
 const WHITE := Color("#f2f6fa")
@@ -71,7 +72,7 @@ func can_aim() -> bool:
 func names() -> Array:
 	if model.port_view or model.inertial or model.node_frame().determinant()<.5:
 		return XYZ
-	return RTN
+	return RTN.map(Catalog.t)
 
 
 func alignment() -> Vector3:
@@ -99,7 +100,7 @@ func snap_at(pixel: Vector2) -> Dictionary:
 	var rect := Rect2(Vector2.ZERO,size)
 	if rect.has_point(p) and p.distance_squared_to(pixel)<=best:
 		best = p.distance_squared_to(pixel)
-		result = {"kind":"align","id":model.partner,"name":"接口配平","direction":axis,"point":p}
+		result = {"kind":"align","id":model.partner,"name":Catalog.t("接口配平"),"direction":axis,"point":p}
 	var skip: String = model.subject()
 	var nearest := ""
 	var center := Vector2.ZERO
@@ -173,7 +174,7 @@ func point(pixel: Vector2, held: bool, shift := false) -> void:
 	var tracking := {}
 	if held and shift:
 		if snap.kind=="body" and not model.feed.slots.has(snap.id):
-			model.notice.emit("虚拟点仅支持 Alt 单次定向")
+			model.notice.emit(Catalog.t("虚拟点仅支持 Alt 单次定向"))
 			return
 		tracking = {"kind":snap.kind,"id":snap.id}
 		if snap.kind=="axis":
@@ -187,8 +188,8 @@ func tracking_name() -> String:
 	var target: Dictionary = model.attitude(model.pilot).get("tracking",{})
 	match target.get("kind"):
 		"body": return model.label(target.id)
-		"align": return "接口配平 · "+str(target.id)
-		"rtn": return RTN[int(target.id)]
+		"align": return Catalog.t("接口配平 · ")+str(target.id)
+		"rtn": return Catalog.t(RTN[int(target.id)])
 		"xyz": return XYZ[int(target.id)]
 	return ""
 
@@ -275,7 +276,7 @@ func draw_pose(target: Basis, frame: Basis) -> void:
 		if up.is_finite():
 			draw_line(nose,nose+nose.direction_to(up)*30.,WHITE,1.6,true)
 	elif not dial or (-body.z).angle_to(goal)>.03:
-		edge_hint(-body.z,"舰首",WHITE)
+		edge_hint(-body.z,Catalog.t("舰首"),WHITE)
 	var gap := rad_to_deg(goal.angle_to(-body.z))
 	if area.has_point(dest):
 		for sign_x in [-1.,1.]:
@@ -286,12 +287,12 @@ func draw_pose(target: Basis, frame: Basis) -> void:
 		if gap>.01 and area.has_point(nose):
 			draw_dashed_line(nose,dest,AMBER,1.,5.)
 	elif gap>2. and not dial:
-		edge_hint(goal,"目标",AMBER)
+		edge_hint(goal,Catalog.t("目标"),AMBER)
 	if dial:
 		roll.draw(self,body,target,dest)
 		var actual: float = model.Geo.angles(frame,body).z
 		var desired := wrapf(model.Geo.angles(frame,target).z+rad_to_deg(roll.delta),-180.,180.)
-		readout.text += "   滚转 %+.1f°"%actual
+		readout.text += Catalog.t("   滚转 %+.1f°")%actual
 		if absf(wrapf(desired-actual,-180.,180.))>=.05:
 			readout.text += " → %+.1f°"%desired
 	if gap>.01:
@@ -305,21 +306,21 @@ func _draw() -> void:
 		return
 	var frame: Basis = model.axes()
 	var axis_names := names()
-	var caption := "天球   /   "+("接口" if model.port_view else "XYZ" if axis_names[0]=="+X" else "RTN")
-	var help := "点空白定向   拖环滚转   Alt 吸附   Shift+Alt 跟随"
+	var caption := Catalog.t("天球   /   ")+(Catalog.t("接口") if model.port_view else "XYZ" if axis_names[0]=="+X" else "RTN")
+	var help := Catalog.t("点空白定向   拖环滚转   Alt 吸附   Shift+Alt 跟随")
 	if reviewing():
-		help = "回看中  ·  仅观察"
+		help = Catalog.t("回看中  ·  仅观察")
 	elif not can_aim():
-		help = "接管航天器后可定向" if model.pilot=="" else "仅观察"
+		help = Catalog.t("接管航天器后可定向") if model.pilot=="" else Catalog.t("仅观察")
 	elif not roll.drag.is_empty():
-		help = "松开确认   Shift 微调   Esc 取消"
+		help = Catalog.t("松开确认   Shift 微调   Esc 取消")
 	elif alt:
-		help = "Shift+Alt  持续对准" if continuous else "Alt  单次对准"
-		help += "   ·   "+("移近目标或轴向" if snapped.is_empty() else "已吸附  "+str(snapped.name))
+		help = Catalog.t("Shift+Alt  持续对准") if continuous else Catalog.t("Alt  单次对准")
+		help += "   ·   "+(Catalog.t("移近目标或轴向") if snapped.is_empty() else Catalog.t("已吸附  ")+str(snapped.name))
 	else:
 		var tracking := tracking_name()
 		if not tracking.is_empty():
-			help = "持续对准  "+tracking.left(18)+"   ·   拖环滚转"
+			help = Catalog.t("持续对准  ")+tracking.left(18)+Catalog.t("   ·   拖环滚转")
 	readout.text = caption+"     "+help
 	readout.position = Vector2(16,68)
 	readout.show()
@@ -345,7 +346,7 @@ func _draw() -> void:
 		var port := sky_point(alignment())
 		if Rect2(Vector2.ZERO,size).has_point(port):
 			draw_arc(port,23,0,TAU,42,ICE,1.4,true)
-			text_at(roll.center+Vector2(60,15) if ring.has_point(port) else port+Vector2(28,6),"接口配平",ICE)
+			text_at(roll.center+Vector2(60,15) if ring.has_point(port) else port+Vector2(28,6),Catalog.t("接口配平"),ICE)
 		draw_pose(target,frame)
 	var width := readout.get_theme_font("font").get_string_size(readout.text,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x
 	readout.size = Vector2(minf(width+18.,size.x-188.),30.)

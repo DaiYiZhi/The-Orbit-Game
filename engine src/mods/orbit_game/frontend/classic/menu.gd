@@ -1,4 +1,5 @@
 extends Control
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## The game Mod supplies the scene catalog and per-level launch settings.
 const Config = preload("res://mods/orbit_game/frontend/classic/menu_config.gd")
 const Art = preload("res://mods/orbit_game/frontend/classic/menu_art.gd")
@@ -56,7 +57,7 @@ func reload_menu() -> void:
 		if not config:
 			var fallback := apply_json(builtin())
 			assert(fallback.is_empty(),fallback)
-		warn("菜单配置未应用 · "+reason)
+		warn(Catalog.t("菜单配置未应用 · ")+reason)
 
 
 func builtin() -> String:
@@ -89,7 +90,7 @@ func apply_json(raw: String) -> String:
 			by_id.erase(id)
 	if not catalog.is_empty() and visible_scenes.is_empty():
 		next.root.free()
-		return "请至少保留一个场景"
+		return Catalog.t("请至少保留一个场景")
 	var preferred: String = filter.first
 	if config and config.values.scenes==filter and not scenes.is_empty():
 		preferred = scenes[index].id
@@ -116,8 +117,12 @@ func apply_json(raw: String) -> String:
 	local_theme.default_font_size = roundi(style.button_size*style.font_scale)
 	config.root.theme = local_theme
 	add_child(config.root)
+	if config.items.has("Header"):
+		var picker: OptionButton = ui.game.api.locale.picker()
+		config.items.Header.add_child(picker,false,Node.INTERNAL_MODE_BACK)
 	move_child(config.root,0)
 	ship_picker = OptionButton.new()
+	ship_picker.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	ship_picker.fit_to_longest_item = false
 	ship_picker.custom_minimum_size.x = 192.
 	ship_picker.tooltip_text = "选择已导出的船型。个人型号可在独立网页设计器中编辑。"
@@ -137,8 +142,9 @@ func apply_json(raw: String) -> String:
 		var button := prototype.duplicate() as Button
 		var fields := scene_words(scenes[i],i)
 		button.text = render(prototype.text,fields)
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.tooltip_text = render(prototype.tooltip_text,fields)
-		button.pressed.connect(activate.bind(render(prototype.get_meta("action","choose"),fields),i))
+		button.pressed.connect(activate.bind(render(prototype.get_meta("action","choose"),fields,false),i))
 		container.add_child(button)
 		container.move_child(button,first+i)
 		options.append(button)
@@ -227,31 +233,33 @@ func style_button(b: Button) -> void:
 func scene_words(scene: Dictionary, i: int) -> Dictionary:
 	var words: Dictionary = config.values.text
 	var plan: Dictionary = scene.get("benchmark",{})
-	var fields := {"number":"%02d"%(i+1),"id":scene.get("id",""),"summary":scene.get("summary",""),
-		"epoch":scene.get("epoch",""),"reference":scene.get("reference",""),"count":int(scene.get("count",0)),
+	var fields := {"number":"%02d"%(i+1),"id":scene.get("id",""),"summary":Catalog.t(scene.get("summary","")),
+		"epoch":Catalog.t(scene.get("epoch","")),"reference":scene.get("reference",""),"count":int(scene.get("count",0)),
 		"stop_s":String.num(plan.get("stop_s",0.)),"errors":_warning.replace("\n","  "),
-		"metric":words.burn if plan.get("kind")=="fleet_burn" else words.rendezvous}
-	fields.title = config.values.scenes.titles.get(fields.id,scene.get("title",""))
+		"metric":Catalog.t(words.burn if plan.get("kind")=="fleet_burn" else words.rendezvous)}
+	fields.title = config.values.scenes.titles.get(fields.id,Catalog.t(scene.get("title","")))
 	fields.summary = config.values.scenes.summaries.get(fields.id,fields.summary)
 	var route := PackedStringArray()
 	for shot in plan.get("camera",[]):
-		route.append(shot.label)
+		route.append(Catalog.t(shot.label))
 	fields.route = words.route_separator.join(route)
 	var regions := PackedStringArray()
 	for region in scene.get("regions",[]):
-		regions.append(render(words.region,{"label":region.get("label",region.primary),"count":int(region.count)}))
+		regions.append(render(words.region,{"label":Catalog.t(region.get("label",region.primary)),"count":int(region.count)}))
 	fields.regions = "\n".join(regions)
 	var goals := PackedStringArray()
 	for goal in scene.get("goals",[]):
-		goals.append(render(words.goal,{"goal":goal}))
-	fields.goals = words.no_goals if goals.is_empty() else "\n".join(goals)
+		goals.append(render(words.goal,{"goal":Catalog.t(goal)}))
+	fields.goals = Catalog.t(words.no_goals) if goals.is_empty() else "\n".join(goals)
 	return fields
 
 
-func render(pattern: String, fields: Dictionary) -> String:
+func render(pattern: String, fields: Dictionary, localize_text := true) -> String:
 	# Substituted data is plain text and is never evaluated a second time.
 	var text := ""
 	var last := 0
+	if localize_text:
+		pattern = Catalog.t(pattern)
 	for token in _parser.search_all(pattern):
 		text += pattern.substr(last,token.get_start()-last)+str(fields.get(token.get_string(1),token.get_string()))
 		last = token.get_end()
@@ -260,13 +268,29 @@ func render(pattern: String, fields: Dictionary) -> String:
 
 func update_ship_choices(choices: Array) -> void:
 	ship_picker.clear()
-	ship_picker.add_item("沿用场景船型")
+	ship_picker.add_item(Catalog.t("沿用场景船型"))
 	ship_picker.set_item_metadata(0,"")
 	for ship in choices:
-		var prefix:="个人 · " if str(ship.id).begins_with("personal:") else ""
+		var prefix:=Catalog.t("个人 · ") if str(ship.id).begins_with("personal:") else ""
 		ship_picker.add_item(prefix+str(ship.name))
 		ship_picker.set_item_metadata(ship_picker.item_count-1,str(ship.id))
 	ship_picker.select(0)
+
+
+func localize() -> void:
+	if not config:
+		return
+	var prototype: Button = config.items.SceneItem
+	for i in options.size():
+		var fields := scene_words(scenes[i],i)
+		options[i].text = render(prototype.text,fields)
+		options[i].tooltip_text = render(prototype.tooltip_text,fields)
+	var selected := ship_picker.selected
+	update_ship_choices(ui.game.ships)
+	if selected>=0 and selected<ship_picker.item_count:
+		ship_picker.select(selected)
+	choose(index)
+	set_loading(busy)
 
 
 func populate() -> void:
@@ -295,7 +319,7 @@ func set_loading(value: bool) -> void:
 	if not scenes.is_empty():
 		choose(index)
 	if value:
-		warn("正在装配场景…")
+		warn(Catalog.t("正在装配场景…"))
 
 
 func choose(i: int) -> void:
@@ -331,10 +355,10 @@ func choose(i: int) -> void:
 		warn(config.values.text.no_scenes)
 		return
 	ship_picker.visible = scene.get("allow_ship_selection",true)
-	ship_picker.set_item_text(0,"沿用场景船型")
+	ship_picker.set_item_text(0,Catalog.t("沿用场景船型"))
 	for spec in ui.game.ships:
 		if spec.id==scene.get("pilot_ship",""):
-			ship_picker.set_item_text(0,"默认 · "+str(spec.name))
+			ship_picker.set_item_text(0,Catalog.t("默认 · ")+str(spec.name))
 			break
 	for k in ship_picker.item_count:
 		var restricted:bool=str(ship_picker.get_item_metadata(k)).begins_with("personal:") and not scene.get("allow_personal_ships",false)
@@ -358,11 +382,11 @@ func choose(i: int) -> void:
 	if options[index].visible and config.items.SceneScroll.is_ancestor_of(options[index]):
 		config.items.SceneScroll.ensure_control_visible.call_deferred(options[index])
 	config.items.DetailScroll.scroll_vertical = 0
-	warn(str(scene.get("reason","")))
+	warn(Catalog.reason(str(scene.get("reason",""))))
 	if scene.get("available",false):
 		var duration:=float(scene.get("duration_s",0.))
 		var rail:=str(scene.get("rail",""))
-		result.text=(rail+"    ·    " if rail!="" else "")+"模拟时长  "+ui.game.settings.interval(
+		result.text=(rail+"    ·    " if rail!="" else "")+Catalog.t("模拟时长  ")+ui.game.settings.interval(
 				duration if duration>0. else float(scene.get("coverage_s",0.)))
 		result.tooltip_text=result.text
 
@@ -390,7 +414,7 @@ func activate(action: String, item_index := -1) -> void:
 					if action.begins_with("launch:"):
 						launch()
 					return
-			warn("场景不可用 · "+id)
+			warn(Catalog.t("场景不可用 · ")+id)
 
 
 func handle_key(e: InputEventKey) -> bool:

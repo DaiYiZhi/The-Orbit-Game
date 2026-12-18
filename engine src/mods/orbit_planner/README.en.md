@@ -15,7 +15,7 @@ cmake --build build/planner --parallel 4
 ctest --test-dir build/planner -R '^orbit_planner$' --output-on-failure
 ```
 
-For an existing consumer call `find_package(orbit_engine 1.0.1.0 CONFIG REQUIRED COMPONENTS engine)`, add `add_subdirectory(mods/orbit_planner)` and link your executable to `orbit_planner`. The following example needs no ephemeris. It constructs a circular quarter orbit of radius 1 m and gravitational parameter 1 m³/s².
+For an existing consumer call `find_package(orbit_engine 1.0.2.0 CONFIG REQUIRED COMPONENTS engine)`, add `add_subdirectory(mods/orbit_planner)` and link your executable to `orbit_planner`. The following example needs no ephemeris. It constructs a circular quarter orbit of radius 1 m and gravitational parameter 1 m³/s².
 
 ```cpp
 #include <mission.hpp>

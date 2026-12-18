@@ -33,6 +33,8 @@ var show_guides := true
 func mount(host) -> void:
 	api = host
 	column = Ui.card(api.panels,"仿真实验台",Ui.CYAN,"workbench")
+	api.locale.attach("workbench",column.get_parent())
+	column.add_child(api.locale.picker())
 	api.panels.move_child(column.get_parent(),0)
 	var strip := Ui.row(column)
 	play = Ui.button(strip,"运行",_toggle,true)
@@ -77,6 +79,7 @@ func mount(host) -> void:
 	add_child(popup)
 	hud = HUD.new()
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	api.locale.attach("workbench",hud)
 	api.viewport_3d.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.setup(api)
@@ -94,7 +97,7 @@ func mount(host) -> void:
 
 
 func _step_failed() -> void:
-	_message("推进失败，已暂停。请检查光源和控制载荷。",true)
+	_message(tr("推进失败，已暂停。请检查光源和控制载荷。"),true)
 
 
 func unmount() -> void:
@@ -120,7 +123,7 @@ func _toggle_panel(enabled: bool, id: String, choice: CheckBox) -> void:
 	var ok: bool=api.enable_frontend(id) if enabled else api.disable_frontend(id)
 	if not ok:
 		choice.set_pressed_no_signal(not enabled)
-		_message("无法切换面板，请检查当前后端模块。",true)
+		_message(tr("无法切换面板，请检查当前后端模块。"),true)
 
 
 func _build_form() -> void:
@@ -147,7 +150,7 @@ func _message(text: String, error := false) -> void:
 func _request(command: String, fields: Dictionary) -> void:
 	var key: String = api.send(command,fields)
 	if key.is_empty():
-		_message("请求未送达，请检查连接。",true)
+		_message(tr("请求未送达，请检查连接。"),true)
 	else:
 		waiting[key] = command
 
@@ -162,7 +165,7 @@ func _reply(packet: Dictionary) -> void:
 		if command == "body.spawn":
 			new_target = ""
 			demo_target = ""
-		_message("操作未执行，请检查状态、物体 ID 或活动中的载荷。",true)
+		_message(tr("操作未执行，请检查状态、物体 ID 或活动中的载荷。"),true)
 	elif command == "body.spawn" and demo_target.is_empty():
 		form.hide()
 		_message("")
@@ -171,7 +174,7 @@ func _reply(packet: Dictionary) -> void:
 func _event(event: Dictionary) -> void:
 	if event.get("kind","") == "contact.begin":
 		var ids: Array = event.get("bodies",[])
-		_message("接触  ·  %.3f s   %s"%[float(event.time_s)," / ".join(ids)])
+		_message(tr("接触  ·  %.3f s   %s")%[float(event.time_s)," / ".join(ids)])
 
 
 func _toggle() -> void:
@@ -282,10 +285,10 @@ func _spawn() -> void:
 	var p := Ui.values(parameters)
 	var id := identifier.text.strip_edges()
 	if id.is_empty() or not api.body(id).is_empty():
-		_message("请输入未使用的物体 ID。",true)
+		_message(tr("请输入未使用的物体 ID。"),true)
 		return
 	if p.is_empty() or p[6] <= 0. or p[7] < 0. or p[8] < 0.:
-		_message("请检查数值。惯性质量须为正，引力质量和半径不得为负。",true)
+		_message(tr("请检查数值。惯性质量须为正，引力质量和半径不得为负。"),true)
 		return
 	var body := {"id":id,"position_m":p.slice(0,3),"velocity_m_s":p.slice(3,6),
 		"inertial_mass_kg":p[6],"gravity_mass_kg":p[7],"radius_m":p[8]}
@@ -300,7 +303,7 @@ func _ask_remove() -> void:
 	var row: Dictionary = api.body(api.selected)
 	if not row.is_empty():
 		removal = {"id":api.selected,"generation":int(row.generation)}
-		popup.dialog_text = "移除 %s？"%api.selected
+		popup.dialog_text = tr("移除 %s？")%api.selected
 		popup.popup_centered()
 
 

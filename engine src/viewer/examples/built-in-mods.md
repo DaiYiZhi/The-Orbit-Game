@@ -60,7 +60,7 @@ Use the paused demo probe. The default fields specify `[0,120,0,300,800,4]`, or 
 
 Follow [Breeze](breeze/README.md) for separate native and UI installation, a readout and an alternative card with request tracking.
 
-For OrbitGame, install both halves of the [game Mod for your platform](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.2.0) under a clean Viewer root, then run this explicit selection.
+For OrbitGame, install both halves of the [game Mod for your platform](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.3.0) under a clean Viewer root, then run this explicit selection.
 
 ```sh
 ./orbit --engine "$ORBIT_SDK" --application orbit_game \

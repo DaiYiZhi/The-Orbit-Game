@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Resolve a common end time from actual forecast directions. The osculating
 ## period only sizes the request; it never supplies a displayed vertex.
 const Sampling = preload("res://mods/orbit_game/frontend/classic/sampling.gd")
@@ -126,7 +127,7 @@ func caption() -> String:
 	if turns==0:
 		return ""
 	if not is_finite(end):
-		return body+"   等待连续预测"
+		return body+Catalog.t("   等待连续预测")
 	if completed<turns-.00001:
-		return "%s   预测覆盖 %.3f / %d 圈"%[body,completed,turns]
-	return "%s   积分轨迹 %d 圈"%[body,turns]
+		return Catalog.t("%s   预测覆盖 %.3f / %d 圈")%[body,completed,turns]
+	return Catalog.t("%s   积分轨迹 %d 圈")%[body,turns]

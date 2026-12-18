@@ -39,13 +39,13 @@ func refresh() -> void:
 		return
 	if token > 0. and (not api.paused or stamp != _basis()):
 		token = 0.
-		message("状态已变化，请重新预览。",true)
+		message(tr("状态已变化，请重新预览。"),true)
 	confirm.visible = token > 0.
 	preview.visible = not confirm.visible
-	preview.text = "预算预览" if api.paused else "先暂停再预览"
+	preview.text = tr("预算预览") if api.paused else tr("先暂停再预览")
 	var fixed := float(api.body(api.selected).get("m",0.)) > 0.
 	if fixed:
-		preview.text = "引力源质量固定"
+		preview.text = tr("引力源质量固定")
 	preview.disabled = fixed or not api.paused or not pending.is_empty() or not api.ready_state or api.body(api.selected).is_empty()
 
 
@@ -79,7 +79,7 @@ func accepted(verb: String, result: Array) -> void:
 			return
 		stamp = requested.duplicate()
 		token = float(result[0])
-		message("预计结束质量 %.4f kg。确认后在下次推进时点火。"%float(result[1]))
+		message(tr("预计结束质量 %.4f kg。确认后在下次推进时点火。")%float(result[1]))
 	elif verb == "confirm":
 		message("已确认。按运行或步进开始执行。")
 	else:

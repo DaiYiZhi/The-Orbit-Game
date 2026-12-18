@@ -1,4 +1,5 @@
 extends CenterContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## The editor stays available via F6 even if a custom layout hides its button.
 var menu
 var ui
@@ -142,7 +143,7 @@ func read_fields() -> void:
 	for scene in menu.catalog:
 		if c.values.scenes.hidden.has(scene.id):
 			continue
-		presets.add_item(c.values.scenes.titles.get(scene.id,scene.title))
+		presets.add_item(c.values.scenes.titles.get(scene.id,Catalog.t(scene.title)))
 		var i := presets.item_count-1
 		presets.set_item_metadata(i,scene.id)
 		if c.values.scenes.first==scene.id:
@@ -260,7 +261,7 @@ func store_config() -> void:
 		if success and DirAccess.rename_absolute(temporary,path)==OK:
 			original = ""
 			hide()
-			menu.warn("主菜单已保存")
+			menu.warn(Catalog.t("主菜单已保存"))
 			return
 		DirAccess.remove_absolute(temporary)
 	message.text = "保存失败，当前仅为预览，磁盘原配置保留。"

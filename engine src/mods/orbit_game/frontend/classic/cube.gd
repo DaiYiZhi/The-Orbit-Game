@@ -1,4 +1,5 @@
 extends Control
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Camera in the current display basis. Cell centres, edges and corners encode 26 views.
 signal snapped(direction: Vector3)
 signal dragged(delta: Vector2)
@@ -70,7 +71,7 @@ func _draw() -> void:
 			if hover[i]:
 				label += (" +" if hover[i]>0 else " −")+names[i]
 	elif hover is int:
-		label = "转动 90°"
+		label = Catalog.t("转动 90°")
 	draw_string(get_theme_default_font(),Vector2(0,144),label,HORIZONTAL_ALIGNMENT_CENTER,148,12,Color("#c8cdd2"))
 
 

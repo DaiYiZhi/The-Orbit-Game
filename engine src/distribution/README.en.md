@@ -1,4 +1,4 @@
-# OrbitEngine 1.0.1.0 for mod authors
+# OrbitEngine 1.0.2.0 for mod authors
 
 [简体中文](README.md) · [Build your first mod](docs/mod-development.md) · [Existing mods and their commands](mods/README.en.md) · [Viewer panel guide](https://github.com/DaiYiZhi/OrbitViewer/blob/main/examples/README.md)
 
@@ -16,9 +16,9 @@ OrbitEngine runs orbital and rigid-body simulations. A native controller can app
 
 ## What to download
 
-Use the [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.1.0) for your platform. It includes the controller template, CMake files, public headers, libraries, the host, the server, Jolt and three native controllers. You can work entirely headless.
+Use the [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0) for your platform. It includes the controller template, CMake files, public headers, libraries, the host, the server, Jolt and three native controllers. You can work entirely headless.
 
-For a desktop panel, also unpack [OrbitViewer 0.9.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.9.0). This gives you Godot 4.6.1, the launcher, the workbench, three controller panels and the Breeze panel example. Keep the two installations in separate directories. To play without setting up a development environment, get [The Orbit Game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.2.0).
+For a desktop panel, also unpack [OrbitViewer 0.10.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0). This gives you Godot 4.6.1, the launcher, the workbench, three controller panels and the Breeze panel example. Keep the two installations in separate directories. To play without setting up a development environment, get [The Orbit Game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.3.0).
 
 The **source** release adds the optional application, controller and panel sources, sample levels, assets and two static extensions. Building the engine alone leaves those optional game components out of the SDK. [The module catalog](mods/README.en.md) maps source paths to installed paths.
 

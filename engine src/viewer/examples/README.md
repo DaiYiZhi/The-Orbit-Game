@@ -1,4 +1,4 @@
-# Write a mod for OrbitViewer 0.9.0
+# Write a mod for OrbitViewer 0.10.0
 
 [简体中文](../README.md) · [Panel and viewport API](panels.md) · [Pair a controller with Breeze](breeze/README.md) · [Built-in mods](built-in-mods.md) · [Native SDK tutorial](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md)
 
@@ -14,19 +14,19 @@ A front-end mod is a Godot node loaded from a directory. You can add a panel or 
 
 ## 1. Launch the workbench
 
-Download [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.9.0) and [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.1.0) for the same platform. Extract them into separate directories. Use a writable copy of Viewer for your mod. Run these commands **inside the Viewer root**, with the two extracted directories next to each other.
+Download [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0) and [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0) for the same platform. Extract them into separate directories. Use a writable copy of Viewer for your mod. Run these commands **inside the Viewer root**, with the two extracted directories next to each other.
 
 **Windows PowerShell**
 
 ```powershell
-$SDK = (Resolve-Path '..\OrbitEngine-SDK-1.0.1.0-windows-x86_64').Path
+$SDK = (Resolve-Path '..\OrbitEngine-SDK-1.0.2.0-windows-x86_64').Path
 .\orbit.exe --engine "$SDK" --sandbox
 ```
 
 **Linux**
 
 ```sh
-export ORBIT_SDK="$(cd ../OrbitEngine-SDK-1.0.1.0-linux-x86_64 && pwd)"
+export ORBIT_SDK="$(cd ../OrbitEngine-SDK-1.0.2.0-linux-x86_64 && pwd)"
 ./orbit --engine "$ORBIT_SDK" --sandbox
 ```
 

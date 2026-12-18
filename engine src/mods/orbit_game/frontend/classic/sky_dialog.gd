@@ -1,4 +1,5 @@
 extends AcceptDialog
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 const Geo=preload("res://mods/orbit_game/frontend/classic/geometry.gd")
 ## Edits are local to this dialog until Apply. A body may inherit the
 ## common settings or have its own length and sampling density.
@@ -23,8 +24,8 @@ func open(owner_ui) -> void:
 	ui=owner_ui
 	paths=ui.game.sky_paths
 	draft=paths.settings.duplicate(true)
-	title="星体轨迹"
-	ok_button_text="应用并保存"
+	title=Catalog.t("星体轨迹")
+	ok_button_text=Catalog.t("应用并保存")
 	dialog_hide_on_ok=false
 	var scroll:=ScrollContainer.new()
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -170,9 +171,9 @@ func _describe() -> void:
 	length_field.editable=unit.selected!=3
 	var values:=_values()
 	get_ok_button().disabled=true
-	usage.text="仅调整星历显示，飞船预测周期保持不变。每圈段数会随圈数增加，全段总数可控制长轨迹的开销。"
+	usage.text=Catalog.t("仅调整星历显示，飞船预测周期保持不变。每圈段数会随圈数增加，全段总数可控制长轨迹的开销。")
 	if values.is_empty():
-		hint.text="长度请填正数，采样段数请填正整数。"
+		hint.text=Catalog.t("长度请填正数，采样段数请填正整数。")
 		return
 	var cut:=0
 	var total:=0.
@@ -183,14 +184,14 @@ func _describe() -> void:
 		var actual:Dictionary=draft.get(id,values) if selected_id=="" else values
 		var curve:Dictionary=paths.plan(id,actual)
 		if curve.is_empty():
-			hint.text="采样间隔过小，请延长跨度或降低段数。"
+			hint.text=Catalog.t("采样间隔过小，请延长跨度或降低段数。")
 			return
 		if curve.cut:
 			cut+=1
 		total+=curve.intervals
 		rows.append(curve)
 	if rows.is_empty():
-		hint.text="当前星历没有可用天体。"
+		hint.text=Catalog.t("当前星历没有可用天体。")
 		return
 	get_ok_button().disabled=false
 	var left:float=ui.game.max_horizon()/86400.
@@ -199,23 +200,23 @@ func _describe() -> void:
 		for id in ui.model.world_ids:
 			if draft.has(id):
 				overrides+=1
-		hint.text="剩余 %.3f 天   ·   共 %.0f 段\n%d 个星体保留单独设置，%d 条轨迹将截至终点。"%[left,total,overrides,cut]
+		hint.text=Catalog.t("剩余 %.3f 天   ·   共 %.0f 段\n%d 个星体保留单独设置，%d 条轨迹将截至终点。")%[left,total,overrides,cut]
 	else:
 		var item:Dictionary=rows[0]
 		var parent:String=ui.model.parent_body(selected_id)
-		var caption:String="主星 "+ui.model.label(parent)+"   ·   每圈约 %.4f 天"%(item.period/86400.) if item.bound else "无法估算公转周期，按剩余时间或指定时长绘制"
-		hint.text=caption+"\n预计 %.5f 天   ·   %d 段"%[item.horizon_s/86400.,item.intervals]
+		var caption:String=Catalog.t("主星 ")+ui.model.label(parent)+Catalog.t("   ·   每圈约 %.4f 天")%(item.period/86400.) if item.bound else Catalog.t("无法估算公转周期，按剩余时间或指定时长绘制")
+		hint.text=caption+Catalog.t("\n预计 %.5f 天   ·   %d 段")%[item.horizon_s/86400.,item.intervals]
 		if item.cut:
-			hint.text+="   ·   已截至本关终点"
+			hint.text+=Catalog.t("   ·   已截至本关终点")
 		if item.bound and item.cycles>0. and item.intervals/item.cycles<64.:
-			hint.text+="\n每圈少于 64 段，轨迹可能出现明显折角。"
+			hint.text+=Catalog.t("\n每圈少于 64 段，轨迹可能出现明显折角。")
 		elif ui.model.sky_tracks.has(selected_id):
 			var current:PackedFloat64Array=ui.model.sky_tracks[selected_id].a
-			hint.text+="\n当前已加载 %.5f 天   ·   %d 段"%[maxf(0.,current[-7]-ui.feed.clock)/86400.,current.size()/7-1]
+			hint.text+=Catalog.t("\n当前已加载 %.5f 天   ·   %d 段")%[maxf(0.,current[-7]-ui.feed.clock)/86400.,current.size()/7-1]
 	if total>100000.:
-		usage.text="预计 %.0f 段，加载和绘制可能较慢。可选择「全段总数」或缩短显示长度。"%total
+		usage.text=Catalog.t("预计 %.0f 段，加载和绘制可能较慢。可选择「全段总数」或缩短显示长度。")%total
 	elif ui.model.is_ship(ui.model.reference):
-		usage.text="当前参考系为飞船。星体轨迹只能画到该船的预测终点，换用星体参考系可查看更长轨迹。"
+		usage.text=Catalog.t("当前参考系为飞船。星体轨迹只能画到该船的预测终点，换用星体参考系可查看更长轨迹。")
 
 
 func _apply() -> void:
@@ -224,7 +225,7 @@ func _apply() -> void:
 		return
 	for id in ui.model.world_ids:
 		if paths.plan(id,draft.get(id,draft.get("",paths.DEFAULT))).is_empty():
-			hint.text=ui.model.label(id)+" 的采样间隔过小，请检查显示长度和密度。"
+			hint.text=ui.model.label(id)+Catalog.t(" 的采样间隔过小，请检查显示长度和密度。")
 			return
 	if not paths.save(draft):
 		hint.text="本机设置保存失败，原设置保持不变。"
@@ -243,5 +244,5 @@ func _apply() -> void:
 	ui.field.set_context(true)
 	ui.model.refresh_track()
 	ui.field.refresh()
-	ui.notify("正在按新设置读取星历轨迹。")
+	ui.notify(Catalog.t("正在按新设置读取星历轨迹。"))
 	queue_free()

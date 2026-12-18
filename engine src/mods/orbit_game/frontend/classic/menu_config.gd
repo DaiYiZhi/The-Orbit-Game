@@ -1,4 +1,5 @@
 extends RefCounted
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Only data and the actions below may be supplied by a personal menu file.
 ## Layout is built off-tree. The caller swaps it in only after validation.
 const SCENE = preload("res://mods/orbit_game/frontend/classic/menu_layout.tscn")
@@ -61,11 +62,11 @@ static func read(path: String) -> String:
 func parse(raw: String) -> bool:
 	var json := JSON.new()
 	if raw.is_empty() or raw.to_utf8_buffer().size()>LIMIT:
-		error = "菜单为空、无法读取或超过 512 KiB"
+		error = Catalog.t("菜单为空、无法读取或超过 512 KiB")
 	elif json.parse(raw)!=OK:
-		error = "第 %d 行 · %s"%[json.get_error_line(),json.get_error_message()]
+		error = Catalog.t("第 %d 行 · %s")%[json.get_error_line(),json.get_error_message()]
 	elif not json.data is Dictionary:
-		error = "菜单最外层应为 JSON 对象"
+		error = Catalog.t("菜单最外层应为 JSON 对象")
 	else:
 		values = JSON.parse_string(read(DEFAULTS))
 		root = SCENE.instantiate()
@@ -82,29 +83,29 @@ func parse(raw: String) -> bool:
 
 func validate(data: Dictionary) -> String:
 	if data.get("schema") not in [values.schema,"cde2.flight-menu.v1"]:
-		return "需要 schema = "+values.schema
+		return Catalog.t("需要 schema = ")+values.schema
 	for section in data:
 		if section=="schema":
 			continue
 		var fields = data[section]
 		if not values.has(section) or not fields is Dictionary:
-			return "无效的配置分组 "+section
+			return Catalog.t("无效的配置分组 ")+section
 		if section in ["nodes","keys"]:
 			values[section] = fields
 			continue
 		for key in fields:
 			if not values[section].has(key) or not valid_field(section,key,fields[key]):
-				return "配置项无效   "+section+"."+key
+				return Catalog.t("配置项无效   ")+section+"."+key
 			values[section][key] = fields[key]
 	for pair in ["star_fade","star_alpha","star_radius"]:
 		var limits: Array = values.background[pair]
 		if limits[0]>limits[1] or (pair=="star_fade" and limits[0]==limits[1]):
-			return "请按从小到大排列 "+pair
+			return Catalog.t("请按从小到大排列 ")+pair
 	for name in values["keys"]:
 		var key := KEY_KP_ENTER if name=="KP_ENTER" else OS.find_keycode_from_string(name)
 		var action = values["keys"][name]
 		if not key or key in [KEY_F5,KEY_F6] or not action is String or not action_ok(action):
-			return "无效的快捷键或动作 "+name
+			return Catalog.t("无效的快捷键或动作 ")+name
 		bindings[key] = action
 	return configure_layout(values.nodes)
 
@@ -143,27 +144,27 @@ func load_images(directory: String) -> String:
 		var path := directory.path_join(name)
 		var file := FileAccess.open(path,FileAccess.READ) if directory!="" else null
 		if not file or file.get_length()>16777216 or textures.size()>=12:
-			return "图片无法读取、超过 16 MiB 或多于 12 张 · "+name
+			return Catalog.t("图片无法读取、超过 16 MiB 或多于 12 张 · ")+name
 		file.close()
 		var image := Image.new()
 		if image.load(path)!=OK or image.get_width()>8192 or image.get_height()>8192:
-			return "图片无效或长宽超过 8192 像素 · "+name
+			return Catalog.t("图片无效或长宽超过 8192 像素 · ")+name
 		textures[name] = ImageTexture.create_from_image(image)
 	return ""
 
 
 func configure_layout(nodes: Dictionary) -> String:
 	if nodes.size()>160:
-		return "菜单节点过多"
+		return Catalog.t("菜单节点过多")
 	# Register new controls before moving anything. This also makes a full
 	# exported configuration independent of JSON property order.
 	for id in nodes:
 		var spec = nodes[id]
 		if not spec is Dictionary or not id.is_valid_identifier() or id.length()>64:
-			return "无效节点名 "+id
+			return Catalog.t("无效节点名 ")+id
 		if not items.has(id):
 			if spec.get("type") not in TYPES or not spec.get("parent") is String:
-				return "新增节点需要 type 和容器 parent · "+id
+				return Catalog.t("新增节点需要 type 和容器 parent · ")+id
 			var node: Control
 			match spec.type:
 				"row": node = BoxContainer.new()
@@ -187,26 +188,26 @@ func configure_layout(nodes: Dictionary) -> String:
 			root.add_child(node)
 			items[id] = node
 		elif spec.has("type"):
-			return "内置节点不能替换类型 · "+id
+			return Catalog.t("内置节点不能替换类型 · ")+id
 	for id in nodes:
 		var spec: Dictionary = nodes[id]
 		var item: Control = items[id]
 		if spec.has("parent"):
-			if not spec.parent is String: return "无效的父容器 · "+id
+			if not spec.parent is String: return Catalog.t("无效的父容器 · ")+id
 			var parent = items.get(spec.parent)
 			if not parent or not (parent is BoxContainer or parent.has_meta("canvas") or parent==root) or item==root or parent==item or item.is_ancestor_of(parent):
-				return "无效的父容器 · "+id
+				return Catalog.t("无效的父容器 · ")+id
 			if item.get_parent()!=parent:
 				item.owner = null
 				item.reparent(parent,false)
 				item.owner = root
 		for key in spec:
 			if not apply_field(item,key,spec[key]):
-				return "无效属性 nodes."+id+"."+key
+				return Catalog.t("无效属性 nodes.")+id+"."+key
 		if item is Button and not item.has_meta("action"):
-			return "按钮缺少 action · "+id
+			return Catalog.t("按钮缺少 action · ")+id
 		if item is TextureRect and not item.has_meta("image"):
-			return "图片节点缺少 image · "+id
+			return Catalog.t("图片节点缺少 image · ")+id
 	for id in nodes:
 		if not nodes[id].has("children"):
 			continue
@@ -215,7 +216,7 @@ func configure_layout(nodes: Dictionary) -> String:
 		var used := {}
 		for key in order:
 			if not items.has(key) or items[key].get_parent()!=parent or used.has(key):
-				return "子节点缺失、重复或不属于 "+id+" · "+key
+				return Catalog.t("子节点缺失、重复或不属于 ")+id+" · "+key
 			parent.move_child(items[key],used.size())
 			used[key] = true
 	return ""

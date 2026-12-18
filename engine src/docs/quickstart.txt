@@ -1,4 +1,4 @@
-The Orbit Game 1.0.2.0  ·  轨道飞行与本地物理实验台
+The Orbit Game 1.0.3.0  ·  轨道飞行与本地物理实验台
 =====================================
 
 先将整个压缩包解压到一个新目录。不要只移动启动器。
@@ -64,6 +64,11 @@ Windows x64 双击 orbit.exe。Linux x86-64 在解压目录运行 ./orbit。
 模拟时长可按天、小时或秒填写，留空沿用默认值。远航星历文件名和关卡 JSON 说明见 manual/game.md。
 Tab 打开名册。2 天球，3 对接，4 参考系，F2 专业遥测，F3 终端，1 收起工具。
 M 打开手动机动，空格切换运行和暂停，F 定位，H 全景。
+暂停后可直接拖动瞬时脉冲的三轴手柄和中心时钟。Shift 精调，Esc 或右键撤销，双击归零。
+金色虚线随拖动更新，青线为未复核试算。可开启「松手自动复核」，执行仍需单独确认。
+主菜单右上方或飞行设置可切换简体中文与 English。飞船和船型保留原名。
+Choose English in the top right or in flight settings. Pause, press M and drag an impulse handle.
+Gold dashes show an estimate. The cyan trial path is unreviewed. Confirm execution separately.
 渡舟和分舱船可在天球定向。持续推力选择「船体系」时，−Z 朝船头，方向随船体旋转。
 在独立网页设计器导出船型，将 ZIP 解压到启动器旁的 ships 目录，启动后在“渡舟”选择个人型号。
 保存节点草稿不会保存整个世界。返回菜单或关闭窗口会结束当前飞行。

@@ -1,4 +1,5 @@
 extends ColorRect
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## The application owns the time grid, costs, budget and recommendations.
 ## This view only turns a grid index into a selection for search.cell.
 const GOALS := {"min_dv":"最低 Δv","earliest":"最早到达","shortest":"最短在途","balanced":"均衡"}
@@ -81,9 +82,9 @@ func receive(window:Dictionary,complete:bool) -> void:
 	done=complete
 	var ed=game.editor
 	seconds_per_unit=ed._meeting_scale
-	unit=["秒","小时","天"][ed.meet_units.selected]
-	heading.text="交会牛排图     %s   →   %s"%[game.pilot,ed.target.get_item_metadata(ed.target.selected)]
-	status.text="%d / %d 行    ·    上限 %.3f m/s"%[data.rows_done,data.arrivals_s.size(),data.allowance_m_s]
+	unit=Catalog.t(["秒","小时","天"][ed.meet_units.selected])
+	heading.text=Catalog.t("交会牛排图     %s   →   %s")%[game.pilot,ed.target.get_item_metadata(ed.target.selected)]
+	status.text=Catalog.t("%d / %d 行    ·    上限 %.3f m/s")%[data.rows_done,data.arrivals_s.size(),data.allowance_m_s]
 	stop.visible=not done
 	lo=INF
 	hi=0.
@@ -126,15 +127,15 @@ func _describe(index:int) -> void:
 	if data.is_empty():
 		return
 	if index<0 or index>=data.cells.size():
-		detail.text="预算内暂无可选格点。可放宽时间范围或速度增量限制。" if done else "正在计算交会窗口…"
+		detail.text=Catalog.t("预算内暂无可选格点。可放宽时间范围或速度增量限制。") if done else Catalog.t("正在计算交会窗口…")
 		return
 	var c:Dictionary=data.cells[index]
-	var text:=("选中   " if selected==index else "悬停   ")+"出发 +%.4f %s     到达 +%.4f %s     在途 %.4f %s"%[
+	var text:=(Catalog.t("选中   ") if selected==index else Catalog.t("悬停   "))+Catalog.t("出发 +%.4f %s     到达 +%.4f %s     在途 %.4f %s")%[
 		(c.departure_s-data.epoch_s)/seconds_per_unit,unit,(c.arrival_s-data.epoch_s)/seconds_per_unit,unit,(c.arrival_s-c.departure_s)/seconds_per_unit,unit]
 	if c.has("delta_v_m_s"):
-		text+="\nΔv %.6f m/s     预计用油 %.5f kg     %d 圈"%[c.delta_v_m_s,c.fuel_kg,c.turns]
+		text+=Catalog.t("\nΔv %.6f m/s     预计用油 %.5f kg     %d 圈")%[c.delta_v_m_s,c.fuel_kg,c.turns]
 	if c.status!="estimate":
-		text+="    ·    "+STATES.get(c.status,"无解")
+		text+="    ·    "+Catalog.t(STATES.get(c.status,"无解"))
 	detail.text=text
 
 
@@ -216,8 +217,8 @@ func _paint_grid() -> void:
 	var area:=_area()
 	var nx:int=data.departures_s.size()
 	var ny:int=data.arrivals_s.size()
-	_text(Vector2(0,20),"到达 ("+unit+") ↑")
-	_text(Vector2(area.position.x,20),"相对当前时刻   /   估算 Δv  ·  m/s    ◇ 最低 Δv")
+	_text(Vector2(0,20),Catalog.t("到达 (")+unit+") ↑")
+	_text(Vector2(area.position.x,20),Catalog.t("相对当前时刻   /   估算 Δv  ·  m/s    ◇ 最低 Δv"))
 	if is_finite(lo):
 		_text(Vector2(area.end.x-370,20),"%.4f"%lo,HORIZONTAL_ALIGNMENT_RIGHT,85)
 		for j in 90:
@@ -244,7 +245,7 @@ func _paint_grid() -> void:
 			_text(Vector2(cell_rect(x).get_center().x-42,area.end.y+21),_tick((data.departures_s[x]-data.epoch_s)/seconds_per_unit),HORIZONTAL_ALIGNMENT_CENTER,84)
 		if ny>1 or k==0:
 			_text(Vector2(0,cell_rect(y*nx).get_center().y+4),_tick((data.arrivals_s[y]-data.epoch_s)/seconds_per_unit),HORIZONTAL_ALIGNMENT_RIGHT,75)
-	_text(Vector2(area.position.x,board.size.y-2),"出发 ("+unit+") →")
+	_text(Vector2(area.position.x,board.size.y-2),Catalog.t("出发 (")+unit+") →")
 	if low_mark>=0:
 		var m:=cell_rect(low_mark).get_center()
 		var diamond:=PackedVector2Array([m+Vector2.UP*6,m+Vector2.RIGHT*6,m+Vector2.DOWN*6,m+Vector2.LEFT*6,m+Vector2.UP*6])

@@ -10,6 +10,7 @@ var status: Label
 func mount(host) -> void:
 	api = host
 	card = Ui.card(api.panels,"恒定外力",Ui.CYAN,"breeze")
+	api.locale.attach("breeze",card.get_parent())
 	edit = Ui.edit(card,"4","惯性系 X 方向的力，单位 N")
 	var controls := Ui.row(card)
 	Ui.button(controls,"施加",apply_force,true)
@@ -27,7 +28,7 @@ func apply_force() -> void:
 
 func refresh() -> void:
 	var reading: Array = api.status("breeze")
-	status.text = "%.3f N   /   %s"%[float(reading[1]),api.selected] if reading.size() >= 2 else "请选择物体。"
+	status.text = "%.3f N   /   %s"%[float(reading[1]),api.selected] if reading.size() >= 2 else tr("请选择物体。")
 
 
 func unmount() -> void:

@@ -83,7 +83,7 @@ try {
             $dest=$name
         } else {continue}
         if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)(frontend|viewer|launcher)/|\.(gd|gdshader|tscn|godot|pck)$' -and
-            $dest -notmatch '^(mods/(orbit_game|workbench|sunlight|attitude|propulsion)|sdk/template)/frontend/[^:]+\.(gd|gdshader|tscn|json)$') {
+            $dest -notmatch '^(mods/(orbit_game|workbench|sunlight|attitude|propulsion)|sdk/template)/frontend/([^:]+\.(gd|gdshader|tscn|json)|i18n/[a-z]{2,3}(_[A-Z][a-z]{3})?(_[A-Z]{2}|_[0-9]{3})?\.po)$') {
             throw "Client file outside a Mod: $dest"
         }
         if ($mode -notin @('100644','100755') -or $dest -match '[\x00-\x1f\\:]|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)' -or
@@ -99,6 +99,7 @@ try {
     if ($Project -eq 'OrbitViewer') {
         $required=@('CMakeLists.txt','README.md','viewer.json','launcher/main.cpp','launcher/json.hpp',
             'frontend/project.godot','frontend/host.gd','frontend/kinematics.gd','frontend/view/viewport.gd',
+            'frontend/localization.gd','frontend/i18n/en.po',
             'examples/breeze/frontend/main.gd','tools/viewer_bundle.py','tests/codec.gd')
     } else {
         $required+=@('mods/README.md','docs/game.md','mods/orbit_game/mod.json','mods/orbit_game/sdk.lock.json',
@@ -108,6 +109,9 @@ try {
             'mods/orbit_planner/planner.cpp','mods/orbit_planner/torch.cpp','mods/orbit_planner/mission.hpp',
             'mods/orbit_planner/lambert.cpp','mods/orbit_planner/relative.cpp','mods/orbit_planner/relative.hpp',
             'mods/orbit_game/frontend/search_options.gd',
+            'mods/orbit_game/frontend/i18n/en.po','mods/orbit_game/frontend/text.gd',
+            'mods/orbit_game/backend/sketch.cpp','mods/orbit_game/backend/sketch.hpp',
+            'mods/orbit_game/frontend/classic/node_handles.gd','mods/orbit_game/frontend/classic/node_sketch.gd',
             'mods/orbit_game/frontend/classic/sky_paths.gd','mods/orbit_game/frontend/classic/sky_dialog.gd',
             'mods/orbit_game/frontend/plan_limits.gd','mods/orbit_game/frontend/journey.gd',
             'mods/orbit_game/levels.json','mods/orbit_game/ships.json',

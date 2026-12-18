@@ -1,0 +1,82 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# host.gd
+
+msgid "请从 Orbit 启动器打开此窗口。"
+msgstr "Open this window from the Orbit launcher."
+
+msgid "无法连接本机物理服务。"
+msgstr "Cannot connect to the local physics service."
+
+msgid "等待物理服务响应超时。"
+msgstr "Physics service response timed out."
+
+msgid "本机物理会话已断开。"
+msgstr "Local physics session disconnected."
+
+msgid "无法建立物理会话。"
+msgstr "Could not start the physics session."
+
+msgid "物理服务发来了无效消息。"
+msgstr "Invalid physics service message."
+
+msgid "应用查询数据与请求不匹配。"
+msgstr "Query data does not match the request."
+
+msgid "物理状态与物体目录不匹配。"
+msgstr "State does not match the body catalog."
+
+msgid "物理命令发送失败。"
+msgstr "Could not send the physics command."
+
+msgid "无法挂载前端模块 "
+msgstr "Cannot mount frontend "
+
+msgid "，请核对后端能力和版本。"
+msgstr ". Check backend capabilities and version."
+
+msgid "截图写入失败。"
+msgstr "Could not save screenshot."
+
+# styles/panel.gd
+
+msgid "设置"
+msgstr "Settings"
+
+msgid "收起"
+msgstr "Close"
+
+msgid "已启用"
+msgstr "Enabled"
+
+msgid "待命"
+msgstr "Idle"
+
+msgid "等待回执"
+msgstr "Waiting"
+
+msgid "请先选择物体"
+msgstr "Select a body first"
+
+msgid "请选择一个物体。"
+msgstr "Select a body."
+
+msgid "请求未发送，请检查连接。"
+msgstr "Request unsent. Check the connection."
+
+msgid "后端拒绝了请求，请检查参数和物体属性。"
+msgstr "Request rejected. Check parameters and body properties."
+
+msgid "设置已提交，下一次推进时生效。"
+msgstr "Settings submitted. They apply on the next advance."
+
+# host.gd
+
+msgid "语言"
+msgstr "Language"

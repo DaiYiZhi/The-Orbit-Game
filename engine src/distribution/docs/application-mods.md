@@ -8,7 +8,7 @@ An application can replace the world, choose which client operations are legal a
 
 This example creates one probe when a user presses a button in a paused session. It deliberately accepts just one verb and denies other commands. The user can reload the same scene. Add a clock policy before expecting it to run in real time.
 
-Start a project directory containing `CMakeLists.txt`, `application.cpp`, `mod.json` and a `frontend` subdirectory. Use a matching C++17 runtime and [SDK 1.0.1.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.1.0). The C++ interface exchanges standard-library types. Binary compatibility requires more than matching the numeric API.
+Start a project directory containing `CMakeLists.txt`, `application.cpp`, `mod.json` and a `frontend` subdirectory. Use a matching C++17 runtime and [SDK 1.0.2.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0). The C++ interface exchanges standard-library types. Binary compatibility requires more than matching the numeric API.
 
 ### Backend manifest
 
@@ -152,7 +152,7 @@ For `CMakeLists.txt`, define a module library directly. `orbit_add_mod` is for c
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(probe_lab LANGUAGES CXX)
-find_package(orbit_engine 1.0.1.0 EXACT CONFIG REQUIRED COMPONENTS engine host)
+find_package(orbit_engine 1.0.2.0 EXACT CONFIG REQUIRED COMPONENTS engine host)
 add_library(probe_lab MODULE application.cpp)
 target_compile_features(probe_lab PRIVATE cxx_std_17)
 target_compile_definitions(probe_lab PRIVATE ORBIT_BUILD_MOD)

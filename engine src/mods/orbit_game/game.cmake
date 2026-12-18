@@ -41,7 +41,7 @@ endforeach()
 set(game_dest "mods/orbit_game/backend/${orbit_platform}")
 set(game_assets "${mods_dir}/orbit_game/assets")
 add_library(game_logic STATIC "${game_dir}/backend/scenes.cpp" "${game_dir}/backend/plans.cpp"
-    "${game_dir}/backend/forecast.cpp")
+    "${game_dir}/backend/forecast.cpp" "${game_dir}/backend/sketch.cpp")
 target_include_directories(game_logic PUBLIC "${game_dir}/backend" "${jolt_headers}")
 target_include_directories(game_logic PRIVATE "${propulsion_headers}")
 find_package(Threads REQUIRED)

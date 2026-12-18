@@ -1,4 +1,4 @@
-# Modding OrbitGame 1.0.2.0
+# Modding OrbitGame 1.0.3.0
 
 [简体中文](README.md) · [Engine mod catalog](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [Viewer front ends](https://github.com/DaiYiZhi/OrbitViewer/blob/main/examples/README.md)
 
@@ -6,7 +6,7 @@ OrbitGame is a C++ application with a Godot front end. You can add a level or a 
 
 ## Install the application
 
-Use the [game Mod ZIP](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.2.0) for your platform, [OrbitEngine SDK 1.0.1.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.1.0) and [OrbitViewer 0.9.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.9.0). Extract the Mod ZIP into a writable Viewer copy. A complete game download already includes all three.
+Use the [game Mod ZIP](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.3.0) for your platform, [OrbitEngine SDK 1.0.2.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0) and [OrbitViewer 0.10.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0). Extract the Mod ZIP into a writable Viewer copy. A complete game download already includes all three.
 
 The resulting Viewer root should contain `mods/orbit_game/mod.json` and `frontend/mods/orbit_game/frontend/mod.json`. Start from that root.
 
@@ -20,6 +20,10 @@ The resulting Viewer root should contain `mods/orbit_game/mod.json` and `fronten
 ```
 
 The launcher automatically includes the matching application panel. OrbitGame owns the maneuver mass channel. The workbench's variable-mass propulsion controller is separate. Keep the default Jolt worker enabled for maneuver review. For mission design, use the in-game **仅轨道（无碰撞）** option to skip live contact checks. The launcher's `--no-contacts` removes the contact service and prevents operations that require it.
+
+## Add a language
+
+The main menu and the in-flight settings dialog offer Simplified Chinese and English. To add a language, follow the [Viewer catalog format](https://github.com/DaiYiZhi/OrbitViewer/blob/v0.10.0/examples/panels.md#localizing-a-panel). Start from [the English catalog](frontend/i18n/en.po). Save your translation in the same folder and restart the Viewer. Keep ship names, ship type names, IDs, numeric inputs and console commands unchanged. For translated status text and drawings use [the Game domain](frontend/text.gd) before formatting values.
 
 ## Add a level with no C++ changes
 
@@ -120,6 +124,12 @@ Place the following objects inside the **`args`** field of each request. Use `ap
 Show the predicted fuel consumption, trajectory and relevant errors. Only after explicit approval send `commit` with `{"token":"<reviewed token>","confirmed":true}`. Confirmation does not advance time. On a disposable session, `step` with `{"duration_s":3}` advances through the pulse. Read `status` with the ship ID and generation to inspect the accepted plan and consumption. See [the application cases](tests/application.cpp) and [the wire examples](tests/protocol.inc).
 
 A manual proposal has at most 128 nodes. The replacement boundary must be at least 0.05 s in the future. Treat the preview token as single-use, valid for at most 120 seconds and tied to the reviewed session state. Changes to the craft, time, controls or draft require a fresh preview. A revision replaces the future suffix. Executed history and fuel already spent are immutable. Use an explicit `abort` preview and confirmation to terminate future input. A saved draft has no execution authority.
+
+### Interactive impulse editing
+
+Pause, press **M** and select an impulse. Drag the clock to move it in time. R is radial, T transverse and N normal to the orbital plane. The handles project into inertial XYZ before saving. Hold Shift to fine-tune, double-click a handle to zero its component, or press Escape to cancel a drag. Use **Find node** to reframe the camera.
+
+The [overlay](frontend/classic/node_sketch.gd) immediately draws a gold two-body estimate or a short relative tangent. A separate [IAS15 branch](backend/sketch.cpp) returns the cyan trial path. Submit an `app.query` with verb `sketch`, the manual draft arguments above, the selected node ID in `selected` and the map reference ID in `reference`. Use the returned `serial` in `sketch.poll`. A successful result contains `ready` and rows of time, ship, primary and reference states. An empty path means that the current edit could not be propagated. Discard responses from older edits. Neither display path has execution authority. **Review on release** requests the regular review. Explicit confirmation is still required.
 
 ### Search, prediction and live advancement
 

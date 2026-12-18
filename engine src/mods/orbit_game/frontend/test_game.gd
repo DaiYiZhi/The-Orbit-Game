@@ -626,6 +626,32 @@ func _retarget_live() -> bool:
 	return true
 
 
+func _translation_during_review() -> bool:
+	var initial: String = host.locale.current
+	var token: String = game.preview.token
+	var version: int = game._edit_version
+	var values: Array = game.draft.duplicate(true)
+	var paths: Dictionary = game.ui.model.review.draft
+	var selected: int = game.editor.nodes.selected
+	var pilot: String = game.pilot
+	var names := {}
+	for id in game.ui.model.ship_ids:
+		names[id] = game.ui.model.label(id)
+	for code in ["en","zh_CN",initial]:
+		if not _check(host.locale.select(code,false) and game.tr("手动机动")==("Manual" if code=="en" else "手动机动"),
+				"Could not switch the Game translation domain"):
+			return false
+		if not _check(game.preview.get("token","")==token and game._edit_version==version
+				and game.draft==values and is_same(paths,game.ui.model.review.draft) and game.pilot==pilot
+				and game.editor.nodes.selected==selected and game.editor.confirm.visible,
+				"Changing language altered a draft, forecast or execution review"):
+			return false
+		for id in names:
+			if not _check(names[id]==game.ui.model.label(id),"Translated a ship name"):
+				return false
+	return true
+
+
 func _draft() -> bool:
 	if not game.editor.visible:
 		game.show_editor()
@@ -1111,12 +1137,16 @@ func _suite() -> bool:
 		return false
 	if not await _capture("flight") or not await _desktop() or not _draft():
 		return false
+	if not await preload("res://mods/orbit_game/frontend/test_handles.gd").new().run(self):
+		return false
 	game.overview()
 	if not await _request(game.preview_plan("manual"),"isolated proposal"):
 		return false
 	if not _check(not game.preview.is_empty() and not game.preview.token.is_empty() and
 			game.tracks.size()>=2 and game.preview.nodes[0].id==game.draft[0].id and
 			_mass()==original and host.time_s==0. and not impulse,"Preview altered the committed flight"):
+		return false
+	if not _translation_during_review():
 		return false
 	game.ui.branch.select(game.ui.branch.item_count-1)
 	game.ui.pin(game.ui.model.times[-1])
@@ -1140,7 +1170,7 @@ func _suite() -> bool:
 		return false
 	game.ui.route_button.pressed.emit()
 	if not await _settle("read pending plan") or not _check(game._journal.visible and
-			not game._plot_plan.disabled and game._history.text.contains("待执行"),"Missing planned maneuver"):
+			not game._plot_plan.disabled and game._history.text.contains(game.tr("待执行")),"Missing planned maneuver"):
 		return false
 	game._plot_plan.pressed.emit()
 	if not await _settle("display route") or not _check(game.ui.model.review.groups.any(
@@ -1163,7 +1193,7 @@ func _suite() -> bool:
 			"Live step differed from preview or missed the impulse"):
 		return false
 	if not await _request(game.read_history(),"mass history") or not _check(
-			game._journal.visible and game._history.text.contains("已执行"),"Missing executed history"):
+			game._journal.visible and game._history.text.contains(game.tr("已执行")),"Missing executed history"):
 		return false
 	game._journal.hide()
 	game.ui.set_track(game.pilot,true)
@@ -1189,6 +1219,8 @@ func _suite() -> bool:
 	if OS.get_environment("ORBIT_GAME_TEST_TOUR")=="1" and not await _tour():
 		return false
 	if not await _request(game.load_level("tutorial"),"lunar tutorial"):
+		return false
+	if not await preload("res://mods/orbit_game/frontend/test_handles.gd").new().close_pair(self):
 		return false
 	if not await _ports():
 		return false

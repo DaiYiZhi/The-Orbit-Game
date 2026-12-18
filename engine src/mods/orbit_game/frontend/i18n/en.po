@@ -1,0 +1,3646 @@
+# UTF-8 gettext catalog. Keep printf and {name} placeholders intact.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# levels/neptune.json
+
+msgid "海王星 · 交会对接"
+msgstr "Neptune · Docking"
+
+msgid "绕海王星系统质心部署，使用近似半径，不含海卫一。SC-01 与 SC-02 配有 A1 接口。"
+msgstr "Orbit the Neptune system barycenter using an approximate radius. Triton is omitted. SC-01 and SC-02 have A1 ports."
+
+# levels/tutorial.json
+
+msgid "月球轨道 · 近距操作练习"
+msgstr "Moon · Proximity ops"
+
+msgid "月轨双船，练习手动机动、近距交会与相对速度匹配。"
+msgstr "Practice manual maneuvers, close rendezvous and velocity matching with two ships in lunar orbit."
+
+msgid "教学相对时间 T+0"
+msgstr "Training time T+0"
+
+msgid "交会练习  ·  保持正净距，并将相对速率降至 1 mm/s 以内。"
+msgstr "Rendezvous · Maintain positive clearance and reduce relative speed to 1 mm/s or less."
+
+msgid "到达接口平面"
+msgstr "Reach the docking plane"
+
+msgid "月球"
+msgstr "Moon"
+
+# levels/solar.json
+
+msgid "太阳系 · 自由模拟"
+msgstr "Solar system · Free flight"
+
+msgid "地球近圆轨道，含一组相邻的 A1 航天器"
+msgstr "Near-circular Earth orbits, including a close pair with A1 ports."
+
+# levels/journey.json
+
+msgid "远航 · 地月与行星转移"
+msgstr "Voyage · Moon & planets"
+
+msgid "地球 420 km 停泊轨道。暂停后在快捷机动中选择远航。"
+msgstr "Start in a 420 km Earth parking orbit. Pause and choose Voyage in Quick plan."
+
+# levels/docking.json
+
+msgid "双船对接 · 接触与锁定"
+msgstr "Two ships · Docking"
+
+msgid "双船对向接近。选择锁定或回弹，再观察分离后的相对速度。"
+msgstr "Approach head-on. Choose capture or rebound and observe relative speed after separation."
+
+msgid "局部惯性系"
+msgstr "Local inertial frame"
+
+msgid "步进观察双船接近，或直接推进到第 12 秒。"
+msgstr "Step through the approach or advance directly to 12 seconds."
+
+# levels/torch.json
+
+msgid "火炬远航 · 持续推进"
+msgstr "Torch · Sustained thrust"
+
+msgid "从地球高轨出发。长明号使用虚构的高比冲主机。选择固定航程或由推力、加速度求翻转时刻。"
+msgstr "Depart high Earth orbit aboard 长明号 with a fictional high-Isp engine. Set a trip duration or solve for the flip time from thrust or acceleration."
+
+msgid "先复核 18 天加速、4 天滑行、18 天制动的直达航线。"
+msgstr "Review a direct flight with 18 days of acceleration, 4 days of coasting and 18 days of braking."
+
+msgid "比较固定推力与近似恒加速度下的抵达时间。"
+msgstr "Compare arrival times at fixed thrust and approximately constant acceleration."
+
+# levels/jovian.json
+
+msgid "木星巡游 · 伽利略卫星"
+msgstr "Jupiter · Moon tour"
+
+msgid "从木星停泊轨道出发，在多次近飞中调整共振与观测方位。"
+msgstr "Depart Jupiter parking orbit. Adjust resonance and viewing geometry through successive flybys."
+
+# levels/stress.json
+
+msgid "太阳系 · 2000 艘压力测试"
+msgstr "Solar system · 2,000 ships"
+
+msgid "四个天区同步飞行，地球轨道的 SC-01 与 SC-02 初始相距 200 米"
+msgstr "Four regions run together. SC-01 and SC-02 start 200 m apart in Earth orbit."
+
+msgid "地球"
+msgstr "Earth"
+
+msgid "金星"
+msgstr "Venus"
+
+msgid "火星系统质心"
+msgstr "Mars barycenter"
+
+msgid "加速接近"
+msgstr "Accelerate to approach"
+
+msgid "减速至 60 mm/s"
+msgstr "Brake to 60 mm/s"
+
+msgid "交会接近"
+msgstr "Final approach"
+
+msgid "让 SC-01 与 SC-02 交会并通过 A1 接口对接。"
+msgstr "Rendezvous SC-01 and SC-02 and dock using their A1 ports."
+
+msgid "可自行操纵，也可预览默认机动草稿，确认后运行。"
+msgstr "Fly manually or preview the default draft and confirm it before running."
+
+# levels/ferry.json
+
+msgid "渡舟 · 船型试飞"
+msgstr "渡舟 · Flight test"
+
+msgid "单舱 SC-01 与双舱 SC-02，质量和推力相同。接管后打开「性能」，比较质心、惯量与转向用时。"
+msgstr "SC-01 has one cabin, SC-02 two. Both have the same mass and thrust. Take control and open Performance to compare center of mass, inertia and turning time."
+
+# levels/jupiter.json
+
+msgid "木星 · 交会对接"
+msgstr "Jupiter · Docking"
+
+msgid "绕木星系统质心部署，使用近似半径。SC-01 与 SC-02 配有 A1 接口。"
+msgstr "Orbit the Jupiter system barycenter using an approximate radius. SC-01 and SC-02 have A1 ports."
+
+# levels/expedition.json
+
+msgid "深空远航 · 自动借力规划"
+msgstr "Voyage · Gravity assists"
+
+msgid "选择目的地、时间与燃料约束，自动搜索途经站或自行编排行程。"
+msgstr "Set a destination, time and fuel constraints. Search for flybys or plan the itinerary yourself."
+
+# levels/stress-burn.json
+
+msgid "太阳系 · 1000 艘持续燃烧"
+msgstr "Fleet · 1,000 burns"
+
+msgid "四个天区的全部航天器同时点火，各自沿轨道顺行方向连续推进 5 分钟。"
+msgstr "All ships across four regions ignite together for a five-minute prograde burn."
+
+msgid "预览全队机动，确认后观察同时燃烧的船数和燃料消耗。"
+msgstr "Preview and confirm the fleet maneuver, then watch the burn count and fuel use."
+
+msgid "所有船持续推力至关机，滑行 2 秒后核对耗油和物理步耗时。"
+msgstr "Burn until cutoff, coast for 2 seconds and check fuel use and physics step time."
+
+# classic/mint.json
+
+msgid "飞行任务"
+msgstr "Flight missions"
+
+msgid "/   航行控制"
+msgstr "/   Flight control"
+
+msgid "操作说明"
+msgstr "Controls"
+
+msgid "{title}   ·   {count} 艘"
+msgstr "{title}   ·   {count} ships"
+
+# classic/menu.json
+
+msgid "未找到可用场景，请检查游戏 Mod 的关卡清单。"
+msgstr "No scenarios found. Check the Game Mod's scenario list."
+
+msgid "自由模拟，无强制目标"
+msgstr "Free flight with no required objectives"
+
+msgid "{label}    /    {count} 艘"
+msgstr "{label}    /    {count} ships"
+
+msgid "全队耗油"
+msgstr "Fleet fuel"
+
+msgid "锁定结果"
+msgstr "Capture"
+
+# backend/scenes.cpp
+
+msgid "请选择 Hermite v2 格式的 .trk 星历。"
+msgstr "Choose a Hermite v2 .trk ephemeris."
+
+msgid "星历文件不完整。"
+msgstr "Incomplete ephemeris file."
+
+msgid "星历须为 ECLIPJ2000、SSB，长度单位 m、cm 或 km，且覆盖 T+0。"
+msgstr "Use ECLIPJ2000, SSB, m, cm or km, with coverage of T+0."
+
+msgid "无法读取星历长度。"
+msgstr "Cannot read ephemeris length."
+
+msgid "星历文件长度与采样数不符。"
+msgstr "Ephemeris length does not match sample count."
+
+msgid "所选星历缺少关卡所需的主星 "
+msgstr "Required primary missing from ephemeris · "
+
+msgid "双船对接练习需要检测碰撞。"
+msgstr "The two-ship docking exercise requires collisions."
+
+msgid "请选择 .trk 星历文件的绝对路径。"
+msgstr "Select an absolute path to a .trk file."
+
+msgid "所选星历与同名标准文件的 SHA-256 不符。自制星历请使用独立文件名并重新选择。"
+msgstr "SHA-256 differs from the standard file of this name. Rename your custom ephemeris and select it again."
+
+msgid "缺少 "
+msgstr "Missing "
+
+msgid "，请打开「星历与时长」选择文件或目录。"
+msgstr ". Choose a file or folder in Ephemeris & time."
+
+msgid "请重新选择星历以记录 SHA-256。"
+msgstr "Select the ephemeris again to record its SHA-256."
+
+msgid "模拟时长超出星历覆盖范围。"
+msgstr "Duration exceeds ephemeris coverage."
+
+# backend/application.cpp
+
+msgid "需要 Jolt 接触服务"
+msgstr "Jolt contact service required"
+
+msgid "已尝试 "
+msgstr "Tried "
+
+msgid "条，预算淘汰 "
+msgstr ", over budget "
+
+msgid "，接触 "
+msgstr ", contact "
+
+msgid "，几何 "
+msgstr ", geometry "
+
+msgid "，数值修正 "
+msgstr ", numerical correction "
+
+msgid "计划超出本关模拟时长。"
+msgstr "The plan exceeds the time limit."
+
+msgid "计划超出本关模拟时长，请缩短计划或在主菜单调整时长。"
+msgstr "The plan exceeds the time limit. Shorten it or extend the scenario in the main menu."
+
+msgid "节点编号重复、无效或与已执行的记录冲突，请用新的节点编号。"
+msgstr "Duplicate, invalid or previously executed node ID. Use a new ID."
+
+msgid "该船已经以目的地为主星。"
+msgstr "The destination is already this ship's primary."
+
+msgid "该船已有未执行的机动，已保留原计划。"
+msgstr "This ship has pending maneuvers. Its original plan is preserved."
+
+msgid "该船的推进系统或质量参数不支持远航。"
+msgstr "Propulsion or mass settings do not support this voyage."
+
+msgid "已停止搜索，未提交任何新机动。"
+msgstr "Search stopped. No new maneuvers submitted."
+
+msgid "机动复核需要 Jolt 接触服务。"
+msgstr "Maneuver review requires the Jolt contact service."
+
+msgid "请检查圈数范围、方向、密度、并行航线数和返回数量。"
+msgstr "Check revolutions, direction, density, parallel routes and result count."
+
+msgid "请检查借力次数范围、最低飞掠高度和搜索宽度。"
+msgstr "Check assist counts, minimum flyby altitude and search width."
+
+msgid "修正后的实际绕行与候选分支不一致。请改变出发时刻或放宽圈数范围。"
+msgstr "Corrected revolutions differ from the candidate branch. Change departure time or widen the allowed revolutions."
+
+msgid "候选未达到最低近地点高度，请检查转移中心及高度设置。"
+msgstr "Candidate periapsis is too low. Check the central body and altitude settings."
+
+msgid "按额定推力无法完成这次交会。请延长在途时间或调整推力与燃料。"
+msgstr "Rated thrust cannot complete this rendezvous. Extend flight time or adjust thrust and fuel."
+
+msgid "当前窗口没有满足圈数、方向和近地点要求的解。可放宽约束或延长飞行时间。"
+msgstr "No solution meets the revolution, direction and periapsis limits. Relax constraints or extend flight time."
+
+msgid "所需推力超过额定值。请延长航程或加速、制动时间，或降低设定推力。"
+msgstr "Required thrust exceeds the rating. Extend the trip or burns, or reduce specified thrust."
+
+msgid "持续推进所需的燃料或 Δv 超出预算。请检查比冲、燃料储备和推力设置。"
+msgstr "Continuous thrust exceeds the fuel or Δv budget. Check Isp, reserves and thrust."
+
+msgid "火炬航程超出可用时间，请检查航程上限、模拟终点与星历覆盖。"
+msgstr "Torch flight exceeds available time. Check flight limits, scenario end and ephemeris coverage."
+
+msgid "请检查火炬参数。加速与制动时长均须大于零，合计不能超过总航程。"
+msgstr "Check torch settings. Boost and braking must be positive and fit within the trip."
+
+msgid "火炬模式仅支持直达，不能与借力、脉冲拟合或中途脉冲同时使用。"
+msgstr "Torch flights must be direct, without assists, impulse fitting or midcourse impulses."
+
+msgid "该加速度所需的质量比过大，请降低加速度或缩短航程。"
+msgstr "The required mass ratio is too high. Lower acceleration or shorten the trip."
+
+msgid "火炬航线未收敛。可调整推力、起飞相位、航程或提高到达高度。"
+msgstr "Torch solution did not converge. Adjust thrust, departure phase or duration, or raise arrival altitude."
+
+msgid "持续燃烧会耗尽推进剂。请缩短点火时长或降低推力。"
+msgstr "This burn would exhaust propellant. Shorten it or reduce thrust."
+
+msgid "长烧复核超时，请缩短预览跨度或分段规划。"
+msgstr "Long burn review timed out. Shorten the span or split the plan."
+
+msgid "转移至目标圆轨道所需的 Δv 或燃料超出预算。"
+msgstr "Circularization exceeds the Δv or fuel budget."
+
+msgid "预览未通过，请检查推力、燃料、轨迹接触与时间范围。"
+msgstr "Review failed. Check thrust, fuel, contacts and time range."
+
+msgid "预算耗尽，尚无通过复核的方案。可增加计算秒数或填 0 不限时。"
+msgstr "Time budget exhausted without a reviewed plan. Increase the budget or enter 0 for unlimited time."
+
+msgid "轨迹与物体发生接触。请调整净距、到达高度或出发时刻。"
+msgstr "The trajectory makes contact. Adjust clearance, arrival altitude or departure time."
+
+msgid "保留燃料过多，没有足够的可用推进剂。"
+msgstr "Reserve leaves too little usable propellant."
+
+msgid "估算最低 Δv / 可用上限（m/s） "
+msgstr "Estimated minimum Δv / limit (m/s) "
+
+msgid "。请调整预算、保留燃料或时间窗口。"
+msgstr ". Adjust the budget, fuel reserve or window."
+
+msgid "修正或捕获后的总 Δv 超出可用预算。可尝试飞掠、改变窗口或选用更大余量的船。"
+msgstr "Total Δv after correction or capture exceeds the budget. Try a flyby, another window or a ship with more fuel."
+
+msgid "请选择同一主星下的另一艘动态飞船。"
+msgstr "Select another dynamic ship with the same primary."
+
+msgid "交会时间超出可用范围。请检查点火延迟与剩余时长。"
+msgstr "Rendezvous time out of range. Check ignition delay and remaining duration."
+
+msgid "近距交会未收敛。请检查目标距离、净距和末速，或扩大交会时间范围。"
+msgstr "Rendezvous did not converge. Check range, clearance and final velocity, or widen the time range."
+
+msgid "请先解除姿态保持、持续跟踪和光压等活动控制，再搜索航线。"
+msgstr "Disable active controls such as attitude hold, tracking and radiation pressure before searching."
+
+msgid "请在主菜单「星历与时长」为本关选择包含出发天体和目的地的 .trk 星历。"
+msgstr "Select a .trk with both departure and destination bodies under Ephemeris & time in the main menu."
+
+msgid "请核对途经天体 ID 和轨道中心，或把最少借力次数设为 0 来比较直达。"
+msgstr "Check flyby IDs and the central body, or set minimum assists to 0 to include direct routes."
+
+msgid "星历中缺少可用目标、质量或天体表面半径。请检查所选星历。"
+msgstr "The ephemeris lacks a valid target, mass or surface radius. Check the selected file."
+
+msgid "没有落在剩余模拟时长内的可行窗口。确认出发等待和在途时间之和未越过终点。"
+msgstr "No feasible window fits the remaining time. Check waiting and flight time against the scenario end."
+
+msgid "当前驾驶的飞船仍有未执行的机动，请等待完成或先确认终止。"
+msgstr "The piloted ship has pending maneuvers. Wait for completion or confirm an abort first."
+
+msgid "已找到候选，但实况分支的近拱点或捕获速度不满足要求。请启用中途修正或更换窗口。"
+msgstr "A candidate failed periapsis or capture-speed checks on the live-state branch. Enable midcourse correction or change windows."
+
+msgid "候选航线未能收敛。请尝试其他出发日期、飞行时间或直达飞掠。"
+msgstr "Route did not converge. Try a different departure, flight time or direct flyby."
+
+msgid "关卡或船型无效，请检查星历完整性和初始间距。"
+msgstr "Invalid scenario or ship. Check ephemeris integrity and initial spacing."
+
+msgid "预览未通过，请检查轨迹接触、推力、燃料、可达性和时间范围。"
+msgstr "Review failed. Check contacts, thrust, fuel, reachability and time range."
+
+msgid "机动预览需要 Jolt 接触服务。"
+msgstr "Maneuver preview requires the Jolt contact service."
+
+msgid "状态已变化，请重新预览并确认当前计划。"
+msgstr "State changed. Review and confirm the current plan again."
+
+msgid "无法推进，请检查剩余时间、控制输入和星历范围。"
+msgstr "Cannot advance. Check time remaining, control inputs and ephemeris coverage."
+
+msgid "预测中断，请检查当前状态、星历范围和采样间隔。"
+msgstr "Forecast interrupted. Check state, ephemeris coverage and sample interval."
+
+msgid "无法执行操作，请核对当前场景和指令。"
+msgstr "Action unavailable. Check the scenario and command."
+
+# journey.gd
+
+msgid "两段恒推力  N"
+msgstr "Thrust per leg  N"
+
+msgid "两段目标加速度  m/s²"
+msgstr "Target acceleration per leg  m/s²"
+
+msgid "总航程 天"
+msgstr "Flight days"
+
+msgid "航程上限 天"
+msgstr "Max days"
+
+msgid "参考航程 天"
+msgstr "Nominal days"
+
+msgid "   /   到达高度 km"
+msgstr "   /   Arrival altitude km"
+
+msgid "翻转与抵达时刻由求解器计算，此处限定最长在途时间"
+msgstr "The solver computes flip and arrival times. Set the maximum flight time here."
+
+msgid "从点火到抵达的天数"
+msgstr "Days from ignition to arrival"
+
+msgid "扫描起飞窗口"
+msgstr "Scan launch window"
+
+msgid "扫描出发窗口与在途时长"
+msgstr "Scan departures and flight times"
+
+msgid "应用到选中飞船"
+msgstr "Apply to selected ships"
+
+msgid "常规转移 / 引力借力"
+msgstr "Transfer / gravity assists"
+
+msgid "火炬 · 指定航程和燃烧时长"
+msgstr "Torch · Set flight and burn times"
+
+msgid "火炬 · 指定推力求最快抵达"
+msgstr "Torch · Fastest at given thrust"
+
+msgid "火炬 · 指定加速度求最快抵达"
+msgstr "Torch · Fastest at given acceleration"
+
+msgid "参考航程 天   /   到达高度 km"
+msgstr "Nominal days   /   Arrival altitude km"
+
+msgid "关闭搜索时固定飞行时间"
+msgstr "Fixed flight time when search is off"
+
+msgid "距离目标天体表面的高度"
+msgstr "Height above the destination's surface"
+
+msgid "加速天数   /   制动天数"
+msgstr "Boost days   /   Brake days"
+
+msgid "从点火起连续加速"
+msgstr "Continuous acceleration from ignition"
+
+msgid "抵达前连续制动"
+msgstr "Continuous braking before arrival"
+
+msgid "根据初始质量限制在额定推力以内"
+msgstr "Limited to rated thrust at initial mass"
+
+msgid "在途下限 天   /   在途上限 天"
+msgstr "Min days   /   Max days"
+
+msgid "自动"
+msgstr "Auto"
+
+msgid "最迟出发 +天"
+msgstr "Latest departure +days"
+
+msgid "相对最早出发，留空自动"
+msgstr "Relative to earliest departure. Leave blank for automatic selection."
+
+msgid "填满剩余时间"
+msgstr "Use remaining time"
+
+msgid "到达后捕获入圆轨道"
+msgstr "Capture into circular orbit"
+
+msgid "途经站、推力与修正 ▾"
+msgstr "Flybys, thrust & corrections ▾"
+
+msgid "自动搜索途经天体"
+msgstr "Find flybys automatically"
+
+msgid "借力次数   /   最少、最多"
+msgstr "Assists   /   Min, max"
+
+msgid "0 允许直达参与比较"
+msgstr "0 includes direct routes"
+
+msgid "至多 6 站，允许回访"
+msgstr "Up to 6 stops, revisits allowed"
+
+msgid "可选天体 ID   /   留空自动"
+msgstr "Candidate IDs   /   Blank for auto"
+
+msgid "例如 jupiter, saturn。只搜索与任务同一中心的天体。"
+msgstr "For example, jupiter, saturn. Only bodies orbiting the same central body are considered."
+
+msgid "最低飞掠高度 km   /   搜索宽度"
+msgstr "Min flyby altitude km   /   Search width"
+
+msgid "中间站独立求解高度，与目的地分开"
+msgstr "Each flyby altitude is solved separately from the destination."
+
+msgid "每个天体保留的中间状态数，1 至 64"
+msgstr "Intermediate states to retain per body, 1–64"
+
+msgid "途经天体 ID   /   按顺序用逗号分隔"
+msgstr "Flyby IDs   /   Comma-separated in order"
+
+msgid "留空为直达。可按顺序输入最多六个天体 ID"
+msgstr "Leave blank to fly direct. Enter up to six body IDs in order."
+
+msgid "例如 europa, ganymede"
+msgstr "For example, europa, ganymede"
+
+msgid "按额定推力拟合"
+msgstr "Fit to rated thrust"
+
+msgid "直达途中修正"
+msgstr "Midcourse correction"
+
+msgid "修正时刻   /   在途百分比"
+msgstr "Correction time   /   Flight percent"
+
+msgid "10 至 95"
+msgstr "10 to 95"
+
+msgid "保存航线"
+msgstr "Save route"
+
+msgid "读取航线"
+msgstr "Load route"
+
+msgid "未勾选捕获时为飞掠。时间窗口按当前时刻起算，点火前须复核并确认。"
+msgstr "Disable capture for a flyby. The window starts now. Review and confirm before ignition."
+
+msgid "请先在名册或星图中选择飞船。"
+msgstr "Select ships in the roster or on the map first."
+
+msgid "请在主菜单「星历与时长」为本关选择 .trk 星历。"
+msgstr "Select a .trk file under Ephemeris & time in the main menu."
+
+msgid "当前星历缺少驾驶船的出发天体。"
+msgstr "The current ephemeris lacks the departure body."
+
+msgid "星历中没有可用的其他目的地。请选择包含目标天体质量和半径的星历。"
+msgstr "No other destination is available. Choose an ephemeris with mass and radius data for the target."
+
+msgid "剩余模拟时间不足。远航至少需要 600 秒在途时间及点火延迟。"
+msgstr "Insufficient simulation time. A voyage needs at least 600 s of flight plus ignition delay."
+
+msgid "应用到选中飞船  ·  %d 艘"
+msgstr "Apply to selection  ·  %d"
+
+msgid "各船独立选窗和计算用油，每船保留一条可行航线。下方预算逐船应用，确认前可检查失败原因。"
+msgstr "Each ship gets its own window, fuel estimate and one feasible route. Budgets apply per ship. Check any failures before confirming."
+
+msgid "自动选站"
+msgstr "Auto flybys"
+
+msgid "直达"
+msgstr "Direct"
+
+msgid "指定途经站"
+msgstr "Custom flybys"
+
+msgid " · 途中修正"
+msgstr " · Midcourse correction"
+
+msgid "途经站与修正   ·   "
+msgstr "Flybys & corrections   ·   "
+
+msgid "可用 %.3f 天  ·  目标半径 %.1f km"
+msgstr "%.3f d available  ·  Target radius %.1f km"
+
+msgid "\n按各船起点求解，预计出发与抵达时间可能不同。"
+msgstr "\nDeparture and arrival times may vary by starting position."
+
+msgid "每艘船独立检查额定推力和可用燃料。"
+msgstr "Rated thrust and fuel are checked separately for each ship."
+
+msgid "\n两体半椭圆参考 %.1f 天"
+msgstr "\nTwo-body half-ellipse estimate %.1f d"
+
+msgid "   ·   Δv 约 %.0f m/s"
+msgstr "   ·   Δv about %.0f m/s"
+
+msgid "\n星历以系统质心近似行星位置。"
+msgstr "\nThis ephemeris approximates planets by their system barycenters."
+
+msgid "留空按参考航程和停泊周期自动取窗"
+msgstr "Leave blank to derive the window from flight time and parking period"
+
+msgid "等待和航程合计不超过剩余时长"
+msgstr "Waiting and flight must fit in the remaining time"
+
+msgid "无可用推进剂或主机推力。"
+msgstr "No usable propellant or engine thrust."
+
+msgid "额定 %.2f kN   ·   满推续航 %.4f 天"
+msgstr "Rated %.2f kN   ·   Full thrust %.4f d"
+
+msgid "\n加速和制动时长必须为正，合计不能超过总航程。"
+msgstr "\nBoost and braking times must be positive and fit within the trip."
+
+msgid "\n滑行 %.4f 天   ·   直线估算 Δv %.2f km/s"
+msgstr "\nCoast %.4f d   ·   Straight-line Δv estimate %.2f km/s"
+
+msgid "\n请输入正值，起始加速度上限 %.5f m/s²。"
+msgstr "\nEnter a positive value. Initial acceleration limit %.5f m/s²."
+
+msgid "\n直线参考 %.3f 天   ·   可燃 %.3f 天"
+msgstr "\nStraight-line estimate %.3f d   ·   Burn time %.3f d"
+
+msgid "\n直达，两段惯性推力。翻转按推力换向处理。"
+msgstr "\nDirect flight with two inertial burns. The flip reverses thrust."
+
+msgid "请检查目的地、飞行天数与到达高度。"
+msgstr "Check the destination, flight days and arrival altitude."
+
+msgid "途经天体不可用或超过六站。"
+msgstr "A flyby body is unavailable or there are more than six stops."
+
+msgid "最迟出发等待天数须为非负数。"
+msgstr "The latest departure delay in days cannot be negative."
+
+msgid "参考航程至少 600 秒。"
+msgstr "Nominal flight time must be at least 600 s."
+
+msgid "总航程和点火延迟超出本关剩余时长。"
+msgstr "Trip duration and ignition delay exceed the remaining time."
+
+msgid "加速、制动时长均须大于零，合计不能超过总航程。"
+msgstr "Boost and braking durations must be positive and fit within the trip."
+
+msgid "请填写正的推力或加速度。"
+msgstr "Enter positive thrust or acceleration."
+
+msgid "点火推力超过本船额定值 %.3f N。"
+msgstr "Ignition thrust exceeds the ship rating of %.3f N."
+
+msgid "请检查出发窗口和在途时间，单位为天。"
+msgstr "Check the departure window and flight time in days."
+
+msgid "在途下限须至少 600 秒，小于剩余时间，且不超过上限。"
+msgstr "Minimum flight time must be at least 600 s, below the time remaining and at most the maximum."
+
+msgid "最低飞掠高度须为非负数。"
+msgstr "Minimum flyby altitude cannot be negative."
+
+msgid "搜索宽度须在 1 至 %d 之间。"
+msgstr "Search width must be between 1 and %d."
+
+msgid "借力次数须在 0 至 %d 之间，最少次数不能超过最多次数。"
+msgstr "Choose 0 to %d assists. The minimum cannot exceed the maximum."
+
+msgid "中途修正时刻须在航程的 10% 至 95% 之间。"
+msgstr "Place the midcourse correction between 10% and 95% of the trip."
+
+msgid "请检查最早出发延迟。"
+msgstr "Check the earliest departure delay."
+
+msgid "航线设置已保存。仅保存目标和搜索参数。"
+msgstr "Route saved. Only the target and search parameters were saved."
+
+msgid "保存航线失败。"
+msgstr "Could not save route."
+
+msgid "当前任务没有可读航线。"
+msgstr "No saved route is available for this mission."
+
+msgid "航线内容与当前任务不匹配。"
+msgstr "The route does not match this mission."
+
+msgid "已读入航线设置。请重新搜索、复核并确认。"
+msgstr "Route settings loaded. Search, review and confirm again."
+
+msgid "点火 T+%.6f 天    抵达 T+%.6f 天"
+msgstr "Ignition T+%.6f d    Arrival T+%.6f d"
+
+msgid "加速 %.5f 天   ·   初始 %.3f kN"
+msgstr "Boost %.5f d   ·   Initial %.3f kN"
+
+msgid "滑行 %.5f 天   ·   推力换向 %.2f°"
+msgstr "Coast %.5f d   ·   Flip %.2f°"
+
+msgid "制动 T+%.6f 天   ·   持续 %.5f 天"
+msgstr "Brake T+%.6f d   ·   Duration %.5f d"
+
+msgid "制动初始 %.3f kN   ·   余油 %.2f kg"
+msgstr "Initial braking %.3f kN   ·   Fuel left %.2f kg"
+
+msgid "到达高度 %.3f km   ·   相对速度 %.3f m/s"
+msgstr "Altitude %.3f km   ·   Relative speed %.3f m/s"
+
+msgid "已复核 %d 个推力段，使用惯性方向。"
+msgstr "Reviewed %d thrust segments in inertial axes."
+
+msgid "搜索候选  %d   /   航程 %.3f 天"
+msgstr "Candidate %d   /   Flight %.3f d"
+
+msgid "首次点火 T+%.5f 天  ·  抵达 T+%.5f 天"
+msgstr "First burn T+%.5f d  ·  Arrival T+%.5f d"
+
+msgid "脉冲 %.3f m/s"
+msgstr "Impulse %.3f m/s"
+
+msgid "推力 %.1f N × %.2f s"
+msgstr "Thrust %.1f N × %.2f s"
+
+msgid "%s   T+%.6f 天   %s"
+msgstr "%s   T+%.6f d   %s"
+
+msgid "长航程仅显示点火前的无机动对照线。"
+msgstr "Long trips show the coasting baseline only up to ignition."
+
+msgid "%s    T + %.3f 天\n%.2f km   /   %.2f m/s"
+msgstr "%s    T + %.3f d\n%.2f km   /   %.2f m/s"
+
+msgid "近飞区间转角  %.2f°"
+msgstr "Flyby turn  %.2f°"
+
+msgid "初估渐近转角 %.2f° / 上限 %.2f°\n入出余速差 %+.2f m/s"
+msgstr "Est. asymptotic turn %.2f° / limit %.2f°\nExcess speed difference %+.2f m/s"
+
+# editor.gd
+
+msgid "手动节点"
+msgstr "Manual nodes"
+
+msgid "转移至圆轨道"
+msgstr "Circularize"
+
+msgid "轨道与近距交会"
+msgstr "Rendezvous"
+
+msgid "终止已确认计划"
+msgstr "Abort confirmed plan"
+
+msgid "远航与引力借力"
+msgstr "Voyage & gravity assists"
+
+msgid "为本船的新机动指定主星。已确认的输入保留原参考体，地图原点独立。"
+msgstr "Set the primary for new maneuvers. Confirmed inputs keep their reference body. The map origin is independent."
+
+msgid "生效延迟 s   /   预测跨度 s"
+msgstr "Delay s   /   Forecast span s"
+
+msgid "相对当前仿真时间，至少 0.05 秒"
+msgstr "At least 0.05 s after the current simulation time"
+
+msgid "从当前时刻起算"
+msgstr "From the current time"
+
+msgid "节点和跨度单位"
+msgstr "Time units"
+
+msgid "秒"
+msgstr "s"
+
+msgid "天"
+msgstr "days"
+
+msgid "覆盖全计划"
+msgstr "Fit plan"
+
+msgid "瞬时脉冲"
+msgstr "Impulse"
+
+msgid "持续推力"
+msgstr "Burn"
+
+msgid "惯性系"
+msgstr "Inertial"
+
+msgid "船体系"
+msgstr "Body"
+
+msgid "相对生效偏移 s   /   持续时间 s"
+msgstr "Node offset s   /   Duration s"
+
+msgid "节点相对生效时刻的偏移"
+msgstr "Offset from the effective time"
+
+msgid "持续推力时长"
+msgstr "Continuous burn duration"
+
+msgid "末推力 N"
+msgstr "End thrust N"
+
+msgid "留空恒推，填写后线性调节"
+msgstr "Leave blank for constant thrust, or enter a value for a linear ramp"
+
+msgid "草稿 1"
+msgstr "Draft 1"
+
+msgid "草稿 2"
+msgstr "Draft 2"
+
+msgid "草稿 3"
+msgstr "Draft 3"
+
+msgid "保存"
+msgstr "Save"
+
+msgid "读取"
+msgstr "Load"
+
+msgid "拟合推力   ·   脉冲转持续点火"
+msgstr "Fit burns to impulses"
+
+msgid "目标圆轨道高度  ·  km"
+msgstr "Target circular altitude  ·  km"
+
+msgid "高度，单位 km"
+msgstr "Altitude in km"
+
+msgid "以当前主星为中心，估算两次变轨所需的速度增量。"
+msgstr "Estimate the two-impulse Δv around the current primary."
+
+msgid "交会时间单位"
+msgstr "Time units"
+
+msgid "小时"
+msgstr "hours"
+
+msgid "目标净距 m   /   飞行时间上限"
+msgstr "Gap m   /   Max flight time"
+
+msgid "两船碰撞球表面净距"
+msgstr "Gap between the ships' collision spheres"
+
+msgid "关闭扫描时为固定在途时间"
+msgstr "Fixed flight time when scanning is off"
+
+msgid "扫描窗口   最短在途"
+msgstr "Scan window   Min flight"
+
+msgid "最短在途时间"
+msgstr "Minimum flight time"
+
+msgid "最迟出发   /   相对最早时刻的等待量"
+msgstr "Latest departure   /   Wait from earliest"
+
+msgid "留空按窗口自动选择，填 0 固定出发"
+msgstr "Leave blank for auto or enter 0 for fixed departure"
+
+msgid "匹配末速"
+msgstr "Match velocity"
+
+msgid "末端相对速度 XYZ   /   m/s"
+msgstr "Final relative velocity XYZ   /   m/s"
+
+msgid "惯性系 X"
+msgstr "Inertial X"
+
+msgid "惯性系 Y"
+msgstr "Inertial Y"
+
+msgid "惯性系 Z"
+msgstr "Inertial Z"
+
+msgid "按额定推力交会"
+msgstr "Use rated thrust"
+
+msgid "将出发和制动分别改成有限时长燃烧，再修正推力方向和时长。"
+msgstr "Replace departure and braking impulses with finite burns, then correct thrust direction and duration."
+
+msgid "交会牛排图"
+msgstr "Window plot"
+
+msgid "自动选窗"
+msgstr "Auto window"
+
+msgid "查看出发与到达时刻的 Δv 等值图，点选格点复核。"
+msgstr "View Δv contours by departure and arrival time. Pick a cell for review."
+
+msgid "按优先目标扫描窗口并复核轨迹，仍需确认才会执行。"
+msgstr "Scan and review by priority. Execution still needs confirmation."
+
+msgid "尝试计入已启动的航线。同一条航线反复修正和复核时，计数会保持不变。"
+msgstr "Attempts count launched routes. Repeated corrections and reviews of one route count once."
+
+msgid "停止搜索并保留已复核方案"
+msgstr "Stop and keep reviewed plans"
+
+msgid "预览计划"
+msgstr "Review plan"
+
+msgid "确认执行"
+msgstr "Confirm execution"
+
+msgid "复制到手动节点"
+msgstr "Copy to manual nodes"
+
+msgid "机动主星　"
+msgstr "Primary   "
+
+msgid "需要同一主星下的另一艘飞船。单船远航请用飞掠或捕获。"
+msgstr "A second ship orbiting this primary is required. Choose flyby or capture for a solo voyage."
+
+msgid "按目标净距与末速求解"
+msgstr "Solve for target clearance and final velocity"
+
+msgid "用当前驾驶船和所载星历规划飞掠、捕获、借力或火炬航线。"
+msgstr "Plan a flyby, capture, assist or torch route with the current ship and ephemeris."
+
+msgid "请先在名册接管飞船，并选择同一主星下的另一艘飞船。"
+msgstr "Take control in the roster and choose another ship orbiting the same primary."
+
+msgid "当前净距 %s  ·  相对速度 %.4f m/s\n闭合 %+.3f mm/s  ·  %s"
+msgstr "Gap %s  ·  Relative speed %.4f m/s\nClosing %+.3f mm/s  ·  %s"
+
+msgid "可用 %.2f s"
+msgstr "%.2f s available"
+
+msgid "不限时"
+msgstr "Unlimited"
+
+msgid "最早出发延迟 s   ·   相对当前时刻"
+msgstr "Earliest departure delay s   ·   From now"
+
+msgid "生效延迟 s   /   预测跨度 "
+msgstr "Delay s   /   Forecast span "
+
+msgid "规划并预览"
+msgstr "Plan & review"
+
+msgid "预览终止"
+msgstr "Review abort"
+
+msgid "搜索并复核"
+msgstr "Search & review"
+
+msgid "船体 X / Y / Z  ·  −Z 向前"
+msgstr "Body X / Y / Z  ·  −Z forward"
+
+msgid "推力  N   ·   "
+msgstr "Thrust N   ·   "
+
+msgid "相对生效偏移 "
+msgstr "Node offset "
+
+msgid "   /   持续时间 "
+msgstr "   /   Duration "
+
+msgid "计划结束超过本关可用的模拟时间。"
+msgstr "The plan ends after this scenario's time limit."
+
+msgid "   +%.5f 天"
+msgstr "   +%.5f d"
+
+msgid "请检查节点偏移与三个矢量分量。"
+msgstr "Check the node offset and all three vector components."
+
+msgid "持续推力需要正的持续时间。"
+msgstr "A burn must have positive duration."
+
+msgid "末推力须为非负数，留空使用恒定推力。"
+msgstr "End thrust cannot be negative. Leave blank for constant thrust."
+
+msgid "最多编辑 128 个节点。"
+msgstr "A draft can contain up to 128 nodes."
+
+msgid "目标高度必须大于零。"
+msgstr "Target altitude must be positive."
+
+msgid "已复制为可编辑草稿，请重新预览。"
+msgstr "Copied to an editable draft. Review it again."
+
+msgid "复核选中飞船"
+msgstr "Review selection"
+
+msgid "取消编队搜索"
+msgstr "Cancel fleet search"
+
+msgid "返回牛排图"
+msgstr "Back to plot"
+
+msgid "每艘船按自己的载荷、比冲与余油独立核算。"
+msgstr "Mass, specific impulse and remaining fuel are checked per ship."
+
+msgid "正在筛选并复核候选轨迹…"
+msgstr "Filtering and reviewing trajectories…"
+
+msgid "%d 个节点   /   Δv %.3f m/s\n结束质量 %.3f kg   /   T + %.1f s"
+msgstr "%d nodes   /   Δv %.3f m/s\nFinal mass %.3f kg   /   T + %.1f s"
+
+msgid "\n只避天体 · 未检查沿途船间碰撞"
+msgstr "\nBodies only · Ship collisions unchecked"
+
+msgid "\n规划避碰已关闭 · 未检查沿途碰撞"
+msgstr "\nAvoidance off · No contact checks on route"
+
+msgid "\n已检查本船与天体及其他船的接触"
+msgstr "\nChecked contact with bodies and other ships"
+
+msgid "交会目标"
+msgstr "Rendezvous target"
+
+msgid "理想脉冲"
+msgstr "Ideal impulse"
+
+msgid "目标圆轨道"
+msgstr "Target circular orbit"
+
+msgid "\n对比%s  ·  位置偏差 / 相对速率\n%.4f m   /   %.4f mm/s"
+msgstr "\nAgainst %s  ·  Position error / relative speed\n%.4f m   /   %.4f mm/s"
+
+msgid "\n复核高度  %.3f km"
+msgstr "\nReviewed altitude  %.3f km"
+
+msgid "\n预计用油 %.3f kg   ·   余油 %.3f kg"
+msgstr "\nFuel used %.3f kg   ·   Left %.3f kg"
+
+msgid "\n本船单独复核，实飞仍推进全部飞船。"
+msgstr "\nReviewed this ship alone. Live flight advances the full fleet."
+
+msgid "\n有限推力   ·   %d 段燃烧"
+msgstr "\nFinite thrust   ·   %d burns"
+
+msgid "\n从 T + %.3f s 起替换本船原计划，等待至点火。"
+msgstr "\nReplace this ship's plan at T + %.3f s and wait for ignition."
+
+msgid "\n出发 T + %.3f s\n净距 %.4f m  ·  在途 %.3f s"
+msgstr "\nDepart T + %.3f s\nGap %.4f m  ·  Flight %.3f s"
+
+msgid "\n末速误差 %.4f mm/s"
+msgstr "\nFinal velocity error %.4f mm/s"
+
+# search_options.gd
+
+msgid "只避天体"
+msgstr "Bodies only"
+
+msgid "全部避碰"
+msgstr "All contacts"
+
+msgid "关闭"
+msgstr "Off"
+
+msgid "规划时避碰"
+msgstr "Avoidance"
+
+msgid "只避天体会检查本船与天体的接触。全部避碰还会避开其他船。关闭会跳过规划接触检查。实飞碰撞检测遵循本局设置。"
+msgstr "Bodies only checks contact with celestial bodies. All contacts includes ships. Off skips planning checks. Live contact detection follows the flight settings."
+
+msgid "\n远航时，只有「全部避碰」会同时计算其他飞船的轨道。"
+msgstr "\nOnly All contacts propagates other ships during voyage planning."
+
+msgid "额外完整圈数   /   最少、最多"
+msgstr "Extra revolutions   /   Min, max"
+
+msgid "0 表示允许直接转移"
+msgstr "0 permits direct transfers"
+
+msgid "留空按每一段的时间和几何条件自动推算"
+msgstr "Leave blank to derive from time and geometry for each leg"
+
+msgid "顺行"
+msgstr "Prograde"
+
+msgid "逆行"
+msgstr "Retrograde"
+
+msgid "搜索多圈的两个分支"
+msgstr "Both multi-rev branches"
+
+msgid "关闭时保留飞行时间曲线右支。零圈和相切解只有一个分支。"
+msgstr "When off, keep the right branch of the flight-time curve. Zero-rev and tangent solutions have a single branch."
+
+msgid "最低近地点高度   /   km"
+msgstr "Minimum periapsis altitude   /   km"
+
+msgid "相对转移中心天体表面。0 仍避开天体表面。"
+msgstr "Above the central body's surface. A value of 0 still avoids the surface."
+
+msgid "并行试算数"
+msgstr "Parallel trials"
+
+msgid "并行航线数"
+msgstr "Parallel routes"
+
+msgid "   /   0 自动，1 单线程"
+msgstr "   /   0 auto, 1 serial"
+
+msgid "同时执行的试算数"
+msgstr "Number of simultaneous trials"
+
+msgid "圈数按每段初始转移弧计算。顺行以出发轨道的角动量为准。"
+msgstr "Revolutions refer to each initial transfer arc. Prograde follows the departure orbit's angular momentum."
+
+msgid "搜索密度倍数   /   返回方案数"
+msgstr "Search density   /   Results"
+
+msgid "增加出发和飞行时间采样，正整数"
+msgstr "Positive integer multiplier for departure and flight samples"
+
+msgid "保留已复核的前 N 个不同方案"
+msgstr "Keep the top N distinct reviewed plans"
+
+msgid "计算预算   /   现实秒，0 不限时"
+msgstr "Time budget   /   Real seconds, 0 unlimited"
+
+msgid "到时保留已通过复核的结果"
+msgstr "Retain reviewed results when time runs out"
+
+msgid "找到足够方案后继续择优"
+msgstr "Keep searching for better plans"
+
+msgid "继续复核候选，直到搜索完毕、用尽预算或手动停止。"
+msgstr "Continue reviewing until finished, out of time or stopped manually."
+
+msgid "火炬直达"
+msgstr "Direct torch"
+
+msgid "%s–%s 圈"
+msgstr "%s–%s rev"
+
+msgid "搜索设置   ·   %s   /   %s 案   ▾"
+msgstr "Search   ·   %s   /   %s plans   ▾"
+
+msgid "并行数请填 0 至 %d 的整数，0 为自动。"
+msgstr "Enter an integer from 0 to %d for parallelism. 0 selects automatically."
+
+msgid "圈数须为非负整数。密度和方案数须为正整数。"
+msgstr "Use nonnegative integer revolutions, positive integer density and result count."
+
+msgid "最大圈数须不小于最小圈数。"
+msgstr "Maximum revolutions must be at least the minimum."
+
+msgid "请至少选择一个转移方向。"
+msgstr "Select at least one transfer direction."
+
+msgid "请填写非负的最低近地点高度。"
+msgstr "Minimum periapsis altitude cannot be negative."
+
+msgid "计算预算须为非负秒数，填 0 可取消时限。"
+msgstr "Time budget must be nonnegative. Enter 0 for unlimited time."
+
+msgid "自动上限 %d 路。可手动填 1 至 %d，实际并行数取决于试算任务和可用逻辑核心数。"
+msgstr "Auto uses up to %d workers. Enter 1 to %d manually. Actual parallelism depends on trials and logical cores."
+
+msgid "近距修正"
+msgstr "Close correction"
+
+msgid "CW 相对运动"
+msgstr "CW relative motion"
+
+msgid "调相"
+msgstr "Phasing"
+
+msgid "左支"
+msgstr "Left"
+
+msgid "右支"
+msgstr "Right"
+
+msgid "相切"
+msgstr "Tangent"
+
+msgid "顺"
+msgstr "Prograde"
+
+msgid "逆"
+msgstr "Retrograde"
+
+msgid "长弧"
+msgstr "Long arc"
+
+msgid "短弧"
+msgstr "Short arc"
+
+msgid "%d 圈 %s行"
+msgstr "%d rev %s"
+
+msgid "%d 圈 %s行%s %s"
+msgstr "%d rev %s %s %s"
+
+# meeting_window.gd
+
+msgid "最低 Δv"
+msgstr "Lowest Δv"
+
+msgid "最早到达"
+msgstr "Earliest"
+
+msgid "最短在途"
+msgstr "Shortest"
+
+msgid "均衡"
+msgstr "Balanced"
+
+msgid "超出在途时间范围"
+msgstr "Outside flight time range"
+
+msgid "超出可用 Δv"
+msgstr "Exceeds available Δv"
+
+msgid "出发时两船重叠"
+msgstr "Ships overlap at departure"
+
+msgid "未找到符合方向、圈数和高度约束的初解"
+msgstr "No initial solution meets direction, revolution and altitude limits"
+
+msgid "交会窗口"
+msgstr "Rendezvous window"
+
+msgid "关闭  Esc"
+msgstr "Close  Esc"
+
+msgid "总速度增量最低"
+msgstr "Minimize total Δv"
+
+msgid "等待和飞行时间之和最短"
+msgstr "Minimize wait plus flight time"
+
+msgid "只比较出发至到达之间的时间"
+msgstr "Compare time from departure to arrival only"
+
+msgid "同时考虑 Δv 和到达时间"
+msgstr "Balance Δv and arrival time"
+
+msgid "停止扫描"
+msgstr "Stop scan"
+
+msgid "复核所选格点"
+msgstr "Review selected cell"
+
+msgid "格点为脉冲估算  ·  斜线表示不可选  ·  完整复核会应用推力和避碰设置，确认后才执行"
+msgstr "Cells estimate impulses. Hatched cells are unavailable. Full review applies thrust and avoidance settings. Confirm separately to execute."
+
+msgid "交会牛排图     %s   →   %s"
+msgstr "Rendezvous plot     %s   →   %s"
+
+msgid "%d / %d 行    ·    上限 %.3f m/s"
+msgstr "%d / %d rows    ·    Limit %.3f m/s"
+
+msgid "预算内暂无可选格点。可放宽时间范围或速度增量限制。"
+msgstr "No selectable cell within budget. Widen the time range or raise the Δv limit."
+
+msgid "正在计算交会窗口…"
+msgstr "Computing rendezvous windows…"
+
+msgid "选中   "
+msgstr "Selected   "
+
+msgid "悬停   "
+msgstr "Hover   "
+
+msgid "出发 +%.4f %s     到达 +%.4f %s     在途 %.4f %s"
+msgstr "Depart +%.4f %s     Arrive +%.4f %s     Flight %.4f %s"
+
+msgid "\nΔv %.6f m/s     预计用油 %.5f kg     %d 圈"
+msgstr "\nΔv %.6f m/s     Estimated fuel %.5f kg     %d rev"
+
+msgid "无解"
+msgstr "No solution"
+
+msgid "到达 ("
+msgstr "Arrival ("
+
+msgid "相对当前时刻   /   估算 Δv  ·  m/s    ◇ 最低 Δv"
+msgstr "From now   /   Estimated Δv  ·  m/s    ◇ Lowest Δv"
+
+msgid "出发 ("
+msgstr "Departure ("
+
+# docking.gd
+
+msgid "接口控制"
+msgstr "Docking control"
+
+msgid "允许接触时锁定"
+msgstr "Arm capture on contact"
+
+msgid "确认分离"
+msgstr "Confirm separation"
+
+msgid "步进通过接触时刻"
+msgstr "Step through contact"
+
+msgid "重置双船练习"
+msgstr "Reset docking exercise"
+
+msgid "接口控制   /   "
+msgstr "Docking control   /   "
+
+msgid "关闭锁定时按恢复系数 %s 回弹，开启后由 Jolt 接触触发刚性连接。"
+msgstr "Disarmed ports rebound with restitution %s. When armed, Jolt contact triggers a rigid connection."
+
+msgid "确认分离   ·   %.2f m/s"
+msgstr "Separate   ·   %.2f m/s"
+
+msgid "Jolt 接触   ·   T + %.3f s\n接口闭合速率   %.3f m/s"
+msgstr "Jolt contact   ·   T + %.3f s\nPort closing speed   %.3f m/s"
+
+msgid "\n法向冲量   %.3f N·s"
+msgstr "\nNormal impulse   %.3f N·s"
+
+msgid "已锁定   /   刚性组合"
+msgstr "Captured   /   Rigid pair"
+
+msgid "等待接触   /   可锁定"
+msgstr "Waiting   /   Armed"
+
+msgid "独立飞行   /   可回弹"
+msgstr "Free flight   /   Rebound"
+
+msgid "接口净距  %.4f m\n组合总质量  %.1f kg"
+msgstr "Port gap  %.4f m\nCombined mass  %.1f kg"
+
+msgid "取消锁定许可"
+msgstr "Disarm capture"
+
+# formation_review.gd
+
+msgid "编队远航 · 确认执行范围"
+msgstr "Fleet voyage · Confirm ships"
+
+msgid "返回修改"
+msgstr "Back to edit"
+
+msgid "航天器"
+msgstr "Ship"
+
+msgid "复核"
+msgstr "Review"
+
+msgid "出发 T+天"
+msgstr "Depart T+d"
+
+msgid "抵达 T+天"
+msgstr "Arrive T+d"
+
+msgid "用油 kg"
+msgstr "Fuel kg"
+
+msgid "余油 kg"
+msgstr "Left kg"
+
+msgid "跳过"
+msgstr "Skip"
+
+msgid "可行"
+msgstr "Ready"
+
+msgid "已检查整队与其他物体的接触"
+msgstr "Checked fleet contacts with other objects"
+
+msgid "仅检查天体接触，未检查船间碰撞"
+msgstr "Checked celestial bodies only. Ship collisions unchecked"
+
+msgid "规划未检查碰撞"
+msgstr "No collision checks in planning"
+
+msgid "%s  ·  %.2f km  ·  %s     可行 %d / %d 艘，跳过 %d 艘，合计用油 %.2f kg\n%s。选中一行查看节点或失败原因。确认后保持暂停。"
+msgstr "%s  ·  %.2f km  ·  %s     Ready %d / %d ships, skipped %d, total fuel %.2f kg\n%s. Select a row for nodes or failure details. Confirmation keeps the simulation paused."
+
+msgid "捕获"
+msgstr "Capture"
+
+msgid "飞掠"
+msgstr "Flyby"
+
+msgid "没有可执行航线"
+msgstr "No executable routes"
+
+msgid "仅确认 %d 艘可行飞船"
+msgstr "Confirm %d feasible ships only"
+
+msgid "%s   ·   已跳过\n%s"
+msgstr "%s   ·   Skipped\n%s"
+
+msgid "%s   ·   正在读取机动节点…"
+msgstr "%s   ·   Loading maneuver nodes…"
+
+msgid "复核已失效，请重新规划。"
+msgstr "Review expired. Plan again."
+
+msgid "推力 %.2f N × %.3f s"
+msgstr "Thrust %.2f N × %.3f s"
+
+msgid "编队复核已过期或实况已改变，请重新预览。"
+msgstr "The fleet review expired or live state changed. Preview again."
+
+msgid "请重新复核编队。"
+msgstr "Review the fleet again."
+
+msgid "已安排 %d 艘，跳过 %d 艘。最晚抵达 T+%.5f 天。"
+msgstr "Scheduled %d ships, skipped %d. Last arrival T+%.5f d."
+
+# main.gd
+
+msgid "推进至到达时刻"
+msgstr "To arrival"
+
+msgid "推进至下一站"
+msgstr "Next stop"
+
+msgid "未来机动路线与执行记录"
+msgstr "Upcoming maneuvers & execution log"
+
+msgid "返回飞行"
+msgstr "Return to flight"
+
+msgid "显示未来路线"
+msgstr "Show route"
+
+msgid "查看执行记录与耗油"
+msgstr "Execution log & fuel"
+
+msgid "请暂停后查看飞船的执行记录。"
+msgstr "Pause to view this ship's execution log."
+
+msgid "请在自由飞行关卡暂停后切换碰撞模式。"
+msgstr "Pause in a free-flight mission to change collision mode."
+
+msgid "%s     /     修订 %d     /     T + %.3f s\n"
+msgstr "%s     /     Revision %d     /     T + %.3f s\n"
+
+msgid "已消耗 %.4f kg     /     剩余 %.4f kg\n\n"
+msgstr "Used %.4f kg     /     Left %.4f kg\n\n"
+
+msgid "这艘飞船还没有已确认的机动节点。"
+msgstr "This ship has no confirmed maneuvers."
+
+msgid "待执行"
+msgstr "Pending"
+
+msgid "推进中"
+msgstr "Burning"
+
+msgid "已执行"
+msgstr "Executed"
+
+msgid "持续 %.3f s，T+%.3f s 关机"
+msgstr "Duration %.3f s, cutoff T+%.3f s"
+
+msgid "已读取飞船执行记录。"
+msgstr "Execution log loaded."
+
+msgid "编队变轨"
+msgstr "Fleet maneuver"
+
+msgid "预览编队计划"
+msgstr "Review fleet plan"
+
+msgid "确认全队点火"
+msgstr "Confirm fleet burn"
+
+msgid "步进至结束"
+msgstr "Step to end"
+
+msgid "T + %s 至 %s 秒   ·   顺轨 %s kN / 艘"
+msgstr "T + %s to %s s   ·   Prograde %s kN / ship"
+
+msgid "步进至 T + %s s"
+msgstr "Step to T + %s s"
+
+msgid "推进中  %d / %d 艘\n全队消耗  %.3f kg"
+msgstr "Burning  %d / %d ships\nFleet fuel used  %.3f kg"
+
+msgid "预计全队消耗  %.3f kg\n确认后将安排全部飞船的持续推力。"
+msgstr "Est. fleet fuel  %.3f kg\nConfirmation schedules the burn for every ship."
+
+msgid "预计全队消耗  %.3f kg"
+msgstr "Est. fleet fuel  %.3f kg"
+
+msgid "\nT + %s s 核对差值  %.6f kg"
+msgstr "\nDifference at T + %s s  %.6f kg"
+
+msgid "请在初始暂停帧关闭其他控制器后预览。"
+msgstr "Pause at the initial frame and disable other controllers before review."
+
+msgid "请重新进入任务，在起始帧预览全队计划。"
+msgstr "Restart the mission to review a fleet plan at the initial frame."
+
+msgid "接触"
+msgstr "Contact"
+
+msgid "脉冲"
+msgstr "Impulse"
+
+msgid "施力"
+msgstr "Force on"
+
+msgid "撤力"
+msgstr "Force off"
+
+msgid "载荷已撤销"
+msgstr "Load cancelled"
+
+msgid "力矩开始"
+msgstr "Torque on"
+
+msgid "力矩结束"
+msgstr "Torque off"
+
+msgid "仿真已暂停。请检查星历范围、控制输入与物体状态。"
+msgstr "Simulation paused. Check ephemeris coverage, control inputs and body state."
+
+msgid "请等待上一次请求完成。"
+msgstr "Wait for the previous request to finish."
+
+msgid "请先暂停仿真。"
+msgstr "Pause the simulation first."
+
+msgid "请求未送达，请检查连接。"
+msgstr "Request undelivered. Check the connection."
+
+msgid "正在计算…"
+msgstr "Computing…"
+
+msgid "等待后端确认…"
+msgstr "Waiting for confirmation…"
+
+msgid "时间指令未被接受，请检查时刻和倍率。"
+msgstr "Time command rejected. Check the epoch and rate."
+
+msgid "后端未接受此操作。"
+msgstr "The backend rejected this action."
+
+msgid "操作失败  ·  "
+msgstr "Action failed  ·  "
+
+msgid "仅轨道模式已开启，实况不检测碰撞。"
+msgstr "Orbit-only mode enabled. Live collisions are off."
+
+msgid "已恢复碰撞检测，从当前时刻开始。"
+msgstr "Live collision detection resumed from the current time."
+
+msgid "新机动主星为 %s。已确认的机动保持原参考体。"
+msgstr "New maneuvers use %s. Confirmed maneuvers keep their original reference."
+
+msgid "编队复核完成。确认前不会安排机动。"
+msgstr "Fleet review complete. Confirm to schedule maneuvers."
+
+msgid "选择或实况已变化，请重新复核。"
+msgstr "Selection or live state changed. Review again."
+
+msgid "已分离，步进查看相对运动。"
+msgstr "Separated. Step to observe relative motion."
+
+msgid "已更新锁定许可。"
+msgstr "Capture permission updated."
+
+msgid "正在生成候选…"
+msgstr "Generating candidates…"
+
+msgid "状态或草稿已变化，请重新计算。"
+msgstr "State or draft changed. Recalculate."
+
+msgid "已复核草稿。确认后才会安排执行。"
+msgstr "Draft reviewed. Confirm to schedule it."
+
+msgid "请核对轨迹与避碰范围。确认后才会安排执行。"
+msgstr "Check the trajectory and avoidance scope. Confirm to schedule it."
+
+msgid "提交回执与请求不匹配，请查看执行记录。"
+msgstr "The receipt does not match the request. Check the execution log."
+
+msgid "加速结束"
+msgstr "End boost"
+
+msgid "制动开始"
+msgstr "Start braking"
+
+msgid "推力换向"
+msgstr "Flip thrust"
+
+msgid "%s 的原计划已确认，后续编辑仍为草稿。"
+msgstr "The original plan for %s was confirmed. Subsequent edits remain a draft."
+
+msgid "编队计划已确认。运行或步进以观察全队燃烧。"
+msgstr "Fleet plan confirmed. Run or step to watch the burns."
+
+msgid "计划已确认   /   修订 %d   ·   生效 T + %.2f s"
+msgstr "Plan confirmed   /   Revision %d   ·   Effective T + %.2f s"
+
+msgid "步进完成，已回到暂停状态。"
+msgstr "Step complete. Simulation paused."
+
+msgid "请输入大于零的有限倍率。"
+msgstr "Enter a finite positive rate."
+
+msgid "正在停止推进。"
+msgstr "Stopping advance."
+
+msgid "请先暂停并指定可表示的未来时刻。"
+msgstr "Pause first and specify a representable future time."
+
+msgid "火炬航线  ·  "
+msgstr "Torch route  ·  "
+
+msgid "已到达 %s   /   高度 %.3f km"
+msgstr "Reached %s   /   Altitude %.3f km"
+
+msgid "步进时长须为正数。"
+msgstr "Step duration must be positive."
+
+msgid "已到达本关模拟时长。"
+msgstr "The scenario time limit has been reached."
+
+msgid "输入超出了当前时钟可以表示的范围。"
+msgstr "The clock cannot represent this input."
+
+msgid "搜索状态读取失败，请重新规划。"
+msgstr "Could not read search status. Plan again."
+
+msgid "预览已过期，请重新计算。"
+msgstr "Preview expired. Recalculate."
+
+msgid "正在停止整队搜索…"
+msgstr "Stopping fleet search…"
+
+msgid "正在结束搜索，保留已复核方案…"
+msgstr "Stopping search and keeping reviewed plans…"
+
+msgid "编队复核 %d / %d 艘  ·  可行 %d 艘  ·  %.1f s"
+msgstr "Fleet review %d / %d   ·   Ready %d   ·   %.1f s"
+
+msgid "\n正在合并航线并检查接触…"
+msgstr "\nCombining routes and checking contacts…"
+
+msgid "编队搜索已取消，未安排新的机动。"
+msgstr "Fleet search cancelled. No new maneuvers were scheduled."
+
+msgid "%.1f s   ·   初筛 %d   ·   尝试 %d   ·   通过 %d"
+msgstr "%.1f s   ·   Screened %d   ·   Tried %d   ·   Passed %d"
+
+msgid "   ·   最多 %d 路并行"
+msgstr "   ·   Up to %d parallel"
+
+msgid "\n仅计算本船与星历天体，已忽略其他 %d 艘船"
+msgstr "\nOnly this ship and ephemeris bodies simulated. Omitted %d other ships"
+
+msgid "\n淘汰   预算 %d   接触 %d   几何 %d   修正 %d"
+msgstr "\nRejected   Budget %d   Contact %d   Geometry %d   Correction %d"
+
+msgid "只显示已扫描的行。"
+msgstr "Showing scanned rows only."
+
+msgid "格点显示估算值，选定后可完整复核。"
+msgstr "Cells show estimates. Select one for full review."
+
+msgid "\n当前优选  %.3f m/s  ·  %s"
+msgstr "\nLeading option  %.3f m/s  ·  %s"
+
+msgid "草稿或实况已改变，请重新规划。"
+msgstr "Draft or live state changed. Plan again."
+
+msgid "\n预算已用完，保留已通过的方案。"
+msgstr "\nBudget exhausted. Reviewed plans retained."
+
+msgid "\n已停止，保留已通过的方案。"
+msgstr "\nStopped. Reviewed plans retained."
+
+msgid "%s\n出发 T + %.3f s   ·   用油 %.3f kg"
+msgstr "%s\nDepart T + %.3f s   ·   Fuel %.3f kg"
+
+msgid "T + %.5f 天"
+msgstr "T + %.5f d"
+
+msgid "时间或参数已变化，请重新扫描。"
+msgstr "Time or parameters changed. Scan again."
+
+msgid "请等待当前操作结束，并在暂停时选择飞船。"
+msgstr "Wait for the current action to finish and select a ship while paused."
+
+msgid "编队计划需要尚未点火的任务初始帧。"
+msgstr "Fleet plans require the initial frame before ignition."
+
+msgid "生效延迟不得小于 0.05 秒。"
+msgstr "Effective delay must be at least 0.05 s."
+
+msgid "请在名册或星图选中要转移的飞船。"
+msgstr "Select ships for transfer in the roster or on the map."
+
+msgid "请输入大于零的有效预测跨度。"
+msgstr "Enter a positive forecast span."
+
+msgid "预测跨度须为正，当前最多 %.2f 秒。"
+msgstr "Forecast span must be positive and at most %.2f s."
+
+msgid "推力拟合仅支持 1 至 8 个脉冲节点。"
+msgstr "Burn fitting supports 1 to 8 impulses."
+
+msgid "节点 %s 的推力须大于零且不超过 %.2f N。"
+msgstr "Node %s needs positive thrust up to %.2f N."
+
+msgid "节点 %s 的速度增量为零，无法拟合。"
+msgstr "Node %s has zero Δv and cannot be fitted."
+
+msgid "节点 %s 与前一节点重叠，请修改偏移时间。"
+msgstr "Node %s overlaps the preceding node. Adjust its offset."
+
+msgid "预测跨度至少需要 %.3f 秒才能覆盖节点 %s。"
+msgstr "Forecast at least %.3f s to include node %s."
+
+msgid "圆轨道目标高度须为正。"
+msgstr "Circular orbit altitude must be positive."
+
+msgid "请先选择同一主星下的另一艘飞船。"
+msgstr "Select another ship orbiting this primary."
+
+msgid "交会净距须大于零，在途时间至少 1 秒。"
+msgstr "Rendezvous needs positive clearance and at least 1 s of flight."
+
+msgid "交会时间超过本关可用时长，请检查点火延迟与剩余时间。"
+msgstr "Rendezvous exceeds available time. Check ignition delay and time remaining."
+
+msgid "最短交会时间应在 1 秒与可用上限之间。"
+msgstr "Minimum rendezvous time must be between 1 s and the available limit."
+
+msgid "最迟出发等待量须为非负数。"
+msgstr "Latest departure wait cannot be negative."
+
+msgid "请填写有效的末端相对速度。"
+msgstr "Enter a valid final relative velocity."
+
+msgid "未知规划方式。"
+msgstr "Unknown planning mode."
+
+msgid "预览与当前状态不匹配。"
+msgstr "The review no longer matches the current state."
+
+msgid "正在停止预测…"
+msgstr "Stopping forecast…"
+
+msgid "请在暂停时预测。"
+msgstr "Pause to forecast."
+
+msgid "请指定有效的预测周期。"
+msgstr "Specify a valid forecast period."
+
+msgid "请在名册勾选「线」，或点「预测所选」只预测当前选择。"
+msgstr "Check Lines in the roster or use Forecast selected for the current selection."
+
+msgid "请先选择要预测的飞船。"
+msgstr "Select ships to forecast first."
+
+msgid "仅星体预测需要为本关选择星历。"
+msgstr "Select an ephemeris for a bodies-only forecast."
+
+msgid "请在名册勾选要预测的飞船。"
+msgstr "Check the ships to forecast in the roster."
+
+msgid "预测请求未送达。"
+msgstr "Forecast request undelivered."
+
+msgid "正在读取星历…"
+msgstr "Reading ephemeris…"
+
+msgid "正在预测飞船轨迹…"
+msgstr "Forecasting ship paths…"
+
+msgid "已停止预测，实况时间未推进。"
+msgstr "Forecast stopped. Live time unchanged."
+
+msgid "状态已变化，已丢弃旧预测。"
+msgstr "State changed. Old forecast discarded."
+
+msgid "预测数据不完整，请重新预测。"
+msgstr "Incomplete forecast data. Forecast again."
+
+msgid "预测中断，请重新预测。"
+msgstr "Forecast interrupted. Forecast again."
+
+msgid "预测中  %.2f%%   ·   点击底部「停止预测」可取消"
+msgstr "Forecast  %.2f%%   ·   Click Stop forecast below to cancel"
+
+msgid "已读取星历"
+msgstr "Ephemeris loaded"
+
+msgid "飞船轨迹 %d 条"
+msgstr "%d ship paths"
+
+msgid "%s   ·   %d 个时刻%s%s%s"
+msgstr "%s   ·   %d epochs%s%s%s"
+
+msgid "   ·   已截到本关终点"
+msgstr "   ·   Clipped to scenario end"
+
+msgid "   ·   已切到星体参考系"
+msgstr "   ·   Switched to a body frame"
+
+msgid "   ·   未来轨迹已关闭"
+msgstr "   ·   Future paths hidden"
+
+msgid "草稿写入失败。"
+msgstr "Could not save draft."
+
+msgid "草稿 %d 已保存。"
+msgstr "Draft %d saved."
+
+msgid "没有可读取的本地草稿。"
+msgstr "No local draft to load."
+
+msgid "草稿内容无效。"
+msgstr "Invalid draft."
+
+msgid "已载入草稿 %d。需重新预览并确认。"
+msgstr "Draft %d loaded. Review and confirm again."
+
+msgid "停止连续步进"
+msgstr "Stop advance"
+
+msgid "推进至预览终点"
+msgstr "To forecast end"
+
+msgid "推进至"
+msgstr "Advance to "
+
+msgid "已推进至 T + %.3f s。"
+msgstr "Advanced to T + %.3f s."
+
+msgid "时间或物理输入已变化，请重新预览。"
+msgstr "Time or physical inputs changed. Review again."
+
+msgid "交会完成   /   相对速率低于 %s mm/s，净距 %.3f m。"
+msgstr "Rendezvous complete   /   Speed below %s mm/s, clearance %.3f m."
+
+# plan_limits.gd
+
+msgid "优先目标"
+msgstr "Priority"
+
+msgid "包含等待时间，从当前时刻到抵达。"
+msgstr "From now to arrival, including wait."
+
+msgid "只比较出发到到达的航程。"
+msgstr "Compare flight time only, from departure to arrival."
+
+msgid "在可用窗口及预算内排序，仍须通过轨迹和燃料复核。"
+msgstr "Rank within the window and budget. Trajectory and fuel review still apply."
+
+msgid "Δv 上限 m/s   /   保留燃料 kg"
+msgstr "Max Δv m/s   /   Fuel reserve kg"
+
+msgid "留空按实际余量"
+msgstr "Blank for available Δv"
+
+msgid "结束时至少保留"
+msgstr "Minimum fuel on arrival"
+
+msgid "保留量须在 0 至 %.3f kg 之间。"
+msgstr "Reserve must be between 0 and %.3f kg."
+
+msgid "余油 %.2f kg   ·   当前 Δv %.2f m/s\n本次可用 %.2f m/s"
+msgstr "Fuel %.2f kg   ·   Current Δv %.2f m/s\nUsable %.2f m/s"
+
+msgid "Δv 上限和保留燃料必须是非负数。"
+msgstr "Δv limit and fuel reserve cannot be negative."
+
+msgid "保留燃料超过本船剩余的 %.3f kg。"
+msgstr "Reserve exceeds the available %.3f kg."
+
+msgid "固定时间"
+msgstr "Fixed time"
+
+msgid "   /   估算预算内 %d / %d"
+msgstr "   /   In budget %d / %d"
+
+msgid "\n最低估算 %.3f m/s   ·   上限 %.3f m/s"
+msgstr "\nLowest estimate %.3f m/s   ·   Limit %.3f m/s"
+
+msgid "\n预算内最早估算 T+"
+msgstr "\nEarliest in budget T+"
+
+msgid "%.5f 天"
+msgstr "%.5f d"
+
+# level_settings.gd
+
+msgid "通用星历目录"
+msgstr "Shared ephemeris folder"
+
+msgid "按关卡 JSON 中的文件名查找外部星历"
+msgstr "Look for the file named in the scenario JSON"
+
+msgid "本关星历文件"
+msgstr "Scenario ephemeris"
+
+msgid "留空使用关卡默认值，或指定 .trk 文件"
+msgstr "Blank for default, or specify a .trk file"
+
+msgid "模拟时长"
+msgstr "Duration"
+
+msgid "留空沿用默认时长"
+msgstr "Blank for default duration"
+
+msgid "重置本关"
+msgstr "Reset scenario"
+
+msgid "线程　自动"
+msgstr "Threads · Auto"
+
+msgid "线程　%d"
+msgstr "Threads · %d"
+
+msgid "大型星历关卡的积分线程总数，包括主计算线程。自动档按船数选择，上限为 6。"
+msgstr "Total integration threads for large ephemeris scenarios, including the main worker. Auto selects up to 6 based on ship count."
+
+msgid "仅轨道（无碰撞）　·　用于任务设计"
+msgstr "Orbit only (no collisions) · Mission design"
+
+msgid "实况不检测船体和天体接触。机动预览仍按选定范围复核。双船对接练习不可用。"
+msgstr "Live flight skips ship and body contacts. Reviews still apply selected checks. Unavailable in the docking exercise."
+
+msgid "仅保存到本机"
+msgstr "Saved locally only"
+
+msgid "取消"
+msgstr "Cancel"
+
+msgid "保存并刷新"
+msgstr "Save & refresh"
+
+msgid "浏览…"
+msgstr "Browse…"
+
+msgid "选择星历目录"
+msgstr "Select ephemeris folder"
+
+msgid "选择星历文件"
+msgstr "Select ephemeris file"
+
+msgid "Hermite v2 星历"
+msgstr "Hermite v2 ephemeris"
+
+msgid "  /  星历与时长"
+msgstr "  /  Ephemeris & time"
+
+msgid " 天"
+msgstr " d"
+
+msgid " 秒"
+msgstr " s"
+
+msgid "默认星历  "
+msgstr "Default ephemeris  "
+
+msgid "本关默认使用局部初态"
+msgstr "This scenario starts from local states"
+
+msgid "通用目录不存在，请重新选择或清空目录。"
+msgstr "Shared folder missing. Choose another folder or clear the field."
+
+msgid "请指定可读取的 .trk 星历文件。"
+msgstr "Select a readable .trk ephemeris file."
+
+msgid "无法读取 Hermite v2 星历头。"
+msgstr "Cannot read the Hermite v2 ephemeris header."
+
+msgid "星历单位不匹配。请检查位置、速度、半径、秒和千克。"
+msgstr "Incompatible ephemeris units. Check position, velocity, radius, seconds and kilograms."
+
+msgid "%s   ·   %s   ·   %d 个天体\n位置 %s   ·   速度 %s   ·   半径 %s   →   物理计算 m / s"
+msgstr "%s   ·   %s   ·   %d bodies\nPosition %s   ·   Velocity %s   ·   Radius %s   →   Simulation m / s"
+
+msgid "模拟时长须为正数，留空可恢复默认。"
+msgstr "Enter a positive duration or leave blank to reset."
+
+msgid "所选星历只覆盖 %s，请缩短模拟时长或更换文件。"
+msgstr "This ephemeris covers only %s. Shorten the simulation or choose another file."
+
+msgid "\n可用范围  "
+msgstr "\nAvailable range  "
+
+msgid "    ·    达到设定时长后自动暂停"
+msgstr "    ·    Pauses automatically at the time limit"
+
+msgid "本关保持局部自由漂移，星历只提供天体背景。"
+msgstr "Local free drift is preserved. Ephemeris bodies provide background only."
+
+msgid "无法计算文件摘要，请检查文件是否可读。"
+msgstr "Could not compute the file digest. Check that the file is readable."
+
+msgid "保存失败，之前的设置仍保留。"
+msgstr "Save failed. Previous settings retained."
+
+# classic/layer_key.gd
+
+msgid "再次点击关闭 · 可叠加 · 1 收起所有图层"
+msgstr "Click again to close · Stack layers · 1 closes all"
+
+# classic/sky.gd
+
+msgid "径向外"
+msgstr "Radial out"
+
+msgid "顺轨"
+msgstr "Prograde"
+
+msgid "法向"
+msgstr "Normal"
+
+msgid "径向内"
+msgstr "Radial in"
+
+msgid "逆轨"
+msgstr "Retrograde"
+
+msgid "负法向"
+msgstr "Anti-normal"
+
+msgid "接口配平"
+msgstr "Port alignment"
+
+msgid "虚拟点仅支持 Alt 单次定向"
+msgstr "Virtual points support one-time Alt alignment only"
+
+msgid "接口配平 · "
+msgstr "Port alignment · "
+
+msgid "舰首"
+msgstr "Nose"
+
+msgid "目标"
+msgstr "Target"
+
+msgid "   滚转 %+.1f°"
+msgstr "   Roll %+.1f°"
+
+msgid "天球   /   "
+msgstr "Sky   /   "
+
+msgid "接口"
+msgstr "Port"
+
+msgid "点空白定向   拖环滚转   Alt 吸附   Shift+Alt 跟随"
+msgstr "Click to aim   Drag ring to roll   Alt snap   Shift+Alt track"
+
+msgid "回看中  ·  仅观察"
+msgstr "Replay  ·  View only"
+
+msgid "接管航天器后可定向"
+msgstr "Take control to aim"
+
+msgid "仅观察"
+msgstr "View only"
+
+msgid "松开确认   Shift 微调   Esc 取消"
+msgstr "Release to apply   Shift fine   Esc cancel"
+
+msgid "Shift+Alt  持续对准"
+msgstr "Shift+Alt  Track"
+
+msgid "Alt  单次对准"
+msgstr "Alt  Aim once"
+
+msgid "移近目标或轴向"
+msgstr "Move near a target or axis"
+
+msgid "已吸附  "
+msgstr "Snapped to  "
+
+msgid "持续对准  "
+msgstr "Tracking  "
+
+msgid "   ·   拖环滚转"
+msgstr "   ·   Drag ring to roll"
+
+# classic/relative_plot.gd
+
+msgid "参考系状态缺失，请重新选择"
+msgstr "Missing reference state. Select again"
+
+msgid "缺少拉格朗日点的轨道平面"
+msgstr "Missing orbital plane for the Lagrange point"
+
+msgid "缺少主星，请使用固定轴"
+msgstr "Missing primary. Use fixed axes"
+
+msgid "随轨轴退化，请使用固定轴"
+msgstr "Degenerate orbital axes. Use fixed axes"
+
+# classic/sky_paths.gd
+
+msgid "采样间隔低于当前时钟精度，请减少段数或增加显示跨度。"
+msgstr "Sampling interval below clock precision. Reduce segments or extend the span."
+
+msgid "无法请求星体轨迹，请重新应用显示设置。"
+msgstr "Cannot request body paths. Reapply the display settings."
+
+msgid "星历轨迹读取失败，请检查星历范围或重新应用设置。"
+msgstr "Could not read paths. Check ephemeris coverage or reapply settings."
+
+msgid "星历轨迹批次不匹配，请重新应用设置。"
+msgstr "Path batch mismatch. Reapply settings."
+
+msgid "星历轨迹的采样范围无效。"
+msgstr "Invalid ephemeris sampling range."
+
+msgid "星历轨迹缺少采样点。"
+msgstr "Missing ephemeris samples."
+
+msgid "星体轨迹读取失败，重新应用设置可重试。"
+msgstr "Could not load body paths. Reapply settings to retry."
+
+msgid "读取中   ·   剩余 %d 个星体"
+msgstr "Loading   ·   %d bodies left"
+
+# classic/menu_config.gd
+
+msgid "菜单为空、无法读取或超过 512 KiB"
+msgstr "Menu empty, unreadable or larger than 512 KiB"
+
+msgid "第 %d 行 · %s"
+msgstr "Line %d · %s"
+
+msgid "菜单最外层应为 JSON 对象"
+msgstr "The menu must be a JSON object"
+
+msgid "需要 schema = "
+msgstr "Expected schema = "
+
+msgid "无效的配置分组 "
+msgstr "Invalid configuration section "
+
+msgid "配置项无效   "
+msgstr "Invalid option   "
+
+msgid "请按从小到大排列 "
+msgstr "Sort in ascending order "
+
+msgid "无效的快捷键或动作 "
+msgstr "Invalid hotkey or action "
+
+msgid "图片无法读取、超过 16 MiB 或多于 12 张 · "
+msgstr "Unreadable image, over 16 MiB, or more than 12 images · "
+
+msgid "图片无效或长宽超过 8192 像素 · "
+msgstr "Invalid image or dimension exceeds 8192 pixels · "
+
+msgid "菜单节点过多"
+msgstr "Too many menu nodes"
+
+msgid "无效节点名 "
+msgstr "Invalid node name "
+
+msgid "新增节点需要 type 和容器 parent · "
+msgstr "New nodes require type and parent · "
+
+msgid "内置节点不能替换类型 · "
+msgstr "Cannot change a built-in node type · "
+
+msgid "无效的父容器 · "
+msgstr "Invalid parent · "
+
+msgid "无效属性 nodes."
+msgstr "Invalid property nodes."
+
+msgid "按钮缺少 action · "
+msgstr "Button missing action · "
+
+msgid "图片节点缺少 image · "
+msgstr "Image node missing image · "
+
+msgid "子节点缺失、重复或不属于 "
+msgstr "Missing, duplicate or unrelated child of "
+
+# classic/fleet_selection.gd
+
+msgid "编队文件无法读取，已保留原文件。"
+msgstr "Fleet file unreadable. Original file retained."
+
+msgid "请输入 1 至 40 个字符的编队名称。"
+msgstr "Enter a fleet name of 1–40 characters."
+
+msgid "请先选择飞船。"
+msgstr "Select ships first."
+
+msgid "无法保存编队。"
+msgstr "Could not save fleet."
+
+# classic/solar.gd
+
+msgid "太阳"
+msgstr "Sun"
+
+msgid "水星"
+msgstr "Mercury"
+
+msgid "木星"
+msgstr "Jupiter"
+
+msgid "土星"
+msgstr "Saturn"
+
+msgid "冥王星"
+msgstr "Pluto"
+
+msgid "卡戎"
+msgstr "Charon"
+
+msgid "木卫一"
+msgstr "Io"
+
+msgid "木卫二"
+msgstr "Europa"
+
+msgid "木卫三"
+msgstr "Ganymede"
+
+msgid "木卫四"
+msgstr "Callisto"
+
+msgid "土卫六"
+msgstr "Titan"
+
+msgid "火星"
+msgstr "Mars"
+
+msgid "天王星"
+msgstr "Uranus"
+
+msgid "海王星"
+msgstr "Neptune"
+
+# classic/roll_ring.gd
+
+msgid "滚转  %+.1f°"
+msgstr "Roll  %+.1f°"
+
+msgid "拖动调滚转"
+msgstr "Drag to roll"
+
+# classic/field.gd
+
+msgid "飞船的瞬时二体椭圆仅用于对照。星体轨迹直接取自星历。"
+msgstr "Osculating two-body ellipses are estimates. Body paths come directly from the ephemeris."
+
+msgid "切换全部、关注、关闭。关闭只隐藏未来轨迹，保留预测和机动。Tab 名册「线」列可逐艘开关。"
+msgstr "Cycle All, Focus and Off. Hiding paths preserves forecasts and maneuvers. Use Lines in the Tab roster to toggle individual ships."
+
+msgid "未来轨迹 · "
+msgstr "Paths · "
+
+msgid "全部"
+msgstr "All"
+
+msgid "关注"
+msgstr "Focus"
+
+msgid "关"
+msgstr "Off"
+
+msgid "船轨估计 · "
+msgstr "Orbits · "
+
+msgid "原对象已离开本局"
+msgstr "The original object has left this session"
+
+msgid "的预测轨迹，显示至同刻样本末端"
+msgstr " forecast through the last shared sample"
+
+msgid " · 当前参考系与对象相同，按 R 切到其他参考体后可查看预测"
+msgstr " · The object is its own reference. Press R to choose another body"
+
+msgid "缺少有效的相对轨道平面"
+msgstr "No valid relative orbital plane"
+
+msgid "请先选择本船和比较船"
+msgstr "Select your ship and a comparison ship"
+
+msgid "正在连接会话…"
+msgstr "Connecting…"
+
+msgid "尾视   ↑ 舰背    右舷 →"
+msgstr "Aft   ↑ Dorsal    Starboard →"
+
+msgid "节点"
+msgstr "Node"
+
+msgid " 结束"
+msgstr " end"
+
+msgid "执行预览"
+msgstr "Draft"
+
+msgid "理想轨道"
+msgstr "Ideal orbit"
+
+msgid "已确认路线"
+msgstr "Confirmed route"
+
+msgid "原轨迹"
+msgstr "Original path"
+
+msgid "前"
+msgstr "Before"
+
+msgid "后"
+msgstr "After"
+
+msgid "预览仅标记位置  ·  点「返回当前」查看船模"
+msgstr "Only positions are shown in preview  ·  Return to now to see ship models"
+
+# classic/sky_dialog.gd
+
+msgid "星体轨迹"
+msgstr "Body paths"
+
+msgid "应用并保存"
+msgstr "Apply & save"
+
+msgid "应用到"
+msgstr "Apply to"
+
+msgid "所有星体的默认设置"
+msgstr "Defaults for all bodies"
+
+msgid "恢复默认"
+msgstr "Reset"
+
+msgid "沿用所有星体的默认设置"
+msgstr "Use defaults for all bodies"
+
+msgid "向未来显示多长"
+msgstr "Future span"
+
+msgid "可填小数"
+msgstr "Decimals allowed"
+
+msgid "公转周期"
+msgstr "Orbits"
+
+msgid "到本关终点"
+msgstr "To scenario end"
+
+msgid "星历采样密度"
+msgstr "Ephemeris sampling"
+
+msgid "正整数"
+msgstr "Positive integer"
+
+msgid "每圈段数"
+msgstr "Segments per orbit"
+
+msgid "全段总数"
+msgstr "Total segments"
+
+msgid "应用后以该天体的主星为参考并取景"
+msgstr "Frame the orbit around its primary after applying"
+
+msgid "跟随默认"
+msgstr "Use default"
+
+msgid "仅调整星历显示，飞船预测周期保持不变。每圈段数会随圈数增加，全段总数可控制长轨迹的开销。"
+msgstr "Only body paths change. Ship forecasts keep their period. Use total segments to bound the cost of long paths."
+
+msgid "长度请填正数，采样段数请填正整数。"
+msgstr "Enter a positive span and a positive integer segment count."
+
+msgid "采样间隔过小，请延长跨度或降低段数。"
+msgstr "Sampling interval too short. Extend the span or reduce the count."
+
+msgid "当前星历没有可用天体。"
+msgstr "No bodies available in this ephemeris."
+
+msgid "剩余 %.3f 天   ·   共 %.0f 段\n%d 个星体保留单独设置，%d 条轨迹将截至终点。"
+msgstr "%.3f d left   ·   %.0f segments\n%d custom bodies, %d paths clipped to the end."
+
+msgid "主星 "
+msgstr "Primary "
+
+msgid "   ·   每圈约 %.4f 天"
+msgstr "   ·   About %.4f d per orbit"
+
+msgid "无法估算公转周期，按剩余时间或指定时长绘制"
+msgstr "Unknown orbital period. Using remaining time or specified span"
+
+msgid "\n预计 %.5f 天   ·   %d 段"
+msgstr "\nEstimated %.5f d   ·   %d segments"
+
+msgid "   ·   已截至本关终点"
+msgstr "   ·   Clipped to scenario end"
+
+msgid "\n每圈少于 64 段，轨迹可能出现明显折角。"
+msgstr "\nFewer than 64 segments per orbit. Paths may look angular."
+
+msgid "\n当前已加载 %.5f 天   ·   %d 段"
+msgstr "\nLoaded %.5f d   ·   %d segments"
+
+msgid "预计 %.0f 段，加载和绘制可能较慢。可选择「全段总数」或缩短显示长度。"
+msgstr "Estimated %.0f segments. Loading and drawing may be slow. Select Total segments or shorten the span."
+
+msgid "当前参考系为飞船。星体轨迹只能画到该船的预测终点，换用星体参考系可查看更长轨迹。"
+msgstr "Ship-relative paths end with that ship's forecast. Select a celestial body as reference to see longer paths."
+
+msgid "请暂停后再应用。"
+msgstr "Pause before applying."
+
+msgid " 的采样间隔过小，请检查显示长度和密度。"
+msgstr " has too short a sample interval. Check the span and density."
+
+msgid "本机设置保存失败，原设置保持不变。"
+msgstr "Could not save local settings. Previous settings retained."
+
+msgid "正在按新设置读取星历轨迹。"
+msgstr "Loading ephemeris paths with the new settings."
+
+# classic/observation.gd
+
+msgid "跟踪"
+msgstr "Track"
+
+msgid "保持"
+msgstr "Hold"
+
+msgid "自由"
+msgstr "Free"
+
+msgid "姿态"
+msgstr "Attitude"
+
+msgid "该预测未提供"
+msgstr "Unavailable in this forecast"
+
+msgid "轨道根数"
+msgstr "Orbital elements"
+
+msgid "请选择有质量且不同的主星"
+msgstr "Choose a different primary with nonzero mass"
+
+# classic/orbit_window.gd
+
+msgid "   等待连续预测"
+msgstr "   Waiting for a continuous forecast"
+
+msgid "%s   预测覆盖 %.3f / %d 圈"
+msgstr "%s   Coverage %.3f / %d rev"
+
+msgid "%s   积分轨迹 %d 圈"
+msgstr "%s   Integrated path %d rev"
+
+# classic/plot_geometry.gd
+
+msgid "最近"
+msgstr "Closest"
+
+msgid "上穿"
+msgstr "Ascending"
+
+msgid "下穿"
+msgstr "Descending"
+
+msgid "    /    每格 "
+msgstr "    /    Grid "
+
+# classic/model.gd
+
+msgid "质心"
+msgstr " barycenter"
+
+msgid "姿态控制器不可用。"
+msgstr "Attitude controller unavailable."
+
+msgid "未能暂停仿真，姿态指令未发送。"
+msgstr "Could not pause. Attitude command withheld."
+
+msgid "已解除姿态控制，保留当前角速度。"
+msgstr "Attitude control released. Angular velocity preserved."
+
+msgid "姿态命令被拒绝。"
+msgstr "Attitude command rejected."
+
+# classic/menu.gd
+
+msgid "菜单配置未应用 · "
+msgstr "Menu settings not applied · "
+
+msgid "请至少保留一个场景"
+msgstr "Keep at least one scenario"
+
+msgid "选择已导出的船型。个人型号可在独立网页设计器中编辑。"
+msgstr "Choose an exported ship. Edit personal designs in the standalone web designer."
+
+msgid "星历与时长"
+msgstr "Ephemeris & time"
+
+msgid "沿用场景船型"
+msgstr "Scenario default"
+
+msgid "个人 · "
+msgstr "Personal · "
+
+msgid "正在装配场景…"
+msgstr "Preparing scenario…"
+
+msgid "默认 · "
+msgstr "Default · "
+
+msgid "模拟时长  "
+msgstr "Duration  "
+
+msgid "场景不可用 · "
+msgstr "Scenario unavailable · "
+
+# classic/fleet_comparison.gd
+
+msgid "多船对比"
+msgstr "Compare ships"
+
+msgid "相对驾驶船"
+msgstr "From pilot"
+
+msgid "相对地图原点"
+msgstr "From map origin"
+
+msgid "相对首行飞船"
+msgstr "From first ship"
+
+msgid "加入所选"
+msgstr "Add selection"
+
+msgid "移除本行"
+msgstr "Remove row"
+
+msgid "清空"
+msgstr "Clear"
+
+msgid "飞船"
+msgstr "Ship"
+
+msgid "距离"
+msgstr "Range"
+
+msgid "相对速率 m/s"
+msgstr "Rel. speed m/s"
+
+msgid "接近 m/s"
+msgstr "Closing m/s"
+
+msgid "可用 Δv m/s"
+msgstr "Δv left m/s"
+
+msgid "上一页"
+msgstr "Previous"
+
+msgid "下一页"
+msgstr "Next"
+
+msgid "选中全组"
+msgstr "Select group"
+
+msgid "取景"
+msgstr "Frame"
+
+msgid "一起预测"
+msgstr "Forecast group"
+
+msgid "至最晚抵达"
+msgstr "To last arrival"
+
+msgid "请先选中飞船。"
+msgstr "Select ships first."
+
+msgid "请先选中对比表中的一行。"
+msgstr "Select a row in the comparison table."
+
+msgid "多船对比  ·  %d 艘"
+msgstr "Compare ships  ·  %d ships"
+
+msgid "草稿"
+msgstr "Draft"
+
+msgid "理想"
+msgstr "Ideal"
+
+msgid "预测"
+msgstr "Forecast"
+
+msgid "实况"
+msgstr "Live"
+
+msgid "%s  ·  T+%.3f s  ·  相对 %s  ·  正值表示接近，— 表示无该时刻的数据"
+msgstr "%s  ·  T+%.3f s  ·  Relative to %s  ·  Positive means closing, — means no data at this time"
+
+msgid "惯性原点"
+msgstr "Inertial origin"
+
+msgid "惯性原点（未接管）"
+msgstr "Inertial origin (no pilot)"
+
+# classic/flight.gd
+
+msgid "年"
+msgstr "years"
+
+msgid "主菜单"
+msgstr "Menu"
+
+msgid "天球  2"
+msgstr "Sky 2"
+
+msgid "对接  3"
+msgstr "Dock 3"
+
+msgid "参考系  4"
+msgstr "Frame 4"
+
+msgid "名册 Tab"
+msgstr "Fleet Tab"
+
+msgid "手动机动"
+msgstr "Manual"
+
+msgid "快捷机动"
+msgstr "Quick"
+
+msgid "事件"
+msgstr "Events"
+
+msgid "终端  F3"
+msgstr "Console F3"
+
+msgid "设置"
+msgstr "Settings"
+
+msgid "帮助"
+msgstr "Help"
+
+msgid "全景 H"
+msgstr "All H"
+
+msgid "定位 F"
+msgstr "Locate F"
+
+msgid "预测周期"
+msgstr "Forecast span"
+
+msgid "机动路线"
+msgstr "Flight plan"
+
+msgid "暂停后查看已确认的点火、关机和耗油，或显示剩余航线。"
+msgstr "Pause to inspect confirmed burns, cutoffs and fuel use or show the remaining route."
+
+msgid "按星体设置显示的圈数、时长和星历采样密度。"
+msgstr "Set orbits, span and sampling density by body."
+
+msgid "本船性能"
+msgstr "Performance"
+
+msgid "控制器"
+msgstr "Controllers"
+
+msgid "天体对取景"
+msgstr "Frame pair"
+
+msgid "机动计划"
+msgstr "Flight plan"
+
+msgid "本局"
+msgstr "Current flight"
+
+msgid "返回菜单或重新开始将结束当前飞行，已保存的草稿会保留。"
+msgstr "Returning to the menu or restarting ends this flight. Saved drafts are kept."
+
+msgid "继续本局"
+msgstr "Resume"
+
+msgid "重开"
+msgstr "Restart"
+
+msgid "回到菜单"
+msgstr "Main menu"
+
+msgid "天球定向"
+msgstr "Sky aiming"
+
+msgid "轨道 RTN"
+msgstr "Orbit RTN"
+
+msgid "经纬网 G"
+msgstr "Grid G"
+
+msgid "方位角"
+msgstr "Azimuth"
+
+msgid "仰角"
+msgstr "Elevation"
+
+msgid "滚转角"
+msgstr "Roll"
+
+msgid "读入当前"
+msgstr "Read current"
+
+msgid "应用方向"
+msgstr "Apply"
+
+msgid "解除"
+msgstr "Release"
+
+msgid "中断保持或跟踪，撤销后续控制力矩。飞船会保留当前角速度。"
+msgstr "Stop holding or tracking and cancel future torque. Current angular velocity is preserved."
+
+msgid "点空白定向，Alt 吸附轴向或天体，Shift+Alt 在运行时持续跟踪。拖动橙色环滚转，Shift 微调。"
+msgstr "Click open space to aim. Alt snaps to axes or bodies. Shift+Alt tracks during flight. Drag the orange ring to roll. Hold Shift for fine control."
+
+msgid "对接遥测"
+msgstr "Docking telemetry"
+
+msgid "双船取景"
+msgstr "Frame pair"
+
+msgid "接口相机"
+msgstr "Port camera"
+
+msgid "等待双船状态…"
+msgstr "Waiting for both ships…"
+
+msgid "对准目标接口"
+msgstr "Align to target port"
+
+msgid "接口平移修正   /   mm/s"
+msgstr "Port translation   /   mm/s"
+
+msgid "横向"
+msgstr "Lateral"
+
+msgid "垂直"
+msgstr "Vertical"
+
+msgid "接近"
+msgstr "Closing"
+
+msgid "填入当前建议"
+msgstr "Use suggested values"
+
+msgid "预览平移修正…"
+msgstr "Preview correction…"
+
+msgid "绘图参考系"
+msgstr "Map frame"
+
+msgid "用选中"
+msgstr "Use selected"
+
+msgid "切至随轨轴"
+msgstr "Orbital axes"
+
+msgid "还原视角"
+msgstr "Restore view"
+
+msgid "轨道面"
+msgstr "Orbital plane"
+
+msgid "面外"
+msgstr "Out of plane"
+
+msgid "基准面偏移 m"
+msgstr "Plane offset m"
+
+msgid "绘制参考格面"
+msgstr "Reference grid"
+
+msgid "垂线与高度"
+msgstr "Drops & height"
+
+msgid "穿面记录"
+msgstr "Plane crossings"
+
+msgid "最近距离"
+msgstr "Closest approach"
+
+msgid "参考原点独立于驾驶船、比较对象和机动主星。随轨轴按参考物体相对其主星的状态计算。"
+msgstr "The origin is independent of the pilot, comparison ship and maneuver primary. Orbital axes follow the reference body's motion around its primary."
+
+msgid "继续"
+msgstr "Resume"
+
+msgid "时间倍率，输入正数后按回车。支持 3600、1e6、0.5 等数值。"
+msgstr "Enter a positive time scale and press Enter, for example 3600, 1e6 or 0.5."
+
+msgid "步进到目标时刻，途中可暂停。1 年按 365 天换算，最多推进到关卡终点。"
+msgstr "Step to a target time. Pause at any point. Years use 365 days. Steps stop at the scenario limit."
+
+msgid "步进"
+msgstr "Step"
+
+msgid "拖动回看预测，Shift 悬停轨迹临时查看。"
+msgstr "Drag to scrub the forecast. Hold Shift and hover over a path for a temporary readout."
+
+msgid "T+ 秒"
+msgstr "T+ s"
+
+msgid "返回当前"
+msgstr "Now"
+
+msgid "普通预测只画名册「线」列勾选的船。临时预测编队请在名册点「预测所选」。"
+msgstr "The standard forecast includes checked Lines in the roster. For a temporary group use Forecast selected."
+
+msgid "倍率须为大于零的有限数值。"
+msgstr "Time scale must be finite and positive."
+
+msgid "减少动效"
+msgstr "Reduce motion"
+
+msgid "更多标签"
+msgstr "More labels"
+
+msgid "减少透明效果"
+msgstr "Reduce transparency"
+
+msgid "仅轨道（本局关闭碰撞检测）"
+msgstr "Orbit only (collisions off)"
+
+msgid "暂停后可切换。机动预览仍按指定范围复核。"
+msgstr "Switch while paused. Maneuver reviews still apply the selected checks."
+
+msgid "本关积分线程　%d　·　可在关卡设置更改"
+msgstr "Integration threads · %d · Change in scenario settings"
+
+msgid "镜头灵敏度"
+msgstr "Camera sensitivity"
+
+msgid "界面缩放"
+msgstr "UI scale"
+
+msgid "随分辨率自动调整，小窗口优先容纳完整操作栏。"
+msgstr "Auto adjusts to resolution and keeps the toolbar visible in smaller windows."
+
+msgid "软件渲染　"
+msgstr "Software renderer · "
+
+msgid "渲染设备　"
+msgstr "Renderer · "
+
+msgid "收起"
+msgstr "Close"
+
+msgid "拉格朗日点"
+msgstr "Lagrange"
+
+msgid " L1–L5 · 按 Tab 可聚焦或设为参考系"
+msgstr " L1–L5 · Press Tab to focus or use as a reference"
+
+msgid "选择比较船"
+msgstr "Comparison ship"
+
+msgid "请先暂停，并选择要转移的飞船。"
+msgstr "Pause and select ships for transfer first."
+
+msgid "固定双船练习不能更换目标。"
+msgstr "This two-ship exercise uses a fixed target."
+
+msgid "请另选一个比较对象。"
+msgstr "Choose another object to compare."
+
+msgid "正在确认当前飞船的计划，请稍后接管。"
+msgstr "Confirming this ship's plan. Wait before taking control."
+
+msgid "对接练习使用固定配置。"
+msgstr "The docking exercise uses a fixed configuration."
+
+msgid "外力与姿态控制"
+msgstr "Forces & attitude"
+
+msgid "未加载辅助控制器。"
+msgstr "No support controllers loaded."
+
+msgid "此处无法编辑，请在自由飞行场景接管航天器。"
+msgstr "Take control of a ship in a free-flight scenario to edit maneuvers."
+
+msgid "请接管一艘船并选择另一艘比较船。"
+msgstr "Take control and choose a second ship to compare."
+
+msgid "接口偏移 ±%.1f mm"
+msgstr "Port offset ±%.1f mm"
+
+msgid "横向 %.1f mm"
+msgstr "Lateral %.1f mm"
+
+msgid "＋ 本船轴线      ◇ 目标接口中心"
+msgstr "＋ Ship axis      ◇ Target port center"
+
+msgid "请暂停并选择有兼容接口的自由飞船。"
+msgstr "Pause and select free ships with compatible ports."
+
+msgid "请先输入修正量。"
+msgstr "Enter a correction first."
+
+msgid "请输入有效角度，仰角范围 ±90°。"
+msgstr "Enter valid angles. Elevation must be within ±90°."
+
+msgid "请先选取有主星的参考物体。"
+msgstr "Select a reference object with a primary first."
+
+msgid "推进中   T + %.3f 天"
+msgstr "Advancing   T + %.3f d"
+
+msgid "星体轨迹 · "
+msgstr "Paths · "
+
+msgid "重试"
+msgstr "Retry"
+
+msgid "加载中"
+msgstr "Loading"
+
+msgid "无碰撞　"
+msgstr "No collisions · "
+
+msgid "暂停"
+msgstr "Paused"
+
+msgid "运行"
+msgstr "Run"
+
+msgid "目标 T + %.3f s"
+msgstr "Target T + %.3f s"
+
+msgid "\n姿态或其他控制仍在运行，长步进会按控制周期更新。"
+msgstr "\nAttitude or other controls are active. Long steps still update at the control period."
+
+msgid "目标倍率 %s×   ·   实际约 %.2f×"
+msgstr "Target %s×   ·   Actual ~%.2f×"
+
+msgid "目标倍率 %s×"
+msgstr "Target %s×"
+
+msgid "模拟结束   T + %.3f s"
+msgstr "Finished   T + %.3f s"
+
+msgid "停止预测"
+msgstr "Stop forecast"
+
+msgid "驾驶  %s      选中  %s      目标  %s      原点  %s"
+msgstr "Pilot  %s      Selected  %s      Target  %s      Origin  %s"
+
+msgid "%d 艘 · %s"
+msgstr "%d ships · %s"
+
+msgid "接口轴"
+msgstr "Port axes"
+
+msgid "惯性 XYZ"
+msgstr "Inertial XYZ"
+
+msgid "预测轨迹未提供姿态，请返回当前。"
+msgstr "No forecast attitude. Return to now."
+
+msgid "请接管一艘航天器。"
+msgstr "Take control of a ship."
+
+msgid "当前    %+.2f°   %+.2f°   %+.2f°"
+msgstr "Current    %+.2f°   %+.2f°   %+.2f°"
+
+msgid "\n目标    %+.2f°   %+.2f°   %+.2f°"
+msgstr "\nTarget    %+.2f°   %+.2f°   %+.2f°"
+
+msgid "\n当前对象未启用姿态控制。"
+msgstr "\nThis object has no attitude control."
+
+msgid "\n未加载姿态控制器，仅观察。"
+msgstr "\nNo attitude controller. View only."
+
+msgid "切至惯性轴"
+msgstr "Inertial axes"
+
+msgid "原点   %s    /    %s\n机动主星   %s"
+msgstr "Origin   %s    /    %s\nManeuver primary   %s"
+
+msgid "外部视角"
+msgstr "External view"
+
+msgid "预测时刻无接口姿态，请返回当前。"
+msgstr "No port attitude at this time. Return to now."
+
+msgid "请接管一艘航天器并选择比较船。"
+msgstr "Take control and select a comparison ship."
+
+msgid "两船接口不匹配\n相对距离  %s\n相对速度  %.5f m/s"
+msgstr "Incompatible ports\nRange  %s\nRelative speed  %.5f m/s"
+
+msgid "净距   %+.3f mm     闭合   %+.3f mm/s\n偏移   %+.3f / %+.3f mm\n漂移   %+.3f / %+.3f mm/s\n轴线夹角   %.3f°     滚转差   %+.3f°"
+msgstr "Gap   %+.3f mm     Closing   %+.3f mm/s\nOffset   %+.3f / %+.3f mm\nDrift   %+.3f / %+.3f mm/s\nAxis angle   %.3f°     Roll   %+.3f°"
+
+msgid "点火前"
+msgstr "Before burn"
+
+msgid "未来轨迹"
+msgstr "Future paths"
+
+msgid "预测周期     "
+msgstr "Forecast span     "
+
+msgid "剩余 %.6f 天"
+msgstr "%.6f d left"
+
+msgid "不限模拟时长"
+msgstr "No time limit"
+
+msgid "输入正数或科学计数法。1 年按 365 天换算，超出模拟终点时自动截断。"
+msgstr "Enter a positive number or scientific notation. A year is 365 days. Forecasts stop at the scenario limit."
+
+msgid "到终点"
+msgstr "To end"
+
+msgid "预测对象"
+msgstr "Forecast scope"
+
+msgid "仅名册「线」列勾选的飞船"
+msgstr "Ships checked in Lines"
+
+msgid "全部飞船和星体"
+msgstr "All ships and bodies"
+
+msgid "仅星体  ·  直接读取星历"
+msgstr "Bodies only · Ephemeris"
+
+msgid "采样段数"
+msgstr "Segments"
+
+msgid "留空自动"
+msgstr "Blank for auto"
+
+msgid "预测对象只对本次生效。底栏「预测」只画名册「线」列勾选的飞船。临时预测编队请点名册「预测所选」。"
+msgstr "Scope applies once. The bottom Forecast button uses Lines in the roster. For a temporary fleet, choose Forecast selected."
+
+msgid "请输入大于零的有限时间跨度。"
+msgstr "Enter a finite positive time span."
+
+msgid "采样段数请填写正整数或留空。"
+msgstr "Enter a positive integer segment count or leave blank."
+
+msgid "请输入步进时长。"
+msgstr "Enter a step duration."
+
+msgid "本局事件"
+msgstr "Session events"
+
+msgid "尚无事件。"
+msgstr "No events yet."
+
+msgid "飞行操作"
+msgstr "Flight controls"
+
+msgid "滚轮缩放，拖动旋转，右键对象打开操作菜单。F 定位，H 全景。\nTab 打开名册。选择对象、切换参考系、指定目标和接管飞船相互独立。\n\n2 天球  /  G 经纬网  /  R 切换 RTN 与 XYZ\n3 对接  /  4 参考系  /  1 收起工具\nM 手动机动  /  空格 暂停或继续  /  Esc 本局菜单\nF2 专业遥测  /  F3 命令终端，输入 help 查看命令\n\n暂停后可预测或预览机动。拖动时间轴查看样本，返回当前后继续操作。计划需单独确认才会执行。"
+msgstr "Scroll to zoom, drag to rotate, right-click an object for actions. F locates, H frames all.\nTab opens the roster. Selection, reference, target and control are independent.\n\n2 Sky  /  G Grid  /  R Toggle RTN and XYZ\n3 Dock  /  4 Frame  /  1 Close tools\nM Manual  /  Space Pause or resume  /  Esc Flight menu\nF2 Telemetry  /  F3 Console, type help for commands\n\nPause to forecast or review maneuvers. Scrub the timeline and return to now to resume. Confirm plans separately to execute."
+
+msgid "当前"
+msgstr "Now"
+
+msgid "实烧预览"
+msgstr "Burn preview"
+
+msgid " 缺样"
+msgstr " No sample"
+
+msgid "速度未知"
+msgstr "Speed unknown"
+
+msgid " 接近"
+msgstr " Closing"
+
+msgid " 远离"
+msgstr " Receding"
+
+# classic/roster.gd
+
+msgid "对象   /   TAB"
+msgstr "Objects   /   TAB"
+
+msgid "清空船线"
+msgstr "Clear lines"
+
+msgid "清除所有飞船的轨迹勾选和临时显示，保留星体、操作选择和机动计划。"
+msgstr "Clear checked and temporary ship paths. Preserve bodies, action selection and plans."
+
+msgid "搜索名称或编号"
+msgstr "Find by name or ID"
+
+msgid "按距离"
+msgstr "By range"
+
+msgid "上个视角"
+msgstr "Last view"
+
+msgid "已选 0 艘"
+msgstr "0 selected"
+
+msgid "取景 F"
+msgstr "Frame F"
+
+msgid "预测所选"
+msgstr "Forecast selected"
+
+msgid "请在自由飞行中先暂停，等待当前请求结束。"
+msgstr "Pause in free flight and wait for the current request to finish."
+
+msgid "只预测当前「选」列的飞船，不改变普通预测名单。"
+msgstr "Forecast ships in the Select column without changing the normal forecast list."
+
+msgid "对比所选"
+msgstr "Compare selected"
+
+msgid "编队远航"
+msgstr "Fleet voyage"
+
+msgid "线"
+msgstr "Lines"
+
+msgid "对象"
+msgstr "Object"
+
+msgid "相对距离"
+msgstr "Range"
+
+msgid "选"
+msgstr "Select"
+
+msgid "全选筛选结果"
+msgstr "Select matches"
+
+msgid "清空选择"
+msgstr "Deselect all"
+
+msgid "保存编队"
+msgstr "Save fleet"
+
+msgid "选中"
+msgstr "Select"
+
+msgid "删除"
+msgstr "Delete"
+
+msgid "「选」用于操作　「线」用于预测　横线为临时显示"
+msgstr "Select for actions, Lines for forecasts. A dash marks a temporary path."
+
+msgid "保存当前选择"
+msgstr "Save selection"
+
+msgid "输入编队名称"
+msgstr "Enter fleet name"
+
+msgid "%s · %d 艘"
+msgstr "%s · %d ships"
+
+msgid "暂无编队"
+msgstr "No fleets"
+
+msgid "已选择「%s」"
+msgstr "Selected “%s”"
+
+msgid "，跳过 %d 艘已不存在的飞船"
+msgstr ", skipped %d missing ships"
+
+msgid "删除编队「%s」？"
+msgstr "Delete fleet “%s”?"
+
+msgid "用当前选择覆盖编队「%s」？"
+msgstr "Replace fleet “%s” with the current selection?"
+
+msgid "已删除编队「%s」"
+msgstr "Deleted fleet “%s”"
+
+msgid "已保存编队「%s」"
+msgstr "Saved fleet “%s”"
+
+msgid "勾选加入普通预测。横线表示临时显示。取消后立即隐藏，保留操作选择。"
+msgstr "Check for standard forecasts. A dash is temporary. Uncheck to hide the path and keep the action selection."
+
+msgid "恢复惯性系"
+msgstr "Restore inertial"
+
+msgid "设为参考系"
+msgstr "Set reference"
+
+msgid "聚焦"
+msgstr "Focus"
+
+msgid "取消比较"
+msgstr "End comparison"
+
+msgid "比较"
+msgstr "Compare"
+
+msgid "解除接管"
+msgstr "Release control"
+
+msgid "接管航天器"
+msgstr "Take control"
+
+msgid "快捷机动·本船"
+msgstr "Plan · Pilot"
+
+msgid "快捷机动·目标"
+msgstr "Plan · Target"
+
+msgid "外观"
+msgstr "View ship"
+
+msgid "隐藏轨迹"
+msgstr "Hide path"
+
+msgid "显示轨迹"
+msgstr "Show path"
+
+msgid "已选 %d 艘"
+msgstr "%d selected"
+
+msgid "解除聚焦"
+msgstr "Unfocus"
+
+msgid "清除比较"
+msgstr "Clear target"
+
+msgid "下一页　%d / %d"
+msgstr "Next  %d / %d"
+
+msgid "查看 "
+msgstr "View "
+
+# classic/console.gd
+
+msgid "PRO   /   状态数据"
+msgstr "PRO   /   Telemetry"
+
+msgid "关闭  F2"
+msgstr "Close  F2"
+
+msgid "主星  ID"
+msgstr "Primary ID"
+
+msgid "固定帧"
+msgstr "Pin frame"
+
+msgid "请选择观测对象"
+msgstr "Select objects to observe"
+
+msgid "复制 JSON"
+msgstr "Copy JSON"
+
+msgid "复制查询"
+msgstr "Copy query"
+
+msgid "定向   /   方位角、仰角、滚转角  °"
+msgstr "Aim   /   Azimuth, elevation, roll  °"
+
+msgid "惯性"
+msgstr "Inertial"
+
+msgid "方位"
+msgstr "Azimuth"
+
+msgid "复制为命令"
+msgstr "Copy command"
+
+msgid "会话终端   /   Tab 补全    ↑ ↓ 历史    help point    Ctrl+C 停止订阅"
+msgstr "Console   /   Tab complete    ↑ ↓ History    help point    Ctrl+C unsubscribe"
+
+msgid "关闭  F3"
+msgstr "Close  F3"
+
+msgid "正在读取…"
+msgstr "Reading…"
+
+msgid "解除固定"
+msgstr "Unpin"
+
+msgid "暂无同帧数据"
+msgstr "No matching frame"
+
+msgid "%s   /   原点 %s   /   主星 %s"
+msgstr "%s   /   Origin %s   /   Primary %s"
+
+msgid "位置 km    "
+msgstr "Position km    "
+
+msgid "速度 km/s   "
+msgstr "Velocity km/s   "
+
+msgid "近 / 远心距   %s / %s km"
+msgstr "Periapsis / apoapsis   %s / %s km"
+
+msgid "周期   %s s"
+msgstr "Period   %s s"
+
+msgid "干重  %s kg    燃料  %s kg"
+msgstr "Dry  %s kg    Fuel  %s kg"
+
+msgid "比动能 / 比势能   %s / %s MJ/kg"
+msgstr "Specific kinetic / potential   %s / %s MJ/kg"
+
+msgid "比能  %s MJ/kg    总能  %s GJ"
+msgstr "Specific  %s MJ/kg    Total  %s GJ"
+
+msgid "至 #%d   ΔE   %s J"
+msgstr "To #%d   ΔE   %s J"
+
+msgid "舰体 → %s   /   x  y  z  w"
+msgstr "Body → %s   /   x  y  z  w"
+
+msgid "当前   "
+msgstr "Now   "
+
+msgid "目标   "
+msgstr "Target   "
+
+msgid "角速度 rad/s   "
+msgstr "Angular velocity rad/s   "
+
+msgid "余角  %s°   %s"
+msgstr "Remaining  %s°   %s"
+
+msgid "RTN 位置 m    "
+msgstr "RTN position m   "
+
+msgid "速度投影 m/s    "
+msgstr "Velocity projection m/s    "
+
+msgid "接口间隙 %.3f mm    闭合 %.3f mm/s"
+msgstr "Port gap %.3f mm    Closing %.3f mm/s"
+
+msgid "预测回看中，只可观察。输入 current 返回当前。"
+msgstr "Forecast replay is read-only. Enter current to return to now."
+
+msgid "list [筛选]  /  select、focus、reference、pilot、target ID\nobserve ID --origin earth --primary earth\nwatch ID --hz 2  /  Ctrl+C 取消  /  current 返回当前\npoint SC-01 --frame RTN --ref earth --az 0deg --el 0deg --roll 0deg"
+msgstr "list [filter]  /  select, focus, reference, pilot, target ID\nobserve ID --origin earth --primary earth\nwatch ID --hz 2  /  Ctrl+C cancel  /  current return to now\npoint SC-01 --frame RTN --ref earth --az 0deg --el 0deg --roll 0deg"
+
+msgid "共 %d 项  "
+msgstr "%d entries  "
+
+msgid "未知物体 "
+msgstr "Unknown object "
+
+msgid "请检查选项。输入 help 查看用法。"
+msgstr "Check options. Enter help for usage."
+
+msgid "缺少所选对象或参考系在此时刻的数据。"
+msgstr "Missing object or reference data at this time."
+
+msgid "刷新频率范围为 0.1 至 10 Hz。"
+msgstr "Refresh rate must be 0.1 to 10 Hz."
+
+msgid "只能在实况中对已接管且有姿控的飞船定向。"
+msgstr "Only the controlled ship with attitude control can be aimed in live flight."
+
+msgid "请填写有效的方位角和仰角。"
+msgstr "Enter a valid azimuth and elevation."
+
+msgid "参考天体不可用。"
+msgstr "Reference body unavailable."
+
+msgid "参考天体无法定义 RTN。"
+msgstr "Cannot define RTN for this reference."
+
+msgid "可用惯性轴或 RTN。"
+msgstr "Choose inertial axes or RTN."
+
+msgid "仰角范围为 ±90°。"
+msgstr "Elevation must be within ±90°."
+
+msgid "已请求姿态控制，实际转向随物理时钟推进。"
+msgstr "Attitude requested. The ship turns as simulation time advances."
+
+# classic/cube.gd
+
+msgid "点面、棱、角切换视角，外圈转动 90°。拖动自由旋转。"
+msgstr "Click a face, edge or corner to switch view. The outer ring turns 90°. Drag to rotate freely."
+
+msgid "转动 90°"
+msgstr "Rotate 90°"
+
+# classic/menu_editor.gd
+
+msgid "自定义主菜单"
+msgstr "Customize menu"
+
+msgid "F5  重新载入     /     F6  打开编辑器"
+msgstr "F5  Reload     /     F6  Open editor"
+
+msgid "常用设置"
+msgstr "General"
+
+msgid "品牌"
+msgstr "Brand"
+
+msgid "场景标题"
+msgstr "Scenario heading"
+
+msgid "默认场景"
+msgstr "Default scenario"
+
+msgid "主要操作"
+msgstr "Primary action"
+
+msgid "选中强调"
+msgstr "Selection"
+
+msgid "背景底色"
+msgstr "Background"
+
+msgid "场景列表靠右"
+msgstr "List on right"
+
+msgid "磨砂详情卡"
+msgstr "Frosted card"
+
+msgid "星空背景"
+msgstr "Starfield"
+
+msgid "轨道标记缓慢移动"
+msgstr "Animate orbit markers"
+
+msgid "配置 JSON"
+msgstr "JSON configuration"
+
+msgid "展开配置"
+msgstr "Expand JSON"
+
+msgid "填入示例"
+msgstr "Load example"
+
+msgid "恢复内置"
+msgstr "Reset defaults"
+
+msgid "可改文字、布局、动作和快捷键。预览后按 F6 继续编辑。"
+msgstr "Edit text, layout, actions and shortcuts. Press F6 after previewing to keep editing."
+
+msgid "撤销本次修改"
+msgstr "Undo changes"
+
+msgid "个人配置   /   user://flight-menu.json"
+msgstr "Personal settings   /   user://flight-menu.json"
+
+msgid "预览"
+msgstr "Preview"
+
+msgid "保存并应用"
+msgstr "Save & apply"
+
+msgid "从 Operator 启动后可保存到个人数据目录。"
+msgstr "Launch from Operator to save to your personal folder."
+
+msgid "按列表顺序"
+msgstr "List order"
+
+msgid "请先修正右侧 JSON，保留当前输入。"
+msgstr "Correct the JSON on the right first. Your input is preserved."
+
+msgid "尚未保存"
+msgstr "Unsaved"
+
+msgid "未找到示例配置 menus/mint.json"
+msgstr "Example configuration menus/mint.json missing"
+
+msgid "文件已变动或无法读取，请关闭编辑器并按 F5 重新载入。"
+msgstr "File changed or unreadable. Close the editor and press F5 to reload."
+
+msgid "配置文件已移走，请按 F5 重新载入。"
+msgstr "Configuration moved. Press F5 to reload."
+
+msgid "无法创建菜单目录，当前仅为预览。"
+msgstr "Cannot create menu folder. Preview only."
+
+msgid "主菜单已保存"
+msgstr "Menu saved"
+
+msgid "保存失败，当前仅为预览，磁盘原配置保留。"
+msgstr "Save failed. Preview only. Original file preserved."
+
+# classic/ship_performance.gd
+
+msgid "长 × 宽 × 高"
+msgstr "L × W × H"
+
+msgid "总质量"
+msgstr "Total mass"
+
+msgid "剩余推进剂"
+msgstr "Propellant"
+
+msgid "分舱余量"
+msgstr "By tank"
+
+msgid "满推加速度"
+msgstr "Max acceleration"
+
+msgid "可持续满推"
+msgstr "Full burn time"
+
+msgid "剩余 Δv"
+msgstr "Δv remaining"
+
+msgid "质心 XYZ"
+msgstr "Center of mass XYZ"
+
+msgid "俯仰惯量"
+msgstr "Pitch inertia"
+
+msgid "俯仰角加速度"
+msgstr "Pitch acceleration"
+
+msgid "俯仰 90° 停稳"
+msgstr "90° pitch & stop"
+
+msgid "标称转速"
+msgstr "Nominal turn rate"
+
+msgid "仅显示实飞数据"
+msgstr "Live data only"
+
+msgid "请从名册接管一艘船"
+msgstr "Take control in the roster"
+
+msgid "等待本船数据"
+msgstr "Waiting for ship data"
+
+msgid "当前装载 · 实时质量与剩余性能"
+msgstr "Current load · Live mass and performance"
+
+msgid "当前无法机动 · 显示本船独立性能"
+msgstr "Maneuvers unavailable · Ship performance"
+
+msgid "前舱"
+msgstr "Forward"
+
+msgid "后舱"
+msgstr "Aft"
+
+msgid "主舱"
+msgstr "Main"
+
+msgid "无主机"
+msgstr "No engine"
+
+msgid "无姿控"
+msgstr "No attitude control"
+
+# classic/node_handles.gd
+
+msgid "手柄沿径向 R、横向 T 和法向 N 调整，输入框始终显示惯性系 XYZ。"
+msgstr "Drag R radially, T transversely or N normal to the orbit. Inputs always show inertial XYZ."
+
+msgid "也可按住 Shift 临时精调"
+msgstr "Hold Shift for fine control"
+
+msgid "定位节点"
+msgstr "Find node"
+
+msgid "左右拖动调整，Shift 精调。双击归零，拖动时右键或 Esc 撤销。"
+msgstr "Drag horizontally. Shift for fine control, double-click to zero, right-click or Esc to undo a drag."
+
+msgid "Δv 归零"
+msgstr "Zero Δv"
+
+msgid "松手自动复核"
+msgstr "Review on release"
+
+msgid "仅暂停时请求完整复核，执行仍需单独确认。"
+msgstr "Requests a full review while paused. Execution always requires separate confirmation."
+
+msgid "暂停后可拖动机动手柄"
+msgstr "Pause to drag maneuver handles"
+
+msgid "已复核"
+msgstr "Reviewed"
+
+msgid "未复核"
+msgstr "Unreviewed"
+
+msgid "青线 IAS15 · 未复核"
+msgstr "IAS15 · Unreviewed"
+
+msgid "请检查节点与预测跨度"
+msgstr "Check nodes and forecast span"
+
+msgid "试算中 · 未复核"
+msgstr "Computing · Unreviewed"
+
+msgid "二体估算 · 近 %s   远 %s"
+msgstr "Two-body estimate · Pe %s   Ap %s"
+
+msgid "近远拱点为距主星中心的距离。金色虚线为二体估算或短时相对运动方向，青色试算线未做正式安全复核。"
+msgstr "Apsides are measured from the primary's center. Gold dashes show a two-body estimate or short-term relative motion. The cyan trial path has no formal safety review."
+
+# classic/menu_layout.tscn
+
+msgid "轨道模拟器"
+msgstr "Orbit simulator"
+
+msgid "菜单布局"
+msgstr "Menu layout"
+
+msgid "编辑主菜单   F6"
+msgstr "Edit menu   F6"
+
+msgid "退出"
+msgstr "Quit"
+
+msgid "选择场景"
+msgstr "Select scenario"
+
+msgid "↑ ↓   选择场景        Enter   开始模拟"
+msgstr "↑ ↓   Choose scenario        Enter   Start"
+
+msgid "初始部署     /     {count} 艘"
+msgstr "Initial deployment     /     {count} ships"
+
+msgid "轨道高度分布     /     每格一艘"
+msgstr "Orbital altitude     /     One ship per cell"
+
+msgid "{stop_s} 秒  /  {route}"
+msgstr "{stop_s} s  /  {route}"
+
+msgid "预览并确认后可核对 {metric}，支持逐步推进。"
+msgstr "Review and confirm, then step through to check {metric}."
+
+msgid "场景目标"
+msgstr "Objectives"
+
+msgid "    预览交会基准    "
+msgstr "    Review rendezvous    "
+
+msgid "    预览全队点火    "
+msgstr "    Review fleet burn    "
+
+msgid "       开始模拟       ↵    "
+msgstr "       Start flight       ↵    "
+
+msgid "    自由驾驶    ↵    "
+msgstr "    Free flight    ↵    "
+
+# classic/mint.json
+
+msgid "   /   航行控制"
+msgstr "   /   Flight control"
+
+# classic/node_handles.gd
+
+msgid "按 M 编辑手动节点。拖动轴向手柄改变 Δv，拖动时钟调整时间。Shift 精调，双击归零，Esc 或右键撤销。"
+msgstr "Press M to edit. Drag an axis for Δv or the clock for time. Shift for fine control, double-click to zero, Esc or right-click to undo."

@@ -1,4 +1,5 @@
 extends VBoxContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Read authoritative current-frame limits only, never forecast or replay values.
 var ui
 var heading: Label
@@ -43,24 +44,24 @@ func update() -> void:
 		return
 	last = key
 	if not valid:
-		heading.text = "仅显示实飞数据" if not live else "请从名册接管一艘船" if m.pilot.is_empty() else "等待本船数据"
+		heading.text = Catalog.t("仅显示实飞数据") if not live else Catalog.t("请从名册接管一艘船") if m.pilot.is_empty() else Catalog.t("等待本船数据")
 		status.text = ""
 		for field in rows:
 			show_value(field,"")
 		return
 	var spec: Dictionary = ui.feed.info.get("ship_types",{}).get(p.ship_type,{})
 	heading.text = "%s    %s"%[p.body_id,spec.get("name",p.ship_type)]
-	status.text = "当前装载 · 实时质量与剩余性能" if p.can_maneuver else "当前无法机动 · 显示本船独立性能"
+	status.text = Catalog.t("当前装载 · 实时质量与剩余性能") if p.can_maneuver else Catalog.t("当前无法机动 · 显示本船独立性能")
 	var d = spec.get("dimensions_m")
 	show_value("size","%s × %s × %s m"%[d.length,d.width,d.height] if d else "")
 	show_value("mass","%.2f kg"%p.mass_kg)
 	show_value("fuel","%.2f kg"%p.fuel_mass_kg)
 	var loads := PackedStringArray()
 	for tank in p.get("tank_mass_kg",{}):
-		var name_text = {"fore":"前舱","aft":"后舱","main":"主舱"}.get(tank,tank)
+		var name_text = {"fore":Catalog.t("前舱"),"aft":Catalog.t("后舱"),"main":Catalog.t("主舱")}.get(tank,tank)
 		loads.append("%s %.2f kg"%[name_text,p.tank_mass_kg[tank]])
 	show_value("tanks","\n".join(loads))
-	show_value("accel","%.3f m/s²"%p.max_acceleration_m_s2 if p.max_acceleration_m_s2!=null else "无主机")
+	show_value("accel","%.3f m/s²"%p.max_acceleration_m_s2 if p.max_acceleration_m_s2!=null else Catalog.t("无主机"))
 	show_value("time","%.2f s"%p.full_thrust_duration_s if p.full_thrust_duration_s!=null else "")
 	show_value("dv","%.2f m/s"%p.remaining_delta_v_m_s if p.remaining_delta_v_m_s!=null else "")
 	var c = p.get("com_body_m")
@@ -69,4 +70,4 @@ func update() -> void:
 	show_value("alpha","%.2f °/s²"%rad_to_deg(p.angular_acceleration_rad_s2) if p.angular_acceleration_rad_s2!=null else "")
 	show_value("turn","%.2f s"%p.pitch_90_s if p.get("pitch_90_s")!=null else "")
 	var rates = p.get("max_rate_deg_s")
-	show_value("rates","%s / %s / %s °/s"%rates if rates else "无姿控" if p.turn_deg_s==null else "%.2f °/s"%p.turn_deg_s)
+	show_value("rates","%s / %s / %s °/s"%rates if rates else Catalog.t("无姿控") if p.turn_deg_s==null else "%.2f °/s"%p.turn_deg_s)

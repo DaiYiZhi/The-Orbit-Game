@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(orbit_planner LANGUAGES CXX)
-    find_package(orbit_engine 1.0.1.0 CONFIG REQUIRED COMPONENTS engine)
+    find_package(orbit_engine 1.0.2.0 CONFIG REQUIRED COMPONENTS engine)
     option(ORBIT_BUILD_DIAGNOSTICS "Build planner checks" ON)
     if(ORBIT_BUILD_DIAGNOSTICS)
         enable_testing()

@@ -1,4 +1,5 @@
 extends Control
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 const Geo = preload("res://mods/orbit_game/frontend/classic/geometry.gd")
 const Cube = preload("res://mods/orbit_game/frontend/classic/cube.gd")
 const Near = preload("res://mods/orbit_game/frontend/classic/proximity.gd")
@@ -33,6 +34,7 @@ var near = preload("res://mods/orbit_game/frontend/classic/chart.gd").new()
 var panel_marks := Node2D.new()
 var sky = preload("res://mods/orbit_game/frontend/classic/sky.gd").new()
 var overlay := Control.new()
+var node_layer := Control.new()
 var guide_switch := Button.new()
 var integrated_switch := Button.new()
 var show_guide_switch := true
@@ -56,6 +58,18 @@ var pick_cells := {}
 var large_disks := []
 const MAX_NAMES := 48
 const MAX_COUNTS := 32
+
+
+func localize() -> void:
+	for id in model.world_ids+model.feed.lagrange.visible_ids():
+		if near.worlds.has(id):
+			near.worlds[id].label = model.label(id)
+		if near.labels.has(id):
+			near.labels[id].name = model.label(id)
+	overlay.queue_redraw()
+	panel_marks.queue_redraw()
+	sky.queue_redraw()
+	node_layer.queue_redraw()
 
 
 func _ready() -> void:
@@ -83,6 +97,9 @@ func _ready() -> void:
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.draw.connect(draw_overlay)
+	add_child(node_layer)
+	node_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(cube)
 	cube.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	cube.offset_left = -156
@@ -128,12 +145,16 @@ func set_paths_visible(on:bool) -> void:
 		model.review.leave()
 	node_hits.clear()
 	preview_hits.clear()
-	integrated_switch.text = "未来轨迹 · "+(("全部" if near.context_paths.enabled else "关注") if on else "关")
+	_path_label(on)
+
+
+func _path_label(on: bool) -> void:
+	integrated_switch.text = Catalog.t("未来轨迹 · ")+((Catalog.t("全部") if near.context_paths.enabled else Catalog.t("关注")) if on else Catalog.t("关"))
 
 
 func set_guides(index: int) -> void:
 	near.guides.display = index
-	guide_switch.text = "船轨估计 · "+["全部","关注","关"][index]
+	guide_switch.text = Catalog.t("船轨估计 · ")+[Catalog.t("全部"),Catalog.t("关注"),Catalog.t("关")][index]
 
 
 func cycle_guides() -> void:
@@ -194,7 +215,7 @@ func previous_view() -> void:
 		return
 	var old: Array = history.pop_back()
 	if old[0]!="" and not model.known(old[0]):
-		model.notice.emit("原对象已离开本局")
+		model.notice.emit(Catalog.t("原对象已离开本局"))
 		return
 	focus = old[0]
 	camera = old[1]
@@ -252,9 +273,9 @@ func frame_orbit(id: String) -> void:
 		remember_view()
 		near.frame_pair = false
 		fly(height,parent)
-	var hint: String = model.label(id)+"的预测轨迹，显示至同刻样本末端"
+	var hint: String = model.label(id)+Catalog.t("的预测轨迹，显示至同刻样本末端")
 	if model.reference==id:
-		hint += " · 当前参考系与对象相同，按 R 切到其他参考体后可查看预测"
+		hint += Catalog.t(" · 当前参考系与对象相同，按 R 切到其他参考体后可查看预测")
 	model.notice.emit(hint)
 
 
@@ -267,7 +288,7 @@ func frame_system() -> void:
 	var r: Vector3 = f.display_relative(spec.b,spec.a)
 	var v: Vector3 = f.display_relative(spec.b,spec.a,true)
 	if r.is_zero_approx() or r.cross(v).is_zero_approx():
-		model.notice.emit("缺少有效的相对轨道平面")
+		model.notice.emit(Catalog.t("缺少有效的相对轨道平面"))
 		return
 	remember_view()
 	near.frame_pair = false
@@ -279,7 +300,7 @@ func frame_system() -> void:
 func go_to(place: String) -> void:
 	near.model = model
 	if place=="pair" and not model.pair_ready():
-		model.notice.emit("请先选择本船和比较船")
+		model.notice.emit(Catalog.t("请先选择本船和比较船"))
 		return
 	if place in ["all","pair"]:
 		remember_view()
@@ -393,7 +414,6 @@ func refresh() -> void:
 		else:
 			exterior_view = camera
 		near.pair_only = track_pair and near.frame_pair
-		near.planner = planner
 		near.present(model,camera,span,pan,focus,zoom)
 		panel_marks.visible = near.under_panels
 		if near.under_panels and near.render_rect.has_area():
@@ -414,6 +434,7 @@ func refresh() -> void:
 	cube.camera = camera
 	cube.orbital = model.plot.rotating if model.plot.valid else (not model.port_view and not model.inertial and model.node_frame().determinant()>.5)
 	cube.queue_redraw()
+	node_layer.queue_redraw()
 	queue_redraw()
 	overlay.queue_redraw()
 
@@ -442,7 +463,7 @@ func _draw() -> void:
 		return
 	draw_rect(near.render_bounds(),Color("#05070a"))
 	if not model.feed.ready:
-		caption(size*.5,"正在连接会话…",DIM,17,true)
+		caption(size*.5,Catalog.t("正在连接会话…"),DIM,17,true)
 
 
 func draw_overlay() -> void:
@@ -450,7 +471,7 @@ func draw_overlay() -> void:
 		return
 	if miniature.visible:
 		var center: Vector2 = miniature.position+miniature.size*.5
-		caption(center+Vector2(0,75),"尾视   ↑ 舰背    右舷 →",CYAN,13,true,overlay)
+		caption(center+Vector2(0,75),Catalog.t("尾视   ↑ 舰背    右舷 →"),CYAN,13,true,overlay)
 		var event: Dictionary = model.review.event_frame
 		if model.pair_ready() and event.is_empty() and not is_finite(model.review.time()):
 			var local: Vector3 = model.body().transposed()*model.feed.display_relative(model.partner,model.subject()).normalized()
@@ -629,7 +650,7 @@ func draw_scene() -> void:
 				var p: Vector2 = near.anchor(point)
 				if get_rect_local().has_point(p):
 					node_hits.append({"time":t,"point":p,"branch":node_branch,"id":model.pilot,"lap":0})
-					mark(p,n.get("node_id","节点")+(" 结束" if edge>0 else ""),AMBER,Vector2(-30,35))
+					mark(p,n.get("node_id",Catalog.t("节点"))+(Catalog.t(" 结束") if edge>0 else ""),AMBER,Vector2(-30,35))
 			if n.get("duration_s",0)==0:
 				break
 	if is_finite(review.time()):
@@ -643,11 +664,11 @@ func draw_scene() -> void:
 				overlay.draw_arc(p,7 if big else 3,0,TAU,18,AMBER if big else DIM,1.5,true)
 				if big:
 					caption(p+Vector2(10,16),id,AMBER,13,false,overlay)
-		var branch_name: String = {"draft":"执行预览","ideal":"理想轨道"}.get(review.branch,
-			"已确认路线" if review.draft.is_empty() and not review.nodes.is_empty() else "原轨迹")
-		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,branch_name,"前" if review.side=="left" else "后"],AMBER,15,true,overlay)
+		var branch_name: String = {"draft":Catalog.t("执行预览"),"ideal":Catalog.t("理想轨道")}.get(review.branch,
+			Catalog.t("已确认路线") if review.draft.is_empty() and not review.nodes.is_empty() else Catalog.t("原轨迹"))
+		caption(Vector2(size.x*.5,86),"T+%.3f s    Δt %+.2f s   ·   %s   %s"%[review.time(),review.time()-model.feed.clock,branch_name,Catalog.t("前") if review.side=="left" else Catalog.t("后")],AMBER,15,true,overlay)
 		if model.plot.valid and not is_finite(review.hover) and not review.shows_live_time(model.feed):
-			caption(Vector2(size.x*.5,107),"预览仅标记位置  ·  点「返回当前」查看船模",DIM,13,true,overlay)
+			caption(Vector2(size.x*.5,107),Catalog.t("预览仅标记位置  ·  点「返回当前」查看船模"),DIM,13,true,overlay)
 
 
 func objects_at(p: Vector2, disk := true) -> Array:
@@ -729,6 +750,8 @@ func release_hover() -> void:
 
 
 func cancel_pointer() -> void:
+	if grabbed=="node" and planner:
+		planner.finish_drag(true)
 	preview_cursor = Vector2.INF
 	sky.clear_pointer()
 	if grabbed=="roll":
@@ -762,6 +785,19 @@ func sky_modifier(held: bool, shift := false) -> void:
 
 
 func _gui_input(e: InputEvent) -> void:
+	if grabbed=="node":
+		if e is InputEventMouseMotion:
+			if e.button_mask&MOUSE_BUTTON_MASK_LEFT:
+				planner.drag_pixels(e.relative.dot(planner.gizmo.direction),e.shift_pressed)
+			else:
+				planner.finish_drag(true)
+		elif e is InputEventMouseButton:
+			if e.button_index==MOUSE_BUTTON_RIGHT and e.pressed:
+				planner.finish_drag(true)
+			elif e.button_index==MOUSE_BUTTON_LEFT and not e.pressed:
+				planner.finish_drag()
+		accept_event()
+		return
 	if e is InputEventMouse:
 		preview_cursor = e.position
 	if grabbed=="fleet":
@@ -816,6 +852,11 @@ func _gui_input(e: InputEvent) -> void:
 			double_press = e.double_click
 			if button_down==MOUSE_BUTTON_LEFT and e.ctrl_pressed and not model.port_view and not sky.visible:
 				grabbed="fleet"
+				return
+			if button_down==MOUSE_BUTTON_LEFT and planner and planner.gizmo.start(self,planner,origin,double_press):
+				release_hover()
+				grabbed = "node" if planner.active_axis>=0 else ""
+				accept_event()
 				return
 			grabbed = "rotate" if button_down==MOUSE_BUTTON_LEFT else "pan"
 			if button_down==MOUSE_BUTTON_LEFT and (not model.port_view or sky.visible):

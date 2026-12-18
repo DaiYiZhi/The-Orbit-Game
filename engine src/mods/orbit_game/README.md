@@ -1,12 +1,12 @@
-# OrbitGame 1.0.2.0 · 可选游戏包
+# OrbitGame 1.0.3.0 · 可选游戏包
 
 [English guide for mod authors](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/orbit_game/README.en.md)
 
-本包需要 Orbit Engine 1.0.1.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
+本包需要 Orbit Engine 1.0.2.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
 
 ## 安装二进制 Mod
 
-发行号采用四段格式，写入 `mod.json` 的 `release` 字段和压缩包文件名。宿主按三段格式读取 `version` 字段。此版对应 `release=1.0.2.0` 和 `version=1.0.2`。游戏与引擎独立编号，配套 SDK 为 1.0.1.0。
+发行号采用四段格式，写入 `mod.json` 的 `release` 字段和压缩包文件名。宿主按三段格式读取 `version` 字段。此版对应 `release=1.0.3.0` 和 `version=1.0.3`。游戏与引擎独立编号，配套 SDK 为 1.0.2.0。
 
 完整游戏压缩包包含 OrbitEngine、OrbitViewer、游戏 Mod 和配套资源。单独的 OrbitGame 压缩包用于已有的 Viewer 与 SDK 安装。两个包中的 `orbit_planner` 和 `orbit_constraints` 都静态链接到游戏后端，运行时无需单独启用。可在 `mods/orbit_game/linked-extensions.json` 中查阅后端文件和链接组件，配套源代码位于 `mods/orbit_game/extensions/`。旧版 0.7.0 二进制包只提供编入后端的扩展，源码包中两个库位于游戏目录旁。
 

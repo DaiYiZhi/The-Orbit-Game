@@ -1,4 +1,5 @@
 extends VBoxContainer
+const Catalog = preload("res://mods/orbit_game/frontend/text.gd")
 ## Shared controls for the transfer and relative-flight planners.
 const Ui=preload("res://styles/widgets.gd")
 var game
@@ -47,13 +48,13 @@ func refresh() -> void:
 	var dry:=float(ship.tags.dry_kg)
 	var kept:=reserve.text.to_float()
 	if total<=0. or dry<=0. or not is_finite(kept) or kept<0. or kept>total-dry:
-		remaining.text="保留量须在 0 至 %.3f kg 之间。"%maxf(0.,total-dry)
+		remaining.text=Catalog.t("保留量须在 0 至 %.3f kg 之间。")%maxf(0.,total-dry)
 		return
 	var ve:=float(ship.tags.isp_s)*9.80665
 	var limit:float=ve*log(total/(dry+kept))
 	if budget.text.is_valid_float():
 		limit=minf(limit,budget.text.to_float())
-	remaining.text="余油 %.2f kg   ·   当前 Δv %.2f m/s\n本次可用 %.2f m/s"%[total-dry,ve*log(total/dry),maxf(0.,limit)]
+	remaining.text=Catalog.t("余油 %.2f kg   ·   当前 Δv %.2f m/s\n本次可用 %.2f m/s")%[total-dry,ve*log(total/dry),maxf(0.,limit)]
 
 
 func arguments(per_ship:=false) -> Dictionary:
@@ -63,14 +64,14 @@ func arguments(per_ship:=false) -> Dictionary:
 		if value=="":
 			continue
 		if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float()<0.:
-			game.problem("Δv 上限和保留燃料必须是非负数。")
+			game.problem(Catalog.t("Δv 上限和保留燃料必须是非负数。"))
 			return {}
 		args["budget_m_s" if field==budget else "reserve_kg"]=value.to_float()
 	var ship:Dictionary=game.api.body(game.pilot)
 	if not per_ship and not ship.is_empty() and args.has("reserve_kg"):
 		var fuel:=float(game.api.header.mass_kg[ship.idx])-float(ship.tags.dry_kg)
 		if args.reserve_kg>fuel:
-			game.problem("保留燃料超过本船剩余的 %.3f kg。"%fuel)
+			game.problem(Catalog.t("保留燃料超过本船剩余的 %.3f kg。")%fuel)
 			return {}
 	return args
 
@@ -83,10 +84,10 @@ func restore(data:Dictionary) -> void:
 
 
 func report(review:Dictionary) -> String:
-	var out:="\n"+("固定时间" if objective.disabled else objective.get_item_text(objective.selected))+"   /   估算预算内 %d / %d"%[int(review.affordable),int(review.candidates)]
-	out+="\n最低估算 %.3f m/s   ·   上限 %.3f m/s"%[review.minimum_estimate_m_s,review.available_dv_m_s]
+	var out:="\n"+(Catalog.t("固定时间") if objective.disabled else objective.get_item_text(objective.selected))+Catalog.t("   /   估算预算内 %d / %d")%[int(review.affordable),int(review.candidates)]
+	out+=Catalog.t("\n最低估算 %.3f m/s   ·   上限 %.3f m/s")%[review.minimum_estimate_m_s,review.available_dv_m_s]
 	if not objective.disabled and review.earliest_estimate_s>0.:
 		var t:=float(review.earliest_estimate_s)
-		out+="\n预算内最早估算 T+"+("%.5f 天"%(t/86400.) if t>=86400. else "%.3f s"%t)
-	out+="\n预计用油 %.3f kg   ·   余油 %.3f kg"%[review.fuel_kg,review.remaining_kg]
+		out+=Catalog.t("\n预算内最早估算 T+")+(Catalog.t("%.5f 天")%(t/86400.) if t>=86400. else "%.3f s"%t)
+	out+=Catalog.t("\n预计用油 %.3f kg   ·   余油 %.3f kg")%[review.fuel_kg,review.remaining_kg]
 	return out

@@ -1194,6 +1194,25 @@ Proposal Planner::select(const Host& host,const std::string& id,std::size_t inde
     return out;
 }
 
+std::vector<Input> Planner::sketch_inputs(const Craft& c,double mass,double now,double boundary,
+                                          double end,std::vector<Node> nodes,bool& active) const {
+    require(!nodes.empty() && boundary>=now+lead_s && boundary>now && end>=boundary && std::isfinite(end),
+            "Invalid sketch interval");
+    const auto it=impl_->accepted.find(key(c.body));
+    auto ledger=it==impl_->accepted.end() ? Ledger(c,mass) : *it->second;
+    require(ledger.dry==c.dry_mass_kg && std::abs(ledger.plan.mass_at(now)-mass)<=1.e-8,
+            "Craft mass changed outside the accepted plan");
+    active=ledger.active(now);
+    // A copied draft can still carry an ID that entered the immutable
+    // prefix while the editor was open. Formal review allocates a fresh ID
+    // in prepare_copy. For a drawing let the private ledger allocate it.
+    for (auto& node:nodes)
+        for (const auto& old:ledger.nodes)
+            if (old.at_s<boundary && old.id==node.id) {node.id.clear();break;}
+    ledger.revise(c,nodes,boundary,end);
+    return ledger.plan.suffix();
+}
+
 Proposal Planner::manual(Host& h, const Craft& c, std::vector<Node> nodes, double boundary, double horizon,
                          double coverage_end_s) {
     invalidate();
