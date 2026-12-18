@@ -1,5 +1,9 @@
 # The Orbit Game
 
+**[下载完整桌面游戏](https://github.com/DaiYiZhi/The-Orbit-Game/releases/latest)** · [飞行指南](engine%20src/docs/game.md) · [OrbitCombat 独立仓库](https://github.com/DaiYiZhi/OrbitCombat)
+
+完整桌面版已预装 OrbitGame 基础模组与 OrbitCombat 战斗模组。解压后运行 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`。进入普通飞行，按 **5** 打开战斗指挥，继续使用同一张星图、名册和时间栏。只想体验轨道飞行时，无需开启演习。单独的 OrbitGame ZIP 供开发者安装基础模组。
+
 **开发或评审[独立桌面版](engine%20src/README.md)前必读 [PLEASE_FOLLOW_ME.md](PLEASE_FOLLOW_ME.md)。** 新增玩法默认归入 Mod。修改 OrbitEngine 或 OrbitViewer 公共层前，先说明现有接口的缺口和验证方法。
 
 The Orbit Game 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页负责启动窗口、配置共享实况与管理进程。REBOUND 负责轨道传播，Jolt 负责物理接触判定。

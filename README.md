@@ -1,5 +1,9 @@
 # The Orbit Game
 
+**[Download the complete desktop game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/latest)** · [简体中文](README_zh-CN.md) · [Flight guide](engine%20src/docs/game.md)
+
+The desktop release includes OrbitGame and [OrbitCombat](https://github.com/DaiYiZhi/OrbitCombat). Extract the full archive and open `orbit.exe` on Windows or `./orbit` on Linux. Start a regular flight and press **5** to set up combat. The same star map, roster and flight clock remain active. The separate OrbitGame ZIP provides the base Mod for developers.
+
 **Before developing or reviewing the [desktop project](engine%20src/README.md), read [PLEASE_FOLLOW_ME.md](PLEASE_FOLLOW_ME.md).** Keep gameplay in Mods and justify any new dependency on the shared Engine or Viewer.
 
 The Orbit Game runs a Godot flight interface and a local orbital simulation on Windows

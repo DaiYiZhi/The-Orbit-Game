@@ -1,4 +1,6 @@
-# Orbit Engine 1.0.2.0
+# Orbit Engine 1.0.3.0
+
+[OrbitGame](mods/orbit_game/README.md) 是随源码提供的应用模组开发示例。要直接游玩，请下载[完整桌面版](https://github.com/DaiYiZhi/The-Orbit-Game/releases/latest)。战斗扩展由[独立仓库](https://github.com/DaiYiZhi/OrbitCombat)分发。
 
 **English for mod authors** · [Start here](README.en.md) · [Build a controller](docs/mod-development.md) · [Existing mods and commands](mods/README.en.md) · [Write an application](docs/application-mods.md)
 

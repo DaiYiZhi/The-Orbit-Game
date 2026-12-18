@@ -30,6 +30,11 @@ if(ORBIT_BUILD_GAME)
     endif()
 endif()
 
+option(ORBIT_BUILD_COMBAT "Build the optional OrbitGame combat extension" ${ORBIT_BUILD_GAME})
+if(ORBIT_BUILD_COMBAT)
+    add_subdirectory(mods/orbit_combat)
+endif()
+
 if(ORBIT_BUILD_VIEWER)
     option(ORBIT_TEST_DESKTOP "Run the composed desktop tests" ${ORBIT_BUILD_DIAGNOSTICS})
     add_subdirectory(viewer)

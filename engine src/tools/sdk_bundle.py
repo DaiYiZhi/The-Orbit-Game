@@ -81,7 +81,7 @@ def native_files(stage, args, sdk_only):
 
 
 def bundle(args):
-    name="OrbitEngine-SDK-1.0.2.0-"+args.target+"-x86_64"
+    name="OrbitEngine-SDK-1.0.3.0-"+args.target+"-x86_64"
     package(name,args.target,args.output,lambda stage: native_files(stage,args,True),
             ROOT,args.sdk,args.toolroot)
 

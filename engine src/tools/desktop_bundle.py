@@ -13,6 +13,34 @@ ROOT=Path(__file__).resolve().parents[1]
 ENGINE=json.loads((ROOT/"distribution/standalone.json").read_text(encoding="utf-8"))["engine"]
 
 
+def check_combat(game, interface, application, platform):
+    backend=game/"assets/addons/orbit_combat"
+    panel=interface/"addons/orbit_combat"
+    source=ROOT/"mods/orbit_combat"
+    for installed, original in ((backend/"mod.json",source/"mod.json"),
+                                (backend/"sdk.lock.json",source/"sdk.lock.json"),
+                                (panel/"mod.json",source/"frontend/mod.json")):
+        if json.loads(installed.read_text(encoding="utf-8")) != json.loads(original.read_text(encoding="utf-8")):
+            raise ValueError(f"Wrong combat release component {installed}")
+    mod=json.loads((backend/"mod.json").read_text(encoding="utf-8"))
+    ui=json.loads((panel/"mod.json").read_text(encoding="utf-8"))
+    lock=json.loads((backend/"sdk.lock.json").read_text(encoding="utf-8"))
+    contract=application["optional_addons"]["orbit_combat"]
+    if (lock["engine"]!=ENGINE or mod["application_api"]!=application["application_api"] or
+            any(x["id"]!="orbit_combat" or x["application"]!=application["id"] or
+                any(x[key]!=value for key,value in contract.items()) for x in (mod,ui))):
+        raise ValueError("Incompatible OrbitCombat extension")
+    library=backend/mod["backend"][platform]
+    if library.parent!=backend/"backend"/platform or not library.is_file():
+        raise ValueError("Missing OrbitCombat binary")
+    for folder, target in (("assets",backend/"assets"),("frontend",panel)):
+        for f in (source/folder).rglob("*"):
+            if f.is_file() and f.suffix in {".gd",".json"}:
+                installed=target/f.relative_to(source/folder)
+                if installed.read_bytes()!=f.read_bytes():
+                    raise ValueError(f"Stale combat resource {installed}")
+
+
 def prepare(stage, args):
     native_files(stage,args,False)
     viewer_files(stage,args.viewer,args.target,args.resources,exclude_game=args.viewer_only)
@@ -42,7 +70,7 @@ def prepare(stage, args):
                        "classic/fleet_selection.gd", "classic/attitude_commands.gd",
                        "classic/fleet_comparison.gd", "formation_review.gd", "test_formation.gd",
                        "test_forecast.gd", "classic/forecast_block.gd", "classic/forecast_lines.gd",
-                       "local_json.gd", "plan_receipts.gd"):
+                       "local_json.gd", "plan_receipts.gd", "flight_addon.gd"):
             if not (interface/script).is_file():
                 raise ValueError(f"Missing OrbitGame frontend file {script}")
         for table, key in (("levels", "scenes"), ("ships", "types")):
@@ -62,6 +90,7 @@ def prepare(stage, args):
                 lock["application_api"]!=package["application_api"] or
                 lock["viewer_protocol"]!=json.loads((stage/"viewer.json").read_text())["protocol"]):
             raise ValueError("Game SDK or viewer protocol mismatch")
+        check_combat(game,interface,package,args.target+"-x86_64")
         put(ROOT/"profile.json",stage/"profile.json")
         put(ROOT/"docs/game.md",stage/"manual/game.md")
         put(ROOT/"docs/quickstart.txt",stage/"START-HERE.txt")

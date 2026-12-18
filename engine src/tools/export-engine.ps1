@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
-    [ValidateSet('OrbitEngine','OrbitViewer')][string]$Project='OrbitEngine',
+    [ValidateSet('OrbitEngine','OrbitViewer','OrbitCombat')][string]$Project='OrbitEngine',
     [switch]$WorkingTree,
     [string]$CommitSubject,
     [string]$PublishVerifiedTree
@@ -39,7 +39,9 @@ try {
     }
     $inputs=@('engine src','third_party/rebound/src','third_party/rebound/LICENSE',
         'third_party/jolt/Jolt','third_party/jolt/LICENSE','src/native/jolt_consumer','.gitattributes')
-    if ($Project -eq 'OrbitEngine') {
+    if ($Project -eq 'OrbitCombat') {
+        $inputs=@('engine src/mods/orbit_combat')
+    } elseif ($Project -eq 'OrbitEngine') {
         # Mirror the game source package's sibling data directory. Export only
         # the reviewed one-day example and the assets the application installs.
         $assets=@('examples/levels/flight-day1.trk','resources/bodies/earth/albedo.jpg',
@@ -56,7 +58,12 @@ try {
     foreach($entry in $entries) {
         if ($entry -notmatch '^([0-9]+) blob ([0-9a-f]+)\t(.+)$') { throw "Unexpected tree entry $entry" }
         $mode,$hash,$name=$Matches[1],$Matches[2],$Matches[3]
-        if ($Project -eq 'OrbitViewer') {
+        if ($Project -eq 'OrbitCombat') {
+            if ($name -cnotmatch '^engine src/mods/orbit_combat/(CMakeLists\.txt|package\.cmake|README(?:\.en)?\.md|interfaces\.md|(?:mod|sdk\.lock)\.json|(?:backend|tests)/[a-z_]+\.(?:cpp|hpp|cmake)|frontend/(?:[a-z_]+\.gd|mod\.json)|assets/(?:catalog|ship\.schema|ships/[a-z][a-z0-9_-]*)\.json)$') {
+                throw "Unexpected OrbitCombat source: $name"
+            }
+            $dest=$Matches[1]
+        } elseif ($Project -eq 'OrbitViewer') {
             if ($name -match '^engine src/viewer/(CMakeLists\.txt|README\.md|START-HERE\.txt|\.gitignore|(?:sandbox|viewer)\.json|(?:launcher|examples|frontend|tests)/.+)$') {
                 $dest=$Matches[1]
             } elseif ($name -match '^engine src/(tools/(?:archive_support|viewer_bundle)\.py|platform/mingw-x86_64\.cmake)$') {
@@ -82,6 +89,9 @@ try {
         } elseif ($name -match '^(third_party/(?:rebound|jolt)/|\.gitattributes$)') {
             $dest=$name
         } else {continue}
+        if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)orbit_combat(/|$)') {
+            throw "External add-on cannot be included in OrbitEngine: $dest"
+        }
         if ($Project -eq 'OrbitEngine' -and $dest -match '(^|/)(frontend|viewer|launcher)/|\.(gd|gdshader|tscn|godot|pck)$' -and
             $dest -notmatch '^(mods/(orbit_game|workbench|sunlight|attitude|propulsion)|sdk/template)/frontend/([^:]+\.(gd|gdshader|tscn|json)|i18n/[a-z]{2,3}(_[A-Z][a-z]{3})?(_[A-Z]{2}|_[0-9]{3})?\.po)$') {
             throw "Client file outside a Mod: $dest"
@@ -96,7 +106,14 @@ try {
             'native/support/rail_metadata.h','third_party/rebound/src/rebound.c','third_party/rebound/LICENSE',
             'third_party/jolt/Jolt/Jolt.cmake','third_party/jolt/LICENSE','science/nbody.cpp',
             'sdk/sdk.cmake','sdk_check/CMakeLists.txt','docs/sdk.md','tools/sdk_bundle.py')
-    if ($Project -eq 'OrbitViewer') {
+    if ($Project -eq 'OrbitCombat') {
+        $required=@('CMakeLists.txt','package.cmake','mod.json','sdk.lock.json','README.md','README.en.md','interfaces.md',
+            'backend/application.cpp','backend/battle.cpp','backend/forecast.cpp','backend/fire.cpp','backend/shell.cpp',
+            'frontend/main.gd','frontend/mod.json','frontend/rounds.gd','frontend/test_combat.gd',
+            'assets/catalog.json','assets/ship.schema.json','tests/battle.cpp','tests/desktop.cmake','tests/installed.cmake')
+        $catalog=(Invoke-EngineGit @('show',($inputTree+':engine src/mods/orbit_combat/assets/catalog.json'))) -join "`n" | ConvertFrom-Json
+        foreach ($id in $catalog.classes) { $required+="assets/ships/$id.json" }
+    } elseif ($Project -eq 'OrbitViewer') {
         $required=@('CMakeLists.txt','README.md','viewer.json','launcher/main.cpp','launcher/json.hpp',
             'frontend/project.godot','frontend/host.gd','frontend/kinematics.gd','frontend/view/viewport.gd',
             'frontend/localization.gd','frontend/i18n/en.po',
@@ -151,6 +168,9 @@ try {
     if ($actual.Count -ne $paths.Count -or @(Compare-Object -CaseSensitive $actual @($paths.Keys)).Count) {
         throw 'The exported tree does not match the input manifest'
     }
+    if ($Project -eq 'OrbitCombat' -and $tree -cne (Invoke-EngineGit @('rev-parse',($inputTree+':engine src/mods/orbit_combat')))) {
+        throw 'OrbitCombat export must exactly match its source package'
+    }
 } finally {
     $OutputEncoding=$priorEncoding
     Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
@@ -168,6 +188,9 @@ if ($PublishVerifiedTree) {
     if ($Project -eq 'OrbitViewer') {
         $ref='refs/heads/orbit-viewer'
         $marker='viewer.json'
+    } elseif ($Project -eq 'OrbitCombat') {
+        $ref='refs/heads/orbit-combat'
+        $marker='mod.json'
     }
     if (@(Invoke-EngineGit @('worktree','list','--porcelain')) -contains "branch $ref") {
         throw 'Do not advance a checked-out export branch'
@@ -177,6 +200,10 @@ if ($PublishVerifiedTree) {
     if ($old) {
         & git.exe cat-file -e ($old+':'+$marker)
         if ($LASTEXITCODE -ne 0) {throw "Existing branch does not match $Project"}
+        if ($Project -eq 'OrbitCombat') {
+            $oldMod=(Invoke-EngineGit @('show',($old+':mod.json'))) -join "`n" | ConvertFrom-Json
+            if ($oldMod.id -cne 'orbit_combat') {throw 'Wrong add-on branch'}
+        }
         $base=@('-p',$old)
     }
     if ($old -and (Invoke-EngineGit @('rev-parse',($old+'^{tree}'))) -eq $tree) {

@@ -8,12 +8,12 @@ If you only need to read simulation data, try [a Viewer-only panel](https://gith
 
 ## 1. Prepare a working copy
 
-Download the [SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0) and an optional [Viewer](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0) for the same platform. Use a fresh, writable Viewer installation for development. You need a matching C++17 compiler, CMake 3.20+ and Ninja. You only need Godot for the panel.
+Download the [SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.3.0) and an optional [Viewer](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0) for the same platform. Use a fresh, writable Viewer installation for development. You need a matching C++17 compiler, CMake 3.20+ and Ninja. You only need Godot for the panel.
 
 The Linux examples start in the directory containing both extracted releases. Keep the same shell open as you work. If you built the SDK from source, set `ORBIT_SDK` to your installation prefix.
 
 ```sh
-export ORBIT_SDK="$PWD/OrbitEngine-SDK-1.0.2.0-linux-x86_64"
+export ORBIT_SDK="$PWD/OrbitEngine-SDK-1.0.3.0-linux-x86_64"
 export VIEWER="$PWD/OrbitViewer-0.10.0-linux-x86_64"
 mkdir breeze-lab
 cd breeze-lab
@@ -49,7 +49,7 @@ If the checker succeeds but the host fails, inspect the exported function, the r
 In PowerShell, use a matching MinGW-w64 x64 POSIX compiler and Ninja. Start from the directory containing the extracted packages.
 
 ```powershell
-$SDK = (Resolve-Path '.\OrbitEngine-SDK-1.0.2.0-windows-x86_64').Path
+$SDK = (Resolve-Path '.\OrbitEngine-SDK-1.0.3.0-windows-x86_64').Path
 $Viewer = (Resolve-Path '.\OrbitViewer-0.10.0-windows-x86_64').Path
 New-Item -ItemType Directory -Path breeze-lab
 Set-Location breeze-lab

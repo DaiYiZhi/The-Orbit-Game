@@ -1,4 +1,6 @@
-# Orbit 1.0.2.0 · 原生桌面与 Godot 前端
+# The Orbit Game 1.0.5.0 · 原生桌面与 Godot 前端
+
+完整桌面包随附 OrbitGame 1.0.5.0 和 [OrbitCombat 2.1.0](https://github.com/DaiYiZhi/OrbitCombat)，使用 OrbitEngine 1.0.3.0 和 OrbitViewer 0.10.0。制作完整游戏时校验战斗包的前后端版本、原生库、面板和船型资源。独立基础模组仍可用 `orbit_game_package` 构建。
 
 ## 直接运行
 
@@ -13,6 +15,7 @@
 | `--connect` | 读取父程序通过私有标准输入传递的本机就绪行，只启动客户端，退出时保留外部服务。示例见 [连接测试](../viewer/tests/connection.sh) |
 | `--sandbox` | 读取 [sandbox.json](../viewer/sandbox.json)，打开三体实验台与三个控制面板 |
 | `--application orbit_game` | 只加载飞行应用及配套前端，也可显式追加控制器与面板 |
+| 普通飞行内按 `5` | 已安装[轨道战斗扩展](../mods/orbit_combat/README.md)时，打开当前关卡的战斗指挥面板，使用原星图、编队、预报和时钟。无需额外启动参数。需要 Jolt，组合构建用 `ORBIT_BUILD_COMBAT` 控制安装 |
 | `--empty` | 跳过默认清单，仅挂载视口、相机、输入和连接。空目录的第一帧也是有效帧 |
 | `--frontend workbench` | 只加载实验台，自动创建三体演示。明确传包列表时不再追加默认清单 |
 | `--backend attitude --frontend attitude --frontend workbench` | 只加载实验台与姿态控制。两种选项都可以重复，依赖后端的面板需同时选中后端 |

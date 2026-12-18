@@ -59,7 +59,7 @@ An ordinary manifest is at most 64 KiB. Use regular files and the platform direc
 
 Without `world.read` the host supplies a zero-length body array. Only read the extended `OrbitModRotationView` if your controller negotiated `state.rotation.v1`. Match its `rotations` array to `base.bodies` by index. The base ABI and body stride stay unchanged.
 
-**SDK 1.0.2.0 caveat.** The [host loader](../host/loader.cpp) recognizes `state.rotation.v1`. The service list in the shipped [`orbit_add_mod` helper](../sdk/OrbitMod.cmake) accepts `state.relative.v1` and `state.attitude.v1` but omits `state.rotation.v1`. Copying the attitude manifest into that helper therefore fails during configuration. If you need this service, follow the explicit module target in the [engine CMake project](../CMakeLists.txt). Keep the service declaration and use a matching host. Never cast an unnegotiated view.
+**SDK 1.0.3.0 caveat.** The [host loader](../host/loader.cpp) recognizes `state.rotation.v1`. The service list in the shipped [`orbit_add_mod` helper](../sdk/OrbitMod.cmake) accepts `state.relative.v1` and `state.attitude.v1` but omits `state.rotation.v1`. Copying the attitude manifest into that helper therefore fails during configuration. If you need this service, follow the explicit module target in the [engine CMake project](../CMakeLists.txt). Keep the service declaration and use a matching host. Never cast an unnegotiated view.
 
 ## CMake and binary entry point
 
@@ -68,7 +68,7 @@ For an ordinary controller, `orbit_add_mod` creates a C++17 module target, links
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(example_controller LANGUAGES CXX)
-find_package(orbit_engine 1.0.2.0 EXACT CONFIG REQUIRED COMPONENTS engine host sdk)
+find_package(orbit_engine 1.0.3.0 EXACT CONFIG REQUIRED COMPONENTS engine host sdk)
 orbit_add_mod(breeze MANIFEST mod.json SOURCES mod.cpp)
 ```
 
