@@ -1,12 +1,14 @@
-# OrbitGame 1.0.3.0 · 可选游戏包
+# OrbitGame 1.0.5.0 · 可选游戏包
 
 [English guide for mod authors](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/orbit_game/README.en.md)
 
-本包需要 Orbit Engine 1.0.2.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
+本包需要 Orbit Engine 1.0.3.0，C++ 应用 API 0x00060001，控制器 ABI v1。应用拥有整个会话，只安装可信来源的二进制与前端脚本。桌面入口由 [OrbitViewer](https://github.com/DaiYiZhi/OrbitViewer) 提供。引擎 SDK 可单独安装。
 
 ## 安装二进制 Mod
 
-发行号采用四段格式，写入 `mod.json` 的 `release` 字段和压缩包文件名。宿主按三段格式读取 `version` 字段。此版对应 `release=1.0.3.0` 和 `version=1.0.3`。游戏与引擎独立编号，配套 SDK 为 1.0.2.0。
+发行号采用四段格式，写入 `mod.json` 的 `release` 字段和压缩包文件名。宿主按三段格式读取 `version` 字段。此版对应 `release=1.0.5.0` 和 `version=1.0.5`。游戏与引擎独立编号，配套 SDK 为 1.0.3.0。
+
+提供 Flight Add-on v1。可选的 OrbitCombat 2.x 使用普通飞行的世界、机动账本和星图，在原有关卡按 5 启用。组合安装需要支持 `frame_wait=1` 的本机服务。独立 OrbitGame 包不包含扩展。扩展另装到 `mods/orbit_game/assets/addons/orbit_combat` 和 `frontend/mods/orbit_game/frontend/addons/orbit_combat`。两个目录是成套安装和撤包的边界，仅加载信任的代码。服务与协议说明随扩展的 `interfaces.md` 分发。
 
 完整游戏压缩包包含 OrbitEngine、OrbitViewer、游戏 Mod 和配套资源。单独的 OrbitGame 压缩包用于已有的 Viewer 与 SDK 安装。两个包中的 `orbit_planner` 和 `orbit_constraints` 都静态链接到游戏后端，运行时无需单独启用。可在 `mods/orbit_game/linked-extensions.json` 中查阅后端文件和链接组件，配套源代码位于 `mods/orbit_game/extensions/`。旧版 0.7.0 二进制包只提供编入后端的扩展，源码包中两个库位于游戏目录旁。
 
@@ -47,7 +49,7 @@ cmake --build build --target orbit_game_package --parallel 4
 ### 飞行控制
 
 - 在星图按住 Ctrl 点选飞船可逐艘加入或移出，Ctrl 加左键拖框可追加框内飞船。直接单击替换选择。按 Tab 打开名册，用「选」列、Ctrl 点选或 Shift 连选。搜索后可全选筛选结果，选择跨页保留。按 F 一起取景，暂停后点「预测所选」可临时预测当前选择。
-- 底栏「预测」只绘制「线」列打勾的飞船。切换驾驶船、比较目标或编队不会改变勾选。横线代表临时轨迹，点击即可隐藏。「清空船线」清除所有飞船的勾选和临时轨迹，保留操作选择、星体和机动。右侧「未来轨迹」可切换全部、关注和关闭，关闭时保留预测数据。
+- 底栏「预测」只绘制「线」列打勾的飞船。初始选舰、星图点选、框选和调回编队会自动勾选对应的线。切换选择会移除上次的自动勾选，手动勾选保留。仅切换驾驶船或比较目标不会改变勾选。横线代表临时轨迹，点击即可隐藏。「清空船线」清除所有飞船的勾选和临时轨迹，保留操作选择、星体和机动。右侧「未来轨迹」可切换全部、关注和关闭，关闭时保留预测数据。
 - 在名册点「保存编队」输入名称。下次进入同一关卡，在下拉框选择编队并点「选中」。编队按关卡和飞船 ID 保存在本机 `user://orbit_game_formations.json`，缺失成员会跳过。覆盖和删除需确认。选择不会改变驾驶船、比较目标或单独关注的「线」，也不会下达机动指令。
 - 普通飞船预测的「采样段数」留空时，接近天体或快速转弯会增加真实状态样本。手填时保留指定网格和机动边界。远航预览单独为出发、借力和抵达分配采样，显示时按缩放细分各段 Hermite 曲线。长时间等待可能跨越太多圈，样本不足的区间会断开。可缩短预测跨度查看这些圈次。
 - 底栏「步进」和「预测周期」可以选择年，按 365 天换算。普通长步进按目标时刻推进，点暂停可在下一批计算完成时停下。空闲控制器允许批量滑行，已排程的点火、关机、燃料和接触检查照常执行。保持姿态或持续跟踪时仍要按控制周期更新。两个压力关默认星历只有一天，长航程请先在「星历与时长」选用覆盖足够、包含本关所需天体的星历。

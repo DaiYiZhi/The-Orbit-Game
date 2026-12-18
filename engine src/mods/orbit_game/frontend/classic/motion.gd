@@ -43,8 +43,8 @@ func add(t: float, state: PackedFloat64Array, header: Dictionary, rate: float, n
 		var drift := (t-epoch_time)/speed - float(now-epoch_usec)*1e-6
 		if absf(drift) > .04:
 			epoch_time += (drift-clampf(drift,-.02,.02))*speed
-	samples.append({"t":t,"rows":state,"delta":pair_state,"attitudes":header.get("attitudes",{}),
-		"centers":header.get("centers",{})})
+	samples.append({"t":t,"rows":state,"delta":pair_state,"slots":header.slots,
+		"attitudes":header.orientation_xyzw,"centers":header.centers_m})
 	if samples.size() > MAX_FRAMES:
 		samples.pop_front()
 
@@ -98,8 +98,10 @@ static func hermite(a: PackedFloat64Array, b: PackedFloat64Array, h: float, u: f
 func com(key: String, fallback: Vector3) -> Vector3:
 	if samples.size()<2:
 		return fallback
-	var a = samples[0].centers.get(key,samples[0].attitudes.get(key,{}).get("com_body_m"))
-	var b = samples[1].centers.get(key,samples[1].attitudes.get(key,{}).get("com_body_m"))
+	if not samples[0].slots.has(key) or not samples[1].slots.has(key):
+		return fallback
+	var a = samples[0].centers[samples[0].slots[key]]
+	var b = samples[1].centers[samples[1].slots[key]]
 	if not a is Array or not b is Array:
 		return fallback
 	return Vector3(a[0],a[1],a[2]).lerp(Vector3(b[0],b[1],b[2]),mix)
@@ -108,8 +110,10 @@ func com(key: String, fallback: Vector3) -> Vector3:
 func attitude(key: String, fallback: Quaternion) -> Quaternion:
 	if samples.size() < 2:
 		return fallback
-	var q = samples[0].attitudes.get(key,{}).get("q")
-	var target = samples[1].attitudes.get(key,{}).get("q")
+	if not samples[0].slots.has(key) or not samples[1].slots.has(key):
+		return fallback
+	var q = samples[0].attitudes[samples[0].slots[key]]
+	var target = samples[1].attitudes[samples[1].slots[key]]
 	if not q is Array or not target is Array or q.size()!=4 or target.size()!=4:
 		return fallback
 	var a := Quaternion(q[0],q[1],q[2],q[3]).normalized()

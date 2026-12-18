@@ -513,7 +513,7 @@ func vessel(node: Node3D, key: String, title: String, p: Vector3, attitude: Basi
 func place_model(key: String, at: Vector3, ratio := 1.) -> bool:
 	var com = model.attitude(key).get("com_body_m")
 	if model.review.event_frame.is_empty() and model.feed.replay.is_empty():
-		com = model.feed.frame.get("centers",{}).get(key,com)
+		com = model.center_of_mass(key)
 	if not com is Array or com.size()!=3:
 		return false
 	if typed_count==typed_pool.size():
@@ -570,7 +570,7 @@ func place_ships() -> void:
 	var half_size := size*.5
 	var radii: Dictionary = model.hull_radii
 	var names: Dictionary = model.titles
-	var attitudes: Dictionary = f.frame.get("attitudes",{})
+	var attitudes: Array = f.frame.get("orientation_xyzw",[])
 	var replay: bool = not model.review.event_frame.is_empty()
 	# Resolve the common origin once per fleet draw. Subtract the FP64
 	# columns before constructing Vector3, retaining the dedicated relative
@@ -607,7 +607,7 @@ func place_ships() -> void:
 		var extent := minf(px+6,size.y)
 		if not render_rect.grow(extent).has_point(q) or not visible_point(at):
 			continue
-		var known: bool = not model.attitude(key).is_empty() if replay else attitudes.has(key)
+		var known: bool = not model.attitude(key).is_empty() if replay else slots[key]<attitudes.size()
 		# Preserve every visible ID for picking. The overlay batches small
 		# markers and limits text independently from the 3D instance budget.
 		labels[key] = {"pos":q,"name":names[key],"radius":px if known else 0.,"ship":true}

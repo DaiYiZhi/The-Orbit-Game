@@ -94,6 +94,7 @@ var _fleet_estimate := 0.
 
 
 func mount(host) -> void:
+	add_to_group("orbit_game_session")
 	api=host
 	_viewport_mode=api.viewport_3d.process_mode
 	_viewport_visible=api.viewport_3d.visible
@@ -150,6 +151,8 @@ func _language_changed(_locale: String) -> void:
 
 
 func unmount() -> void:
+	remove_from_group("orbit_game_session")
+	ui.addon.close()
 	if _block_reader:
 		_block_reader.finish()
 	get_window().size_changed.disconnect(ui.resize_canvas)
@@ -389,6 +392,7 @@ func return_menu() -> String:
 
 
 func _reply(packet: Dictionary) -> void:
+	ui.addon.reply(packet)
 	if editor.handles.query.request!="" and editor.handles.query.request==packet.request_id:
 		editor.handles.receive(packet)
 		return
@@ -724,7 +728,7 @@ func step_seconds(seconds: float) -> String:
 		_cruise_until=end
 		_cruise=true
 		return _send("step",{"duration_s":level.contact_pair.step_limit_s})
-	if not dock.visible and seconds>60.:
+	if not dock.visible and (seconds>60. or (seconds>10. and ui.addon.active_battle())):
 		return _seek(end)
 	return _send("step",{"duration_s":seconds})
 
@@ -1137,7 +1141,7 @@ func forecast(scope:=ForecastScope.CHECKED,route_end:=0.) -> String:
 	var temporary:Dictionary={}
 	match scope:
 		ForecastScope.CHECKED:
-			for id in model.review.watched:
+			for id in model.review.checked_ids():
 				if model.ships.has(id):
 					wanted[id]=true
 			if wanted.is_empty() and (model.review.watched.is_empty() or level.get("rail","")==""):
@@ -1434,6 +1438,7 @@ func _sync() -> void:
 		return
 	if menu.visible or level.is_empty():
 		return
+	ui.addon.snapshot()
 	if not api.paused and not _cruise:
 		var now:=Time.get_ticks_usec()
 		if now-_rate_started>=500000:
@@ -1470,7 +1475,10 @@ func _sync() -> void:
 				_practice_complete = true
 				inform(Catalog.t("交会完成   /   相对速率低于 %s mm/s，净距 %.3f m。")%[level.rendezvous.max_speed_m_s*1000.,gap])
 	_refresh()
-	ui.field.refresh()
+	if api.paused:
+		ui.field.refresh()
+	else:
+		ui.field.request_refresh()
 
 
 func relative(a: String, b: String, velocity := false) -> Vector3:

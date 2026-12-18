@@ -7,6 +7,8 @@ const Geo=preload("res://mods/orbit_game/frontend/classic/geometry.gd")
 const Solar=preload("res://mods/orbit_game/frontend/classic/solar.gd")
 const KeyButton=preload("res://mods/orbit_game/frontend/classic/layer_key.gd")
 var game
+var addon=preload("res://mods/orbit_game/frontend/flight_addon.gd").new()
+var combat_box:=VBoxContainer.new()
 var model=Model.new()
 var feed=model.feed
 var field=preload("res://mods/orbit_game/frontend/classic/field.gd").new()
@@ -98,6 +100,8 @@ func _ready() -> void:
 	home.add_theme_font_size_override("font_size",16)
 	for item in [["sky","天球  2",CYAN],["dock","对接  3",CYAN],["axes","参考系  4",AMBER]]:
 		layer_button(header,item)
+	layer_button(header,["engage","战斗  5",AMBER])
+	layers.engage.hide()
 	header.add_child(VSeparator.new())
 	button(header,"名册 Tab",toggle_list)
 	manual=button(header,"手动机动",open_plan)
@@ -191,7 +195,7 @@ func _ready() -> void:
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.add_child(expand(tools))
 	tools.add_theme_constant_override("separation",12)
-	for area in [sky_box,docking,reference_box,chart_readout,plan]:
+	for area in [sky_box,docking,reference_box,chart_readout,plan,combat_box]:
 		tools.add_child(area)
 		area.add_theme_constant_override("separation",7)
 		area.hide()
@@ -200,6 +204,8 @@ func _ready() -> void:
 	build_dock()
 	build_reference()
 	section_title(plan,"机动计划","plan")
+	section_title(combat_box,"战斗指挥","engage")
+	addon.setup(self)
 	side.hide()
 	content.add_child(pro_space)
 	pro_space.custom_minimum_size.x=414.
@@ -368,8 +374,8 @@ func build_clock(footer:HBoxContainer) -> void:
 	branch.item_selected.connect(func(_i):pin(model.review.time()))
 	footer.add_child(branch)
 	button(footer,"返回当前",current)
-	predict=button(footer,"预测",game.forecast)
-	predict.tooltip_text="普通预测只画名册「线」列勾选的船。临时预测编队请在名册点「预测所选」。"
+	predict=button(footer,"预测",predict_current)
+	predict.tooltip_text="选舰自动勾选预测线。选中导弹时预测该枚导弹。"
 
 
 func apply_rate() -> void:
@@ -571,6 +577,7 @@ func arrive() -> void:
 		set_layer("fleet",true)
 		if _forecasting:
 			game.preview_plan("fleet")
+	addon.arrive(game.level)
 	_forecasting=false
 	update_values()
 	field.refresh()
@@ -578,6 +585,7 @@ func arrive() -> void:
 
 
 func close_session() -> void:
+	addon.close()
 	comparison.reset()
 	field.cancel_pointer()
 	field.near.visible=false
@@ -653,6 +661,8 @@ func select_ships(ids:Array,mode:="replace") -> void:
 
 
 func locate_selection() -> void:
+	if addon.focus_round():
+		return
 	if model.fleet_selection.members.size()>1:
 		field.frame_selection(model.fleet_selection.members.keys())
 	else:
@@ -670,6 +680,8 @@ func selection_changed() -> void:
 
 
 func _update_fleet_context() -> void:
+	addon.clear_round()
+	model.review.sync_selection(model.fleet_selection.members)
 	if game._formation_selection>=0 and game._formation_selection!=model.fleet_selection.revision:
 		game.invalidate()
 	if game.editor.journey.formation.button_pressed:
@@ -693,6 +705,11 @@ func open_formation() -> void:
 
 func action(kind:String,id:String) -> void:
 	if not feed.ready or (id!="" and not model.known(id)):
+		return
+	if kind=="engage":
+		if addon.available:
+			set_layer("engage",true)
+			addon.panel.designate(id)
 		return
 	if kind=="basis":
 		kind="reference"
@@ -788,6 +805,14 @@ func clear_ship_lines() -> void:
 	_refresh_lines()
 
 
+func predict_current() -> void:
+	if not game.forecasting() and addon.selected_round()!="":
+		field.set_paths_visible(true)
+		addon.predict_round()
+	else:
+		game.forecast()
+
+
 func _refresh_lines() -> void:
 	field.node_hits.clear()
 	field.preview_hits.clear()
@@ -803,11 +828,13 @@ func toggle_layer(key:String) -> void:
 func set_layer(key:String,enabled:bool) -> void:
 	if not feed.ready:
 		return
+	if key=="engage" and enabled and not addon.available:
+		return
 	if enabled:
 		if not opened.has(key):
 			opened.append(key)
 		var panel:Control={"sky":sky_box,"dock":docking,"axes":reference_box,
-			"performance":chart_readout,"plan":plan,"fleet":game._fleet,"controls":_layers}[key]
+			"performance":chart_readout,"plan":plan,"fleet":game._fleet,"controls":_layers,"engage":combat_box}[key]
 		tools.move_child(panel,0)
 		scroll.scroll_vertical=0
 		console.pro.hide()
@@ -846,6 +873,7 @@ func update_layers() -> void:
 	docking.visible=opened.has("dock")
 	reference_box.visible=opened.has("axes")
 	chart_readout.visible=opened.has("performance")
+	combat_box.visible=opened.has("engage") and addon.available
 	plan.visible=opened.has("plan")
 	game.editor.visible=plan.visible
 	_layers.visible=opened.has("controls")
@@ -1103,7 +1131,7 @@ func _process(_delta:float) -> void:
 		sky_button.text=Catalog.t("星体轨迹") if progress=="" else Catalog.t("星体轨迹 · ")+(Catalog.t("重试") if game.sky_paths.failed else Catalog.t("加载中"))
 		sky_button.tooltip_text=progress if progress!="" else "按星体设置显示的圈数、时长和星历采样密度。"
 	if feed.ready and feed.motion.advance(Time.get_ticks_usec()):
-		field.refresh()
+		field.request_refresh()
 
 
 func distance_text(distance:float) -> String:
@@ -1137,7 +1165,7 @@ func _performance() -> void:
 		var load_kg:=clampf(total-stage.empty_kg,0.,stage.full_kg-stage.empty_kg)
 		loads[stage.id]=load_kg
 	feed.frame.pilot_performance={"body_id":model.pilot,"ship_type":tags.ship_type,
-		"mass_kg":total,"fuel_mass_kg":fuel,"com_body_m":feed.frame.centers[model.pilot],
+		"mass_kg":total,"fuel_mass_kg":fuel,"com_body_m":model.center_of_mass(model.pilot),
 		"max_acceleration_m_s2":thrust/total if total>0. and thrust>0. else null,
 		"remaining_delta_v_m_s":exhaust*log(total/dry) if dry>0. and total>=dry and exhaust>0. else null,
 		"full_thrust_duration_s":fuel*exhaust/thrust if thrust>0. and exhaust>0. else null,
@@ -1186,7 +1214,7 @@ func update_values() -> void:
 	manual.disabled=busy or model.pilot=="" or game.dock.visible or game.at_limit()
 	quick.disabled=manual.disabled
 	var forecasting:bool=game.forecasting()
-	predict.text=Catalog.t("停止预测") if forecasting else Catalog.t("预测")
+	predict.text=Catalog.t("停止预测") if forecasting else (Catalog.t("预测导弹") if addon.selected_round()!="" else Catalog.t("预测"))
 	predict.disabled=not forecasting and (busy or not game.api.paused or game.dock.visible or game.at_limit())
 	span_button.disabled=busy or not game.api.paused or game.dock.visible or game.at_limit()
 	route_button.disabled=busy or not game.api.paused or game.dock.visible or model.pilot==""
@@ -1199,6 +1227,7 @@ func update_values() -> void:
 	console.context(feed.order,model.selected,model.pilot,model.reference,model.primary(model.selected))
 	roster.update_details()
 	comparison.refresh()
+	addon.refresh()
 	if chart_readout.visible:
 		_performance()
 		chart_readout.update()
@@ -1363,7 +1392,7 @@ func period_dialog() -> void:
 	intervals.placeholder_text="留空自动"
 	intervals.text=str(game.forecast_intervals) if game.forecast_intervals>0 else ""
 	density.add_child(expand(intervals))
-	var tip:=label(body,"预测对象只对本次生效。底栏「预测」只画名册「线」列勾选的飞船。临时预测编队请点名册「预测所选」。",DIM,14)
+	var tip:=label(body,"选舰自动勾选预测线。手动勾选的线会保留。临时预测编队请点名册「预测所选」。",DIM,14)
 	tip.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size.x=390
 	box.canceled.connect(box.queue_free)
@@ -1431,6 +1460,8 @@ func show_events() -> void:
 
 
 func help() -> void:
+	if addon.available:
+		notify(Catalog.t("按 5 展开战斗指挥，使用 Tab 名册分队，右键选择战斗目标。"))
 	_message(Catalog.t("飞行操作"),Catalog.t("滚轮缩放，拖动旋转，右键对象打开操作菜单。F 定位，H 全景。\nTab 打开名册。选择对象、切换参考系、指定目标和接管飞船相互独立。\n\n2 天球  /  G 经纬网  /  R 切换 RTN 与 XYZ\n3 对接  /  4 参考系  /  1 收起工具\nM 手动机动  /  空格 暂停或继续  /  Esc 本局菜单\nF2 专业遥测  /  F3 命令终端，输入 help 查看命令\n\n暂停后可预测或预览机动。拖动时间轴查看样本，返回当前后继续操作。计划需单独确认才会执行。")+"\n\n"+Catalog.t("按 M 编辑手动节点。拖动轴向手柄改变 Δv，拖动时钟调整时间。Shift 精调，双击归零，Esc 或右键撤销。"))
 
 
@@ -1500,6 +1531,7 @@ func _unhandled_key_input(e:InputEvent) -> void:
 		KEY_2: toggle_layer("sky")
 		KEY_3: toggle_layer("dock")
 		KEY_4: toggle_layer("axes")
+		KEY_5: toggle_layer("engage")
 		KEY_F: locate_selection()
 		KEY_H: field.go_to("all")
 		KEY_R: toggle_axes()

@@ -52,7 +52,7 @@ foreach(item IN ITEMS orbit_planner/mission.hpp orbit_planner/burn_interval.hpp 
         message(FATAL_ERROR "Game extension file missing: ${item}")
     endif()
 endforeach()
-foreach(script IN ITEMS main.gd editor.gd journey.gd meeting_window.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
+foreach(script IN ITEMS main.gd flight_addon.gd editor.gd journey.gd meeting_window.gd plan_limits.gd search_options.gd level_settings.gd docking.gd
                         classic/flight.gd classic/sky_paths.gd classic/sky_dialog.gd
                         classic/node_handles.gd classic/node_gizmo.gd classic/node_sketch.gd
                         classic/sketch_query.gd test_handles.gd text.gd i18n/en.po

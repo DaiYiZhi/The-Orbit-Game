@@ -73,6 +73,7 @@ struct Ship {
         double empty_kg, full_kg, pitch_inertia, specific_pitch, lever_squared;
     };
     std::vector<Tank> tanks{};
+    bool auxiliary=false;
     orbit::Vec3 max_torque_nm{}, max_rate_deg_s{};
     double delay_s{};
 };

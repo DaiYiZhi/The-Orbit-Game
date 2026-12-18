@@ -54,6 +54,8 @@ func run(test) -> bool:
 	var mesh=ui.field.near.context_paths
 	game.forecast_seconds=60.
 	game.forecast_intervals=8
+	if not test._check(m.review.checked(m.pilot) and m.review.watched.is_empty(),"Initial pilot selection did not include its prediction"):
+		return false
 	ui.action("target","SC-08")
 	ui.action("target","SC-02")
 	ui.action("pilot","SC-09")
@@ -65,13 +67,16 @@ func run(test) -> bool:
 		return false
 	ui.toggle_list()
 	await test.get_tree().process_frame
-	if not test._check(m.review.watched.is_empty(),"Old pilot or target was pinned"):
+	if not test._check(m.review.watched.is_empty() and m.review.checked_ids()==["SC-11","SC-12"] and
+			roster.entries["SC-11"].is_checked(0) and not roster.entries["SC-23"].is_checked(0),
+			"Selection did not replace default checks or pinned previous roles"):
 		return false
 	if not await _click(test,"SC-07",0):
 		return false
 	ui.predict.pressed.emit()
 	if not await test._settle("checked forecast") or not test._check(
-			_lines(m)==["SC-07"] and mesh.count==0 and m.feed.tracks.keys().filter(func(id):return m.ships.has(id))==["SC-07"]
+			_lines(m)==["SC-07","SC-11","SC-12"] and mesh.count==0 and
+			m.feed.tracks.keys().filter(func(id):return m.ships.has(id)).size()==3
 			and m.fleet_selection.members.keys()==["SC-11","SC-12"],"Ordinary forecast included role or comparison history"):
 		return false
 	ui.pin(m.times[1])
@@ -85,8 +90,8 @@ func run(test) -> bool:
 		return false
 	ui.toggle_list()
 	await test.get_tree().process_frame
-	if not test._check(not roster.entries["SC-11"].is_checked(0) and roster.entries["SC-11"].is_indeterminate(0),
-			"Temporary line looked like a regular check"):
+	if not test._check(roster.entries["SC-11"].is_checked(0) and not roster.entries["SC-11"].is_indeterminate(0),
+			"Temporary forecast cleared the default selection check"):
 		return false
 	if not await _click(test,"SC-11",0):
 		return false
@@ -97,7 +102,9 @@ func run(test) -> bool:
 		return false
 	ui.current()
 	if not await _click(test,"SC-12",3) or not test._check(m.fleet_selection.members.keys()==["SC-11"]
-			and m.review.watched.keys()==["SC-07"],"Selection checkbox changed line membership"):
+			and m.review.watched.keys()==["SC-07"] and not roster.entries["SC-12"].is_checked(0)
+			and roster.entries["SC-12"].is_indeterminate(0) and not m.review.checked("SC-11"),
+			"Selection checkbox changed manual checks or lost temporary state"):
 		return false
 	if not await _click(test,"SC-11",3) or not test._check(m.fleet_selection.members.is_empty()
 			and _lines(m)==["SC-12"],"Clearing the last selection changed temporary paths"):
@@ -143,6 +150,10 @@ func run(test) -> bool:
 	ui.field.integrated_switch.pressed.emit()
 	if not test._check(mesh.count==count-1 and not m.review.line_enabled(m,"SC-06"),"Global restore ignored hidden rows"):
 		return false
+	if not await test._request(game.forecast(),"default lines for 48 selected") or not test._check(
+			mesh.count+_lines(m).size()==47 and not m.feed.tracks.has("SC-06"),"Bulk selection or manual hide ignored"):
+		return false
+	ui.clear_ship_lines()
 	if not test._check(game.forecast()=="" and roster.visible and _lines(m).is_empty()
 			and mesh.count==0 and m.fleet_selection.members.size()==48,"Empty ordinary prediction reused selected paths"):
 		return false

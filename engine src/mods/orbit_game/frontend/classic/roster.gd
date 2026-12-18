@@ -24,6 +24,9 @@ var prev_button: Button
 var next_button: Button
 var filters := []
 var last_update := []
+var last_controls := []
+var next_distances := 0
+var row_colors := {}
 var selection_count:Label
 var formations:=OptionButton.new()
 var name_box:=ConfirmationDialog.new()
@@ -188,7 +191,7 @@ func _build_groups(box:VBoxContainer) -> void:
 	row.add_child(ui.expand(formations))
 	recall_button=ui.button(row,"选中",_recall)
 	delete_button=ui.button(row,"删除",func():_change_group(_key(),true))
-	ui.label(box,"「选」用于操作　「线」用于预测　横线为临时显示",ui.DIM,13)
+	ui.label(box,"选舰自动勾线　横线为临时显示",ui.DIM,13)
 	name_box.title="保存当前选择"
 	group_name.placeholder_text="输入编队名称"
 	group_name.max_length=40
@@ -297,6 +300,7 @@ func refresh(turn_page := false) -> void:
 	changing = true
 	tree.clear()
 	entries.clear()
+	row_colors.clear()
 	var root := tree.create_item()
 	for id in keys.slice(start,stop):
 		var item := tree.create_item(root)
@@ -332,6 +336,8 @@ func verbs(id: String) -> Array:
 		return result.slice(0,2)
 	if model.controllable.has(id):
 		result.append([Catalog.t("解除接管"),"pilot",""] if model.pilot==id else [Catalog.t("接管航天器"),"pilot",id])
+	if model.ships.has(id) and ui.addon.available:
+		result.append([Catalog.t("战斗目标"),"engage",id])
 	if model.local() and model.controllable.has(id):
 		var label := Catalog.t("快捷机动·本船") if model.pilot=="" or model.pilot==id else Catalog.t("快捷机动·目标")
 		result.append([label,"plan",id])
@@ -348,12 +354,18 @@ func update_details() -> void:
 	var id: String = model.selected
 	var anchor: String = model.pilot if model.pilot!="" else model.reference
 	var fleet=model.fleet_selection
-	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,id,anchor,model.partner,model.reference,fleet.revision,
+	var controls := [id,anchor,model.partner,model.reference,fleet.revision,
 		ui.game.api.paused,ui.game._pending,
 		model.review.line_revision,model.review.time() if is_finite(model.review.time()) else -INF,
 		model.review.branch,model.review.side,ui.feed.forecast_revision,model.review.path_revision,model.engagement]
+	var stamp := [ui.feed.frame.get("frame_sequence"),ui.feed.clock,controls]
 	if model.fleet and stamp==last_update:
 		return
+	var now:=Time.get_ticks_msec()
+	if model.fleet and not ui.game.api.paused and not last_update.is_empty() and last_controls==controls and now<next_distances:
+		return
+	last_controls=controls
+	next_distances=now+120
 	last_update = stamp
 	selection_count.text=Catalog.t("已选 %d 艘")%fleet.members.size()
 	predict_selection.disabled=fleet.members.is_empty() or not ui.game.api.paused or ui.game._pending!="" or ui.game.dock.visible
@@ -367,7 +379,7 @@ func update_details() -> void:
 		if not model.known(key):
 			continue
 		if not ui.feed.lagrange.points.has(key):
-			var checked:bool=model.review.watched.has(key) if model.ships.has(key) else model.review.line_enabled(model,key)
+			var checked:bool=model.review.checked(key) if model.ships.has(key) else model.review.line_enabled(model,key)
 			var temporary:bool=model.review.temporary_line(model,key)
 			if node.is_checked(0)!=checked:
 				node.set_checked(0,checked)
@@ -375,12 +387,23 @@ func update_details() -> void:
 				node.set_indeterminate(0,temporary)
 		if model.ships.has(key):
 			var selected:bool=fleet.members.has(key)
+			var combat:Dictionary=ui.addon.details(key)
+			var title:String=model.label(key)
+			if not combat.is_empty():
+				title+=("  ·  %.0f%%"%combat.integrity if combat.integrity>0. else "  ·  失能")
+			if node.get_text(1)!=title:
+				node.set_text(1,title)
 			if node.is_checked(3)!=selected:
 				node.set_checked(3,selected)
-			if selected:
-				node.set_custom_color(1,Color("#62e8d9"))
-			else:
-				node.clear_custom_color(1)
+			var color: Variant=Color("#62e8d9") if selected else null
+			if not selected and not combat.is_empty():
+				color=combat.color if combat.integrity>0. else Color("#798492")
+			if row_colors.get(key)!=color:
+				row_colors[key]=color
+				if color==null:
+					node.clear_custom_color(1)
+				else:
+					node.set_custom_color(1,color)
 		if id==key and not node.is_selected(1):
 			node.select(1)
 		elif id!=key and node.is_selected(1):

@@ -9,6 +9,8 @@ var branch := "base"
 var fixed_branch := "base"
 var fixed_side := "left"
 var watched := {}
+var selected_lines:Dictionary={}
+var selection:Dictionary={}
 ## Only explicit line actions mutate watched. A one-shot group forecast
 ## owns a snapshot of its requested IDs, independent of the live selection.
 var requested:Dictionary={}
@@ -135,6 +137,30 @@ func _history(id: String, ref: String, points: Dictionary) -> void:
 	_flush_history(id,xyz,times,true)
 
 
+func sync_selection(members:Dictionary) -> void:
+	if members==selection:
+		return
+	for id in selected_lines.keys():
+		if not members.has(id):
+			selected_lines.erase(id)
+	for id in members:
+		if not selection.has(id):
+			hidden.erase(id)
+			selected_lines[id]=true
+	selection=members.duplicate()
+	line_revision+=1
+
+
+func checked(id:String) -> bool:
+	return watched.has(id) or selected_lines.has(id)
+
+
+func checked_ids() -> Array:
+	var ids:=watched.duplicate()
+	ids.merge(selected_lines)
+	return ids.keys()
+
+
 func set_line(id:String,enabled:bool) -> void:
 	line_revision+=1
 	if enabled:
@@ -142,6 +168,7 @@ func set_line(id:String,enabled:bool) -> void:
 		watched[id]=true
 	else:
 		watched.erase(id)
+		selected_lines.erase(id)
 		hidden[id]=line_revision
 	if sticky.get("id")==id or not enabled:
 		leave()
@@ -155,6 +182,7 @@ func clear_ship_lines(model) -> void:
 		if focused(id) or all_ships or model.future.requested.has(id) or model.future.all_ships:
 			hidden[id]=line_revision
 		watched.erase(id)
+	selected_lines.clear()
 	leave()
 
 
@@ -168,7 +196,7 @@ func reveal_temporary(ids:Array,started:int) -> void:
 
 
 func focused(id:String) -> bool:
-	return watched.has(id) or requested.has(id)
+	return checked(id) or requested.has(id)
 
 
 func line_enabled(model,id:String) -> bool:
@@ -182,7 +210,7 @@ func line_enabled(model,id:String) -> bool:
 
 
 func temporary_line(model,id:String) -> bool:
-	return model.ships.has(id) and not watched.has(id) and show_future and line_enabled(model,id)
+	return model.ships.has(id) and not checked(id) and show_future and line_enabled(model,id)
 
 
 func _predicted_ids(model) -> Array:
@@ -195,6 +223,8 @@ func _predicted_ids(model) -> Array:
 	var candidates:Array
 	if bulk_paths():
 		var interactive:Dictionary=watched.duplicate() if watched.size()<=32 else {}
+		if selected_lines.size()<=32:
+			interactive.merge(selected_lines)
 		for key in [model.pilot,model.selected,model.partner,model.plot.focus_ship]:
 			interactive[key]=true
 		candidates=interactive.keys()
@@ -207,7 +237,7 @@ func _predicted_ids(model) -> Array:
 
 
 func bulk_paths() -> bool:
-	return all_ships or requested.size()>32 or watched.size()>32
+	return all_ships or requested.size()>32 or watched.size()>32 or selected_lines.size()>32
 
 
 func context_ship(model,id:String) -> bool:
@@ -218,6 +248,8 @@ func context_ship(model,id:String) -> bool:
 	if id==model.pilot or id==model.partner or id==model.selected or id==model.plot.focus_ship:
 		return false
 	if watched.has(id) and watched.size()<=32:
+		return false
+	if selected_lines.has(id) and selected_lines.size()<=32:
 		return false
 	return true
 

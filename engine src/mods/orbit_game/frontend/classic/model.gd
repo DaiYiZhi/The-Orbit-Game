@@ -160,7 +160,17 @@ func attitude(key: String) -> Dictionary:
 	if not review.event_frame.is_empty():
 		var value = review.event_frame.get("attitudes",{}).get(key,{})
 		return {"q":value,"goal":value} if value is Array else value
-	return feed.frame.get("attitudes",{}).get(key,{})
+	if not ships.has(key) or not feed.frame.has("orientation_xyzw"):
+		return {}
+	var i:int=feed.slots[key]
+	var q:Array=feed.frame.orientation_xyzw[i]
+	return {"q":q,"goal":targets.get(key,q),"tracking":tracked.get(key,{}),"omega":feed.frame.angular_velocity_rad_s[i]}
+
+
+func center_of_mass(id:String) -> Array:
+	if not ships.has(id) or not feed.frame.has("centers_m"):
+		return [0.,0.,0.]
+	return feed.frame.centers_m[feed.slots[id]]
 
 
 func basis_for(key: String, field := "q") -> Basis:
@@ -219,7 +229,38 @@ func begin(owner_mod) -> void:
 		feed.info.ship_types[s.id]=s
 	feed.ready=true
 	feed.metric=true
-	for item in api.bodies:
+	_append_bodies(api.bodies,scene)
+	for id in ["earth","moon"]:
+		if feed.slots.has(id):
+			var path:="res://mods/orbit_game/frontend/bodies/%s/albedo.jpg"%id
+			var image:=Image.new()
+			if FileAccess.file_exists(path) and image.load_jpg_from_buffer(FileAccess.get_file_as_bytes(path))==OK:
+				image.generate_mipmaps()
+				appearance.current["body/"+id]={"albedo":ImageTexture.create_from_image(image)}
+	feed.lagrange.configure(self)
+	var path:String="user://orbit_game_test_formations_%s.json"%OS.get_process_id() if OS.get_cmdline_user_args().has("--self-test") else fleet_selection.FILE
+	fleet_selection.begin(scene.level,ships,path)
+	fleet_selection.select([pilot])
+	review.sync_selection(fleet_selection.members)
+	sync()
+
+
+func append_catalog() -> void:
+	# An accepted flight extension can append only. Preserve the camera,
+	# selection, history and plotting reference. Older history owns old slots.
+	feed.slots=feed.slots.duplicate()
+	feed.motion.clear()
+	_append_bodies(game.api.bodies.slice(feed.order.size()),feed.info.scene)
+	instance="%s-%s"%[feed.scene,game.api.header.metadata_revision]
+	fleet=feed.order.size()>256
+	feed.info.scene.fleet=fleet
+	future=FlightForecast.new()
+	restore_forecast()
+	sync()
+
+
+func _append_bodies(entries: Array,scene: Dictionary) -> void:
+	for item in entries:
 		var id: String=item.body_id
 		var b: Dictionary=item.duplicate(true)
 		feed.order.append(id)
@@ -240,7 +281,7 @@ func begin(owner_mod) -> void:
 			if mesh.has("mesh"):
 				var local_transform:Transform3D=mesh.local
 				var ratio:=1.
-				if scene.get("fit_hulls",false):
+				if scene.get("fit_hulls",false) or b.tags.get("auxiliary",false):
 					ratio=float(b.r)/float(mesh.extent)
 				hull_models[id]={"mesh":mesh.mesh,"basis":local_transform.basis.scaled(Vector3.ONE*ratio),
 					"offset":local_transform.origin*ratio,"aft_scale":ARM/(float(mesh.extent)*ratio)}
@@ -248,18 +289,6 @@ func begin(owner_mod) -> void:
 		else:
 			world_ids.append(id)
 		titles[id]=label(id)
-	for id in ["earth","moon"]:
-		if feed.slots.has(id):
-			var path:="res://mods/orbit_game/frontend/bodies/%s/albedo.jpg"%id
-			var image:=Image.new()
-			if FileAccess.file_exists(path) and image.load_jpg_from_buffer(FileAccess.get_file_as_bytes(path))==OK:
-				image.generate_mipmaps()
-				appearance.current["body/"+id]={"albedo":ImageTexture.create_from_image(image)}
-	feed.lagrange.configure(self)
-	var path:String="user://orbit_game_test_formations_%s.json"%OS.get_process_id() if api._testing else fleet_selection.FILE
-	fleet_selection.begin(scene.level,ships,path)
-	fleet_selection.select([pilot])
-	sync()
 
 
 func load_mesh(kind: String) -> Dictionary:
@@ -286,14 +315,11 @@ func sync() -> void:
 	feed.clock=api.time_s
 	feed.rows=api.rows
 	feed.timing={"paused":api.paused,"time_scale":api.time_scale}
+	# Snapshot columns are immutable. Index them with this catalog only,
+	# materializing a presentation dictionary just for requested hulls.
 	feed.frame={"frame_sequence":h.frame_sequence,"origin_revision":h.origin_revision,
-		"context_revision":h.context_revision,"attitudes":{},"centers":{},"pilot":pilot,"target":partner}
-	for id in ship_ids:
-		var i:int=feed.slots[id]
-		var q:Array=h.orientation_xyzw[i]
-		feed.frame.attitudes[id]={"q":q,"goal":targets.get(id,q),"tracking":tracked.get(id,{}),
-			"omega":h.angular_velocity_rad_s[i]}
-		feed.frame.centers[id]=h.centers_m[i]
+		"context_revision":h.context_revision,"pilot":pilot,"target":partner,"slots":feed.slots,
+		"orientation_xyzw":h.orientation_xyzw,"angular_velocity_rad_s":h.angular_velocity_rad_s,"centers_m":h.centers_m}
 	feed.frame.proximity=ports()
 	if not api.paused and api.until_s<=0.:
 		feed.motion.add(feed.clock,feed.rows,feed.frame,api.time_scale,Time.get_ticks_usec())
@@ -353,7 +379,7 @@ func ports() -> Dictionary:
 
 
 func port_arm(id:String,display:=false) -> Vector3:
-	var center:=vec(feed.frame.get("centers",{}).get(id,[0.,0.,0.]))
+	var center:=vec(center_of_mass(id))
 	if display:
 		center=feed.motion.com(id,center)
 	return vec(feed.bodies[id].tags.port.position_m)-center
@@ -555,9 +581,5 @@ func reply(packet:Dictionary) -> void:
 				steering.cancel_resume()
 	else:
 		notice.emit(Catalog.t("姿态命令被拒绝。"))
-	if feed.frame.get("attitudes",{}).has(id):
-		var item:Dictionary=feed.frame.attitudes[id]
-		item.goal=targets.get(id,item.q)
-		item.tracking=tracked.get(id,{})
 	game.ui.update_values()
 	game.ui.field.refresh()

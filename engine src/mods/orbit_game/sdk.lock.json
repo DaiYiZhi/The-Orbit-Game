@@ -1,8 +1,9 @@
 {
   "schema": "orbit.game.sdk.v1",
-  "engine": "1.0.2.0",
+  "engine": "1.0.3.0",
   "viewer_protocol": "orbit.sandbox.v1",
   "application_api": 393217,
   "controller_abi": 1,
+  "flight_addon": 1,
   "extensions": ["orbit_constraints","orbit_planner"]
 }

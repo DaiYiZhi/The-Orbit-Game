@@ -6,6 +6,18 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "战斗  5"
+msgstr "Combat  5"
+
+msgid "战斗指挥"
+msgstr "Combat orders"
+
+msgid "战斗目标"
+msgstr "Combat target"
+
+msgid "按 5 展开战斗指挥，使用 Tab 名册分队，右键选择战斗目标。"
+msgstr "Press 5 for combat, select groups in the Tab roster, and right-click a ship to target it."
+
 # levels/neptune.json
 
 msgid "海王星 · 交会对接"
@@ -2799,8 +2811,11 @@ msgstr "T+ s"
 msgid "返回当前"
 msgstr "Now"
 
-msgid "普通预测只画名册「线」列勾选的船。临时预测编队请在名册点「预测所选」。"
-msgstr "The standard forecast includes checked Lines in the roster. For a temporary group use Forecast selected."
+msgid "选舰自动勾选预测线。选中导弹时预测该枚导弹。"
+msgstr "Selected ships are checked automatically. Select a missile to forecast its path."
+
+msgid "预测导弹"
+msgstr "Forecast missile"
 
 msgid "倍率须为大于零的有限数值。"
 msgstr "Time scale must be finite and positive."
@@ -3027,8 +3042,8 @@ msgstr "Segments"
 msgid "留空自动"
 msgstr "Blank for auto"
 
-msgid "预测对象只对本次生效。底栏「预测」只画名册「线」列勾选的飞船。临时预测编队请点名册「预测所选」。"
-msgstr "Scope applies once. The bottom Forecast button uses Lines in the roster. For a temporary fleet, choose Forecast selected."
+msgid "选舰自动勾选预测线。手动勾选的线会保留。临时预测编队请点名册「预测所选」。"
+msgstr "Selected ships are checked automatically. Manual checks stay pinned. Use Forecast selected for a temporary group."
 
 msgid "请输入大于零的有限时间跨度。"
 msgstr "Enter a finite positive time span."
@@ -3137,8 +3152,8 @@ msgstr "Select"
 msgid "删除"
 msgstr "Delete"
 
-msgid "「选」用于操作　「线」用于预测　横线为临时显示"
-msgstr "Select for actions, Lines for forecasts. A dash marks a temporary path."
+msgid "选舰自动勾线　横线为临时显示"
+msgstr "Selection checks lines. A dash is temporary."
 
 msgid "保存当前选择"
 msgstr "Save selection"

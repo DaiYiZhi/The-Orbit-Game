@@ -6,6 +6,8 @@ const Sampling=preload("res://mods/orbit_game/frontend/classic/sampling.gd")
 const MAX_WORKERS:=4
 const UPLOAD_USEC:=2000
 var enabled:=true
+var zoom_goal:=0.
+var detail_level:=0
 var count:=0
 var _stamp:Array=[]
 var _epoch:=0.
@@ -140,13 +142,17 @@ func present(chart) -> void:
 	var rotating:bool=plot.active() and plot.rotating
 	var parent:String=plot.anchor if plot.active() else model.reference
 	var primary:String=plot.primary if rotating else ""
-	var level:=floori(log(maxf(chart.span,1.e-12)/maxf(chart.size.y,1.))/log(2.))
+	# Subdivide once at the finest scale of the current zoom. The camera
+	# still moves each frame. Retain the finer geometry on the way out.
+	var finest:float=minf(chart.span,zoom_goal) if zoom_goal>0. else chart.span
+	var level:=floori(log(maxf(finest,1.e-12)/maxf(chart.size.y,1.))/log(2.))
 	var key:=[model.instance,f.forecast_revision,parent,primary,model.selected,review.line_revision,
-		enabled,review.all_ships,model.engagement,model.partner,model.pilot,plot.focus_ship,level]
+		enabled,review.all_ships,model.engagement,model.partner,model.pilot,plot.focus_ship]
 	_shown=true
-	if key!=_stamp:
+	if key!=_stamp or level<detail_level or (zoom_goal==chart.span and level>detail_level+2):
 		_reset()
 		_stamp=key
+		detail_level=level
 		_epoch=f.display_clock
 		rebuild(model,parent,primary,pow(2.,level))
 	var now:float=f.display_clock

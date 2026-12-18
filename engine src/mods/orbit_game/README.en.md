@@ -1,4 +1,4 @@
-# Modding OrbitGame 1.0.3.0
+# Modding OrbitGame 1.0.5.0
 
 [简体中文](README.md) · [Engine mod catalog](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [Viewer front ends](https://github.com/DaiYiZhi/OrbitViewer/blob/main/examples/README.md)
 
@@ -6,7 +6,9 @@ OrbitGame is a C++ application with a Godot front end. You can add a level or a 
 
 ## Install the application
 
-Use the [game Mod ZIP](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.3.0) for your platform, [OrbitEngine SDK 1.0.2.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.2.0) and [OrbitViewer 0.10.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0). Extract the Mod ZIP into a writable Viewer copy. A complete game download already includes all three.
+Use a matching game Mod ZIP for your platform, [OrbitEngine SDK 1.0.3.0](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.3.0) and [OrbitViewer 0.10.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0). Extract the Mod ZIP into a writable Viewer copy. A complete game download already includes all three.
+
+OrbitGame now supports Flight Add-on v1. With the optional OrbitCombat 2.x package and a server supporting `frame_wait=1`, press 5 in a regular flight to assign teams and engage. The existing map, roster, clock and maneuver history stay in use. The standalone OrbitGame archive remains usable on its own. Selecting ships checks their forecast lines by default. Only manual checks stay pinned after changing the selection. OrbitCombat 2.1 requires OrbitGame 1.0.5.0 with missile API 1. Select a missile in the flight view, press F to focus it, and pause to forecast its path.
 
 The resulting Viewer root should contain `mods/orbit_game/mod.json` and `frontend/mods/orbit_game/frontend/mod.json`. Start from that root.
 

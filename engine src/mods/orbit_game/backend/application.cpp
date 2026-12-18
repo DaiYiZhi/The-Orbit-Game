@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <fstream>
 #include <stdexcept>
 
 namespace orbit_game {
@@ -383,6 +384,8 @@ string rig_json(const Rig& rig,const std::vector<constraints::Hit>& hits={}) {
         ",\"ports_m\":["+list(a,n)+","+list(b,n)+"],\"hits\":"+events+"}";
 }
 
+#include "flight_addon.hpp"
+
 class Game final:public Application
 #ifdef ORBIT_QUERY_BLOCKS_V1
     ,public QueryBlocks,public OrbitAdvance
@@ -392,6 +395,7 @@ class Game final:public Application
     CoastMethod orbital=nullptr;
     Scenes scenes;
     Deployment current;
+    FlightAddon combat;
     std::unique_ptr<Planner> planner;
     Sketch sketch;
     std::unique_ptr<Forecast> prediction;
@@ -431,10 +435,15 @@ class Game final:public Application
                 staged.set_rotation_limits(staged.handle(id),{ship.max_torque_nm,rates,ship.delay_s});
             }
         }
+        FlightAddon addon;
+        if (!local) addon.bind(context,staged,next);
         const auto& scene=next.scene;
         string result="{"+metadata(scene)+",\"planning\":"+planning_settings()+",\"level\":"+q(scene.id)+",\"pilot\":"+q(next.pilot)+
             ",\"target\":"+q(next.target)+",\"focus\":"+q(next.focus)+
             ",\"supports_orbit_only\":"+(orbital && !local?"true":"false")+
+            (addon.module?",\"combat_protocol\":2":"")+
+            (addon.missiles?",\"missile_api\":1":"")+
+            (addon.fault.empty()?"":",\"combat_fault\":"+q(addon.fault))+
             (local?",\"dock\":"+rig_json(*local):"")+"}";
         auto fresh=std::make_unique<Planner>();
         sketch.cancel();
@@ -442,6 +451,7 @@ class Game final:public Application
         sky.reset();
         host=std::move(staged);
         current=std::move(next);
+        combat=std::move(addon);
         rig=std::move(local);
         planner=std::move(fresh);
         pending={};
@@ -618,6 +628,7 @@ class Game final:public Application
                     require(handle.generation==item.at("generation").numeric());
                     const auto& primary=current.primaries.at(id);
                     if (!j.departure_options.count(primary)) j.departure_options.emplace(primary,options_for(primary));
+                    require(combat.manual(id));
                     members.push_back({handle,primary,ship.dry_kg,ship.isp_s,ship.thrust_n});
                 }
                 require(members.front().body.id==craft.body.id);
@@ -637,8 +648,10 @@ class Game final:public Application
             const auto& f=current.scene.fleet;
             require(f.duration>0. && start==f.delay);
             std::vector<Craft> ships;
-            for (const auto& [id,s]:current.ships)
+            for (const auto& [id,s]:current.ships) {
+                require(combat.manual(id));
                 ships.push_back({host.handle(id),current.primaries.at(id),s.dry_kg,s.isp_s,s.thrust_n});
+            }
             return planner->fleet(host,craft,ships,f.delay,f.duration,f.thrust,f.stop);
         }
         if (mode=="abort") return planner->abort(host,craft,start);
@@ -695,6 +708,11 @@ class Game final:public Application
         require(std::isfinite(end) && end>=host.time_s());
         planner->invalidate();
         cancel_forecast();
+        if (combat.running) {
+            const bool stop=combat.advance(host,*planner,current.spec.window_s,end,seek);
+            const bool done=stop || (limit>0. && host.time_s()>=limit);
+            return {"{\"time_s\":"+n(host.time_s())+",\"finished\":"+(done?"true":"false")+"}",{}};
+        }
         const auto progress=advance_flight(host,*planner,current.spec.window_s,end,seek,
             current.scene.orbit_only?orbital:&Host::coast_to);
         const bool done=progress.coverage_end || (limit>0. && progress.time_s>=limit);
@@ -927,12 +945,23 @@ class Game final:public Application
         return {std::move(data),{}};
     }
 
-    AppResult process(Host& host,const string& verb,const Json& args,bool paused,string* bytes,Forecast::Sampler sampler) {
+    AppResult process(Host& host,const string& verb,const Json& args,bool paused,string* bytes,Forecast::Sampler sampler,
+                      const string& raw) {
         require(args.kind=='o');
         if (verb=="catalog") return {catalog(scenes,context.defaults.contacts,flight_settings(args)),{}};
         if (verb=="clock.advance") {
             require(!paused && !current.scene.id.empty() && !rig);
             return advance(host,args.at("until_s").numeric(),args.at("seek_s").numeric());
+        }
+        if (FlightAddon::reads(verb) || FlightAddon::writes(verb)) {
+            require(!current.scene.id.empty() && !rig);
+            auto response=combat.call(host,current,planner,verb,raw,args,paused);
+            if (response.replaced) {
+                cancel_forecast();
+                sketch.cancel();
+                pending={};
+            }
+            return response;
         }
         require(paused);
         if (verb=="sketch.cancel") {
@@ -965,6 +994,7 @@ class Game final:public Application
             const auto value=args.at("enabled").kind;
             require(orbital && (value=='t' || value=='f'));
             const bool enabled=value=='t';
+            if (enabled && combat.running) return {{},"演习使用 Jolt 实况接触，请先结束演习"};
             if (enabled!=current.scene.orbit_only) {
                 cancel_forecast();
                 planner->invalidate();
@@ -979,6 +1009,47 @@ class Game final:public Application
             return advance(host,end);
         }
         if (verb=="sky.paths") return sky_paths(args);
+        if (verb=="stations.preview" || verb=="stations.confirm") {
+            const auto& members=args.at("members");
+            require(members.kind=='a' && !members.array.empty() && members.array.size()<=64);
+            std::vector<Craft> craft;
+            for (const auto& entry:members.array) {
+                const auto& id=entry.at("id").string();
+                const auto& s=current.ships.at(id);
+                auto h=host.handle(id);
+                require(combat.manual(id) && entry.at("generation").numeric()==h.generation);
+                craft.push_back({h,current.primaries.at(id),s.dry_kg,s.isp_s,s.thrust_n});
+            }
+            if (verb=="stations.confirm") {
+                planner->accept_stations(host,craft,args.at("token").string(),args.at("confirmed").kind=='t');
+                cancel_forecast();
+                return {"{\"scheduled\":true}",{}};
+            }
+            auto components=[](const Json& v) {
+                require(v.kind=='a' && v.array.size()==3);
+                Vec3 result;
+                for (int k=0;k<3;++k) {
+                    result[k]=v.array[k].numeric();
+                    require(std::isfinite(result[k]) && std::abs(result[k])<=1e7);
+                }
+                return result;
+            };
+            std::vector<Vec3> slots;
+            if (args.object.count("slots_m")) {
+                const auto& items=args.at("slots_m");
+                require(items.kind=='a' && items.array.size()==craft.size());
+                for (const auto& point:items.array) slots.push_back(components(point));
+                require(slots.front()==Vec3{});
+            }
+            auto start=args.at("effective_s").numeric(),duration=args.at("duration_s").numeric();
+            require(!current.scene.end_s() || start+duration<=current.scene.end_s());
+            const auto checked=planner->stations(host,craft,slots,components(args.at("rtn_m_s")),start,duration);
+            return {"{\"token\":"+q(checked.token)+",\"start_s\":"+n(checked.begin)+",\"finish_s\":"+n(checked.end)+
+                ",\"slot_error_m\":"+n(checked.miss)+",\"ships\":"+list(checked.members,[](const auto& row){
+                    return "{\"id\":"+q(row.id)+",\"dv_m_s\":"+n(row.dv)+",\"cost_kg\":"+n(row.cost)+
+                        ",\"fuel_kg\":"+n(row.remaining)+",\"path\":"+list(row.path,[](const auto& v){return list(v,n);})+"}";
+                })+"}",{}};
+        }
         if (verb=="ephemeris") return ephemeris(host,args);
         if (verb=="forecast.next" || verb=="forecast.cancel") {
             require(args.at("cursor").numeric()==double(forecast_serial));
@@ -1056,6 +1127,8 @@ class Game final:public Application
         }
         const auto& id=args.at("body_id").string();
         const auto& ship=current.ships.at(id);
+        if (verb=="preview" && !combat.manual(id))
+            return {{},"舰船已失能或由无人机自动驾驶，请先检查战斗面板"};
         Craft c{host.handle(id),current.primaries.at(id),ship.dry_kg,ship.isp_s,ship.thrust_n};
         require(c.body.generation==args.at("generation").numeric());
         if (verb=="sketch") {
@@ -1231,7 +1304,7 @@ public:
 #endif
     AppResult dispatch(Host& host,const string& verb,const string& json,bool paused,string* bytes,Forecast::Sampler sampler) noexcept {
         try {
-            return process(host,verb,JsonParser(json).parse().at("args"),paused,bytes,sampler);
+            return process(host,verb,JsonParser(json).parse().at("args"),paused,bytes,sampler,json);
         } catch (...) {
             if (verb=="load") return {{},"关卡或船型无效，请检查星历完整性和初始间距。"};
             if (verb=="preview") return {{},host.contacts_enabled()?
@@ -1239,6 +1312,8 @@ public:
             if (verb=="commit" || verb.rfind("search.",0)==0 || verb.rfind("formation.",0)==0)
                 return {{},"状态已变化，请重新预览并确认当前计划。"};
             if (verb=="step") return {{},"无法推进，请检查剩余时间、控制输入和星历范围。"};
+            if (verb=="stations.preview") return {{},"编队机动未通过，请检查同一主星、未执行计划、自动驾驶、推力、燃料与接触。"};
+            if (verb=="stations.confirm") return {{},"复核已失效，请重新核对编队与机动。"};
             if (verb=="forecast" || verb=="forecast.next") {
                 cancel_forecast();
                 return {{},"预测中断，请检查当前状态、星历范围和采样间隔。"};
@@ -1253,7 +1328,8 @@ public:
             const auto p=current.primaries.find(id);
             return {name,"{\"dynamic\":false,\"primary\":"+q(p==current.primaries.end()?current.central_body:p->second)+"}"};
         }
-        return {name,"{\"dynamic\":true,\"primary\":"+q(current.primaries.at(id))+
+        return {name,"{\"dynamic\":true,\"auxiliary\":"+string(it->second.auxiliary?"true":"false")+
+            ",\"primary\":"+q(current.primaries.at(id))+
             ",\"ship_type\":"+q(it->second.id)+",\"model\":"+q(it->second.model)+","+params(it->second)+"}"};
     }
     bool permits(const string& command,const string& mod,const string& verb,const string& id) const override {
@@ -1262,11 +1338,11 @@ public:
         if (command=="control.setpoint")
             return mod=="attitude" && (verb=="hold" || verb=="stop") && current.ships.count(id);
         if (command=="runtime_timing" || command=="clock.advance") return true;
-        if (command=="app.query") return verb=="status" || verb=="search.poll" || verb=="formation.detail" ||
+        if (command=="app.query") return FlightAddon::reads(verb) || verb=="status" || verb=="search.poll" || verb=="formation.detail" ||
             verb=="sketch" || verb=="sketch.poll" || verb=="sketch.cancel" ||
             verb=="forecast" || verb=="forecast.next" ||
             verb=="forecast.cancel" || verb=="ephemeris" || verb=="sky.paths";
-        if (command=="clock.step") return !current.scene.duration_s && !current.scene.orbit_only;
+        if (command=="clock.step") return !combat.running && !current.scene.duration_s && !current.scene.orbit_only;
         return command=="mod.command" && (verb=="status" ||
             ((mod=="attitude" || mod=="sunlight") && current.ships.count(id)));
     }

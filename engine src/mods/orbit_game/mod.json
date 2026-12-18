@@ -1,7 +1,9 @@
 {
   "id": "orbit_game",
-  "version": "1.0.3",
-  "release": "1.0.3.0",
+  "version": "1.0.5",
+  "release": "1.0.5.0",
+  "flight_addon": 1,
+  "optional_addons": {"orbit_combat":{"flight_addon":1,"protocol":2,"missile_api":1}},
   "kind": "application",
   "application_api": 393217,
   "backend": {

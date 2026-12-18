@@ -626,6 +626,15 @@ void validate_ship(const Craft& c, const Trial& trial, double boundary) {
 
 struct Planner::Impl {
     Ledgers accepted;
+    struct Stations {
+        Batch batch;
+        std::vector<Craft> ships;
+        std::string token;
+        std::uint64_t revision;
+        double epoch;
+        Clock::time_point deadline;
+    };
+    std::optional<Stations> stations;
     std::optional<Pending> pending;
     std::unique_ptr<SearchJob> job;
     std::unique_ptr<SearchJob> chart;
@@ -908,7 +917,127 @@ struct Planner::Impl {
 
 Planner::Planner() : impl_(std::make_unique<Impl>()) {}
 Planner::~Planner() = default;
-void Planner::invalidate() { impl_->pending.reset(); impl_->job.reset(); impl_->chart.reset(); }
+void Planner::invalidate() { impl_->pending.reset(); impl_->stations.reset(); impl_->job.reset(); impl_->chart.reset(); }
+
+bool Planner::has_ledger(const Handle& h) const {
+    return impl_->accepted.count(key(h))!=0;
+}
+
+Planner::StationReview Planner::stations(const Host& host,const std::vector<Craft>& ships,
+        const std::vector<Vec3>& slots,const Vec3& common,double first,double duration) {
+    invalidate();
+    const bool reform=!slots.empty();
+    require(!ships.empty() && ships.size()<=64 && (!reform || (slots.size()==ships.size() && ships.size()>1))
+        && first>=host.time_s()+lead_s && first-host.time_s()<=1801. && duration>=.25 && duration<=180. &&
+        (reform || norm(common)>0.) && host.contacts_enabled(),"Invalid group maneuver");
+    const auto& lead=ships.front();
+    Trial trial(host,lead);
+    StationReview result;
+    result.begin=first;
+    result.end=first+duration;
+    trial.other_stops=impl_->stops(host.time_s(),result.end);
+    auto candidate=trial.branch(result.end);
+    auto frame=trial.advance(candidate,first);
+    const auto& origin=frame.rows.at(trial.pilot);
+    const Relative reference(origin,frame.rows.at(trial.primary));
+    const auto r=unit(reference.position),t=reference.tangent(),n=cross(r,t);
+    const auto transform=[&](Vec3 x) {
+        Vec3 value;
+        for (int k=0;k<3;++k) value[k]=x[0]*r[k]+x[1]*t[k]+x[2]*n[k];
+        return value;
+    };
+    Batch batch;
+    std::vector<std::size_t> indices;
+    std::set<std::string> participants;
+    for (std::size_t j=0;j<ships.size();++j) {
+        const auto& craft=ships[j];
+        verify(host,craft.body);
+        const auto& id=craft.body.id;
+        require(participants.insert(id).second && craft.primary==lead.primary,"Invalid formation members");
+        const auto i=slot(frame,id);
+        indices.push_back(i);
+        const double mass=frame.mass_kg[i];
+        validate_parameters(craft,trial.bodies[i],mass);
+        const auto old=impl_->accepted.find(key(craft.body));
+        require(old==impl_->accepted.end() || !old->second->active(trial.now()),"Formation member already committed");
+        auto next=old==impl_->accepted.end()?std::make_shared<Ledger>(craft,mass):std::make_shared<Ledger>(*old->second);
+        require(next->dry==craft.dry_mass_kg && std::abs(next->plan.mass_at(trial.now())-mass)<1e-8,
+                "Formation ledger changed");
+        std::vector<Node> actions;
+        double dv=0.;
+        if (!reform) {
+            dv=norm(common);
+            const double ve=craft.isp_s*standard_gravity_m_s2;
+            const double force=mass*ve*(-std::expm1(-dv/ve))/duration;
+            actions.push_back({"",first,duration,scale(unit(transform(common)),force),Frame::Inertial});
+        } else if (j!=0) {
+            const Relative rel(frame.rows[i],origin);
+            const auto drift=scale(sub(transform(slots[j]),rel.position),1./duration);
+            const auto initial=sub(drift,rel.velocity);
+            dv=norm(initial)+norm(drift);
+            require(dv*mass<=craft.max_thrust_n*duration,"Formation exceeds thrust allowance");
+            actions.push_back({"",first,0.,initial,Frame::Inertial});
+            actions.push_back({"",result.end,0.,scale(drift,-1.),Frame::Inertial});
+        }
+        if (!actions.empty()) {
+            next->revise(craft,actions,first,result.end);
+            const auto inputs=next->plan.suffix();
+            batch.inputs.insert(batch.inputs.end(),inputs.begin(),inputs.end());
+            batch.ledgers.emplace(key(craft.body),next);
+        }
+        const double end_mass=next->plan.mass_at(result.end);
+        result.members.push_back({id,dv,mass-end_mass,end_mass-next->dry,{}});
+    }
+    candidate.schedule_many(channel,batch.inputs);
+    for (int step=0;step<=16;++step) {
+        const auto s=trial.advance(candidate,first+duration*(step/16.));
+        for (std::size_t j=0;j<ships.size();++j) {
+            const Relative rel(s.rows[indices[j]],s.rows[trial.pilot]);
+            result.members[j].path.push_back(rel.position);
+            if (step==16 && reform)
+                result.miss=std::max(result.miss,norm(sub(rel.position,transform(slots[j]))));
+        }
+    }
+    for (const auto& hit:candidate.events(0,"contact.begin"))
+        for (const auto& id:hit.bodies) require(!participants.count(id),"Jolt contact on group maneuver");
+    result.token=random_id();
+    impl_->stations.emplace(Impl::Stations{std::move(batch),ships,result.token,host.revision(),host.time_s(),
+                                           Clock::now()+std::chrono::seconds(120)});
+    return result;
+}
+
+void Planner::accept_stations(Host& host,const std::vector<Craft>& ships,const std::string& token,bool confirmed) {
+    require(confirmed && impl_->stations && token==impl_->stations->token,"Invalid group approval");
+    auto& s=*impl_->stations;
+    require(host.contacts_enabled() && host.time_s()==s.epoch && host.revision()==s.revision &&
+            Clock::now()<s.deadline && s.ships.size()==ships.size(),"Expired group approval");
+    for (std::size_t i=0;i<ships.size();++i) {
+        verify(host,ships[i].body);
+        require(same_craft(ships[i],s.ships[i]),"Formation changed");
+    }
+    auto replacement=impl_->accepted;
+    for (auto& [owner,ledger]:s.batch.ledgers) replacement[owner]=ledger;
+    host.schedule_many(channel,s.batch.inputs);
+    impl_->accepted.swap(replacement);
+    invalidate();
+}
+
+std::unique_ptr<Planner> Planner::for_appended_catalog(const Host& old_world,const Host& new_world) const {
+    const auto before=old_world.state(),after=new_world.state();
+    require(before.time_s==after.time_s && before.ids.size()<after.ids.size(),"Expected an append-only fork");
+    for (std::size_t i=0;i<before.ids.size();++i) {
+        const auto& id=before.ids[i];
+        require(after.ids[i]==id && after.mass_kg[i]==before.mass_kg[i] && after.rows[i]==before.rows[i] &&
+                old_world.handle(id).generation==new_world.handle(id).generation,"Existing body changed during append");
+    }
+    auto copy=std::make_unique<Planner>();
+    for (const auto& [owner,ledger]:impl_->accepted) {
+        const auto& id=std::get<1>(owner);
+        require(owner==key(old_world.handle(id)),"Foreign flight ledger");
+        copy->impl_->accepted.emplace(key(new_world.handle(id)),ledger);
+    }
+    return copy;
+}
 
 std::string Planner::start_search(const Host& host,const Craft& c,SearchTask task) {
     invalidate();

@@ -243,6 +243,26 @@ public:
     Proposal select(const orbit::Host&,const std::string& id,std::size_t index);
     Status confirm(orbit::Host&, const Craft&, const std::string& token, bool confirmed);
     Status status(const orbit::Host&, const Craft&) const;
+    // Re-key immutable ledgers after an extension appends new bodies to a
+    // fork. Never transfer an outstanding preview or search authorization.
+    std::unique_ptr<Planner> for_appended_catalog(const orbit::Host& old_world,const orbit::Host& new_world) const;
+    bool has_ledger(const orbit::Handle&) const;
+    struct StationReview {
+        std::string token;
+        double begin{},end{},miss{};
+        struct Member {
+            std::string id;
+            double dv{},cost{},remaining{};
+            std::vector<orbit::Vec3> path;
+        };
+        std::vector<Member> members;
+    };
+    // An optional formation request supplies relative RTN slots or a
+    // common velocity change. Game remains the only ledger writer.
+    StationReview stations(const orbit::Host&,const std::vector<Craft>&,
+                            const std::vector<orbit::Vec3>& slots,const orbit::Vec3& common,
+                            double first,double duration);
+    void accept_stations(orbit::Host&,const std::vector<Craft>&,const std::string&,bool confirmed);
     std::map<std::string,std::vector<Node>> watched_nodes(const Craft&,double now,double end) const;
     std::set<double> cruise_stops(const orbit::Host&,double end_s) const;
     double next_cruise_stop(const orbit::Host&,double target) const;

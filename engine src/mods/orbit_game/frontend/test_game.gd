@@ -11,7 +11,7 @@ var impulse := false
 
 func run(api) -> void:
 	host = api
-	game = host._instances.orbit_game.node
+	game = get_tree().get_first_node_in_group("orbit_game_session")
 	host.reply.connect(_reply)
 	host.event_received.connect(_event)
 	deadline = Time.get_ticks_msec()+85000
@@ -73,12 +73,16 @@ func _request(key: String, stage: String) -> bool:
 
 
 func _capture(suffix: String) -> bool:
-	if host._screenshot.is_empty() or DisplayServer.get_name() == "headless":
+	var output:=""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--screenshot="):
+			output=arg.trim_prefix("--screenshot=")
+	if output.is_empty() or DisplayServer.get_name() == "headless":
 		return true
 	await get_tree().create_timer(.35).timeout
 	await RenderingServer.frame_post_draw
 	var screenshot := get_viewport().get_texture().get_image()
-	var path := str(host._screenshot).get_basename()+"-"+suffix+".png"
+	var path := output.get_basename()+"-"+suffix+".png"
 	return _check(screenshot != null and screenshot.save_png(path)==OK,"Failed to save "+suffix)
 
 
@@ -90,6 +94,19 @@ func _mass() -> float:
 func _scenario(scenario:String) -> bool:
 	if not await _settle("scenario catalog"):
 		return false
+	if scenario=="combat":
+		return await _combat()
+	if scenario in ["absent","incomplete"]:
+		if not await _request(game.load_level("stress-burn"),"plain flight"):
+			return false
+		var addon=game.ui.addon
+		if not _check(not addon.available and not game.ui.layers.engage.visible and
+			(addon.fault!="" if scenario=="incomplete" else addon.fault==""),"extension discovery mismatch"):
+			return false
+		game.ui.action("select","SC-03")
+		if not await _request(game.step_seconds(1.),"ordinary step"):
+			return false
+		return _check(game.ui.model.selected=="SC-03" and host.time_s==1. and game.ui.model.ships.size()==1000,"damaged ordinary flight")
 	var level:="expedition"
 	if scenario.begins_with("torch"):
 		level="torch"
@@ -508,7 +525,8 @@ func _formations() -> bool:
 	ui.toggle_list()
 	roster.recall_button.pressed.emit()
 	if not _check(m.fleet_selection.members.keys()==["SC-03","SC-04","SC-975"] and
-			m.pilot=="SC-01" and host.selected==m.pilot and m.partner=="","Recall changed the pilot or target"):
+			m.review.checked_ids()==m.fleet_selection.members.keys() and m.pilot=="SC-01" and
+			host.selected==m.pilot and m.partner=="","Recall lost prediction defaults or changed the pilot or target"):
 		return false
 	roster.frame_button.pressed.emit()
 	if not _check(ui.field.focus=="SC-03" and ui.field.goal>1.e9,"Group view missed the other system"):
@@ -531,7 +549,8 @@ func _formations() -> bool:
 		event.ctrl_pressed=true
 		event.position=Vector2(10,10) if pressed else Vector2(90,90)
 		field._gui_input(event)
-	if not _check(m.fleet_selection.members.keys()==["SC-04","SC-05"],"Box included a body or an outside ship"):
+	if not _check(m.fleet_selection.members.keys()==["SC-04","SC-05"] and m.review.checked_ids()==["SC-04","SC-05"],
+			"Box selection or its default prediction included an outside ship"):
 		return false
 	ui.select_ships(m.ship_ids.slice(0,48))
 	if not await _request(game.forecast(game.ForecastScope.SELECTED),"batch 48 selected ships"):
@@ -1258,3 +1277,298 @@ func _suite() -> bool:
 		return false
 	return _check(game.preview.has("token") and game.tracks.size()>=2 and host.time_s==0.,
 			"Comparison view requires a fresh uncommitted preview")
+
+# This scenario exercises the optional add-on through the same controls as a
+# regular flight. The extension tests its own panel via its test-only facade.
+func _combat() -> bool:
+	print("ORBIT_COMBAT_STAGE menu ms=",Time.get_ticks_msec())
+	var chosen:=false
+	for i in game.menu.scenes.size():
+		if game.menu.scenes[i].id=="stress-burn":
+			game.menu.options[i].pressed.emit()
+			chosen=true
+			break
+	if not _check(chosen and game.menu.visible and not game.menu.start.disabled,"normal fleet menu"):
+		return false
+	if not await _capture("menu"):
+		return false
+	game.menu.start.pressed.emit()
+	if not await _settle("1000 fleet") or not _check(game.level.get("level","")=="stress-burn","wrong flight menu entry"):
+		return false
+	var ui=game.ui
+	if not _check(ui.addon.available and ui.model.ships.size()==1000 and game._fleet.visible,"flight extension missing "+ui.addon.fault):
+		return false
+	print("ORBIT_COMBAT_STAGE loaded ms=",Time.get_ticks_msec())
+	if not await _request(game.preview_plan("fleet"),"1000 preview"):
+		return false
+	if not await _request(game.confirm_plan(),"1000 commit"):
+		return false
+	if not await _request(game.step_seconds(3.),"1000 running"):
+		return false
+	if not _check(game.fleet_active.size()==1000 and game.fleet_consumed>0.,"base fleet not burning"):
+		return false
+	print("ORBIT_COMBAT_STAGE burning ms=",Time.get_ticks_msec())
+	var f=ui.field
+	var old:=[f.focus,f.goal,ui.model.pilot,ui.model.reference,host.time_s]
+	ui.layers.engage.pressed.emit()
+	if not _check(ui.combat_box.visible and ui.addon.available,"flight combat panel did not open"):
+		return false
+	var pass_a:Dictionary=await ui.addon.exercise("start")
+	if not _check(pass_a.ok,"extension "+pass_a.message):
+		return false
+	if not _check(old==[f.focus,f.goal,ui.model.pilot,ui.model.reference,host.time_s],"entering combat reset existing flight"):
+		return false
+	ui.toggle_list()
+	ui.roster.search.text="SC-0"
+	ui.roster.refresh()
+	if not _check(ui.roster.entries["SC-01"].get_text(1).contains("100%"),"fleet status missing from Tab"):
+		return false
+	if not await _capture("roster"):
+		return false
+	ui.roster.search.text=""
+	ui.roster.refresh()
+	ui.toggle_list()
+	ui.action("select","SC-01")
+	ui.action("engage","SC-02")
+	var pass_b:Dictionary=await ui.addon.exercise("launch")
+	if not _check(pass_b.ok,"loadouts "+pass_b.message):
+		return false
+	print("ORBIT_COMBAT_STAGE launch ms=",Time.get_ticks_msec())
+	if not await _request(game.step_seconds(1.),"flight and combat"):
+		return false
+	var inspect:Dictionary=await ui.addon.exercise("inspect")
+	if not _check(inspect.ok and ui.addon.selected_round()=="M4","select missile "+inspect.message):
+		return false
+	ui.locate_selection()
+	f.span=f.goal
+	f.refresh()
+	var pixel:Dictionary=await ui.addon.exercise("member_pixel")
+	if not _check(pixel.ok,"focus "+pixel.message):
+		return false
+	# Select a different member of the compact batch from the map.
+	for pressed in [true,false]:
+		var click:=InputEventMouseButton.new()
+		click.position=pixel.pixel
+		click.pressed=pressed
+		click.button_index=MOUSE_BUTTON_LEFT
+		click.double_click=true
+		f._gui_input(click)
+	if not _check(ui.addon.selected_round()=="M6" and game.pilot=="SC-01","missile chart selection changed pilot"):
+		return false
+	var before_prediction:=_mass()
+	ui.predict.pressed.emit()
+	var guided:Dictionary=await ui.addon.exercise("guided_path")
+	if not _check(guided.ok and _mass()==before_prediction and host.time_s==4.,"missile prediction "+guided.message):
+		return false
+	ui.action("select","SC-03")
+	var pass_c:Dictionary=await ui.addon.exercise("drones")
+	if not _check(pass_c.ok,"drones "+pass_c.message):
+		return false
+	if not _check(ui.model.ships.size()==1002 and ui.model.ships.has("UAV-1-1") and game.fleet_confirmed and game.fleet_active.size()==1000,"lost flight catalog or ledger"):
+		return false
+	print("ORBIT_COMBAT_STAGE drones ms=",Time.get_ticks_msec())
+	ui.action("select","SC-01")
+	if not await _request(game.step_seconds(5.),"fleet exchange"):
+		return false
+	if not _check(absf(game.fleet_consumed-1000.*12000.*7./(1200.*9.80665))<.0001,"wrong full fleet burn"):
+		return false
+	var check_fleet:Dictionary=await ui.addon.exercise("fleet")
+	if not _check(check_fleet.ok,"1000 combat "+check_fleet.message):
+		return false
+	var stored_mass:float=_mass()
+	print("ORBIT_COMBAT_STAGE exchange ms=",Time.get_ticks_msec())
+	game.forecast_seconds=45.
+	game.forecast_intervals=48
+	var forecast_started:=Time.get_ticks_msec()
+	if not await _request(game.forecast(game.ForecastScope.ALL),"combat fleet forecast"):
+		return false
+	if not _check(ui.model.future.paths.size()>=1002 and absf(ui.model.times[-1]-54.)<.0001 and
+		host.time_s==9. and _mass()==stored_mass,"flight forecast coverage or live mutation"):
+		return false
+	print("ORBIT_COMBAT_FORECAST ships=",ui.model.ships.size()," span_s=45 intervals=48 elapsed_ms=",Time.get_ticks_msec()-forecast_started)
+	ui.pin(24.)
+	if not _check(not ui.addon.live() and ui.addon.details("SC-01").is_empty(),"live marks leaked into forecast"):
+		return false
+	ui.current()
+	if not _check(ui.addon.live(),"flight did not resume after replay"):
+		return false
+	if not await _capture("predicted"):
+		return false
+	game.change_rate(2.)
+	if not await _settle("rate"):
+		return false
+	game._toggle()
+	var frame_times:=PackedFloat64Array()
+	var stamp:=Time.get_ticks_usec()
+	while host.time_s<11. and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+		var now:=Time.get_ticks_usec()
+		frame_times.append((now-stamp)*.001)
+		stamp=now
+		if host.failures>0:
+			return _check(false,"live operation failed")
+		if frame_times.size()==5:
+			var live_order:Dictionary=await ui.addon.exercise("order_live")
+			if not _check(live_order.ok,"mid-flight order"):
+				return false
+	game._toggle()
+	if not await _settle("pause after combat") or not _check(host.paused and host.time_s>=11. and not frame_times.is_empty(),"continuous flight"):
+		return false
+	var sum:=0.
+	for dt in frame_times:
+		sum+=dt
+	frame_times.sort()
+	print("ORBIT_COMBAT_FRAME samples=",frame_times.size()," mean_ms=",sum/frame_times.size(),
+			" p95_ms=",frame_times[floori((frame_times.size()-1)*.95)]," t=",host.time_s)
+	var active_flight:Dictionary=await ui.addon.exercise("live")
+	if not _check(active_flight.ok,"live status "+active_flight.message):
+		return false
+	var previous_time:float=host.time_s
+	print("ORBIT_COMBAT_STAGE tracking ms=",Time.get_ticks_msec())
+	if not await _request(game.step_seconds(12.),"long combat advance"):
+		return false
+	if not _check(absf(host.time_s-previous_time-12.)<1.e-8 and host.paused and game.fleet_active.size()==1000,
+			"long combat advance lost progress"):
+		return false
+	if not await _capture("advance"):
+		return false
+	print("ORBIT_COMBAT_STAGE seek ms=",Time.get_ticks_msec())
+	if OS.get_environment("ORBIT_COMBAT_PACING")=="1" and not await _combat_pacing():
+		return false
+	var counter:Dictionary=await ui.addon.exercise("counter")
+	if not _check(counter.ok,"missile defense "+counter.message):
+		return false
+	if not await _request(game.step_seconds(.25),"counter-launch"):
+		return false
+	var flying:Dictionary=await ui.addon.exercise("counter_live")
+	if not _check(flying.ok,"intercept check "+flying.message):
+		return false
+	ui.layers.engage.pressed.emit()
+	if not _check(not ui.combat_box.visible and ui.model.ships.size()==1002,"closing panel reset fleet"):
+		return false
+	if not await _request(game.return_menu(),"return"):
+		return false
+	if not _check(not ui.addon.available and ui.menu.visible,"addon still active in menu"):
+		return false
+	if not await _request(game.load_level("stress"),"2000 fleet"):
+		return false
+	if not _check(ui.model.ships.size()==2000 and ui.addon.available,"2000 load failed"):
+		return false
+	print("ORBIT_COMBAT_STAGE stress ms=",Time.get_ticks_msec())
+	ui.action("engage","SC-04")
+	var closest:Dictionary=await ui.addon.exercise("nearest")
+	if not _check(closest.ok and ui.model.pilot=="SC-01","roster command "+closest.message):
+		return false
+	ui.select_ships(["SC-01","SC-03"])
+	ui.action("engage","SC-02")
+	var quick:Dictionary=await ui.addon.exercise("pair")
+	if not _check(quick.ok,"2000 duel "+quick.message):
+		return false
+	ui.field.frame_selection(["SC-01","SC-02"])
+	if not await _request(game.step_seconds(1.),"2000 exchange"):
+		return false
+	var ending:Dictionary=await ui.addon.exercise("finish")
+	if not _check(ending.ok and ui.model.ships.size()==2000 and host.time_s==1. and host.header.mass_kg[host.body("SC-01").idx]<12000.,"2000 end "+ending.message):
+		return false
+	if not await _request(game.step_seconds(1.),"resume regular flight"):
+		return false
+	if not _check(host.time_s==2. and ui.model.ships.size()==2000,"flight did not resume"):
+		return false
+	ui.action("select","SC-01")
+	ui.action("engage","SC-02")
+	var fuze:Dictionary=await ui.addon.exercise("fuze")
+	if not _check(fuze.ok,"near burst "+fuze.message):
+		return false
+	if not await _request(game.step_seconds(.25),"single proximity launch"):
+		return false
+	var preview_shell:Dictionary=await ui.addon.exercise("shell_path")
+	if not _check(preview_shell.ok,"preview "+preview_shell.message):
+		return false
+	if not await _request(game.step_seconds(.25),"single proximity flight"):
+		return false
+	var fragments:Dictionary=await ui.addon.exercise("fuze_report")
+	if not _check(fragments.ok,"proximity "+fragments.message):
+		return false
+	if not await _request(game.load_level("tutorial"),"moon level"):
+		return false
+	ui.layers.engage.pressed.emit()
+	var fresh:Dictionary=await ui.addon.exercise("fresh")
+	return _check(fresh.ok and host.failures==0,"independent restart "+fresh.message)
+
+# Optional real-time exercise against the same committed fleet as _combat.
+# Record renderer frame pacing separately from simulated clock throughput.
+func _combat_pacing() -> bool:
+	var ui=game.ui
+	var f=ui.field
+	# Autonomous thrust correctly invalidates the previously displayed
+	# paths. Coast the two drones after their current burn and explicitly
+	# request a fresh fleet prediction for the sustained rendering test.
+	print("ORBIT_PACING_INITIAL time=",host.time_s," paths=",ui.model.future.paths.size()," scale=",host.time_scale)
+	if host.time_s<24. and not await _request(game.step_seconds(24.-host.time_s),"finish drone burn"):
+		return false
+	var prepared:Dictionary=await ui.addon.exercise("pacing_ready")
+	if not _check(prepared.ok,"pacing setup "+prepared.message):
+		return false
+	game.forecast_seconds=45.
+	game.forecast_intervals=48
+	if not await _request(game.forecast(game.ForecastScope.ALL),"sustained flight prediction"):
+		return false
+	var start:float=host.time_s
+	if not _check(host.paused and absf(host.time_scale-2.)<.001 and game.fleet_active.size()==1000 and
+			ui.model.ships.size()==1002 and ui.model.future.paths.size()>=1002,"invalid pacing workload"):
+		return false
+	game._toggle()
+	while host.paused and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	for stage in ["flight","roster","targets","zoom"]:
+		var frames:=PackedFloat64Array()
+		var stamp:=Time.get_ticks_usec()
+		var since:=stamp
+		var base:float=host.time_s
+		var actions:=0
+		var above50:=0
+		var above100:=0
+		if stage=="roster":
+			ui.toggle_list()
+			if not _check(ui.roster.visible,"roster not visible"):
+				return false
+		if stage=="zoom":
+			ui.toggle_list()
+		while host.time_s-base<6. and Time.get_ticks_msec()<deadline:
+			if stage=="targets" and host.time_s-base>=actions*.75 and actions<8:
+				var changed:Dictionary=await ui.addon.exercise("cycle_target")
+				if not _check(changed.ok,"target cycling"):
+					return false
+				actions+=1
+			if stage=="zoom" and host.time_s-base>=actions*1.5 and actions<4:
+				var camera:Dictionary=await ui.addon.exercise("switch_view")
+				if not _check(camera.ok,"tracking change"):
+					return false
+				actions+=1
+			await get_tree().process_frame
+			var now:=Time.get_ticks_usec()
+			var dt:float=(now-stamp)*.001
+			frames.append(dt)
+			above50+=int(dt>50.)
+			above100+=int(dt>100.)
+			stamp=now
+			if host.failures>0 or host.paused:
+				return _check(false,"clock stopped during pacing")
+		if not _check(not frames.is_empty() and host.time_s-base>=6.,"incomplete pacing"):
+			return false
+		frames.sort()
+		var elapsed:float=(stamp-since)*.001
+		var row:={"stage":stage,"frames":frames.size(),"mean_ms":elapsed/frames.size(),
+			"p50_ms":frames[floori((frames.size()-1)*.5)],"p95_ms":frames[floori((frames.size()-1)*.95)],
+			"p99_ms":frames[floori((frames.size()-1)*.99)],"max_ms":frames[-1],"over_50ms":above50,
+			"over_100ms":above100,"t_s":host.time_s,"elapsed_ms":elapsed,"sim_rate":(host.time_s-base)*1000./elapsed,
+			"actions":actions,"ships":ui.model.ships.size(),"burning":game.fleet_active.size(),"paths":ui.model.future.paths.size()}
+		print("ORBIT_PACING ",JSON.stringify(row))
+		if not _check(ui.model.future.paths.size()>=1002 and ui.model.times[-1]-start>=44.9999,"forecast expired during "+stage):
+			return false
+	game._toggle()
+	if not await _settle("pacing finish"):
+		return false
+	var done:Dictionary=await ui.addon.exercise("pacing_done")
+	return _check(done.ok and host.paused and host.time_s-start>=24. and game.fleet_active.size()==1000 and
+		ui.model.ships.size()==1002 and f.span>0.,"pacing incomplete")

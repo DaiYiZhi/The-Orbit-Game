@@ -7,7 +7,17 @@ void application(const char* program, const std::string& root) {
     const auto raw=c.command("first","app.command",R"(,"metadata_revision":1)"+load);
     c.ack(raw);
     c.init(12);
-    c.state(12);
+    c.state(12,false);
+    const std::string status=R"(,"metadata_revision":2,"verb":"status","args":{"body_id":"SC-01","generation":1})";
+    c.ack(c.command("query-1","app.query",status+R"(,"query_sequence":1)"),false);
+    const auto delayed=c.command("query-2","app.query",status+R"(,"query_sequence":2,"wait_for_frame":true)");
+    c.packet(delayed);
+    c.credit(c.sequence);
+    const auto read=c.json("command_ack");
+    check(read.at("ok").kind=='t' && read.at("request_id").string()=="query-2" &&
+          read.at("result").at("remaining_kg").numeric()==8000. && read.at("t").numeric()==0.,
+          "Deferred flight query did not return the credited frame");
+    c.ack(delayed,false);
     const auto& tensors=c.header.at("inertia_kg_m2");
     check(tensors.object.size()==2 && tensors.at("SC-01").array.at(0).numeric()==120000. &&
           tensors.at("SC-02").array.at(0).numeric()==192000.,"Missing dynamic inertia telemetry");

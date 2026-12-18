@@ -50,6 +50,9 @@ var grabbed := ""
 var track_pair := false
 var follow_axes := Basis.IDENTITY
 var follow_origin := ""
+var sample_focus := Callable()
+var pick_extension := Callable()
+var refresh_pending:=false
 var miniature = Near.new()
 var last_hull := {}
 var last_pose := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
@@ -323,7 +326,7 @@ func _process(dt: float) -> void:
 		span = goal
 	else:
 		span *= exp(signf(remaining)*step)
-	refresh()
+	request_refresh()
 
 
 func locate() -> void:
@@ -376,7 +379,23 @@ func magnify(factor: float) -> void:
 	refresh()
 
 
+func request_refresh() -> void:
+	# Live snapshots, motion interpolation and zoom can all change in the
+	# same render frame. Interactive operations retain immediate refresh().
+	if model==null or not model.fleet:
+		refresh()
+	elif not refresh_pending:
+		refresh_pending=true
+		_flush_refresh.call_deferred()
+
+
+func _flush_refresh() -> void:
+	if refresh_pending:
+		refresh()
+
+
 func refresh() -> void:
+	refresh_pending=false
 	if not is_node_ready() or model == null or not is_visible_in_tree():
 		return
 	var ready: bool = model.feed.ready
@@ -414,6 +433,9 @@ func refresh() -> void:
 		else:
 			exterior_view = camera
 		near.pair_only = track_pair and near.frame_pair
+		if sample_focus.is_valid():
+			sample_focus.call()
+		near.context_paths.zoom_goal=goal
 		near.present(model,camera,span,pan,focus,zoom)
 		panel_marks.visible = near.under_panels
 		if near.under_panels and near.render_rect.has_area():
@@ -897,6 +919,10 @@ func _gui_input(e: InputEvent) -> void:
 				sky.point(e.position,true,e.shift_pressed)
 			return
 		var ids := objects_at(e.position)
+		if gesture=="rotate" and not sky.visible and button_down==MOUSE_BUTTON_LEFT and pick_extension.is_valid():
+			if pick_extension.call(e.position,double_press):
+				accept_event()
+				return
 		if gesture=="sky" and sky.visible and ids.is_empty() and not double_press and sky.can_aim():
 			sky.point(e.position,false)
 			return
