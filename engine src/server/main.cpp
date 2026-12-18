@@ -179,7 +179,7 @@ class Session {
     Clock::time_point next_snapshot{};
     std::uint64_t control_sequence=0;
     Receipt last_control;
-    std::string pending_control;
+    std::string deferred, deferred_id;
     Clock::time_point ack_by{}, next_tick{};
 
     std::string stamp() const {
@@ -210,7 +210,7 @@ class Session {
                     std::to_string(max_topics) + ",\"angular\":true}" +
                     ",\"position_scale\":1,\"G\":6.67430e-11,"
                     "\"units\":{\"position\":\"m\",\"velocity\":\"m/s\",\"mass\":\"kg\",\"time\":\"s\"},"
-                    "\"kinematic_format\":\"the_orbit_game.kinematics.v1\",\"frame_credit\":1,\"seek_reports\":1,"
+                    "\"kinematic_format\":\"the_orbit_game.kinematics.v1\",\"frame_credit\":1,\"seek_reports\":1,\"frame_wait\":1,"
                     "\"contacts\":" + (config.spec.contacts ? "true" : "false") +
                     ",\"can_disable_mod\":" + (config.allow_disable && !app ? "true" : "false") +
                     ",\"bodies\":" + roster + "}");
@@ -457,9 +457,10 @@ class Session {
         if (type == "kinematic_received") {
             if (input.at("stream_instance_id").string() == instance && integer(input.at("frame_sequence")) == frame) {
                 pending = false;
-                if (!pending_control.empty()) {
-                    auto next=std::move(pending_control);
-                    pending_control.clear();
+                if (!deferred.empty()) {
+                    auto next=std::move(deferred);
+                    deferred.clear();
+                    deferred_id.clear();
                     receive(next);
                 }
             }
@@ -474,6 +475,18 @@ class Session {
             socket.text(prefix + stamp() + ",\"ok\":false,\"error\":" + quote(code) + "}");
         };
         if (input.at("stream_instance_id").string() != instance) return reject("stale_session");
+        // The next publication may overtake a request even if the client
+        // already returned its previous credit. Defer only at explicit opt-in,
+        // never bypass permission, sequence, receipt or basis validation.
+        if (pending && !deferred_id.empty() && request==deferred_id)
+            return reject(raw==deferred?"frame_pending":"request_conflict");
+        if (pending && name!="runtime_timing" && !input.object.count("control_sequence") &&
+            input.object.count("wait_for_frame") && input.at("wait_for_frame").kind=='t') {
+            if (!deferred.empty()) return reject("frame_pending");
+            deferred=raw;
+            deferred_id=request;
+            return;
+        }
         // Read-only pages use a monotonic cursor, independent of the durable
         // action receipts. Never retain a fleet's entire trajectory in receipts.
         if (name=="app.query") {
@@ -528,8 +541,8 @@ class Session {
                     // intent until that frame is acknowledged, without changing
                     // the world or taking control of the user's pause state.
                     if (pending) {
-                        if (!pending_control.empty()) return reject("control_pending");
-                        pending_control=raw;
+                        if (!deferred.empty()) return reject("control_pending");
+                        deferred=raw;
                         return;
                     }
                 }

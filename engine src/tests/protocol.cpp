@@ -258,6 +258,31 @@ void private_world(const char* program) {
     Server server(program, "");
     {
         Client c(server);
+        check(c.authenticate(server,false).at("frame_wait").numeric()==1,"Missing credit option");
+        const auto step=c.command("wait","clock.step",R"(,"ticks":1,"wait_for_frame":true)");
+        c.packet(step);
+        c.credit(0);
+        const auto full=c.ack(c.command("other","clock.step",R"(,"ticks":1,"wait_for_frame":true)"),false);
+        check(full.at("error").string()=="frame_pending" && full.at("t").numeric()==0.,"Incorrect waiting slot");
+        check(c.ack(c.command("wait","clock.step",",\"ticks\":2"),false).at("error").string()=="request_conflict",
+              "Conflicting request overwrote a deferred command");
+        c.credit(c.sequence);
+        const auto ok=c.json("command_ack");
+        check(ok.at("request_id").string()=="wait" && ok.at("ok").kind=='t',"Deferred step lost");
+        c.state(0,false);
+        check(c.header.at("t").numeric()==.05,"Step executed more than once");
+        const auto stale=c.command("old","clock.step",R"(,"ticks":1,"wait_for_frame":true,"basis_frame_sequence":1)");
+        c.packet(stale);
+        c.credit(c.sequence);
+        check(c.json("command_ack").at("ok").kind=='f',"Deferred command skipped basis check");
+        c.ack(step);
+        c.ack(c.command("next","clock.step",",\"ticks\":1"));
+        c.state(0,false);
+        check(c.header.at("t").numeric()==.1,"Replay repeated step");
+        c.packet(c.command("discard","clock.step",R"(,"ticks":1,"wait_for_frame":true)"));
+    }
+    {
+        Client c(server);
         c.packet("{\"auth\":\"wrong\"}");
         c.closed(1008);
     }
