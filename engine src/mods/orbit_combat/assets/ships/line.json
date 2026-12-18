@@ -1,0 +1,227 @@
+{
+  "schema": "orbit_combat.ship.v1",
+  "id": "line",
+  "role": "ship",
+  "name": "巡击舰",
+  "hull": {
+    "hp": 440,
+    "length_m": 62,
+    "width_m": 16,
+    "height_m": 14,
+    "radius_m": 33,
+    "laser_threshold_hp_s": 2
+  },
+  "drive": {
+    "dry_kg": 82000,
+    "fuel_kg": 30000,
+    "isp_s": 990,
+    "thrust_n": 1050000,
+    "turn_deg_s": 20,
+    "turn_accel_deg_s2": 9
+  },
+  "parts": {
+    "drive": {
+      "hp": 150
+    },
+    "bay": {
+      "hp": 100
+    }
+  },
+  "guns": [
+    {
+      "id": "fore",
+      "position_m": [
+        0,
+        5.6,
+        -9.9
+      ],
+      "axis": [
+        0,
+        0,
+        -1
+      ],
+      "arc_deg": 132,
+      "slew_deg_s": 34,
+      "burst": 240,
+      "rounds": 7200,
+      "speed_m_s": 6200,
+      "reload_s": 2.5,
+      "azimuth_mrad": 2.6,
+      "elevation_mrad": 1.45,
+      "speed_sigma_m_s": 6,
+      "damage_hp": 0.94
+    },
+    {
+      "id": "aft",
+      "position_m": [
+        0,
+        -5.6,
+        17.4
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "arc_deg": 112,
+      "slew_deg_s": 34,
+      "burst": 240,
+      "rounds": 7200,
+      "speed_m_s": 6200,
+      "reload_s": 2.5,
+      "azimuth_mrad": 2.6,
+      "elevation_mrad": 1.45,
+      "speed_sigma_m_s": 6,
+      "damage_hp": 0.94
+    }
+  ],
+  "defense": {
+    "power_hp_s": 16,
+    "period_m": 8000
+  },
+  "lasers": [
+    {
+      "id": "dorsal",
+      "power_hp_s": 22,
+      "axis": [
+        0,
+        0,
+        -1
+      ],
+      "arc_deg": 155,
+      "period_m": 50000
+    }
+  ],
+  "extensions": {},
+  "bay": {
+    "capacity": 40,
+    "salvo_limit": 16,
+    "cargo": [
+      {
+        "count": 36,
+        "spacing_m": 2.2,
+        "craft": {
+          "schema": "orbit_combat.ship.v1",
+          "id": "ray",
+          "role": "missile",
+          "name": "翎羽",
+          "hull": {
+            "hp": 20,
+            "length_m": 3.2,
+            "width_m": 0.74,
+            "height_m": 0.74,
+            "radius_m": 0.51,
+            "laser_threshold_hp_s": 0.14
+          },
+          "drive": {
+            "dry_kg": 52,
+            "fuel_kg": 36,
+            "isp_s": 570,
+            "thrust_n": 13500
+          },
+          "parts": {
+            "drive": {
+              "hp": 11
+            },
+            "seeker": {
+              "hp": 7
+            },
+            "warhead": {
+              "hp": 14
+            }
+          },
+          "warhead": {
+            "damage_hp": 55,
+            "proximity_m": 42,
+            "intercept_proximity_m": 3,
+            "fragment_count": 1280,
+            "fragment_damage_hp": 1.5,
+            "fragment_speed_m_s": 4500,
+            "fragment_range_m": 320
+          },
+          "extensions": {}
+        },
+        "eject_m_s": 2850
+      },
+      {
+        "count": 4,
+        "eject_m_s": 380,
+        "spacing_m": 25,
+        "craft": {
+          "schema": "orbit_combat.ship.v1",
+          "id": "sparrow",
+          "role": "drone",
+          "name": "雨燕",
+          "hull": {
+            "hp": 85,
+            "length_m": 7.8,
+            "width_m": 3.2,
+            "height_m": 2.8,
+            "radius_m": 4.2,
+            "laser_threshold_hp_s": 0.6
+          },
+          "drive": {
+            "dry_kg": 1150,
+            "fuel_kg": 860,
+            "isp_s": 460,
+            "thrust_n": 99000,
+            "turn_deg_s": 50,
+            "turn_accel_deg_s2": 30
+          },
+          "parts": {
+            "drive": {
+              "hp": 40
+            },
+            "control": {
+              "hp": 24
+            }
+          },
+          "guns": [
+            {
+              "id": "chin",
+              "position_m": [
+                0,
+                -1,
+                -2
+              ],
+              "axis": [
+                0,
+                0,
+                -1
+              ],
+              "arc_deg": 164,
+              "slew_deg_s": 96,
+              "burst": 65,
+              "rounds": 3120,
+              "speed_m_s": 5100,
+              "reload_s": 1.25,
+              "azimuth_mrad": 1.8,
+              "elevation_mrad": 2.5,
+              "speed_sigma_m_s": 7,
+              "damage_hp": 0.56
+            }
+          ],
+          "defense": {
+            "power_hp_s": 10,
+            "period_m": 5600
+          },
+          "lasers": [
+            {
+              "id": "pulse",
+              "power_hp_s": 9,
+              "axis": [
+                0,
+                0,
+                -1
+              ],
+              "arc_deg": 170,
+              "period_m": 20000
+            }
+          ],
+          "extensions": {}
+        }
+      }
+    ],
+    "reload_s": 12
+  }
+}

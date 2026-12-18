@@ -1,0 +1,582 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orbit-combat:ship:v1",
+  "title": "OrbitCombat ship definition",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ship"
+    },
+    {
+      "$ref": "#/$defs/drone"
+    },
+    {
+      "$ref": "#/$defs/missile"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+    },
+    "hull": {
+      "type": "object",
+      "properties": {
+        "hp": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100000000
+        },
+        "length_m": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 500
+        },
+        "width_m": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 500
+        },
+        "height_m": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 500
+        },
+        "radius_m": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 500
+        },
+        "laser_threshold_hp_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        }
+      },
+      "required": [
+        "hp",
+        "length_m",
+        "width_m",
+        "height_m",
+        "radius_m",
+        "laser_threshold_hp_s"
+      ],
+      "additionalProperties": false
+    },
+    "parts": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+        "not": {
+          "const": "hull"
+        }
+      },
+      "maxProperties": 96,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "hp": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 100000000
+          }
+        },
+        "required": [
+          "hp"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "gun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+        },
+        "axis": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          }
+        },
+        "arc_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "position_m": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -500,
+            "maximum": 500
+          }
+        },
+        "slew_deg_s": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 720
+        },
+        "burst": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "speed_m_s": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 100000
+        },
+        "reload_s": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 3600
+        },
+        "azimuth_mrad": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "elevation_mrad": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "speed_sigma_m_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "damage_hp": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "id",
+        "axis",
+        "arc_deg",
+        "position_m",
+        "slew_deg_s",
+        "burst",
+        "rounds",
+        "speed_m_s",
+        "reload_s",
+        "azimuth_mrad",
+        "elevation_mrad",
+        "speed_sigma_m_s",
+        "damage_hp"
+      ],
+      "additionalProperties": false
+    },
+    "laser": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+        },
+        "axis": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          }
+        },
+        "arc_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "power_hp_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "period_m": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100000000000
+        }
+      },
+      "required": [
+        "id",
+        "axis",
+        "arc_deg",
+        "power_hp_s",
+        "period_m"
+      ],
+      "additionalProperties": false
+    },
+    "defense": {
+      "type": "object",
+      "properties": {
+        "power_hp_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "period_m": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100000000000
+        }
+      },
+      "required": [
+        "power_hp_s",
+        "period_m"
+      ],
+      "additionalProperties": false
+    },
+    "drive": {
+      "type": "object",
+      "properties": {
+        "dry_kg": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10000000000
+        },
+        "fuel_kg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000000
+        },
+        "thrust_n": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000000
+        },
+        "isp_s": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "turn_deg_s": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 180
+        },
+        "turn_accel_deg_s2": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 180
+        }
+      },
+      "required": [
+        "dry_kg",
+        "fuel_kg",
+        "thrust_n",
+        "isp_s",
+        "turn_deg_s",
+        "turn_accel_deg_s2"
+      ],
+      "additionalProperties": false
+    },
+    "bay": {
+      "type": "object",
+      "properties": {
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "salvo_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "reload_s": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 3600
+        },
+        "cargo": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "eject_m_s": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 50000
+              },
+              "spacing_m": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 2000
+              },
+              "craft": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/drone"
+                  },
+                  {
+                    "$ref": "#/$defs/missile"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "count",
+              "eject_m_s",
+              "spacing_m",
+              "craft"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "capacity",
+        "salvo_limit",
+        "reload_s",
+        "cargo"
+      ],
+      "additionalProperties": false
+    },
+    "ship": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "orbit_combat.ship.v1"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001F]+$"
+        },
+        "hull": {
+          "$ref": "#/$defs/hull"
+        },
+        "parts": {
+          "$ref": "#/$defs/parts"
+        },
+        "extensions": {
+          "type": "object"
+        },
+        "drive": {
+          "$ref": "#/$defs/drive"
+        },
+        "guns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gun"
+          },
+          "maxItems": 16
+        },
+        "lasers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/laser"
+          },
+          "maxItems": 16
+        },
+        "defense": {
+          "$ref": "#/$defs/defense"
+        },
+        "role": {
+          "const": "ship"
+        },
+        "bay": {
+          "$ref": "#/$defs/bay"
+        }
+      },
+      "required": [
+        "schema",
+        "id",
+        "name",
+        "hull",
+        "parts",
+        "drive",
+        "guns",
+        "lasers",
+        "defense",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "drone": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "orbit_combat.ship.v1"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001F]+$"
+        },
+        "hull": {
+          "$ref": "#/$defs/hull"
+        },
+        "parts": {
+          "$ref": "#/$defs/parts"
+        },
+        "extensions": {
+          "type": "object"
+        },
+        "drive": {
+          "$ref": "#/$defs/drive"
+        },
+        "guns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gun"
+          },
+          "maxItems": 16
+        },
+        "lasers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/laser"
+          },
+          "maxItems": 16
+        },
+        "defense": {
+          "$ref": "#/$defs/defense"
+        },
+        "role": {
+          "const": "drone"
+        }
+      },
+      "required": [
+        "schema",
+        "id",
+        "name",
+        "hull",
+        "parts",
+        "drive",
+        "guns",
+        "lasers",
+        "defense",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "missile": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "orbit_combat.ship.v1"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001F]+$"
+        },
+        "hull": {
+          "$ref": "#/$defs/hull"
+        },
+        "parts": {
+          "$ref": "#/$defs/parts",
+          "minProperties": 1
+        },
+        "extensions": {
+          "type": "object"
+        },
+        "role": {
+          "const": "missile"
+        },
+        "drive": {
+          "type": "object",
+          "properties": {
+            "dry_kg": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 10000000000
+            },
+            "fuel_kg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000000000
+            },
+            "thrust_n": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000000000
+            },
+            "isp_s": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "dry_kg",
+            "fuel_kg",
+            "thrust_n",
+            "isp_s"
+          ],
+          "additionalProperties": false
+        },
+        "warhead": {
+          "type": "object",
+          "properties": {
+            "proximity_m": {"type":"number","minimum":0,"maximum":1000000},
+            "intercept_proximity_m": {"type":"number","minimum":0,"maximum":1000000},
+            "fragment_count": {"type":"integer","minimum":0,"maximum":10000000},
+            "fragment_damage_hp": {"type":"number","minimum":0,"maximum":100000000},
+            "fragment_speed_m_s": {"type":"number","minimum":0,"maximum":1000000},
+            "fragment_range_m": {"type":"number","minimum":0,"maximum":10000000},
+            "damage_hp": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000000
+            }
+          },
+          "required": ["damage_hp"],
+          "anyOf": [
+            {"maxProperties": 1},
+            {"required": ["proximity_m","fragment_count","fragment_damage_hp","fragment_speed_m_s","fragment_range_m"]}
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "id",
+        "name",
+        "hull",
+        "parts",
+        "role",
+        "drive",
+        "warhead"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

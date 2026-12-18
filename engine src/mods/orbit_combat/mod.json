@@ -1,0 +1,14 @@
+{
+  "id": "orbit_combat",
+  "version": "2.1.0",
+  "kind": "application",
+  "application_api": 393217,
+  "application": "orbit_game",
+  "flight_addon": 1,
+  "missile_api": 1,
+  "protocol": 2,
+  "backend": {
+    "linux-x86_64": "backend/linux-x86_64/liborbit_combat.so",
+    "windows-x86_64": "backend/windows-x86_64/orbit_combat.dll"
+  }
+}

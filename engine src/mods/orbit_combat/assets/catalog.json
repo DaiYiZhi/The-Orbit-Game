@@ -1,0 +1,4 @@
+{
+  "schema": "orbit_combat.catalog.v2",
+  "classes": ["line", "picket", "arsenal"]
+}

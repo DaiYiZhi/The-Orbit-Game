@@ -1,0 +1,11 @@
+{
+  "engine": "1.0.3.0",
+  "application_api": 393217,
+  "application": "orbit_game",
+  "flight_addon": 1,
+  "missile_api": 1,
+  "protocol": "orbit.sandbox.v1",
+  "server_features": {"frame_wait":1},
+  "extensions": ["orbit_planner", "propulsion.hpp"],
+  "package_protocol": 2
+}

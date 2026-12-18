@@ -1,0 +1,9 @@
+{
+  "id": "orbit_combat",
+  "application": "orbit_game",
+  "flight_addon": 1,
+  "missile_api": 1,
+  "entry": "main.gd",
+  "test_entry": "test_combat.gd",
+  "protocol": 2
+}
