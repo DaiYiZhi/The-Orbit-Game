@@ -6,6 +6,10 @@ The project's standing rules live in `AGENTS.md` and are imported here so there 
 
 @AGENTS.md
 
+The desktop project's required development and review rules are maintained in one place.
+
+@PLEASE_FOLLOW_ME.md
+
 ## Running commands from Claude Code on this machine
 
 Claude Code's Bash tool is Git Bash on Windows. The Windows `PATH` includes Anaconda Python, Node, and CMake, but

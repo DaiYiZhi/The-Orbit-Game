@@ -1,5 +1,7 @@
 # Orbit Engine · C++17
 
+**开发或评审前必读 [PLEASE_FOLLOW_ME.md](../PLEASE_FOLLOW_ME.md)。** 先确认功能归属、状态写入方和依赖方向。
+
 **English for mod authors** · [OrbitEngine development guide](https://github.com/DaiYiZhi/OrbitEngine/blob/main/README.en.md) · [Existing mods](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [OrbitViewer panels](viewer/examples/README.md)
 
 1.0.2.0 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。

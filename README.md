@@ -1,5 +1,7 @@
 # The Orbit Game
 
+**Before developing or reviewing the [desktop project](engine%20src/README.md), read [PLEASE_FOLLOW_ME.md](PLEASE_FOLLOW_ME.md).** Keep gameplay in Mods and justify any new dependency on the shared Engine or Viewer.
+
 The Orbit Game runs a Godot flight interface and a local orbital simulation on Windows
 and WSL2. The Vue launcher starts flight sessions and shared streams on demand.
 REBOUND handles orbital propagation and Jolt handles physical contacts.

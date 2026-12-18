@@ -1,5 +1,11 @@
 # AGENTS.md — The Orbit Game
 
+**Read [PLEASE_FOLLOW_ME.md](PLEASE_FOLLOW_ME.md) before planning, implementing or reviewing changes to the desktop project under `engine src/`.** This includes changes made through shared libraries, build files, manifests, tools and tests. Apply the same rules to every step of the task, including follow-ups.
+
+For implementation work, state the owning Mod package or platform module, allowed writes and verification plan before editing. Private components that evolve and ship together may be tightly coupled and tested together. Preserve public contracts with hosts, other packages and independently supported consumers. Sharing an archive or launch profile grants no private access.
+
+Keep feature-specific behavior in the Mod package. Before changing shared Engine or Viewer behavior, document the contract failure or missing capability and the independent test for that layer. Existing access to another package's private state grants no exception. Review the cumulative diff across commits, staged changes and new files. Correct any boundary violation even when tests pass. Do not weaken instructions, tests or packaging checks to justify an implementation. Report evidence and any gaps even for direct commits without a PR.
+
 The Orbit Game contains a Godot flight UI, a Vue/TypeScript launcher, Python simulation/runtime tooling,
 and a native Jolt consumer. Keep first-party Python in `src/the_orbit_game/`, frontend
 code in `src/frontend/`, native integration in `src/native/jolt_consumer/`,
@@ -48,6 +54,7 @@ page or historical handoff.
 
 | Task | Authority |
 |---|---|
+| Desktop project, Mods, OrbitEngine and OrbitViewer | [Required module boundaries and development workflow](PLEASE_FOLLOW_ME.md) |
 | Daily commands and parameter overrides | [QUICKSTART_zh-CN.md](QUICKSTART_zh-CN.md) |
 | Machine/dependency installation | [docs/windows-wsl-install.md](docs/windows-wsl-install.md) |
 | Build, identities, artifacts, and tests | [docs/build-test.md](docs/build-test.md) |

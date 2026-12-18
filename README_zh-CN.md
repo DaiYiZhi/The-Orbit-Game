@@ -1,5 +1,7 @@
 # The Orbit Game
 
+**开发或评审[独立桌面版](engine%20src/README.md)前必读 [PLEASE_FOLLOW_ME.md](PLEASE_FOLLOW_ME.md)。** 新增玩法默认归入 Mod。修改 OrbitEngine 或 OrbitViewer 公共层前，先说明现有接口的缺口和验证方法。
+
 The Orbit Game 在 Windows 和 WSL2 上运行。Godot 提供飞行界面，Vue 启动页负责启动窗口、配置共享实况与管理进程。REBOUND 负责轨道传播，Jolt 负责物理接触判定。
 
 ## 从旧版升级
