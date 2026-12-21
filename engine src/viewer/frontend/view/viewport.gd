@@ -163,15 +163,25 @@ func _sample() -> void:
 		return
 	var now := float(api.time_s)
 	var revision := int(api.header.get("motion_revision",0))
+	var next_rotations: Array = api.header.get("orientation_xyzw",[])
+	var next_centers: Array = api.header.centers_m if api.header.get("centers_m") is Array else []
+	var cut: bool = api.header.get("trajectory_break",false)
+	# Same-epoch status/command frames acknowledge real work, but they do
+	# not start another interpolation segment or move its wall-clock origin.
+	if not cut and now == epoch and current == api.rows and rotations == next_rotations and _centers == next_centers:
+		generation = revision
+		return
 	interval = now - epoch
-	blending = (not api.paused and revision == generation and current.size() == api.rows.size()
-			and interval > 0. and interval <= .2 and not api.header.get("trajectory_break",false))
+	# Older peers only provide the less precise input revision.
+	var continuous: bool = not cut if api.header.has("trajectory_break") else revision == generation
+	blending = (not api.paused and continuous and current.size() == api.rows.size()
+			and interval > 0. and interval <= .2)
 	previous = current
 	current = api.rows
 	last_rotations = rotations
-	rotations = api.header.get("orientation_xyzw",[])
+	rotations = next_rotations
 	_last_centers = _centers
-	_centers = api.header.centers_m if api.header.get("centers_m") is Array else []
+	_centers = next_centers
 	received_at = Time.get_ticks_usec()
 	epoch = now
 	generation = revision

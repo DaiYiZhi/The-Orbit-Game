@@ -35,13 +35,14 @@ class Geometry {
 public:
     Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count,const ContactQuery* query=nullptr);
     const std::vector<bool>& included() const;
+    const std::vector<std::size_t>& contact_slots() const;
     void validate_mass_range(std::size_t index, double low, double high) const;
     void validate_rotation(std::size_t index) const;
     void properties(State& s, const Rotation* rotation = nullptr) const;
     void add_edges(double start, double end, std::vector<double>& times,
                    const RotationWindow* rotation = nullptr) const;
 
-    // Input rows and masses are time-major. Only a complete reply for the
+    // Input rows and masses are time-major in contact_slots() order. Only a complete reply for the
     // entire grid replaces the caller's staged overlap set.
     std::vector<Event> sweep(JoltContacts& jolt, const std::vector<double>& times,
                              const std::vector<Row>& states, const std::vector<double>& masses,

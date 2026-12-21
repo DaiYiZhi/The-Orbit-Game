@@ -39,7 +39,7 @@ OrbitCombat 是普通轨道飞行应用的可选扩展。启动桌面程序，�
 
 ## 安装和撤包
 
-使用包含 OrbitGame 1.0.5.0、OrbitEngine 1.0.3.0、支持 `frame_wait=1` 的配套服务端和 OrbitViewer API 1 的桌面组合。双击 `orbit.exe` 或运行 `./orbit`。只加载普通飞行和战斗时也可以使用 `--application orbit_game`，主动姿控加 `--backend attitude`。旧的独立 OrbitCombat 1.x 入口已撤下，旧船型数据格式继续支持。请用新的空目录安装，避免混用旧应用二进制。
+使用包含 OrbitGame 1.0.5.0、OrbitEngine 1.0.4.0、支持 `frame_wait=1` 的配套服务端和 OrbitViewer API 1 的桌面组合。双击 `orbit.exe` 或运行 `./orbit`。只加载普通飞行和战斗时也可以使用 `--application orbit_game`，主动姿控加 `--backend attitude`。旧的独立 OrbitCombat 1.x 入口已撤下，旧船型数据格式继续支持。请用新的空目录安装，避免混用旧应用二进制。
 
 扩展单独分发为 `OrbitCombat-2.1.0-<平台>.zip`。解压到匹配的桌面目录。与普通版配套的 C++ 规则、数据和侧栏作为一个可选包一起升级。卸载仅移走以下两个目录，不必改变默认配置。
 

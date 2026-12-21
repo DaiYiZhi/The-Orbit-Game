@@ -318,6 +318,7 @@ func sync() -> void:
 	# Snapshot columns are immutable. Index them with this catalog only,
 	# materializing a presentation dictionary just for requested hulls.
 	feed.frame={"frame_sequence":h.frame_sequence,"origin_revision":h.origin_revision,
+		"trajectory_break":h.get("trajectory_break",false),"metadata_revision":h.metadata_revision,
 		"context_revision":h.context_revision,"pilot":pilot,"target":partner,"slots":feed.slots,
 		"orientation_xyzw":h.orientation_xyzw,"angular_velocity_rad_s":h.angular_velocity_rad_s,"centers_m":h.centers_m}
 	feed.frame.proximity=ports()

@@ -1,4 +1,6 @@
-# Orbit Engine 1.0.3.0
+# Orbit Engine 1.0.4.0
+
+本版在 C++ World 接口增加 `sample_ranges`。在最近已接受窗口按请求顺序拼接 `SampleRange{time_s, first, count}` 对应的连续目录行，包含 Rail 行。行号从零开始，长度为正，总计不超过 262144 行。空请求表返回空，越界或无有效窗口时整批拒绝。与 `sample` 一样取末端跳变左值。
 
 [OrbitGame](mods/orbit_game/README.md) 是随源码提供的应用模组开发示例。要直接游玩，请下载[完整桌面版](https://github.com/DaiYiZhi/The-Orbit-Game/releases/latest)。战斗扩展由[独立仓库](https://github.com/DaiYiZhi/OrbitCombat)分发。
 

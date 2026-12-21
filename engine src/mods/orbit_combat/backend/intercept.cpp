@@ -64,21 +64,22 @@ void propagate(const Environment& env,const State& s,std::vector<Coast>& samples
     for (std::size_t i=0;i<order.size();) {
         const double last=std::max(samples[order[i]].seconds*3.,60.);
         auto bodies=env.bodies(s);
-        std::vector<double> times;
+        std::vector<orbit::SampleRange> requests;
         std::size_t n=0,end=i;
         while (end<order.size() && end-i<96) {
             const auto& job=samples[order[end]];
             if (job.seconds>last || (n && n+job.rows.size()>512)) break;
-            times.push_back(s.time_s+job.seconds);
+            requests.push_back({s.time_s+job.seconds,env.sources.size()+n,job.rows.size()});
             for (const auto& r:job.rows) bodies.push_back(particle("probe."+std::to_string(n++),r));
             ++end;
         }
-        orbit::World branch(env.interval(s.time_s,times.back()-s.time_s),std::move(bodies));
-        branch.advance_to(times.back());
-        const auto out=branch.sample(times);
-        std::size_t slot=out.front().size()-n;
+        const double stop=requests.back().time_s;
+        orbit::World branch(env.interval(s.time_s,stop-s.time_s),std::move(bodies));
+        branch.advance_to(stop);
+        const auto out=branch.sample_ranges(requests);
+        std::size_t slot=0;
         for (std::size_t j=i;j<end;++j) {
-            for (auto& r:samples[order[j]].rows) r=out[j-i].at(slot++);
+            for (auto& r:samples[order[j]].rows) r=out.at(slot++);
         }
         i=end;
     }
@@ -98,18 +99,19 @@ class Forecast {
     // Coarse search epochs recur for every gun. Discard the table together
     // with this frame's forecast and never use it across live observations.
     mutable std::unordered_map<double,std::vector<Row>> coarse;
-    mutable std::vector<Row> scratch;
 
-    const std::vector<Row>& sample(double t,bool reuse) const {
+    std::array<Row,2> pair_at(const Track& sight,double t,bool reuse) const {
         const auto time=epoch+t;
         if (reuse) {
-            const auto hit=coarse.find(time);
-            if (hit!=coarse.end()) return hit->second;
+            auto hit=coarse.find(time);
+            if (hit==coarse.end() && coarse.size()<128) {
+                auto rows=branch.sample({time});
+                hit=coarse.emplace(time,std::move(rows.front())).first;
+            }
+            if (hit!=coarse.end()) return {hit->second.at(sight.primary),hit->second.at(sight.target)};
         }
-        auto rows=branch.sample({time});
-        if (reuse && coarse.size()<128) return coarse.emplace(time,std::move(rows.front())).first->second;
-        scratch=std::move(rows.front());
-        return scratch;
+        auto rows=branch.sample_ranges({{time,sight.primary,1},{time,sight.target,1}});
+        return {rows[0],rows[1]};
     }
 
     static std::vector<BodySpec> initial(const Environment& env,const State& s,const std::vector<string>& targets) {
@@ -126,11 +128,9 @@ public:
         const auto& body=env.primary(primary);
         return {at(layout,primary),G*body.gravity_mass_kg,body.radius_m,index(layout,primary),index(layout,target)};
     }
-    Row target(const Track& sight,double t) const {return branch.sample({epoch+t}).front().at(sight.target);}
+    Row target(const Track& sight,double t) const {return branch.sample_ranges({{epoch+t,sight.target,1}}).front();}
     std::optional<Vec3> transfer(const Track& sight,const Row& shooter,double t,bool reuse=false) const {
-        const auto& rows=sample(t,reuse);
-        const auto& center=rows.at(sight.primary);
-        const auto& target=rows.at(sight.target);
+        const auto [center,target]=pair_at(sight,t,reuse);
         const auto a=pos(shooter)-pos(sight.parent),b=pos(target)-pos(center);
         const auto v=vel(shooter)-vel(sight.parent);
         orbit_planner::LambertOptions options;

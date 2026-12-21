@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Complete desktop game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.5.0) · [Mod downloads](https://github.com/DaiYiZhi/OrbitCombat/releases/latest)
 
-OrbitCombat adds orbital combat to a running OrbitGame flight. The complete game includes this extension. To install it separately, use OrbitGame 1.0.5.0, OrbitEngine 1.0.3.0 and OrbitViewer 0.10.0. Close the game and extract the matching platform ZIP into its root. Install only trusted binaries.
+OrbitCombat adds orbital combat to a running OrbitGame flight. The complete game includes this extension. To install it separately, use OrbitGame 1.0.5.0, OrbitEngine 1.0.4.0 and OrbitViewer 0.10.0. Close the game and extract the matching platform ZIP into its root. Install only trusted binaries.
 
 ## First flight
 
@@ -15,7 +15,7 @@ Gun salvos use a central trajectory and six error trajectories. Overlapping hull
 
 ## Build and remove
 
-Use the [matching SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.3.0) and point `planner` at `mods/orbit_planner` in the corresponding engine source archive. From the root of this repository, build outside the source tree.
+Use the [matching SDK](https://github.com/DaiYiZhi/OrbitEngine/releases) and point `planner` at `mods/orbit_planner` in the corresponding engine source archive. From the root of this repository, build outside the source tree.
 
 ```sh
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \

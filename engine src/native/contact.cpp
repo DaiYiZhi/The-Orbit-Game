@@ -388,7 +388,7 @@ struct Geometry::Data {
                 throw std::invalid_argument("Too many shapes for a Jolt sweep");
             const bool has_arm=has_offset(body);
             if (has_arm) {
-                if (!anchor) anchor = i;
+                if (!anchor) anchor = slots.size(); // index in the packed sweep, not the catalog
                 if (!body.inertia_kg_m2) angular_rate = std::max(angular_rate, rotations[i].speed);
             }
             slots.push_back(i);
@@ -407,12 +407,12 @@ struct Geometry::Data {
         const auto n = slots.size();
         paths.resize(count * n);
         for (std::size_t t = 0; t <= count; ++t) {
-            const auto base = t * bodies.size();
+            const auto base = t * n;
             for (std::size_t k = 0; k < n; ++k) {
                 const auto i = slots[k];
                 const auto& b = bodies[i];
-                const double m = masses[base+i];
-                const Row& row = states[base+i];
+                const double m = masses[base+k];
+                const Row& row = states[base+k];
                 Vec3 p{row[0], row[1], row[2]};
                 // Remove the shared translation before adding the local lever
                 // arm so short offsets survive large absolute coordinates.
@@ -439,6 +439,8 @@ struct Geometry::Data {
 
 Geometry::Geometry(const std::vector<BodySpec>& bodies, std::size_t rail_count,const ContactQuery* query) :
     data_(std::make_shared<Data>(bodies, rail_count,query)) {}
+
+const std::vector<std::size_t>& Geometry::contact_slots() const { return data_->slots; }
 
 const std::vector<bool>& Geometry::included() const { return data_->included; }
 
@@ -500,7 +502,7 @@ std::vector<Event> Geometry::sweep(JoltContacts& jolt, const std::vector<double>
                                    Touching& touching, const RotationWindow* rotation) const {
     const auto& g = *data_;
     const auto n = g.slots.size();
-    const auto stride = g.bodies.size();
+    const auto stride = n;
     if (times.size() < 2 || stride > std::numeric_limits<std::size_t>::max() / times.size() ||
         states.size() != stride * times.size() || masses.size() != states.size() ||
         !std::is_sorted(times.begin(), times.end()) ||

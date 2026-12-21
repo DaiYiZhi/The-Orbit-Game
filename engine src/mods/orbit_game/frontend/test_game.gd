@@ -7,6 +7,8 @@ var deadline := 0
 var waiting_for := ""
 var receipts := 0
 var impulse := false
+var impulse_pending := false
+var impulse_cut := false
 
 
 func run(api) -> void:
@@ -14,6 +16,7 @@ func run(api) -> void:
 	game = get_tree().get_first_node_in_group("orbit_game_session")
 	host.reply.connect(_reply)
 	host.event_received.connect(_event)
+	host.snapshot.connect(_watch_motion)
 	deadline = Time.get_ticks_msec()+85000
 	var scenario:=OS.get_environment("ORBIT_GAME_TEST_SCENARIO")
 	if scenario!="":
@@ -39,6 +42,13 @@ func _reply(packet: Dictionary) -> void:
 func _event(event: Dictionary) -> void:
 	if event.get("kind") == "impulse" and event.get("bodies",[]).has(game.pilot):
 		impulse = true
+		impulse_pending = true
+
+
+func _watch_motion() -> void:
+	if impulse_pending:
+		impulse_cut = host.header.get("trajectory_break",false)
+		impulse_pending = false
 
 
 func _check(ok: bool, detail: String) -> bool:
@@ -1120,8 +1130,29 @@ func _curves() -> bool:
 		sampling.sample(track,2.,"right")[4]==6.,"Impulse joined opposite tangents")
 
 
+func _motion_frames() -> bool:
+	var motion = preload("res://mods/orbit_game/frontend/classic/motion.gd").new()
+	var h := {"slots":{"probe":0}, "orientation_xyzw":[], "centers_m":[], "metadata_revision":1}
+	var a := PackedFloat64Array([0.,0.,0.,1.,0.,0.])
+	var b := PackedFloat64Array([.05,0.,0.,1.,0.,0.])
+	motion.add(0.,a,h,1.,100000)
+	motion.add(.05,b,h,1.,150000)
+	motion.add(.05,b.duplicate(),h,1.,155000)
+	if not _check(motion.samples.size()==2 and motion.advance(180000) and motion.clock>0. and motion.clock<.05,
+			"Same-time status reset buffered motion"):
+		return false
+	h.trajectory_break=true
+	motion.add(.1,PackedFloat64Array([.1,0.,0.,101.,0.,0.]),h,1.,200000)
+	if not _check(motion.samples.size()==1 and motion.clock==.1,"Blended through impulse"):
+		return false
+	h.trajectory_break=false
+	motion.add(.15,b,h,1.,250000)
+	motion.add(.15,a,h,1.,255000)
+	return _check(motion.samples.size()==1 and motion.rows==a,"Same-time state change discarded")
+
+
 func _suite() -> bool:
-	if not _curves():
+	if not _motion_frames() or not _curves():
 		return false
 	if not await _settle("catalog"):
 		return false
@@ -1208,11 +1239,18 @@ func _suite() -> bool:
 		return false
 	if not await _request(game.step_seconds(3.),"committed step"):
 		return false
-	if not _check(impulse and absf(_mass()-expected)<1.e-7 and absf(float(host.time_s)-3.)<1.e-8,
+	if not _check(impulse and impulse_cut and absf(_mass()-expected)<1.e-7 and absf(float(host.time_s)-3.)<1.e-8,
 			"Live step differed from preview or missed the impulse"):
 		return false
 	if not await _request(game.read_history(),"mass history") or not _check(
 			game._journal.visible and game._history.text.contains(game.tr("已执行")),"Missing executed history"):
+		return false
+	# A read-only history query sends no KIN1. Observe the next committed frame.
+	var jump_frame: int = host.header.frame_sequence
+	if not await _request(game.step_seconds(.05),"coast after impulse"):
+		return false
+	if not _check(host.header.frame_sequence>jump_frame and host.header.get("trajectory_break")==false,
+			"Impulse marker leaked into later frame"):
 		return false
 	game._journal.hide()
 	game.ui.set_track(game.pilot,true)

@@ -22,6 +22,7 @@ struct Interval {
     std::vector<MassCurve> variable;
     std::vector<AngularLoad> angular;
     std::vector<double> masses(const std::vector<double>& times) const;
+    std::vector<double> masses(const std::vector<double>& times,const std::vector<std::size_t>& slots) const;
 };
 
 struct Schedule {

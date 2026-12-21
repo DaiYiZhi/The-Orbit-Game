@@ -133,6 +133,49 @@ void strict_endpoint() {
         check(w.state().rows[0][1]>0.,"Finite source ceased attracting its peer");
     }
 }
+void mixed_order() {
+    const auto a=body("a",1.e13,{},{0.,-.4,0.});
+    const auto b=body("b",3.e12,{200.,0.,0.},{0.,1.6,0.});
+    auto x=body("x",0.,{300.,20.,10.},{0.,2.,0.});
+    x.inertia_kg_m2=Tensor{1.,1.,1.,0.,0.,0.};
+    x.angular_velocity_rad_s={0.,0.,.125};
+    auto y=x;
+    y.id="y"; // Same starting point is valid for two massless probes.
+    y.inertia_kg_m2.reset();
+    World mixed({}, {x,a,y,b}), sorted({}, {a,b,x,y});
+    Force directed;
+    directed.body_id="x"; directed.frame=Frame::Body; directed.vector={.04,.02,.01};
+    directed.duration_s=2.;
+    Force relative=directed;
+    relative.body_id="y"; relative.reference_body_id="b"; relative.frame=Frame::RTN;
+    for (auto* w:{&mixed,&sorted}) {
+        w->schedule_many({directed,relative,Impulse{"y",.75,{0.,.2,0.},{}}});
+        w->advance_to(.375);
+    }
+    auto saved=mixed.checkpoint();
+    const std::vector<double> dense_times{.375,.374,.373,.372,.371,.370,.370,.371,.372,.373,.374,.375};
+    const auto batch=mixed.sample(dense_times);
+    for (std::size_t i=0;i<dense_times.size();++i)
+        check(batch[i]==mixed.sample_ranges({{dense_times[i],0,4}}),"Batched coefficients changed an epoch");
+    for (double time:{.75,1.,1.25}) {
+        mixed.advance_to(time);
+        sorted.advance_to(time);
+        const auto s=mixed.state(), r=sorted.state();
+        check(s.ids==std::vector<std::string>({"x","a","y","b"}),"Public ordering changed");
+        check(s.rows==std::vector<Row>({r.rows[2],r.rows[0],r.rows[3],r.rows[1]}),"Mixed slot mapping");
+        const auto point=mixed.sample_ranges({{time,2,2},{time,0,1}});
+        const auto dense=sorted.sample({time}).front();
+        check(point==std::vector<Row>({dense[3],dense[1],dense[2]}),"Dense mapping or impulse left limit");
+    }
+    // Reusing a retained snapshot must be independent of later rollback buffers.
+    for (int i=0;i<2;++i) {
+        auto copy=World::fork(saved);
+        for (double time:{.75,1.,1.25}) copy.advance_to(time);
+        check(copy.state().rows==mixed.state().rows && copy.events(0,"impulse").size()==1,
+              "Retained predictor history or impulse changed after fork");
+    }
+}
+
 void finite_mass() {
     const auto a = body("a", 1.e13, {}, {0.,-.4,0.});
     const auto b = body("b", 3.e12, {200.,0.,0.}, {0.,1.6,0.});
@@ -257,6 +300,8 @@ void rail() {
         scaled.advance_to(3.);
         close_to(scaled.specification().front().radius_m,factor,1.e-12,"Rail radius conversion");
         const auto frames=scaled.sample({0.,1.,2.5,2.5,3.});
+        check(scaled.sample_ranges({{2.5,0,1},{1.,0,1},{2.5,0,1}})==
+              std::vector<Row>({frames[2][0],frames[1][0],frames[3][0]}),"Selected Rail sampling");
         for (size_t i=0;i<frames.size();++i) {
             const auto t=std::array<double,5>{0.,1.,2.5,2.5,3.}[i];
             const Row raw{100.+6.*t+t*t*t,20.-2.*t,0.,6.+3.*t*t,-2.,0.};
@@ -278,6 +323,7 @@ int main() {
         circular_binary();
         strict_endpoint();
         finite_mass();
+        mixed_order();
         rail();
     } catch (const std::exception& e) {
         std::cerr << "Orbit physics check failed: " << e.what() << '\n';

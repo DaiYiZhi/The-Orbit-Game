@@ -9,7 +9,23 @@ struct TrajectoryStep {
     double begin=0, end=0, dt=0;
     // x,v,a,csx,csv,b0..b6, exact endpoint; all in simulation units.
     std::vector<std::array<double,42>> rows;
+    // For multiple epochs on the same accepted step, the two divisions
+    // per coefficient depend only on the body. Keep this scratch on the
+    // caller's stack; never grow or mutate the retained trajectory.
+    using Terms = std::array<std::array<double,2>,21>;
+    static std::array<double,2> term(double b,int k) noexcept {
+        return {b/double((k+2)*(k+3)),b/double(k+2)};
+    }
+    Terms terms(size_t body) const noexcept {
+        Terms result;
+        for (int k=0;k<7;++k) for (int j=0;j<3;++j)
+            result[3*k+j]=term(rows[body][15+3*k+j],k);
+        return result;
+    }
     void sample(size_t body,double t,double* out) const noexcept {
+        evaluate(body,t,out,nullptr);
+    }
+    void evaluate(size_t body,double t,double* out,const Terms* prepared) const noexcept {
         const auto& d=rows[body];
         if (t==begin) { for (int j=0;j<6;++j) out[j]=d[j]; return; }
         if (t==end) { for (int j=0;j<6;++j) out[j]=d[36+j]; return; }
@@ -17,8 +33,9 @@ struct TrajectoryStep {
         for (int j=0;j<3;++j) {
             double x=0,v=0;
             for (int k=6;k>=0;--k) {
-                x=x*u+d[15+3*k+j]/double((k+2)*(k+3));
-                v=v*u+d[15+3*k+j]/double(k+2);
+                const auto c=prepared ? (*prepared)[3*k+j] : term(d[15+3*k+j],k);
+                x=x*u+c[0];
+                v=v*u+c[1];
             }
             out[j]=d[j]+(((x*u+d[6+j]/2.)*dt*u+d[3+j])*dt*u-d[9+j]);
             out[3+j]=d[3+j]+((v*u+d[6+j])*dt*u-d[12+j]);

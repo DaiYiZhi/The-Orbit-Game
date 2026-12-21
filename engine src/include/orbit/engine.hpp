@@ -154,6 +154,13 @@ struct State {
     std::vector<uint8_t> rotational; // accepts torque, fixed or staged tensor
 };
 
+// A half-open interval of catalog rows at one epoch in the last accepted
+// window. Indices are scoped to the current World layout, not body handles.
+struct SampleRange {
+    double time_s;
+    std::size_t first, count;
+};
+
 struct Progress {
     double time_s{};
     bool coverage_end{};
@@ -191,6 +198,9 @@ public:
     Progress step_ticks(std::uint64_t count = 1);
     State state() const;
     std::vector<std::vector<Row>> sample(const std::vector<double>& times_s) const;
+    // Concatenate nonempty ranges in request order, with the same endpoint
+    // convention as sample(). Invalid ranges fail the complete read.
+    std::vector<Row> sample_ranges(const std::vector<SampleRange>& requests) const;
     std::vector<Event> events(std::uint64_t after = 0, const std::string& kind = {}) const;
     void discard_events_through(std::uint64_t sequence);
     Checkpoint checkpoint() const;

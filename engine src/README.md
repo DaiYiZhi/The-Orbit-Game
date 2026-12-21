@@ -4,7 +4,7 @@
 
 **English for mod authors** · [OrbitEngine development guide](https://github.com/DaiYiZhi/OrbitEngine/blob/main/README.en.md) · [Existing mods](https://github.com/DaiYiZhi/OrbitEngine/blob/main/mods/README.en.md) · [OrbitViewer panels](viewer/examples/README.md)
 
-1.0.3.0 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
+1.0.4.0 提供 C++17 无界面物理库、可选后端宿主与 Windows / Linux 桌面程序。游戏仓库版本包含 Godot 4.6 通用视口和五个可选界面包。完整解压后启动 Windows 的 `orbit.exe` 或 Linux 的 `./orbit`，默认打开[轨道飞行](docs/game.md)。用 `--sandbox` 进入实验台，用 `--empty` 启动空世界。详见[桌面使用、插件与跨平台构建](docs/desktop.md)。
 
 [OrbitViewer](viewer/README.md) 现为独立客户端。游戏工作区只在 [组合构建](integration.cmake) 中装配引擎、Viewer 与游戏。独立 OrbitEngine 收录[全部 Mod 源码](mods/README.md)，默认原生 SDK 不带界面脚本、桌面启动器或游戏资源。分目录运行请从 Viewer 使用 `--engine <引擎根目录>`。
 
@@ -54,7 +54,7 @@ int main() {
 | 主题 | 约定 |
 |---|---|
 | 单位与时刻 | SI，FP64，时间为相对秒。向量使用右手系。调用者决定初始坐标轴与历元。物体的初始位置和速度取世界创建或生成时的状态。默认恒定体轴角速度，单位 rad/s，姿态 XYZW 对应 `epoch_s`。设置固定 `inertia_kg_m2` 或给完整的 `mass_stages` 调用 `enable_profile_rotation()` 时姿态和角速度取创建时的值，支持体轴和惯性系力矩、偏心施力和角动量演化 |
-| 全 N 体 | 默认 `Mode::NBody`，引力常数为 6.67430e−11。每个有限质量源设置 `gravity_mass_kg`，通常也把 `inertial_mass_kg` 设成相同值。默认引力质量为零，不对其他物体产生引力。正质量源支持完整相互作用，混排不重排粒子。当前禁止修改非零引力源的质量 |
+| 全 N 体 | 默认 `Mode::NBody`，引力常数为 6.67430e−11。每个有限质量源设置 `gravity_mass_kg`，通常也把 `inertial_mass_kg` 设成相同值。默认引力质量为零，不对其他物体产生引力。正质量源支持完整相互作用，混排保留公开目录行序，默认 BASIC 引力仅在求解器内部对正质量源做稳定分组。当前禁止修改非零引力源的质量 |
 | Rail | `Mode::Rail` 读取 Hermite v2，检查结构、单位、长度、FP64 数据、SHA-256 和时间覆盖。按元数据将 cm、m、km 的位置、速度和半径统一到 SI。可用 `rail_sha256` 锁定原始文件。同一进程中，重新打开的文件身份、版本和指定摘要一致时，可复用仍在使用的已验证只读映射。各世界独立持有插值缓存、软化参数和惯性原点。可选 `Origin` 以 SI 指定平移惯性系。只读背景行在前，动态物体在后。动态物体不反作用于星历。到覆盖末端返回 `coverage_end`。使用过程中不要改写已打开的文件 |
 | 生命周期 | 每个 World 由一个线程拥有。不同世界使用各自的求解器与接触状态。引擎构建的 REBOUND 使用严格终点 IAS15 入口，由宿主管理信号。Rail 可通过 `WorldSpec::gravity_threads` 并行校正相互独立的动态行。对象句柄携带世界 ID 和代际，分支内重新获取。增删整批生效，改变拓扑会重建求解器并按摘要重新打开 Rail。活动或待执行输入及其参考物体不能删除 |
 | 输入 | `Force` 作用于指定时段，局部时间 τ 从开始时刻算起，向量为 `vector + rate × τ`。默认单位 N，`acceleration=true` 时单位 m/s²。允许多份载荷叠加。支持惯性轴、船体轴及指定在场参考物体的 RTN、VNB。按试算时刻求方向。偏心力可相对于当前质心或固定安装基准，见[动力学约定](docs/host.md#力矩和偏心力) |

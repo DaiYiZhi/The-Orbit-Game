@@ -4,19 +4,11 @@
 #include "rail_workers.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
-#ifdef _WIN32
-#include <atomic>
-#include <fcntl.h>
-#include <io.h>
-#include <winsock2.h>
-#include <windows.h>
-#endif
 
 extern "C" {
 #define restrict __restrict__
@@ -25,7 +17,7 @@ extern "C" {
 #if defined(_WIN32) && defined(__restrict__)
 #undef __restrict__
 #endif
-#include "input.h"
+#include "integrator_ias15.h"
 }
 #include "mapped_rail.hpp"
 #include "rail_gravity.h"
@@ -63,7 +55,7 @@ bool finite_row(const double* p, size_t count) noexcept {
 // One active interval. Its time law is immutable because IAS15 may retry a
 // stage at an earlier epoch. The world stops at changes to the active set.
 struct VectorLaw {
-    unsigned index;
+    unsigned index, public_index;
     int reference, frame;
     bool acceleration;
     double start, duration;
@@ -94,7 +86,7 @@ struct VectorLaw {
         if (!(m>0) || !std::isfinite(m)) return false;
         if (frame==int(Frame::Body)) {
             if (!angular) return false;
-            v=rotate_vector(angular->orientation(index+rails,epoch),v);
+            v=rotate_vector(angular->orientation(public_index+rails,epoch),v);
             for (double& x:v) x/=m;
         } else if (frame) {
             double local[6];
@@ -136,58 +128,6 @@ struct VectorLaw {
     }
 };
 
-#ifdef _WIN32
-// REBOUND's field reader needs a stdio stream. Only fork and failure recovery
-// come here. Regular per-window checkpoint creation stays entirely in RAM.
-FILE* recovery_stream(const SolverImage& saved) {
-    std::vector<wchar_t> temp(32768);
-    const DWORD n=GetTempPathW(static_cast<DWORD>(temp.size()),temp.data());
-    if (!n || n>=temp.size()) throw std::runtime_error("Cannot resolve temporary directory");
-    static std::atomic<unsigned long long> serial{0};
-    const auto prefix=std::wstring(temp.data(),n)+L"orbit-restore-"+std::to_wstring(GetCurrentProcessId())+L"-";
-    HANDLE file=INVALID_HANDLE_VALUE;
-    for (int attempt=0;attempt<16;++attempt) {
-        const auto path=prefix+std::to_wstring(serial.fetch_add(1))+L".tmp";
-        file=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,CREATE_NEW,
-                         FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
-        if (file!=INVALID_HANDLE_VALUE || GetLastError()!=ERROR_FILE_EXISTS) break;
-    }
-    if (file==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create temporary checkpoint stream");
-    const int fd=_open_osfhandle(reinterpret_cast<intptr_t>(file),_O_BINARY|_O_RDWR|_O_NOINHERIT);
-    if (fd<0) {
-        CloseHandle(file);
-        throw std::runtime_error("Cannot attach checkpoint descriptor");
-    }
-    FILE* stream=_fdopen(fd,"w+b");
-    if (!stream) {
-        _close(fd);
-        throw std::runtime_error("Cannot attach checkpoint stream");
-    }
-    if (std::fwrite(saved.data(),1,saved.size(),stream)!=saved.size() ||
-        std::fflush(stream)!=0 || std::fseek(stream,0,SEEK_SET)!=0) {
-        std::fclose(stream);
-        throw std::runtime_error("Cannot prepare checkpoint stream");
-    }
-    return stream;
-}
-#endif
-
-void restore_simulation(Sim& sim, const SolverImage& saved) {
-    // Only internal checkpoints enter this reader. In particular these bytes
-    // never come from a public file-deserialization API or an untrusted peer.
-#ifdef _WIN32
-    FILE* stream=recovery_stream(saved);
-#else
-    FILE* stream=fmemopen(const_cast<char*>(saved.data()),saved.size(),"rb");
-    if (!stream) throw std::runtime_error("Unable to open an in-memory REBOUND checkpoint");
-#endif
-    auto warnings=REB_SIMULATION_BINARY_WARNING_NONE;
-    reb_input_fields(&sim,stream,&warnings);
-    const bool failed=ferror(stream)!=0;
-    if (fclose(stream) || warnings!=REB_SIMULATION_BINARY_WARNING_NONE || failed)
-        throw std::runtime_error("REBOUND rejected the checkpoint");
-}
-
 void validate_body(const BodySpec& body, bool rail) {
     if (!finite_row(body.position_m.data(),3) || !finite_row(body.velocity_m_s.data(),3) ||
         !std::isfinite(body.gravity_mass_kg) || body.gravity_mass_kg<0 ||
@@ -199,7 +139,81 @@ void validate_body(const BodySpec& body, bool rail) {
 
 } // namespace
 
+// Only the accepted state needed by this adapter's IAS15 specialization is
+// retained. No pointers, FILEs, particle links, user callbacks, or workspaces.
+// Before each trial IAS15 rebuilds the identity map and overwrites x0/v0/a0,
+// at, csa0, csb and g. csx/csv, e/b and the retry predictors er/br persist.
+struct SolverImage {
+    struct Body { Row state; double mass; };
+    std::vector<Body> bodies;
+    std::vector<double> history;
+    double time{}, dt{}, last_dt{}, gravity_constant{}, softening{}, epsilon{}, min_dt{};
+    std::uint64_t steps{}, iterations{};
+    int active{};
+    decltype(Sim::gravity) gravity{};
+    decltype(reb_integrator_ias15::adaptive_mode) adaptive{};
+
+    static auto columns(const reb_integrator_ias15& a) {
+        std::array<double*,30> result{a.csx,a.csv};
+        std::size_t k=2;
+        for (const auto* d:{&a.e,&a.b,&a.er,&a.br})
+            for (auto* p:{d->p0,d->p1,d->p2,d->p3,d->p4,d->p5,d->p6}) result[k++]=p;
+        return result;
+    }
+
+    void capture(const Sim& s) {
+        const auto& a=s.ri_ias15;
+        if (s.integrator!=Sim::REB_INTEGRATOR_IAS15 || s.collision!=Sim::REB_COLLISION_NONE ||
+            s.N_var || s.N_odes || (a.N_allocated && a.N_allocated!=3*s.N))
+            throw std::logic_error("Unsupported IAS15 snapshot layout");
+        time=s.t; dt=s.dt; last_dt=s.dt_last_done; steps=s.steps_done;
+        gravity_constant=s.G; softening=s.softening; gravity=s.gravity; active=s.N_active;
+        epsilon=a.epsilon; min_dt=a.min_dt; adaptive=a.adaptive_mode; iterations=a.iterations_max_exceeded;
+        bodies.resize(s.N);
+        for (unsigned i=0;i<s.N;++i) {
+            read_state(s.particles[i],bodies[i].state.data());
+            bodies[i].mass=s.particles[i].m;
+        }
+        const auto cols=columns(a);
+        const std::size_t n=a.N_allocated;
+        history.resize(n*cols.size());
+        if (n) for (std::size_t i=0;i<cols.size();++i)
+            std::memcpy(history.data()+i*n,cols[i],n*sizeof(double));
+    }
+
+    void restore(Sim& s) const {
+        if (s.N || s.ri_ias15.N_allocated) throw std::logic_error("Expected fresh solver");
+        s.integrator=Sim::REB_INTEGRATOR_IAS15;
+        s.t=time; s.dt=dt; s.dt_last_done=last_dt; s.steps_done=steps;
+        s.G=gravity_constant; s.softening=softening; s.gravity=gravity;
+        for (const auto& b:bodies) {
+            Particle p{};
+            p.x=b.state[0]; p.y=b.state[1]; p.z=b.state[2];
+            p.vx=b.state[3]; p.vy=b.state[4]; p.vz=b.state[5]; p.m=b.mass;
+            reb_simulation_add(&s,p);
+        }
+        if (s.N!=bodies.size()) throw std::runtime_error("Incomplete solver restore");
+        s.N_active=active;
+        auto& a=s.ri_ias15;
+        a.epsilon=epsilon; a.min_dt=min_dt; a.adaptive_mode=adaptive; a.iterations_max_exceeded=iterations;
+        if (history.empty()) return;
+        reb_integrator_ias15_alloc(&s);
+        const auto cols=columns(a);
+        const std::size_t n=a.N_allocated;
+        if (history.size()!=n*cols.size()) throw std::logic_error("Invalid IAS15 history width");
+        for (std::size_t i=0;i<cols.size();++i)
+            std::memcpy(cols[i],history.data()+i*n,n*sizeof(double));
+    }
+};
+
 struct Kernel::Impl {
+    SolverImage rollback_image;
+    // Only mixed BASIC worlds need translation. Public rows, handles and
+    // angular state always retain catalog order. Source order is stable.
+    std::vector<unsigned> particle_for_slot;
+    unsigned particle(unsigned slot) const noexcept {
+        return particle_for_slot.empty() ? slot : particle_for_slot[slot];
+    }
     std::unique_ptr<Sim,decltype(&reb_simulation_free)> sim{nullptr,reb_simulation_free};
     std::unique_ptr<Gravity> direct;
     RailData rail;
@@ -399,6 +413,32 @@ struct Kernel::Impl {
         }
     }
 
+    const TrajectoryStep& locate(double t,std::size_t& cursor) const {
+        if (!std::isfinite(t)) throw std::invalid_argument("Non-finite sample time");
+        const auto& trajectory=pending ? *pending : window;
+        const auto* step=trajectory.locate(t,cursor);
+        if (!step || step->rows.size()!=sim->N)
+            throw std::invalid_argument("Sample outside accepted trajectory");
+        return *step;
+    }
+
+    template<class Slot>
+    void read_sample(double t,std::size_t& cursor,Row* out,std::size_t count,Slot slot) const {
+        const auto& step=locate(t,cursor);
+        const auto fixed=rail.bodies.size();
+        // Both catalog ranges and the contact list are in ascending slot order.
+        if (count && slot(0)<fixed && !rail.sample_si(t))
+            throw std::invalid_argument("Rail time outside coverage");
+        for (std::size_t k=0;k<count;++k) {
+            const auto i=slot(k);
+            if (i<fixed) std::copy_n(rail.source->states.data()+6*i,6,out[k].begin());
+            else {
+                step.sample(particle(i-fixed),t,out[k].data());
+                if (!finite_row(out[k].data(),6)) throw std::runtime_error("Non-finite sample");
+            }
+        }
+    }
+
     void read_rail(double t, Row* rows) const {
         if (!rail.source) return;
         if (!rail.sample_si(t)) throw std::invalid_argument("Rail time outside coverage");
@@ -408,7 +448,7 @@ struct Kernel::Impl {
 };
 
 Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, double time_s,
-               const SolverImage& saved) : impl_(std::make_unique<Impl>()) {
+               const SolverImage* saved) : impl_(std::make_unique<Impl>()) {
     if (!reb_version_str || std::strcmp(reb_version_str,ORBIT_REB_VERSION) ||
         reb_simulation_struct_size()!=sizeof(Sim))
         throw std::runtime_error("REBOUND runtime version or layout differs from the vendored headers");
@@ -434,15 +474,30 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     auto& s=*impl_->sim;
     s.save_messages=1;
     const double gravity=rail ? 0. : G;
-    if (!saved.empty()) {
-        restore_simulation(s,saved);
+    std::size_t sources=0;
+    bool mixed=false;
+    for (std::size_t i=0;i<dynamic.size();++i) {
+        validate_body(dynamic[i],rail);
+        if (dynamic[i].gravity_mass_kg>0.) {
+            if (i!=sources) mixed=true;
+            ++sources;
+        }
+    }
+    if (mixed && !impl_->direct) {
+        impl_->particle_for_slot.reserve(dynamic.size());
+        unsigned source=0, tracer=static_cast<unsigned>(sources);
+        for (const auto& body:dynamic)
+            impl_->particle_for_slot.push_back(body.gravity_mass_kg>0. ? source++ : tracer++);
+    }
+    if (saved) {
+        saved->restore(s);
         if (s.N!=dynamic.size() || s.t!=time_s || s.G!=gravity ||
             s.integrator!=Sim::REB_INTEGRATOR_IAS15 || s.collision!=Sim::REB_COLLISION_NONE ||
             ((rail || impl_->direct) && s.gravity!=Sim::REB_GRAVITY_NONE) ||
             (global && s.ri_ias15.adaptive_mode!=reb_integrator_ias15::REB_IAS15_GLOBAL))
             throw std::invalid_argument("Checkpoint and world disagree");
         for (size_t i=0;i<dynamic.size();++i)
-            if (dynamic[i].gravity_mass_kg!=s.particles[i].m)
+            if (dynamic[i].gravity_mass_kg!=s.particles[impl_->particle(i)].m)
                 throw std::invalid_argument("Checkpoint and body mass disagree");
         return;
     }
@@ -450,28 +505,25 @@ Kernel::Kernel(const WorldSpec& spec, const std::vector<BodySpec>& dynamic, doub
     s.G=gravity;
     s.softening=rail ? 0. : spec.softening_m;
     s.integrator=Sim::REB_INTEGRATOR_IAS15;
-    bool prefix=true;
-    size_t sources=0;
-    for (const auto& body:dynamic) {
-        validate_body(body,rail);
+    auto append=[&](const BodySpec& body) {
         Particle p{};
         p.x=body.position_m[0]; p.y=body.position_m[1]; p.z=body.position_m[2];
         p.vx=body.velocity_m_s[0]; p.vy=body.velocity_m_s[1]; p.vz=body.velocity_m_s[2];
         p.m=body.gravity_mass_kg;
-        if (p.m>0) {
-            if (sources!=s.N) prefix=false;
-            ++sources;
-        }
         reb_simulation_add(&s,p);
+    };
+    if (impl_->particle_for_slot.empty()) {
+        for (const auto& b:dynamic) append(b);
+    } else {
+        for (const auto& b:dynamic) if (b.gravity_mass_kg>0.) append(b);
+        for (const auto& b:dynamic) if (b.gravity_mass_kg==0.) append(b);
     }
     if (s.N!=dynamic.size()) throw std::runtime_error("REBOUND refused particles");
-    // No mass threshold and no reordering. N_active denotes a contiguous
-    // source prefix only when every remaining particle has exactly zero mass.
     if (!sources) {
         s.gravity=Sim::REB_GRAVITY_NONE;
         if (!rail || impl_->rail.source->indices.empty())
             s.ri_ias15.adaptive_mode=reb_integrator_ias15::REB_IAS15_INDIVIDUAL;
-    } else if (prefix && sources<s.N) {
+    } else if ((!mixed || !impl_->direct) && sources<s.N) {
         s.N_active=static_cast<int>(sources);
     }
     if (impl_->direct) s.gravity=Sim::REB_GRAVITY_NONE;
@@ -501,7 +553,9 @@ void Kernel::configure(const std::vector<std::array<double,16>>& rows, bool rese
             throw std::invalid_argument("Invalid interval, index, frame or input mode");
         for (int j=0;j<4;++j) if (std::trunc(p[j])!=p[j])
             throw std::invalid_argument("Non-integral input index");
-        VectorLaw input{static_cast<unsigned>(p[0]),static_cast<int>(p[1]),static_cast<int>(p[2]),
+        const auto slot=static_cast<unsigned>(p[0]);
+        const int ref=p[1]<0 ? static_cast<int>(p[1]) : static_cast<int>(impl_->particle(static_cast<unsigned>(p[1])));
+        VectorLaw input{impl_->particle(slot),slot,ref,static_cast<int>(p[2]),
                         p[3]!=0,p[4],p[5],{p[6],p[7],p[8]},{p[9],p[10],p[11]},{p[12],p[13],p[14]}};
         if (!input.valid_mass()) throw std::invalid_argument("Inertial mass must remain finite and positive");
         for (int j=0;j<3;++j) if (!std::isfinite(input.value[j]+input.rate[j]*input.duration))
@@ -527,7 +581,7 @@ void Kernel::configure(const std::vector<std::array<double,16>>& rows, bool rese
 void Kernel::kick(std::size_t index, Vec3 dv) {
     auto& s=*impl_->sim;
     if (index>=s.N) throw std::invalid_argument("Missing impulse target");
-    auto& p=s.particles[index];
+    auto& p=s.particles[impl_->particle(index)];
     if (!std::isfinite(p.vx+dv[0]) || !std::isfinite(p.vy+dv[1]) || !std::isfinite(p.vz+dv[2]))
         throw std::invalid_argument("Non-finite velocity after impulse");
     p.vx+=dv[0]; p.vy+=dv[1]; p.vz+=dv[2];
@@ -573,12 +627,13 @@ void Kernel::commit() noexcept {
     impl_->pending.reset();
 }
 
-void Kernel::rollback(const SolverImage& saved, const std::vector<std::array<double,16>>& rows) {
-    if (saved.empty()) throw std::invalid_argument("Missing solver checkpoint");
+void Kernel::prepare_rollback() { impl_->rollback_image.capture(*impl_->sim); }
+
+void Kernel::rollback(const std::vector<std::array<double,16>>& rows) {
     decltype(impl_->sim) fresh(reb_simulation_create(),reb_simulation_free);
     if (!fresh) throw std::bad_alloc();
     fresh->save_messages=1;
-    restore_simulation(*fresh,saved);
+    impl_->rollback_image.restore(*fresh);
     const auto& old=*impl_->sim;
     if (fresh->N!=old.N || fresh->G!=old.G || fresh->N_active!=old.N_active ||
         fresh->integrator!=Sim::REB_INTEGRATOR_IAS15 || fresh->collision!=Sim::REB_COLLISION_NONE ||
@@ -598,42 +653,76 @@ std::vector<Row> Kernel::state() const {
     const auto fixed=rail_bodies().size();
     std::vector<Row> rows(fixed+s.N);
     impl_->read_rail(s.t,rows.data());
-    for (unsigned j=0;j<s.N;++j) read_state(s.particles[j],rows[fixed+j].data());
+    for (unsigned j=0;j<s.N;++j) read_state(s.particles[impl_->particle(j)],rows[fixed+j].data());
     return rows;
 }
 
-std::vector<Row> Kernel::sample(const std::vector<double>& times) const {
-    const auto fixed=rail_bodies().size();
-    const auto n=impl_->sim->N;
-    const auto width=fixed+n;
+std::vector<Row> Kernel::sample(const std::vector<double>& times,const std::vector<std::size_t>* slots) const {
+    const auto width=slots ? slots->size() : rail_bodies().size()+impl_->sim->N;
     if (width && times.size()>std::vector<Row>().max_size()/width)
         throw std::length_error("Trajectory request too large");
     std::vector<Row> rows(times.size()*width);
-    const auto& window=impl_->pending ? *impl_->pending : impl_->window;
-    size_t cursor=0;
-    for (size_t i=0;i<times.size();++i) {
-        const auto t=times[i];
-        if (!std::isfinite(t)) throw std::invalid_argument("Non-finite sample time");
-        const auto* step=window.locate(t,cursor);
-        if (!step || step->rows.size()!=n) throw std::invalid_argument("Sample outside accepted trajectory");
-        if (!width) continue;
-        auto* row=rows.data()+width*i;
-        impl_->read_rail(t,row);
-        for (unsigned j=0;j<n;++j) {
-            step->sample(j,t,row[fixed+j].data());
-            if (!finite_row(row[fixed+j].data(),6)) throw std::runtime_error("Non-finite sample");
-        }
+    std::size_t cursor=0;
+    for (std::size_t i=0;i<times.size();++i) {
+        auto* out=width ? rows.data()+width*i : nullptr;
+        if (slots) impl_->read_sample(times[i],cursor,out,width,[slots](auto k){return (*slots)[k];});
+        else impl_->read_sample(times[i],cursor,out,width,[](auto k){return k;});
     }
     return rows;
 }
 
-SolverImage Kernel::save() const {
-    size_t size=0;
-    char* bytes=nullptr;
-    reb_simulation_save_to_stream(impl_->sim.get(),&bytes,&size);
-    std::shared_ptr<const char> owner(bytes,reb_simulation_output_free_stream);
-    if (!bytes || !size) throw std::runtime_error("Unable to save REBOUND checkpoint");
-    return {std::move(owner),size};
+std::vector<std::vector<Row>> Kernel::sample_epochs(const std::vector<double>& times) const {
+    const auto fixed=rail_bodies().size();
+    const auto width=fixed+impl_->sim->N;
+    std::vector<std::vector<Row>> result;
+    result.reserve(times.size());
+    std::size_t cursor=0;
+    for (std::size_t first=0;first<times.size();) {
+        const auto& step=impl_->locate(times[first],cursor);
+        auto end=first;
+        // Keep the same coefficient row hot across adjacent epochs. Always
+        // resolve shared endpoints with locate(), even for reversed queries.
+        do {
+            auto& rows=result.emplace_back(width);
+            impl_->read_rail(times[end],rows.data());
+            ++end;
+        } while (end<times.size() && &impl_->locate(times[end],cursor)==&step);
+        for (unsigned j=0;j<impl_->sim->N;++j) {
+            const auto particle=impl_->particle(j);
+            const auto read=[&](const TrajectoryStep::Terms* terms) {
+                for (auto i=first;i<end;++i) {
+                    auto& row=result[i][fixed+j];
+                    step.evaluate(particle,times[i],row.data(),terms);
+                    if (!finite_row(row.data(),6)) throw std::runtime_error("Non-finite sample");
+                }
+            };
+            if (end-first>=4) {
+                const auto terms=step.terms(particle);
+                read(&terms);
+            } else {
+                read(nullptr);
+            }
+        }
+        first=end;
+    }
+    return result;
+}
+
+std::vector<Row> Kernel::sample_ranges(const std::vector<SampleRange>& requests,std::size_t count) const {
+    std::vector<Row> rows(count);
+    std::size_t cursor=0,offset=0;
+    for (const auto& request:requests) {
+        impl_->read_sample(request.time_s,cursor,rows.data()+offset,request.count,
+                           [&](auto k){return request.first+k;});
+        offset+=request.count;
+    }
+    return rows;
+}
+
+std::shared_ptr<const SolverImage> Kernel::save() const {
+    auto image=std::make_shared<SolverImage>();
+    image->capture(*impl_->sim);
+    return image;
 }
 
 } // namespace orbit::detail

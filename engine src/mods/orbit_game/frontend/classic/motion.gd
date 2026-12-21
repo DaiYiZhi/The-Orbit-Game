@@ -24,10 +24,18 @@ func clear() -> void:
 
 func add(t: float, state: PackedFloat64Array, header: Dictionary, rate: float, now: int,
 		pair_state := PackedFloat64Array()) -> void:
+	var layout := [header.get("metadata_revision"),header.get("origin_revision")]
+	if header.get("trajectory_break",false):
+		clear()
 	if not samples.is_empty():
 		var previous: Dictionary = samples.back()
+		var same_layout: bool = previous.layout == layout
+		if (t == previous.t and same_layout and rate == speed and previous.rows == state
+				and previous.delta == pair_state and previous.attitudes == header.orientation_xyzw
+				and previous.centers == header.centers_m):
+			return
 		var rounding := maxf(1e-8,absf(t)*1.0e-15)
-		if rate != speed or t <= previous.t or t - previous.t > .25*rate+rounding or now < last_received or now-last_received > MAX_GAP_US:
+		if not same_layout or rate != speed or t <= previous.t or t - previous.t > .25*rate+rounding or now < last_received or now-last_received > MAX_GAP_US:
 			clear()
 	last_received = now
 	if samples.is_empty():
@@ -43,7 +51,7 @@ func add(t: float, state: PackedFloat64Array, header: Dictionary, rate: float, n
 		var drift := (t-epoch_time)/speed - float(now-epoch_usec)*1e-6
 		if absf(drift) > .04:
 			epoch_time += (drift-clampf(drift,-.02,.02))*speed
-	samples.append({"t":t,"rows":state,"delta":pair_state,"slots":header.slots,
+	samples.append({"t":t,"layout":layout,"rows":state,"delta":pair_state,"slots":header.slots,
 		"attitudes":header.orientation_xyzw,"centers":header.centers_m})
 	if samples.size() > MAX_FRAMES:
 		samples.pop_front()

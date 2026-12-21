@@ -372,6 +372,8 @@ void with_mod(const char* program, const std::string& root) {
     const auto result = c.ack(c.command("ok","mod.command",target+R"(,"verb":"status","args":[])"));
     check(result.at("result").array.size() == 3, "Expected sunlight status fields");
     c.state(1);
+    check(c.header.at("t").numeric()==0. && c.header.at("trajectory_break").kind=='f',
+          "Status caused a motion discontinuity");
     c.ack(c.command("push","mod.command",target+R"(,"verb":"force","args":[1,0,0])"));
     c.state(1);
     c.ack(c.command("tick","clock.step",",\"ticks\":1"));

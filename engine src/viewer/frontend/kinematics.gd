@@ -52,6 +52,8 @@ static func decode(packet: PackedByteArray, session: String, revision: int, coun
 		return {}
 	if not finite_number(h.get("frame_sequence")) or h.frame_sequence<=previous or h.frame_sequence!=int(h.frame_sequence):
 		return {}
+	if h.has("trajectory_break") and not h.trajectory_break is bool:
+		return {}
 	if not numeric_row(h.get("mass_kg"),count):
 		return {}
 	if h.has("inertia_kg_m2"):

@@ -98,6 +98,8 @@ All sizes and offsets are in bytes. Integers and FP64 values use little-endian o
 
 For KIN1, validate the session, revision, increasing frame sequence, row count and finite values. The JSON header includes `t`, `mass_kg` and optional orientation, center, angular velocity and angular momentum arrays. Staged rotors can supply a body-ID map of current `inertia_kg_m2`. A `contact.begin` event comes from Jolt. Interpolated positions are for drawing only.
 
+The optional boolean `trajectory_break` marks the first state frame after one or more velocity impulses. Seek progress does not consume this flag. Discard interpolation history at a break or catalog change. For a same-time state with identical motion, acknowledge the new frame but keep the presentation clock. Older servers may omit the flag.
+
 ### OrbitGame forecast example
 
 With the ferry level loaded and paused, replace the example session, revision, ID and generation. Check that `init.query_blocks` is 1 before requesting packed results.

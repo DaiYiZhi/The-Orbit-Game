@@ -1,6 +1,6 @@
 # The Orbit Game 1.0.5.0 · 原生桌面与 Godot 前端
 
-完整桌面包随附 OrbitGame 1.0.5.0 和 [OrbitCombat 2.1.0](https://github.com/DaiYiZhi/OrbitCombat)，使用 OrbitEngine 1.0.3.0 和 OrbitViewer 0.10.0。制作完整游戏时校验战斗包的前后端版本、原生库、面板和船型资源。独立基础模组仍可用 `orbit_game_package` 构建。
+完整桌面包随附 OrbitGame 1.0.5.0 和 [OrbitCombat 2.1.0](https://github.com/DaiYiZhi/OrbitCombat)，使用 OrbitEngine 1.0.4.0 和 OrbitViewer 0.10.0。制作完整游戏时校验战斗包的前后端版本、原生库、面板和船型资源。独立基础模组仍可用 `orbit_game_package` 构建。
 
 ## 直接运行
 
@@ -64,7 +64,7 @@ Invoke-OrbitEngineDiagnostic @('cmake','--build',$win,'--parallel','6')
 Invoke-OrbitEngineDiagnostic @('cmake','--install',$win,'--prefix',$winSdk)
 ```
 
-Windows 端使用 [MinGW 工具链](../platform/mingw-x86_64.cmake)、系统 BCrypt、原生文件映射、Winsock 与带超时的子进程管道。只在构建目录中处理 vendored REBOUND 对 MinGW 所需的大小写与兼容声明。Windows 还原检查点时使用系统临时目录内的独占、关闭即删除的文件。Linux 使用 OpenSSL、mmap 和本地套接字。两端共用已有的 Jolt 二进制查询格式。Windows 默认从本仓库构建 Jolt，Linux 可以指定已验证的 Jolt 或加 `-DORBIT_BUILD_JOLT=ON`。
+Windows 端使用 [MinGW 工具链](../platform/mingw-x86_64.cmake)、系统 BCrypt、原生文件映射、Winsock 与带超时的子进程管道。只在构建目录中处理 vendored REBOUND 对 MinGW 所需的大小写与兼容声明。Windows 与 Linux 都使用内存中的 IAS15 续算状态恢复检查点和回滚窗口。Linux 使用 OpenSSL、mmap 和本地套接字。两端共用已有的 Jolt 二进制查询格式。Windows 默认从本仓库构建 Jolt，Linux 可以指定已验证的 Jolt 或加 `-DORBIT_BUILD_JOLT=ON`。
 
 - 开发 SDK 可通过 `-DORBIT_GODOT_EXECUTABLE=...` 安装指定平台的 Godot 到 bin。用 `-DORBIT_BUILD_GAME=OFF` 排除官方飞行应用和资源，默认打开实验台。再关闭 `ORBIT_BUILD_VIEWER` 可完全去掉桌面入口。只要数值核心时关闭 `ORBIT_BUILD_HOST`、`ORBIT_BUILD_DIAGNOSTICS` 和 `ORBIT_BUILD_JOLT`。
 - Linux 的 `ctest` 包含 [desktop 测试](../tests/desktop.cmake)，要有受管 Linux Godot 4.6。自动覆盖缺包、零包、三个面板分别加载、仅后端、实验台、完整组合、1 AU 附近间距 2 m 的投影拾取、真实命令和界面重载。

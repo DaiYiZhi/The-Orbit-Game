@@ -83,7 +83,7 @@ REBOUND IAS15 负责平动。体轴推力在每次试算时查询对应时刻姿
 
 ## 可选应用
 
-[应用接口](../include/orbit/application.hpp) 供可信、同构建版本的 C++ 应用接管会话。应用 API 0x00060001 要求用 1.0.3.0 头文件和匹配的 C++ 运行库重编应用。控制器 C ABI 仍为 v1。`Host::schedule_many` 对整批输入标注同一通道后一次校验，`replace_channel_at` 可按物体句柄修订后缀。应用不能占用加载中的控制器来源。`specification()` 提供布局与初始参数，实时状态请用 `state()`。
+[应用接口](../include/orbit/application.hpp) 供可信、同构建版本的 C++ 应用接管会话。应用 API 0x00060001 要求用 1.0.4.0 头文件和匹配的 C++ 运行库重编应用。控制器 C ABI 仍为 v1。`Host::schedule_many` 对整批输入标注同一通道后一次校验，`replace_channel_at` 可按物体句柄修订后缀。应用不能占用加载中的控制器来源。`specification()` 提供布局与初始参数，实时状态请用 `state()`。
 
 控制器可导出可选的 `orbit_mod_passive_v1` 布尔查询。返回真表示当前没有持续或未来输出，遗漏调度不会自发改变物理行为。宿主仍检查上一批控制输入的有效期。仅当所有控制器都满足条件时，`fork_forecast` 才能省去实例，`coast_to` 才能直接推进物理。外部控制器缺少查询时按完整图调度。需精确保留控制调用计数及收据时使用 `fork` 与 `advance_to`。
 

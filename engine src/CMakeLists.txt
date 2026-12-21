@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(orbit_engine VERSION 1.0.3.0 LANGUAGES C CXX)
+project(orbit_engine VERSION 1.0.4.0 LANGUAGES C CXX)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MINGW)
     message(FATAL_ERROR "Supported targets are Linux and MinGW-w64 Windows")
 endif()

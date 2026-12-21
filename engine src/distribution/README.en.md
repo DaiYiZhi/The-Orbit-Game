@@ -1,4 +1,6 @@
-# OrbitEngine 1.0.3.0 for mod authors
+# OrbitEngine 1.0.4.0 for mod authors
+
+`World::sample_ranges` reads contiguous catalog rows from the last accepted window. Each `SampleRange{time_s, first, count}` uses zero-based indices including Rail bodies. Positive counts must sum to at most 262144. Results are concatenated in request order. An empty list returns no rows. Invalid requests fail as a unit. Endpoints use the same pre-impulse value as `sample`.
 
 [OrbitGame](mods/orbit_game/README.en.md) is the sample application in this source tree. The [complete game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/latest) includes the separately maintained [combat extension](https://github.com/DaiYiZhi/OrbitCombat).
 
@@ -18,7 +20,7 @@ OrbitEngine runs orbital and rigid-body simulations. A native controller can app
 
 ## What to download
 
-Use the [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases/tag/v1.0.3.0) for your platform. It includes the controller template, CMake files, public headers, libraries, the host, the server, Jolt and three native controllers. You can work entirely headless.
+Use the [OrbitEngine SDK](https://github.com/DaiYiZhi/OrbitEngine/releases) for your platform. It includes the controller template, CMake files, public headers, libraries, the host, the server, Jolt and three native controllers. You can work entirely headless.
 
 For a desktop panel, also unpack [OrbitViewer 0.10.0](https://github.com/DaiYiZhi/OrbitViewer/releases/tag/v0.10.0). This gives you Godot 4.6.1, the launcher, the workbench, three controller panels and the Breeze panel example. Keep the two installations in separate directories. To play without setting up a development environment, get [The Orbit Game](https://github.com/DaiYiZhi/The-Orbit-Game/releases/tag/v1.0.5.0).
 

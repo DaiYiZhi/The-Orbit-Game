@@ -18,7 +18,45 @@ func frame() -> PackedByteArray:
 	return packet
 
 
+func continuity() -> bool:
+	var view = preload("res://view/viewport.gd").new()
+	root.add_child(view)
+	view.needs_fit = false
+	view.slots = {"probe":0}
+	var h := {"motion_revision":1, "trajectory_break":false}
+	var data := {"time_s":1., "header":h, "paused":false, "rows":PackedFloat64Array([0.,0.,0.,1.,0.,0.])}
+	view.api = data
+	view._sample()
+	data.time_s = 1.05
+	data.rows = PackedFloat64Array([.05,0.,0.,1.,0.,0.])
+	view._sample()
+	view.received_at = 123
+	h.motion_revision = 2
+	data.rows = data.rows.duplicate()
+	view._sample()
+	var ok: bool = view.blending and view.received_at == 123 and view.previous[0] == 0.
+	data.time_s = 1.1
+	h.trajectory_break = true
+	data.rows = PackedFloat64Array([.1,0.,0.,101.,0.,0.])
+	view._sample()
+	ok = ok and not view.blending
+	h.trajectory_break = false
+	data.time_s = 1.15
+	view._sample()
+	ok = ok and view.blending
+	data.rows = PackedFloat64Array([.1,0.,0.,0.,0.,0.])
+	view._sample()
+	ok = ok and not view.blending
+	view.free()
+	return ok
+
+
 func _initialize() -> void:
+	# The scene tree must be live for the viewport to adopt its child nodes.
+	_run.call_deferred()
+
+
+func _run() -> void:
 	var head:=JSON.stringify({"type":"command_ack","command":"app.query","ok":true,
 		"stream_instance_id":"test","metadata_revision":2,"result":{"count":1}}).to_utf8_buffer()
 	var block:="TOG_QRY1".to_ascii_buffer()
@@ -51,5 +89,8 @@ func _initialize() -> void:
 		if not bad.is_empty():
 			quit(1)
 			return
+	if not continuity():
+		quit(1)
+		return
 	print("VIEWER_CODEC_OK")
 	quit(0)

@@ -176,6 +176,8 @@ class Session {
     double time_scale=1., until_s=0., work_s=.05;
     std::uint64_t query_sequence=0;
     bool seek_reports=false, unpublished=false;
+    // A seek can publish several event batches before the next KIN1.
+    bool trajectory_break=false;
     Clock::time_point next_snapshot{};
     std::uint64_t control_sequence=0;
     Receipt last_control;
@@ -248,6 +250,7 @@ class Session {
 
     void events() {
         for (const auto& e : host.events(event_cursor)) {
+            if (e.kind=="impulse") trajectory_break=true;
             auto s = "{\"type\":\"flight.event\"" + identity + ",\"event\":{\"sequence\":" +
                      std::to_string(++published_events) + ",\"time_s\":" + num(e.time_s) + ",\"kind\":" + quote(e.kind) +
                      ",\"bodies\":" + list(e.bodies, quote) + ",\"shapes\":" + list(e.shapes, quote);
@@ -282,6 +285,7 @@ class Session {
         if (new_catalog) init(state);
         const auto vectors = [](const auto& v) { return numbers(v); };
         auto header = "{\"type\":\"state\"" + stamp() + ",\"mass_kg\":" + numbers(state.mass_kg);
+        header+=trajectory_break ? ",\"trajectory_break\":true" : ",\"trajectory_break\":false";
         if (app) header+=host.passive() ? ",\"controllers_active\":false" : ",\"controllers_active\":true";
         if (angular)
             header += ",\"orientation_xyzw\":" + list(state.orientations_xyzw, vectors) +
@@ -309,6 +313,7 @@ class Session {
         packet.resize(offset, '\0');
         if (!state.rows.empty()) packet.append(reinterpret_cast<const char*>(state.rows.data()), state.rows.size()*48);
         socket.binary(packet);
+        trajectory_break=false;
         unpublished=false;
         next_snapshot=Clock::now()+400ms;
         pending = true;
@@ -396,6 +401,7 @@ class Session {
                 for (const auto& spec:host.specification()) catalog.emplace(spec.id,spec);
                 topics.clear();
                 event_cursor=0;
+                trajectory_break=false;
                 ++topology;
             }
             return ",\"result\":"+result.json;

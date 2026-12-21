@@ -1,8 +1,16 @@
-# Orbit Engine 1.0.3.0 开发工具包
+# Orbit Engine 1.0.4.0 开发工具包
 
 [Build a mod in English](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/mod-development.md) · [Controller API](https://github.com/DaiYiZhi/OrbitEngine/blob/main/docs/controller-api.md)
 
 从外部 C++17 工程加载一个控制器，验证持续施力、停止和存档分支。以下操作针对已经安装或解压的 SDK。模板的编译和无窗口验证只需要 CMake 3.20 以上、编译器、构建工具及 SDK 的动态库。无需原游戏源码、Python、Godot 或关卡。Linux 使用 x86-64 与兼容的 C++ 运行库，Windows 使用与 SDK 匹配的 MinGW-w64 x64 环境。模板依赖包含宿主的 SDK。
+
+## 按区间读取已接受轨迹
+
+从本源码构建的 1.0.4.0 SDK 增加 `World::sample_ranges(const std::vector<SampleRange>&)`，旧的 `sample(times)` 保持整表语义。每个 `SampleRange{time_s, first, count}` 在最近成功窗口中读取当前目录从零开始的连续行，结果为按请求顺序拼接的 `std::vector<Row>`。行序包含开头的 Rail 行，与 `state().ids` 一致。允许重复、重叠和乱序，空请求表返回空结果。
+
+例如 `w.sample_ranges({{t, 2, 3}, {u, 0, 1}})` 依次返回 t 时刻的行 2、3、4 和 u 时刻的行 0。每段长度必须为正，总行数不得超过 262144。窗口外或非有限时刻、越界、超预算和无有效轨迹时拒绝整个非空请求，不改变世界。窗口末端的脉冲取左值，当前 `state()` 取右值。换目录或新建分支后重新推进并取得行号。
+
+使用新符号的消费者需要匹配的开发包和运行库。此扩展不改变控制器 ABI、应用 API 或旧方法的签名。
 
 ## 五分钟实验
 
@@ -42,7 +50,7 @@ add_dependencies(my_experiment breeze)
 | `orbit::host` | 嵌入 `orbit::Host`，由宿主管理插件实例、控制周期、命令、事件和分支 |
 | `orbit::mod_api` | C ABI 头文件。插件按 `orbit/mod.h` 导出函数表，无需链接物理引擎或宿主 |
 
-`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 1.0.3.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
+`orbit_engine_VERSION`、`orbit_engine_PLATFORM` 和 `orbit_engine_TEMPLATE_DIR` 分别给出版本、平台标识和模板路径。配置文件在 `lib/cmake/orbit_engine`。版本匹配允许相同主次版本下满足要求的补丁版本。需要精确匹配时使用 `find_package(orbit_engine 1.0.4.0 EXACT CONFIG REQUIRED)`。对外 C++ 接口使用标准库容器，应使用 ABI 兼容的编译器与运行库。
 
 ## 改成自己的 mod
 
